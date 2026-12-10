@@ -1651,9 +1651,6 @@ function buildGateAvatar(p as object, x as integer, y as integer, size as intege
         ' path (gate PIN avatar, Dec 11 2026). A single
         ' MaskGroup renders cleanly (see the PIN keys).
         art = uiArt(url, 0, 0, size, size, size \ 2, "")
-        ' same MaskGroup 2/3 rule as msDisc (gate-local
-        ' until the app-wide mask pass)
-        art.group.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
         g.appendChild(art.group)
         return g
     end if

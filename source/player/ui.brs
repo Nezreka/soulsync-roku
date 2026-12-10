@@ -162,7 +162,14 @@ function uiArt(url as string, x as integer, y as integer, w as integer, h as int
     maskUri = "pkg:/images/ui/mask_" + w.toStr() + "x" + h.toStr() + "_r" + radius.toStr() + ".png"
     if uiHasMask(w, h, radius)
         g.maskUri = maskUri
-        g.maskSize = [w, h]
+        ' Roku MaskGroup measures maskSize in 720p
+        ' units even on an fhd manifest (documented
+        ' bug, developer forum "Maskgroup Masksize
+        ' bug") — without the 2/3 factor every mask
+        ' lands 1.5x too large on the device and the
+        ' artwork clips as an arc bite. Verified on
+        ' Boulder's TV Dec 11 2026 via the gate.
+        g.maskSize = [(w * 2) \ 3, (h * 2) \ 3]
     end if
     g.translation = [x, y]
     if placeholder <> ""
