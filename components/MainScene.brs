@@ -1850,6 +1850,14 @@ end sub
 function buildGatePinKey(k as string, x as integer, y as integer) as object
     g = uiGroup(x, y)
     g.scaleRotateCenter = [68, 68]
+    ' 0.99 for the same reason as the focused gate
+    ' tile: the focused key scales to 1.08, and a
+    ' MaskGroup inside a scaled, directly-composited
+    ' group paints its bounding box on Boulder's TV
+    ' (the black box behind the focused key). The
+    ' buffered path (any opacity below 1.0) renders
+    ' the mask cleanly.
+    g.opacity = 0.99
     fill = msDisc(0, 0, 136, "0xFFFFFF17")
     g.appendChild(fill)
     ring = uiRing(0, 0, 136, 136, 68, 2, "0xFFFFFF1F")
