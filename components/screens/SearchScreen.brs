@@ -111,8 +111,19 @@ sub resetSearchState()
     m.kbTextObserved = false
     m.query = ""
     m.filter = "all"
+    ' SearchBuildTask state (see rebuildChannels): a
+    ' build in flight belongs to the old session — stop
+    ' it, or its completion would apply stale sources
+    ' over the reset.
+    if m.buildTask <> invalid
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+    end if
+    m.buildTask = invalid
+    m.buildDirty = false
+    m.pendingCatalogData = invalid
     m.src = {
-        catalogData: invalid, catalog: invalid, homeItems: [], clock: { has: false, offsetMin: invalid },
+        catalog: invalid, homeItems: [], clock: { has: false, offsetMin: invalid },
         musicChannels: [], collections: [], saved: [], lineup: [],
         videoPlaylists: [], musicPlaylists: [], podcasts: [], books: [],
         channelCands: []
@@ -254,10 +265,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     ok = outcome = "success" and data <> invalid
     if tag = "gcat"
         if ok
-            m.src.catalogData = data
-            m.src.catalog = hmDecodeCatalog(data)
-            m.src.clock = utParseGuideClock(data)
-            m.src.homeItems = utParseGuideHome(data)
+            ' The parsed body goes to the build task,
+            ' which decodes and parses it off this thread
+            ' (the render-thread decode was the same
+            ' watchdog risk as Home's).
+            m.pendingCatalogData = data
             rebuildChannels()
         end if
     else if tag = "gpod"
@@ -271,7 +283,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             if books <> invalid then m.src.books = books
         end if
     else if tag = "gcoll"
-        if ok then m.src.collections = utParseGuideCollections(data)
+        if ok
+            m.src.collections = utParseGuideCollections(data)
+            ' Collections are a channel-build input; the
+            ' pre-task code never rebuilt on this landing,
+            ' so late collections silently never reached
+            ' the channel candidates.
+            rebuildChannels()
+        end if
     else if tag = "gchannels"
         if ok
             m.src.saved = utParseSavedChannels(data)
@@ -302,7 +321,122 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     end if
 end sub
 
+' rebuildChannels is the request entry: the catalog
+' decode, the guide parses and the channel build run
+' on a SearchBuildTask, not this thread — together they
+' walk the whole catalog, the work that blew the render
+' thread's watchdog on Home (Dec 11 2026). It is called
+' when a channel-build input lands (the catalog, the
+' collections, the saved channels, the lineup, the
+' music channels); requests that land while a build is
+' running coalesce into one follow-up build with the
+' newer snapshot.
 sub rebuildChannels()
+    ' The in-flight check comes FIRST: during the first
+    ' build the no-catalog guard below is always true
+    ' (startBuild consumed the pending body and the
+    ' decoded catalog only lands in onBuildDone), so a
+    ' landing that hit the guard first would be dropped
+    ' without ever setting the dirty flag — the build
+    ' would apply candidates built from the pre-landing
+    ' snapshot and nothing would ever rebuild.
+    if m.buildTask <> invalid
+        m.buildDirty = true
+        return
+    end if
+    if m.src.catalog = invalid and m.pendingCatalogData = invalid
+        m.src.channelCands = []
+        return
+    end if
+    startBuild()
+end sub
+
+sub startBuild()
+    task = CreateObject("roSGNode", "SearchBuildTask")
+    if task = invalid
+        ' No task, no channels: fall back to the old
+        ' inline build rather than sit on empty sources.
+        rebuildChannelsInline()
+        return
+    end if
+    dt = CreateObject("roDateTime")
+    m.top.appendChild(task)
+    task.observeField("done", "onBuildDone")
+    task.base = m.baseUrl
+    task.catalogData = m.pendingCatalogData
+    task.catalogIn = m.src.catalog
+    task.clockIn = m.src.clock
+    task.homeItemsIn = m.src.homeItems
+    task.musicChannels = m.src.musicChannels
+    task.collections = m.src.collections
+    task.saved = m.src.saved
+    task.lineup = m.src.lineup
+    task.nowSec = dt.AsSeconds()
+    m.pendingCatalogData = invalid
+    m.buildTask = task
+    m.buildDirty = false
+    task.control = "RUN"
+end sub
+
+sub onBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    ' A revocation that landed mid-build (the catalog
+    ' fetch's 401): apply nothing.
+    if m.revoked then return
+    if task.catalogOut <> invalid then m.src.catalog = task.catalogOut
+    m.src.clock = task.clockOut
+    m.src.homeItems = task.homeItemsOut
+    m.src.channelCands = task.channelCands
+    ' the build landing is a source landing: re-run the
+    ' current query (or re-deal the start page), exactly
+    ' as onApiResult's tail does for the other sources
+    rerunQueryTail()
+    if m.buildDirty
+        rebuildChannels()
+        if m.buildTask = invalid
+            ' The follow-up ran inline (no task node) or
+            ' cleared the candidates: its results landed
+            ' after the tail above, so run it again. (The
+            ' dirty flag is consumed here — neither of
+            ' those paths passes through startBuild, the
+            ' only place that clears it.)
+            m.buildDirty = false
+            rerunQueryTail()
+        end if
+    end if
+end sub
+
+' onApiResult's source-landing tail, shared with the
+' build completion: an empty query re-deals the start
+' page, a real query re-runs the local search.
+sub rerunQueryTail()
+    if hmTrim(m.query) = ""
+        buildRows()
+    else if not seIsLinkQuery(m.query)
+        runLocalAndRender()
+    end if
+end sub
+
+' The pre-task build, kept as the no-task fallback.
+sub rebuildChannelsInline()
+    if m.pendingCatalogData <> invalid
+        m.src.catalog = hmDecodeCatalog(m.pendingCatalogData)
+        m.src.clock = utParseGuideClock(m.pendingCatalogData)
+        m.src.homeItems = utParseGuideHome(m.pendingCatalogData)
+        m.pendingCatalogData = invalid
+        seBuildSearchIndex(m.src.catalog)
+    end if
     if m.src.catalog = invalid
         m.src.channelCands = []
         return
@@ -312,6 +446,7 @@ sub rebuildChannels()
     raw = utBuildRawChannels(m.src.catalog, m.src.homeItems, [], [], m.src.musicChannels, m.src.collections, m.src.saved, m.baseUrl, nowSec * 1000&)
     finished = utFinishChannels(raw, m.src.lineup, [], invalid, nowSec - 1800, nowSec + 14400, m.src.clock.offsetMin, m.baseUrl)
     m.src.channelCands = seChannelCandidates(finished, nowSec)
+    seStampChannelText(m.src.channelCands)
 end sub
 
 ' ------------------------------------------------------------ the runner

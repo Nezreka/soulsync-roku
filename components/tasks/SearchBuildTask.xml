@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  SearchBuildTask — the Search screen's catalog work,
+  off the render thread: decode the video catalog
+  (hmDecodeCatalog), parse the guide clock and home
+  items out of the same body (utParseGuideClock /
+  utParseGuideHome), stamp the catalog's search text
+  (seBuildSearchIndex), and build the guide channels
+  the local search draws its live-channel hits from
+  (utBuildRawChannels + utFinishChannels +
+  seChannelCandidates, stamped by seStampChannelText).
+
+  Why: SearchScreen used to do all of that in
+  onApiResult, on the render thread, and re-ran the
+  channel build on EVERY source landing (up to 4x at
+  startup) — the same whole-catalog cost class that
+  blew the render thread's watchdog on Home (Dec 11
+  2026). A Task thread has no such budget; the screen
+  keeps its current rows until `done` flips.
+
+  Inputs: the parsed catalog JSON rides in `catalogData`
+  when the catalog changed (decoded and parsed here,
+  once); pass invalid there and the already-decoded
+  `catalogIn` / `clockIn` / `homeItemsIn` are reused
+  for a channels-only rebuild. The remaining inputs
+  snapshot the screen's other channel-build inputs at
+  request time; `nowSec` is the build's clock (the old
+  inline build read roDateTime at rebuild time).
+  Outputs: catalogOut / clockOut / homeItemsOut (the
+  decoded set the screen should keep), channelCands
+  (the finished candidates, search text stamped), done.
+-->
+<component name="SearchBuildTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="base" type="string" value="" />
+    <field id="catalogData" type="assocarray" />
+    <field id="catalogIn" type="assocarray" />
+    <field id="clockIn" type="assocarray" />
+    <field id="homeItemsIn" type="array" />
+    <field id="musicChannels" type="array" />
+    <field id="collections" type="array" />
+    <field id="saved" type="array" />
+    <field id="lineup" type="array" />
+    <field id="nowSec" type="integer" value="0" />
+    <!-- outputs -->
+    <field id="catalogOut" type="assocarray" />
+    <field id="clockOut" type="assocarray" />
+    <field id="homeItemsOut" type="array" />
+    <field id="channelCands" type="array" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/SearchBuildTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sharelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

@@ -187,16 +187,112 @@ function seTokens(q as string) as object
     return out
 end function
 
-function seMatches(tokens as object, fields as object) as boolean
-    ' every token appears somewhere in the combined,
-    ' lowercased fields (LocalSearch.matches)
+function seCombinedText(fields as object) as string
+    ' the one combined, lowercased string a query's
+    ' tokens are tested against (LocalSearch.matches)
+    return lcase(hmJoinParts(fields, " "))
+end function
+
+function seMatchesText(tokens as object, text as string) as boolean
+    ' every token appears somewhere in the combined text
     if tokens.Count() = 0 then return false
-    combined = lcase(hmJoinParts(fields, " "))
     for each t in tokens
-        if instr(1, combined, t) = 0 then return false
+        if instr(1, text, t) = 0 then return false
     end for
     return true
 end function
+
+function seMatches(tokens as object, fields as object) as boolean
+    ' every token appears somewhere in the combined,
+    ' lowercased fields (LocalSearch.matches)
+    return seMatchesText(tokens, seCombinedText(fields))
+end function
+
+' ------------------------------------------------------------ prebuilt search text
+
+' Each item kind's combined search text, from exactly
+' the fields the search used to join per query. The
+' catalog kinds are built ONCE when the catalog is
+' decoded (seBuildSearchIndex, run by the
+' SearchBuildTask) and ridden on the item as
+' searchText; a query is then an instr per token over
+' a ready string instead of a rebuild per item per
+' query. seLocalSearch falls back to these same
+' builders for items that carry no stamp (the other
+' sources, tests), so the two paths cannot drift.
+
+function seMovieSearchText(mv as object) as string
+    fields = [mv.title, mv.studio]
+    if mv.year > 0 then fields.Push(iplIntStr(mv.year))
+    fields.Push(hmJoinParts(mv.genres, " "))
+    return seCombinedText(fields)
+end function
+
+function seShowSearchText(sh as object) as string
+    fields = [sh.title, sh.network]
+    if sh.year > 0 then fields.Push(iplIntStr(sh.year))
+    fields.Push(hmJoinParts(sh.genres, " "))
+    return seCombinedText(fields)
+end function
+
+function seYoutubeSearchText(v as object) as string
+    return seCombinedText([v.title, v.channelTitle])
+end function
+
+function seChannelSearchText(ch as object) as string
+    return seCombinedText([ch.name, "ch " + iplIntStr(ch.number), iplIntStr(ch.number), ch.programTitle])
+end function
+
+function seVideoPlaylistSearchText(p as object) as string
+    return seCombinedText([p.name, p.description, "video playlist"])
+end function
+
+function seMusicPlaylistSearchText(p as object) as string
+    return seCombinedText([p.name, "music playlist"])
+end function
+
+function sePodcastSearchText(p as object) as string
+    return seCombinedText([p.title, p.author])
+end function
+
+function seBookSearchText(b as object) as string
+    return seCombinedText([b.title, b.author])
+end function
+
+function seKindSearchText(it as object, kind as string) as string
+    if kind = "movie" then return seMovieSearchText(it)
+    if kind = "show" then return seShowSearchText(it)
+    if kind = "channel" then return seChannelSearchText(it)
+    if kind = "videoPlaylist" then return seVideoPlaylistSearchText(it)
+    if kind = "musicPlaylist" then return seMusicPlaylistSearchText(it)
+    if kind = "youtube" then return seYoutubeSearchText(it)
+    if kind = "podcast" then return sePodcastSearchText(it)
+    if kind = "book" then return seBookSearchText(it)
+    return ""
+end function
+
+sub seBuildSearchIndex(catalog as object)
+    ' stamp the decoded catalog's movies, shows and
+    ' youtube items with their search text
+    if catalog = invalid then return
+    for each mv in catalog.movies
+        mv.searchText = seMovieSearchText(mv)
+    end for
+    for each sh in catalog.shows
+        sh.searchText = seShowSearchText(sh)
+    end for
+    for each v in catalog.youtube
+        v.searchText = seYoutubeSearchText(v)
+    end for
+end sub
+
+sub seStampChannelText(cands as object)
+    ' stamp the guide-channel candidates (built with
+    ' the catalog, in the SearchBuildTask)
+    for each ch in cands
+        ch.searchText = seChannelSearchText(ch)
+    end for
+end sub
 
 function seDedupByTmdb(items as object) as object
     ' a film in two libraries is one result: distinctBy
@@ -225,6 +321,91 @@ function seTake(items as object, n as integer) as object
     return out
 end function
 
+sub seTopKInsert(best as object, entry as object)
+    ' insert keeping seRank's order (seCmp "rank":
+    ' score desc, title length asc, scan order asc)
+    insPos = best.Count()
+    while insPos > 0 and seCmp(entry, best[insPos - 1], "rank") < 0
+        insPos = insPos - 1
+    end while
+    best.Push(entry)
+    for i = best.Count() - 1 to insPos + 1 step -1
+        best[i] = best[i - 1]
+    end for
+    best[insPos] = entry
+end sub
+
+sub seTopKConsider(best as object, entry as object, dedup as boolean, cap as integer)
+    ' Fold one hit into the running top-cap selection
+    ' (best: decorated entries {item, idx, score, tlen,
+    ' key} in seRank order). This replaces seRank's
+    ' sort-everything-then-take: the comparator is a
+    ' total order (idx breaks every tie), the cut only
+    ' ever tightens as hits arrive, and an entry outside
+    ' the cut can never re-enter — so the selection is
+    ' exactly seTake(seRank(hits)) without the sort.
+    ' With dedup (movies/shows), one slot per tmdb key
+    ' is held by the better-ranked twin, replicating
+    ' seDedupByTmdb AFTER the rank: a deduped twin
+    ' never eats a slot a later hit should have had,
+    ' and a better twin arriving later takes the slot
+    ' over (the worse one could not have survived the
+    ' dedupe anywhere in the final list).
+    if dedup
+        for i = 0 to best.Count() - 1
+            if best[i].key = entry.key
+                if seCmp(entry, best[i], "rank") < 0
+                    best.Delete(i)
+                    seTopKInsert(best, entry)
+                end if
+                return
+            end if
+        end for
+    end if
+    if best.Count() < cap
+        seTopKInsert(best, entry)
+        return
+    end if
+    if seCmp(entry, best[best.Count() - 1], "rank") < 0
+        best.Delete(best.Count() - 1)
+        seTopKInsert(best, entry)
+    end if
+end sub
+
+function seScanKind(items as object, tokens as object, q as string, titleField as string, kind as string, cap as integer, dedup as boolean) as object
+    ' one source's scan: match over the item's prebuilt
+    ' searchText (built from the same fields when the
+    ' item carries no stamp), rank-folding each hit
+    ' into the bounded selection as it is found. idx
+    ' counts hits only, in scan order — seRank's idx.
+    best = []
+    idx = 0
+    for each it in items
+        text = ""
+        if it.DoesExist("searchText")
+            text = it.searchText
+        else
+            text = seKindSearchText(it, kind)
+        end if
+        if seMatchesText(tokens, text)
+            title = ""
+            if it.DoesExist(titleField) then title = it[titleField]
+            key = 0
+            if dedup
+                key = it.tmdbId
+                if key = 0 then key = -it.id
+            end if
+            seTopKConsider(best, { item: it, idx: idx, score: seRankScore(title, q), tlen: len(title), key: key }, dedup, cap)
+            idx = idx + 1
+        end if
+    end for
+    out = []
+    for each d in best
+        out.Push(d.item)
+    end for
+    return out
+end function
+
 function seLocalSearch(sources as object, query as string) as object
     ' sources: {channels, videoPlaylists, musicPlaylists,
     ' movies, shows, youtube, podcasts, books} in the
@@ -235,52 +416,14 @@ function seLocalSearch(sources as object, query as string) as object
     out = { query: q, channels: [], videoPlaylists: [], musicPlaylists: [], movies: [], shows: [], youtube: [], podcasts: [], books: [] }
     if q = "" then return out
     tokens = seTokens(q)
-    hits = []
-    for each ch in sources.channels
-        if seMatches(tokens, [ch.name, "ch " + iplIntStr(ch.number), iplIntStr(ch.number), ch.programTitle]) then hits.Push(ch)
-    end for
-    out.channels = seTake(seRank(hits, q, "name"), 24)
-    hits = []
-    for each p in sources.videoPlaylists
-        if seMatches(tokens, [p.name, p.description, "video playlist"]) then hits.Push(p)
-    end for
-    out.videoPlaylists = seTake(seRank(hits, q, "name"), 16)
-    hits = []
-    for each p in sources.musicPlaylists
-        if seMatches(tokens, [p.name, "music playlist"]) then hits.Push(p)
-    end for
-    out.musicPlaylists = seTake(seRank(hits, q, "name"), 16)
-    hits = []
-    for each mv in sources.movies
-        fields = [mv.title, mv.studio]
-        if mv.year > 0 then fields.Push(iplIntStr(mv.year))
-        fields.Push(hmJoinParts(mv.genres, " "))
-        if seMatches(tokens, fields) then hits.Push(mv)
-    end for
-    out.movies = seTake(seDedupByTmdb(seRank(hits, q, "title")), 24)
-    hits = []
-    for each sh in sources.shows
-        fields = [sh.title, sh.network]
-        if sh.year > 0 then fields.Push(iplIntStr(sh.year))
-        fields.Push(hmJoinParts(sh.genres, " "))
-        if seMatches(tokens, fields) then hits.Push(sh)
-    end for
-    out.shows = seTake(seDedupByTmdb(seRank(hits, q, "title")), 24)
-    hits = []
-    for each v in sources.youtube
-        if seMatches(tokens, [v.title, v.channelTitle]) then hits.Push(v)
-    end for
-    out.youtube = seTake(seRank(hits, q, "title"), 20)
-    hits = []
-    for each p in sources.podcasts
-        if seMatches(tokens, [p.title, p.author]) then hits.Push(p)
-    end for
-    out.podcasts = seTake(seRank(hits, q, "title"), 12)
-    hits = []
-    for each b in sources.books
-        if seMatches(tokens, [b.title, b.author]) then hits.Push(b)
-    end for
-    out.books = seTake(seRank(hits, q, "title"), 12)
+    out.channels = seScanKind(sources.channels, tokens, q, "name", "channel", 24, false)
+    out.videoPlaylists = seScanKind(sources.videoPlaylists, tokens, q, "name", "videoPlaylist", 16, false)
+    out.musicPlaylists = seScanKind(sources.musicPlaylists, tokens, q, "name", "musicPlaylist", 16, false)
+    out.movies = seScanKind(sources.movies, tokens, q, "title", "movie", 24, true)
+    out.shows = seScanKind(sources.shows, tokens, q, "title", "show", 24, true)
+    out.youtube = seScanKind(sources.youtube, tokens, q, "title", "youtube", 20, false)
+    out.podcasts = seScanKind(sources.podcasts, tokens, q, "title", "podcast", 12, false)
+    out.books = seScanKind(sources.books, tokens, q, "title", "book", 12, false)
     return out
 end function
 
