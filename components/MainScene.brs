@@ -1564,8 +1564,15 @@ sub renderGate()
     m.gatePinParts = []
     m.gatePinPill = invalid
     m.gatePinPillParts = invalid
-    title = uiLabel("Who's watching?", 0, 210, 1920, 96, 40, "extrabold", "0xFFFFFFFF", "center")
-    m.gateRows.appendChild(title)
+    ' the PIN pad replaces the picker wholesale (its
+    ' own "Enter X's PIN" heading) — the "Who's
+    ' watching?" title is NOT drawn in pin mode. It
+    ' was, and the pad's avatar and first key row
+    ' rendered on top of it (Boulder's TV, Dec 11).
+    if m.gateMode <> "pin"
+        title = uiLabel("Who's watching?", 0, 210, 1920, 96, 40, "extrabold", "0xFFFFFFFF", "center")
+        m.gateRows.appendChild(title)
+    end if
     if m.gateMode = "loading"
         sub1 = uiLabel("Loading…", 0, 322, 1920, 36, 15, "regular", "0xFFFFFF8C", "center")
         m.gateRows.appendChild(sub1)
@@ -1634,15 +1641,26 @@ function buildGateAvatar(p as object, x as integer, y as integer, size as intege
         g.appendChild(uiIcon("person", (size - iconSize) \ 2, (size - iconSize) \ 2, iconSize, "0xFFFFFFBF"))
         return g
     end if
+    url = pfGateAvatarUrl(m.baseUrl, p)
+    if url <> ""
+        ' artwork only — do NOT stack the initial disc
+        ' under the photo. On Boulder's TV the stacked
+        ' MaskGroups miscomposited: the letter ghosted
+        ' through unfocused photos and the stack painted
+        ' a black bounding square on the direct render
+        ' path (gate PIN avatar, Dec 11 2026). A single
+        ' MaskGroup renders cleanly (see the PIN keys).
+        art = uiArt(url, 0, 0, size, size, size \ 2, "")
+        ' same MaskGroup 2/3 rule as msDisc (gate-local
+        ' until the app-wide mask pass)
+        art.group.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
+        g.appendChild(art.group)
+        return g
+    end if
     g.appendChild(msDisc(0, 0, size, m.theme.accent))
     iniText = msInitial(p.name)
     if iniText = "" then iniText = "S"
     g.appendChild(uiLabel(iniText, 0, 0, size, size, fontSp, "extrabold", "0x000000FF", "center"))
-    art = uiArt(pfGateAvatarUrl(m.baseUrl, p), 0, 0, size, size, size \ 2, "")
-    ' same MaskGroup 2/3 rule as msDisc (gate-local
-    ' until the app-wide mask pass)
-    art.group.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
-    g.appendChild(art.group)
     return g
 end function
 
@@ -1760,7 +1778,17 @@ sub renderGatePinPad()
     if p = invalid then return
     ' the profile column: x 360, width 516, centered
     m.gateRows.appendChild(buildGateAvatar(p, 468, 215, 300, 54, false))
-    hd = uiLabel("Enter " + p.name + "'s PIN", 360, 545, 516, 53, 22, "bold", "0xFFFFFFFF", "center")
+    ' Android's heading is 22 sp bold, but a long
+    ' profile name overflows the 516 px column at
+    ' that size and the label truncates with an
+    ' ellipsis ("Enter BoulderBadgeDad's…"). Step
+    ' the size down until the full heading fits.
+    hdText = "Enter " + p.name + "'s PIN"
+    hdSp = 22
+    while hdSp > 14 and uiTextWidth(hdText, hdSp, "bold") > 500
+        hdSp = hdSp - 1
+    end while
+    hd = uiLabel(hdText, 360, 545, 516, 53, hdSp, "bold", "0xFFFFFFFF", "center")
     m.gateRows.appendChild(hd)
     slots = len(m.gatePin)
     if slots < 4 then slots = 4
