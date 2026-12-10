@@ -135,8 +135,23 @@ rejected — it resets the whole profile. Full mechanism in
 
 ## Music
 
-- [ ] Artists, Albums, Tracks, Playlists browse
-- [ ] Discover mixes
+- [x] Artists, Albums, Tracks, Playlists browse — Dec 10, 2026:
+      MusicScreen (one component for the Music page and the
+      Playlists destination, as on Android) with all five tabs
+      (For You with its page-layout rows + enrichment rails,
+      Artists, Albums, Tracks, Playlists hub), the MusicSorts
+      cycles, paging, and the liked-tracks hearts; screenshot
+      verification on a real Roku still owed
+- [x] Artist + album detail — Dec 10, 2026: MusicDetailScreen
+      (Cinema pages: discography, top tracks, your-plays card,
+      tracklist with disc grouping, audio badge, missing-track
+      requests, Fans Also Like / album-more rails)
+- [x] Playlist + discover playlist detail — Dec 10, 2026:
+      MusicDetailScreen (Play / Shuffle, MISSING rows, the
+      nothing-to-download notes; the queue buttons wait on the
+      playback coordinator, as does playback itself)
+- [x] Discover mixes — the discover playlists ride the Music
+      page's For You rail and the Playlists hub (above)
 - [ ] Audio Now Playing: queue, synced lyrics, playback speed
 
 ## YouTube, Podcasts, Audiobooks
@@ -167,7 +182,9 @@ rejected — it resets the whole profile. Full mechanism in
 - [ ] Calendar screen
 - [ ] Watch Party (its own destination — distinct from Watching Now)
 - [ ] Watching Now (its own destination — distinct from Watch Party)
-- [ ] Standalone Playlists destination (sidebar LISTEN section)
+- [x] Standalone Playlists destination (sidebar LISTEN section)
+      — it is the MusicScreen with startOnPlaylists, exactly
+      as Android routes it (see Music above)
 - [ ] Search
 
 ## Known platform questions (investigate, do not cut)

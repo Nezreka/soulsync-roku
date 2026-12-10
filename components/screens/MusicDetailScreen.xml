@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- MusicDetailScreen: the pushed music detail pages —
+     artist, album, playlist, discover playlist — one
+     component, as the shell pushes one DetailScreen for
+     video. Static chrome only: the canvas, the hero group
+     the .brs fills per kind, the rows clip, the loading
+     skeleton, the error group, and the clock pill. -->
+<component name="MusicDetailScreen" extends="Group">
+  <interface>
+    <!-- "artist", "album", "playlist" or "discover" -->
+    <field id="kind" type="string" value="album" />
+    <!-- the artist/album/playlist id, or the discover key -->
+    <field id="itemId" type="string" value="" />
+    <!-- navigation seeds: paint instantly while loading -->
+    <field id="seedTitle" type="string" value="" />
+    <field id="seedArtist" type="string" value="" />
+    <field id="seedArt" type="string" value="" />
+    <!-- album pages: open focused on this track id (-1 none) -->
+    <field id="highlightTrackId" type="integer" value="-1" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- card activations for the shell (same shape as MusicScreen's) -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- play hand-off for the shell (same shape as MusicScreen's) -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startDetail" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="heroGroup" />
+    <Group id="rowsClip" translation="[0,430]" clippingRect="[0,0,1620,650]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[93,40]" width="252" height="252" color="0x14141CFF" />
+      <Rectangle translation="[381,48]" width="700" height="40" color="0x14141CFF" />
+      <Rectangle translation="[381,104]" width="420" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,470]" width="1428" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,520]" width="1428" height="60" color="0x14141CFF" />
+      <Rectangle translation="[93,596]" width="1428" height="60" color="0x14141CFF" />
+    </Group>
+    <Group id="errorGroup" visible="false">
+      <Label id="errorLabel" translation="[93,300]" width="1428" height="40" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Group id="retryGroup" translation="[93,360]" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="MusicDetailScreen.brs" />
+</component>

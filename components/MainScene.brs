@@ -76,6 +76,7 @@ sub init()
     m.homeScreen = invalid
     m.stubScreen = invalid
     m.baseLibrary = invalid
+    m.baseMusic = invalid
     m.screenStack = []
     m.baseKind = "home"
     m.activeNode = invalid
@@ -206,6 +207,10 @@ function refreshShell() as boolean
     if m.baseLibrary <> invalid
         m.contentRoot.removeChild(m.baseLibrary)
         m.baseLibrary = invalid
+    end if
+    if m.baseMusic <> invalid
+        m.contentRoot.removeChild(m.baseMusic)
+        m.baseMusic = invalid
     end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
@@ -485,6 +490,7 @@ end sub
 function activeScreenNode() as object
     if m.screenStack.Count() > 0 then return m.screenStack[m.screenStack.Count() - 1].node
     if m.baseKind = "library" and m.baseLibrary <> invalid then return m.baseLibrary
+    if m.baseKind = "music" and m.baseMusic <> invalid then return m.baseMusic
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -514,6 +520,7 @@ sub showHomeScreen()
     ensureHome()
     clearStack()
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -532,6 +539,7 @@ sub showStub(label as string)
     end if
     clearStack()
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -559,6 +567,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     end if
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -569,6 +578,61 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     m.baseLibrary.themeData = m.theme
     activateNode(m.baseLibrary)
     m.baseLibrary.callFunc("startLibrary")
+end sub
+
+' The MusicScreen base for the Music and Playlists
+' sidebar destinations (clearToRoot, like every sidebar
+' selection). One instance is reused; startMusic reloads
+' it — Android routes both destinations to MusicScreen,
+' Playlists with startOnPlaylists set.
+sub showMusicBase(startOnPlaylists as boolean)
+    if m.baseMusic = invalid
+        mus = CreateObject("roSGNode", "MusicScreen")
+        if mus = invalid
+            showHomeScreen()
+            return
+        end if
+        mus.visible = false
+        m.contentRoot.appendChild(mus)
+        mus.observeField("deviceRevoked", "onScreenRevoked")
+        mus.observeField("navigateRequest", "onNavigateEvent")
+        mus.observeField("playRequest", "onPlayEvent")
+        m.baseMusic = mus
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "music"
+    m.onStub = false
+    m.profileStubOpen = false
+    m.baseMusic.startOnPlaylists = startOnPlaylists
+    m.baseMusic.themeData = m.theme
+    activateNode(m.baseMusic)
+    m.baseMusic.callFunc("startMusic")
+end sub
+
+' A MusicDetailScreen pushed over the current screen
+' (artist / album / playlist / discover playlist), with
+' the navigation seeds the source screen supplied.
+sub pushMusicDetail(kind as string, req as object)
+    det = CreateObject("roSGNode", "MusicDetailScreen")
+    if det = invalid then return
+    det.visible = false
+    det.kind = kind
+    if req.DoesExist("id") then det.itemId = req.id
+    if req.DoesExist("seedTitle") then det.seedTitle = req.seedTitle
+    if req.DoesExist("seedArtist") then det.seedArtist = req.seedArtist
+    if req.DoesExist("seedArt") then det.seedArt = req.seedArt
+    if req.DoesExist("highlightTrackId") then det.highlightTrackId = req.highlightTrackId
+    det.themeData = m.theme
+    m.contentRoot.appendChild(det)
+    det.observeField("deviceRevoked", "onScreenRevoked")
+    det.observeField("navigateRequest", "onNavigateEvent")
+    det.observeField("playRequest", "onPlayEvent")
+    pushScreen(det, "musicdetail")
+    det.callFunc("startDetail")
+    focusContent()
 end sub
 
 ' A DetailScreen pushed over the current screen.
@@ -670,7 +734,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -709,6 +773,10 @@ sub unpairToPairing()
     if m.baseLibrary <> invalid
         m.contentRoot.removeChild(m.baseLibrary)
         m.baseLibrary = invalid
+    end if
+    if m.baseMusic <> invalid
+        m.contentRoot.removeChild(m.baseMusic)
+        m.baseMusic = invalid
     end if
     m.baseKind = "home"
     m.activeNode = invalid
@@ -752,6 +820,12 @@ sub onDestinationSelected()
     else if dest = "Tv"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showLibraryBase("show", 0, "TV Shows")
+    else if dest = "Music"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showMusicBase(false)
+    else if dest = "Playlists"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showMusicBase(true)
     else if dest = "Library"
         m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
         kind = "movie"
@@ -796,6 +870,9 @@ sub onNavigateEvent(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid then return
+    ' a popped screen's late request must not navigate:
+    ' the same liveness guard as revocation
+    if not isLiveScreen(node) then return
     req = node.navigateRequest
     if req = invalid or type(req) <> "roAssociativeArray" then return
     dest = ""
@@ -820,6 +897,14 @@ sub onNavigateEvent(event as object)
         episode = 0
         if req.DoesExist("episode") then episode = req.episode
         pushDetail("show", idStr, -1, episode, 0)
+    else if dest = "ArtistDetail"
+        pushMusicDetail("artist", req)
+    else if dest = "AlbumDetail"
+        pushMusicDetail("album", req)
+    else if dest = "PlaylistDetail"
+        pushMusicDetail("playlist", req)
+    else if dest = "DiscoverPlaylistDetail"
+        pushMusicDetail("discover", req)
     else if dest <> ""
         pushStubScreen(dest)
     end if
@@ -829,6 +914,9 @@ sub onPlayEvent(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid then return
+    ' a popped screen's late request must not play:
+    ' the same liveness guard as revocation
+    if not isLiveScreen(node) then return
     req = node.playRequest
     if req = invalid then return
     ' TODO(milestone: player): hand the play request to the
@@ -837,7 +925,9 @@ sub onPlayEvent(event as object)
     ' is Android's ActivePlayable, startIntent included.
     intent = ""
     if req.DoesExist("startIntent") then intent = req.startIntent
-    print "SoulSync: play "; req.itemType; " "; req.itemId; " intent="; intent; " resumeMs="; req.resumeMs; " url="; req.streamUrl
+    queueLen = 0
+    if req.DoesExist("queue") and type(req.queue) = "roArray" then queueLen = req.queue.Count()
+    print "SoulSync: play "; req.itemType; " "; req.itemId; " intent="; intent; " resumeMs="; req.resumeMs; " queue="; queueLen; " url="; req.streamUrl
 end sub
 
 sub handleDeepLink(args as dynamic)
