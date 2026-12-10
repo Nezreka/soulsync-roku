@@ -33,15 +33,22 @@
 ' node, so the queue lives here and leaving the screen
 ' stops audio (the pause-save still runs) where Android's
 ' sheet closes over continuing music.
-' DIVERGENCE (marked): the playable answer's transcode
-' addresses are header-auth only (the settled server
-' contract); the port plays the token stream_url of the
-' original file even when the answer says a transcode is
-' needed. A file the Video node cannot decode errors where
-' Android converts.
+' The stream contract (server dev c3c182da, player.md
+' §3.1): playable's addresses have signed token twins, so
+' a conversion plays through stream_url like anything
+' else — the token-transcode address when the server
+' converts, the token-stream address when it doesn't.
+' A converted stream seeks through its /start twin
+' (start + node position is the real position), track
+' picks on a conversion reload through
+' stream_transcode_url, and a direct-play error falls
+' back to stream_fallback_url once. An earlier build
+' played the original file even when the answer said
+' convert, because the converter's addresses were
+' header-auth only then; the signed twins retired that.
 ' DIVERGENCE (marked): no playback-speed control (the
-' Video node has no rate), no server-rendered subtitles or
-' audio sync (transcode machinery), no minimize / PiP (Back
+' Video node has no rate), no audio sync (the transcode
+' delay machinery), no minimize / PiP (Back
 ' closes with the close save), no cast, no downloads /
 ' offline copies, no skip intro / credits, no rate prompts,
 ' no lyrics / visualizer / crossfade on the audio face, no
@@ -108,6 +115,11 @@ sub init()
     m.askGroup = m.top.findNode("askGroup")
     m.askTitle = m.top.findNode("askTitle")
     m.askButtons = m.top.findNode("askButtons")
+    m.choiceGroup = m.top.findNode("choiceGroup")
+    m.choiceTitle = m.top.findNode("choiceTitle")
+    m.choiceMessage = m.top.findNode("choiceMessage")
+    m.choiceNote = m.top.findNode("choiceNote")
+    m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
     m.stillButtons = m.top.findNode("stillButtons")
     m.tickTimer = m.top.findNode("tickTimer")
@@ -148,6 +160,31 @@ sub init()
     m.liveBeatMs = 0&
     m.liveWait = invalid
 
+    ' the stream contract's per-item state (reset in
+    ' launch): how the loaded address plays, and the
+    ' playable answer's other addresses
+    m.capsQuery = ""
+    m.playKind = "direct" ' "direct" | "transcode"
+    m.streamBaseUrl = "" ' the loaded token address, no &t=
+    m.transStartSec = 0.0 ' a conversion's clock offset
+    m.transcodeUrl = "" ' stream_transcode_url, resolved
+    m.fallbackUrl = "" ' stream_fallback_url, resolved
+    m.fallbackUsed = false
+    m.playableFetchedMs = 0& ' when the answer in hand arrived
+    m.tcAudio = -1 ' the conversion's picked audio (-1 default)
+    m.tcBurn = -1 ' the conversion's burned subtitle (-1 none)
+    m.tcSeek = invalid ' a /start call in flight
+    m.confirmAnswer = "" ' the 4K answer given for this item ("" = not asked)
+    m.choice = invalid ' the 4K sheet's state while it is up
+    m.caps = invalid ' the caps AA behind capsQuery (the 4K default pick reads it)
+    m.streamMime = "" ' the playable answer's mime (the node's StreamFormat)
+    m.durEstimate = false ' durMs is a conversion estimate, not a real duration
+    m.serverAudio = [] ' the file's audio tracks, from the server (a conversion's sheet)
+    m.serverSubs = [] ' the file's subtitle tracks, from the server
+    m.serverTracksLoaded = false
+    m.tracksKey = "" ' the item the server tracks in hand belong to
+    m.startAuto = false ' the current launch came from autoplay
+
     ' start pipeline state
     m.pendingStart = invalid
     m.ask = invalid
@@ -161,6 +198,7 @@ sub init()
     ' ui state
     m.btns = []
     m.askIdx = 0
+    m.choiceIdx = 0
     m.stillIdx = 0
     m.stillWatching = false
     m.launchedKey = invalid
@@ -207,6 +245,7 @@ end function
 ' field carries the request).
 sub startPlayer()
     applySettings()
+    buildCaps()
     record = vaultLoad()
     if record = invalid
         m.top.deviceRevoked = true
@@ -241,6 +280,50 @@ function psAskResume() as boolean
     a = m.settings.ask_resume
     if a = invalid then return false
     return hmBoolOrDef(a, false)
+end function
+
+' The device's capabilities for playable's q=auto, read
+' once per player from roDeviceInfo and shaped by
+' pbCapsFromDevice (the pure part, harness-pinned). The
+' probes are the long-standing ifDeviceInfo calls; a
+' probe that answers nothing reads as "can't", which is
+' the safe direction (the server converts instead).
+' CanDecodeVideo takes a codec/profile/level triple and
+' answers an AA whose "result" says whether it decodes.
+sub buildCaps()
+    raw = { videoMode: "", displayW: 0, displayH: 0, displayType: "", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false }
+    di = CreateObject("roDeviceInfo")
+    if di <> invalid
+        vm = di.GetVideoMode()
+        if vm <> invalid and (type(vm) = "String" or type(vm) = "roString") then raw.videoMode = vm
+        ds = di.GetDisplaySize()
+        if ds <> invalid and type(ds) = "roAssociativeArray"
+            raw.displayW = hmIntOrDef(ds.w, 0)
+            raw.displayH = hmIntOrDef(ds.h, 0)
+        end if
+        dt = di.GetDisplayType()
+        if dt <> invalid and (type(dt) = "String" or type(dt) = "roString") then raw.displayType = dt
+        raw.canH264 = diCanDecode(di, "h264", "high", "5.1")
+        raw.canHevc = diCanDecode(di, "h265", "main", "5.1")
+        raw.canHevcMain10 = diCanDecode(di, "h265", "main10", "5.1")
+        raw.canAv1 = diCanDecode(di, "av1", "main", "5.1")
+        raw.canVp9 = diCanDecode(di, "vp9", "profile 0", "5.1")
+    end if
+    capsAA = pbCapsFromDevice(raw)
+    m.caps = capsAA
+    m.capsQuery = pbCapsQuery(capsAA)
+end sub
+
+function diCanDecode(di as object, codec as string, profile as string, level as string) as boolean
+    info = di.CanDecodeVideo({ codec: codec, profile: profile, level: level })
+    if info = invalid then return false
+    if type(info) = "roAssociativeArray"
+        r = info.result
+        if r <> invalid then return hmBoolOrDef(r, false)
+        return false
+    end if
+    if type(info) = "Boolean" then return info
+    return false
 end function
 
 ' A new playRequest while the player is already up (the
@@ -294,9 +377,13 @@ end sub
 ' "auto" (played on by itself), "ask" (the sheet's answer).
 sub startItem(item as object, via as string)
     m.attempt = m.attempt + 1
+    m.startAuto = (via = "auto")
     m.ask = invalid
+    m.choice = invalid
     m.liveWait = invalid
+    m.tcSeek = invalid
     m.askGroup.visible = false
+    m.choiceGroup.visible = false
     m.ended = false
     m.retried = false
     m.watchedMarked = false
@@ -315,6 +402,7 @@ end sub
 
 ' begin(): the plan, once the saved point is known.
 sub beginWith(item as object, savedMs as longinteger, via as string)
+    m.startAuto = (via = "auto")
     partyOrLive = item.partyId <> "" or item.isLiveGuide
     plan = pbPlan(item.startIntent, savedMs, psAskResume(), partyOrLive)
     if plan.ask
@@ -352,15 +440,30 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.subTracks = []
     m.audioSel = -1
     m.subSel = -1
+    m.playKind = "direct"
+    m.streamBaseUrl = ""
+    m.transStartSec = 0.0
+    m.transcodeUrl = ""
+    m.fallbackUrl = ""
+    m.fallbackUsed = false
+    m.playableFetchedMs = 0&
+    m.tcAudio = -1
+    m.tcBurn = -1
+    m.tcSeek = invalid
+    m.confirmAnswer = ""
+    m.choice = invalid
+    m.choiceGroup.visible = false
+    m.streamMime = ""
+    m.durEstimate = false
     showFace()
     if it.itemType = "live_tv"
         startLiveWait(it)
     else if it.itemType = "trailer"
         setContent(it, it.streamUrl)
     else
-        m.pendingStart = { item: it, seq: m.attempt }
+        m.pendingStart = { item: it, seq: m.attempt, autoplay: m.startAuto }
         showLoading(true)
-        fireApi("playable", "get", pbPlayablePath(it), "", m.attempt)
+        fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
     end if
     reportPresence(false)
     ' a lone video asks the server what follows (startVideo's
@@ -372,24 +475,83 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
 end sub
 
 ' The playable answer landed (or failed): pick the address.
-' The contract is stream_url or nothing: the answer's plain
-' url is the header-auth stream (the device token rides an
-' Authorization header the Video node cannot send), so it
-' NEVER reaches the node — an answer without stream_url
-' fails cleanly below. When the call itself fails, an item
-' whose own address is directly playable still plays (a
-' podcast enclosure through the audio proxy: podcasts never
-' go through playable on the server); an item whose own
-' address IS the plain server stream (hmStreamUrl's shape)
-' fails cleanly the same way.
+' The contract is stream_url or nothing FOR STREAM
+' ANSWERS: the answer's plain url is the header-auth
+' stream (the device token rides an Authorization header
+' the Video node cannot send), so it NEVER reaches the
+' node — a stream answer without stream_url fails cleanly
+' below. stream_url is the token twin of whatever the
+' server picked: the file as it is, or the live conversion
+' when it converts. The answer's other token twins ride
+' along (the fallback for a direct-play error, the
+' converter's address for track picks). The one exception
+' is mode="external": those answers carry the playable
+' address in url with NO stream_url by design (the server
+' signs only mode="stream"), so an external answer plays
+' from url — guarded by the same header-stream test, so
+' an address of that shape still fails cleanly.
+' When the call itself fails, an item whose own address is
+' directly playable still plays (a podcast enclosure
+' through the audio proxy: podcasts never go through
+' playable on the server); an item whose own address IS
+' the plain server stream (hmStreamUrl's shape) fails
+' cleanly the same way.
+' A pending start may also be a RELOAD (the 401 retry, the
+' long-pause re-ask): pend.resumeAtMs then carries the
+' position to land back on, instead of the launch start.
 sub onPlayableResult(outcome as string, data as dynamic)
     pend = m.pendingStart
     if pend = invalid then return
     item = pend.item
     if m.cur = invalid or m.cur.itemId <> item.itemId or m.cur.itemType <> item.itemType then return
+    atMs = item.resumeMs
+    if pend.DoesExist("resumeAtMs") then atMs = pend.resumeAtMs
+    isReload = pend.DoesExist("resumeAtMs")
     url = ""
     if outcome = "success" and data <> invalid
         decision = pbParsePlayable(data)
+        if decision.needsChoice <> invalid
+            asked = decision.needsChoice
+            msg = hmPrimStr(asked.message)
+            if msg = "" then msg = "Couldn't play that."
+            if m.confirmAnswer <> ""
+                ' this item was already asked and answered,
+                ' and the server asks again — the answer
+                ' wasn't taken. Never loop the sheet, and
+                ' never resumeLoadedContent the content that
+                ' errored into this re-ask: a reload engages
+                ' the fallback when one is still on offer,
+                ' and either way the server's message
+                ' surfaces.
+                m.pendingStart = invalid
+                showLoading(false)
+                if isReload and m.fallbackUrl <> "" and not m.fallbackUsed
+                    switchToFallback()
+                else
+                    showCenter(msg)
+                end if
+                return
+            end if
+            ' ask the person on the 4K sheet: a manual play
+            ' waits for the answer; an autoplay advance
+            ' answers itself in 10 s with the default pick
+            ' (pbNeedsChoiceDefault); Back stops the launch
+            ' (cancelChoice — Android's dismiss starts
+            ' nothing)
+            ch = { asked: asked, item: item, atMs: atMs, isReload: isReload, autoMs: 0&, defaultPick: pbNeedsChoiceDefault(asked, m.caps), buttons: pbChoiceButtons(asked), copyBusy: false }
+            if pend.DoesExist("autoplay") and pend.autoplay then ch.autoMs = psNowMs() + 10000&
+            m.choice = ch
+            m.pendingStart = invalid
+            showLoading(false)
+            showChoice()
+            return
+        end if
+        m.playableFetchedMs = psNowMs()
+        m.streamMime = decision.mime
+        ' a fresh answer re-arms the fallback: its twins are
+        ' newly minted, so a fallback spent against the old
+        ' answer's addresses is on offer again
+        if isReload then m.fallbackUsed = false
         if decision.durationMs > 0& and (item.durationMs = 0& or decision.needsTranscode)
             item.durationMs = decision.durationMs
             m.durMs = decision.durationMs
@@ -397,18 +559,197 @@ sub onPlayableResult(outcome as string, data as dynamic)
         if decision.streamUrl <> ""
             url = pbResolveStreamUrl(m.baseUrl, decision.streamUrl)
             m.curAddressFromToken = true
+        else if decision.mode = "external" and decision.url <> ""
+            extUrl = pbResolveStreamUrl(m.baseUrl, decision.url)
+            if not pbIsHeaderStreamUrl(m.baseUrl, extUrl)
+                url = extUrl
+                m.curAddressFromToken = false
+            end if
         end if
-        ' DIVERGENCE: decision.needsTranscode still plays the
-        ' original through stream_url (see the header).
+        if decision.streamFallbackUrl <> "" then m.fallbackUrl = pbResolveStreamUrl(m.baseUrl, decision.streamFallbackUrl)
+        if decision.streamTranscodeUrl <> "" then m.transcodeUrl = pbResolveStreamUrl(m.baseUrl, decision.streamTranscodeUrl)
     end if
     if url = ""
         if item.streamUrl <> "" and not pbIsHeaderStreamUrl(m.baseUrl, item.streamUrl)
             url = item.streamUrl
         end if
-        m.curAddressFromToken = false
+        if url <> "" then m.curAddressFromToken = false
     end if
     m.pendingStart = invalid
-    setContent(item, url)
+    if url = ""
+        ' nothing playable: a reload keeps the loaded
+        ' content (its address may still work); a launch
+        ' fails cleanly
+        if isReload then resumeLoadedContent() else setContent(item, "")
+        return
+    end if
+    loadPlayableUrl(item, url, atMs)
+end sub
+
+' Load a playable answer's token address at a position.
+' A conversion (the token-transcode route) cannot be
+' sought inside, so a position goes through the /start
+' flow; at 0 it loads as it is. Anything else is direct:
+' setContent's pending seek lands the position when the
+' node starts, as before.
+sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
+    if pbIsTokenTranscodeUrl(url)
+        ' a fresh conversion address (the first answer, a
+        ' refetch, a fallback switch): the standing track
+        ' picks ride again so the panel and the stream
+        ' agree (they are -1/-1 on a first load, which
+        ' writes nothing)
+        url = pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn)
+    end if
+    m.streamBaseUrl = url
+    if pbIsTokenTranscodeUrl(url)
+        m.playKind = "transcode"
+        ' no real duration in hand for this conversion:
+        ' onVideoPosition estimates the total from the
+        ' /start offset and the loaded remainder
+        m.durEstimate = m.durMs <= 0&
+        fetchServerTracks(item)
+        if atMs > 0&
+            startTranscodeSeek(atMs)
+        else
+            m.transStartSec = 0.0
+            setContent(item, url)
+        end if
+    else
+        m.playKind = "direct"
+        m.durEstimate = false
+        m.transStartSec = 0.0
+        it = {}
+        for each k in item
+            it[k] = item[k]
+        end for
+        it.resumeMs = atMs
+        setContent(it, url)
+    end if
+end sub
+
+' A conversion's track sheet reads the FILE's tracks from
+' the server (the conversion's own stream carries one
+' audio stream and no subtitles — player.md §3.2):
+' fetched when an item enters transcode mode, once per
+' item; the answer lands in onApiResult's "tracks" tag.
+' A failed fetch leaves serverTracksLoaded false and the
+' sheet falls back to the node's own lists, saying so.
+sub fetchServerTracks(item as object)
+    key = pbHoldKey(item)
+    if m.tracksKey = key and m.serverTracksLoaded then return
+    m.tracksKey = key
+    m.serverTracksLoaded = false
+    m.serverAudio = []
+    m.serverSubs = []
+    fireApi("tracks", "get", pbTracksPath(item), "", m.attempt)
+end sub
+
+' The playable path for a re-ask (the 401 retry, the
+' long-pause resume): when the person already answered
+' this item's 4K question, the answer rides again — a
+' bare re-ask would only be asked the same question.
+function playableRefetchPath(item as object) as string
+    if m.confirmAnswer <> "" then return pbPlayablePathConfirm(item, m.capsQuery, m.confirmAnswer)
+    return pbPlayablePath(item, m.capsQuery)
+end function
+
+' Seek a converted stream to atMs (real position): ask
+' the address's /start twin where that start really
+' lands ({start, seek}, the same token riding along),
+' then load the address with &t=<seek>. Displayed and
+' saved positions are start + node position from then
+' on (onVideoPosition maps them). An address outside
+' the paired base can't be asked — it loads with &t=
+' directly and the position is taken as asked.
+sub startTranscodeSeek(atMs as longinteger)
+    item = m.cur
+    if item = invalid or m.streamBaseUrl = "" then return
+    path = pbStartPath(m.baseUrl, m.streamBaseUrl, pbSecondsText(atMs))
+    if path = ""
+        m.transStartSec = atMs / 1000.0
+        setContent(item, pbSeekLoadUrl(m.streamBaseUrl, pbSecondsText(atMs)))
+        keepPausedIfPaused()
+        return
+    end if
+    m.tcSeek = { atMs: atMs, seq: m.attempt }
+    showLoading(true)
+    fireApi("tstart", "get", path, "", m.attempt)
+end sub
+
+sub onStartAnswer(outcome as string, data as dynamic)
+    pend = m.tcSeek
+    if pend = invalid then return
+    m.tcSeek = invalid
+    item = m.cur
+    if item = invalid then return
+    startSec = pend.atMs / 1000.0
+    seekText = pbSecondsText(pend.atMs)
+    if outcome = "success"
+        ans = pbParseStartAnswer(data)
+        if ans.has
+            startSec = ans.startSec
+            seekText = pbSecondsText(pbLongOf(ans.seekSec * 1000.0))
+        end if
+    end if
+    ' a failed ask still seeks: the wanted start, uncorrected
+    m.transStartSec = startSec
+    showLoading(false)
+    setContent(item, pbSeekLoadUrl(m.streamBaseUrl, seekText))
+    keepPausedIfPaused()
+end sub
+
+' A seek reload lands on a fresh content load, which the
+' node auto-plays; a person who sought while paused
+' stays paused.
+sub keepPausedIfPaused()
+    if not m.playing then m.video.control = "pause"
+end sub
+
+' A reload re-ask that produced nothing playable: the
+' content already in the node is the best address in
+' hand — just play it (the long-pause resume) or leave
+' it (a 401 retry whose re-ask failed shows the error
+' path's own message first; this only resumes).
+sub resumeLoadedContent()
+    showLoading(false)
+    if m.launchedKey <> invalid
+        m.video.control = "play"
+        m.playing = true
+        m.ended = false
+    end if
+    paintTransport()
+end sub
+
+' A direct-play error with a fallback on offer: switch
+' to the answer's conversion, once, at the position
+' reached (the /start flow lands it, the address being
+' a conversion).
+sub switchToFallback()
+    m.fallbackUsed = true
+    showLoading(true)
+    loadPlayableUrl(m.cur, m.fallbackUrl, m.posMs)
+end sub
+
+' A track pick on a conversion: rebuild the converter
+' address from stream_transcode_url with the picks
+' (&audio= / &burn=) and reload at the position. No
+' stream_transcode_url in the answer: the pick can't be
+' honored — the panel says so instead of faking a node
+' track change the conversion wouldn't hear.
+sub applyTranscodeTracks()
+    if m.transcodeUrl = ""
+        showCenter("Track switching isn't available for this stream.")
+        return
+    end if
+    m.streamBaseUrl = pbTranscodeTrackUrl(m.transcodeUrl, m.tcAudio, m.tcBurn)
+    if m.posMs > 0&
+        startTranscodeSeek(m.posMs)
+    else
+        m.transStartSec = 0.0
+        setContent(m.cur, m.streamBaseUrl)
+        keepPausedIfPaused()
+    end if
 end sub
 
 ' Live TV (the overlay's load effect, VideoPlayerOverlay.kt
@@ -464,9 +805,12 @@ sub setContent(item as object, url as string)
     content = CreateObject("roSGNode", "ContentNode")
     content.Url = url
     content.Title = item.title
-    if instr(1, lcase(url), ".m3u8") > 0 then content.StreamFormat = "hls"
+    fmt = pbStreamFormatFor(url, m.streamMime)
+    if fmt <> "" then content.StreamFormat = fmt
     m.video.content = content
-    m.pendingSeekMs = item.resumeMs
+    ' a conversion's position rides its &t= load, never a
+    ' node seek (the node cannot seek inside it)
+    if m.playKind = "transcode" then m.pendingSeekMs = 0& else m.pendingSeekMs = item.resumeMs
     m.video.control = "play"
     m.ended = false
 end sub
@@ -551,6 +895,55 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
     if tag = "playable"
         if seq <> m.attempt then return
         onPlayableResult(outcome, data)
+        return
+    end if
+    if tag = "tstart"
+        if seq <> m.attempt then return
+        onStartAnswer(outcome, data)
+        return
+    end if
+    if tag = "tracks"
+        if seq <> m.attempt then return
+        if outcome = "success"
+            parsed = pbParseServerTracks(data)
+            if parsed.has
+                m.serverAudio = parsed.audio
+                m.serverSubs = parsed.subs
+                m.serverTracksLoaded = true
+                if m.panel = "tracks"
+                    buildPanelRows()
+                    paintPanel()
+                end if
+                paintTransport()
+            end if
+        end if
+        return
+    end if
+    if tag = "copyreq"
+        ch = m.choice
+        if ch <> invalid
+            ch.copyBusy = false
+            note = "Couldn't ask for it."
+            if outcome = "success"
+                lib = ""
+                cp = ch.asked.copy
+                if cp <> invalid and type(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
+                note = "Asked for a copy"
+                if lib <> "" then note = note + " in " + lib
+                note = note + ". Next time it plays without converting."
+            end if
+            m.choiceNote.text = note
+            ' Android swaps the button for the result text:
+            ' the offer leaves the sheet once it is asked
+            kept = []
+            for each b in ch.buttons
+                if b.id <> "get_copy" then kept.Push(b)
+            end for
+            ch.buttons = kept
+            if m.choiceIdx >= kept.Count() then m.choiceIdx = kept.Count() - 1
+            if m.choiceIdx < 0 then m.choiceIdx = 0
+            paintChoiceButtons()
+        end if
         return
     end if
     if tag = "liveprobe"
@@ -662,9 +1055,37 @@ end sub
 sub onVideoPosition()
     if m.cur = invalid then return
     posSec = m.video.position
-    if posSec <> invalid then m.posMs = int(posSec * 1000.0) * 1&
-    dur = m.video.duration
-    if dur <> invalid and dur > 0 then m.durMs = int(dur * 1000.0) * 1&
+    if posSec <> invalid
+        nodeMs = int(posSec * 1000.0) * 1&
+        ' a conversion's clock starts at its /start offset:
+        ' the real position is start + the node's
+        if m.playKind = "transcode"
+            m.posMs = pbRealPosMs(m.transStartSec, nodeMs)
+        else
+            m.posMs = nodeMs
+        end if
+    end if
+    ' a conversion's node duration is only the loaded
+    ' remainder (from its start to the end); the item's
+    ' own duration — the playable answer's — is the real
+    ' one, and the watched / save math judges by it. When
+    ' the answer carried NO duration, the total is an
+    ' estimate instead: the /start offset plus the loaded
+    ' remainder, firmed up as seeks re-base the start —
+    ' better an honest estimate than durMs 0, which would
+    ' quietly disable the watched / close-save rules
+    if m.playKind = "transcode"
+        if m.durEstimate
+            dur = m.video.duration
+            if dur <> invalid and dur > 0
+                est = pbTranscodeDurationMs(m.transStartSec, int(dur * 1000.0) * 1&)
+                if est > 0& then m.durMs = est
+            end if
+        end if
+    else
+        dur = m.video.duration
+        if dur <> invalid and dur > 0 then m.durMs = int(dur * 1000.0) * 1&
+    end if
 end sub
 
 sub onVideoState()
@@ -692,18 +1113,32 @@ sub onVideoState()
     paintTransport()
 end sub
 
-' The token-stream 401 lands here as a load error (the
-' Video node exposes no HTTP status): the settled contract
-' is re-fetch playable for a fresh stream_url and retry
-' ONCE. Any other error shows the node's own message.
+' A Video node error (the node exposes no HTTP status,
+' so a dead token's 401 lands here as a plain load
+' error): pbNodeErrorAction makes the call, in order —
+' a DIRECT-play error with a fallback on offer switches
+' to the answer's conversion FIRST (a decode failure is
+' the common case and the conversion is the answer's own
+' remedy); the re-fetch for a fresh stream_url (the 401
+' rule, retried ONCE, landing back at the position
+' reached) runs when there is no fallback to try or the
+' fallback itself failed. Anything else shows the node's
+' own message.
 sub onVideoError()
     item = m.cur
-    if item <> invalid and m.curAddressFromToken and not m.retried
-        m.retried = true
-        m.pendingStart = { item: item, seq: m.attempt }
-        showLoading(true)
-        fireApi("playable", "get", pbPlayablePath(item), "", m.attempt)
-        return
+    if item <> invalid
+        act = pbNodeErrorAction(m.curAddressFromToken, m.retried, m.playKind = "transcode", m.fallbackUrl <> "", m.fallbackUsed)
+        if act = "refetch"
+            m.retried = true
+            m.pendingStart = { item: item, seq: m.attempt, resumeAtMs: m.posMs }
+            showLoading(true)
+            fireApi("playable", "get", playableRefetchPath(item), "", m.attempt)
+            return
+        end if
+        if act = "fallback"
+            switchToFallback()
+            return
+        end if
     end if
     msg = "Playback error"
     if m.video.errorMsg <> invalid and m.video.errorMsg <> "" then msg = m.video.errorMsg
@@ -775,6 +1210,18 @@ sub onTick()
     ' an autoplay ask answers itself after 10 s
     if m.ask <> invalid and m.askAutoMs > 0& and now >= m.askAutoMs
         answerAsk(true)
+    end if
+
+    ' an autoplay 4K sheet answers itself after 10 s with
+    ' the default pick (a manual play's sheet waits; a
+    ' sheet with no playable pick closes the launch)
+    chNow = m.choice
+    if chNow <> invalid and chNow.autoMs > 0& and now >= chNow.autoMs
+        if chNow.defaultPick <> ""
+            answerChoice(chNow.defaultPick)
+        else
+            cancelChoice()
+        end if
     end if
 
     ' the up-next card + the resumed chips
@@ -1055,6 +1502,22 @@ sub togglePlayPause()
         m.playing = false
         if m.cur <> invalid and not m.cur.isVideo then reportPresence(true)
     else
+        ' resuming after a long pause: the playable answer
+        ' in hand may carry a token inside its last hour
+        ' (6 h TTL, re-ask past 5) — re-ask and reload at
+        ' the position before playing on. The reload's
+        ' answer lands in onPlayableResult as a reload
+        ' (resumeAtMs); a failed re-ask resumes what's
+        ' loaded. Profile switches never reach here with a
+        ' stale answer: the shell rebuilds the player and
+        ' every item launch fetches playable fresh.
+        if m.cur <> invalid and m.curAddressFromToken and m.pendingStart = invalid and pbReaskDue(m.playableFetchedMs, psNowMs())
+            m.pendingStart = { item: m.cur, seq: m.attempt, resumeAtMs: m.posMs }
+            showLoading(true)
+            fireApi("playable", "get", playableRefetchPath(m.cur), "", m.attempt)
+            paintTransport()
+            return
+        end if
         m.video.control = "play"
         m.playing = true
         m.ended = false
@@ -1066,6 +1529,22 @@ end sub
 sub seekToMs(ms as longinteger)
     if ms < 0& then ms = 0&
     if m.durMs > 0& and ms > m.durMs then ms = m.durMs
+    if m.playKind = "transcode" and m.streamBaseUrl <> ""
+        ' a conversion cannot be sought inside: the jump
+        ' is a reload through /start (or a plain reload
+        ' for the start of the item)
+        if ms <= 0&
+            m.transStartSec = 0.0
+            setContent(m.cur, m.streamBaseUrl)
+            keepPausedIfPaused()
+        else
+            startTranscodeSeek(ms)
+        end if
+        m.posMs = ms
+        if m.ended and (m.durMs = 0& or ms < m.durMs) then m.ended = false
+        paintSeek()
+        return
+    end if
     m.video.seek = ms / 1000.0
     m.posMs = ms
     if m.ended and (m.durMs = 0& or ms < m.durMs) then m.ended = false
@@ -1107,6 +1586,10 @@ sub closePlayer()
     if m.closing then return
     if m.ask <> invalid
         cancelAsk()
+        return
+    end if
+    if m.choice <> invalid
+        cancelChoice()
         return
     end if
     item = m.cur
@@ -1220,6 +1703,156 @@ sub cancelAsk()
     end if
 end sub
 
+' ------------------------------------------------------------ the 4K choice sheet
+
+' needs_choice on the resume-ask sheet's machinery:
+' Android's FourKDialog (FourKDialog.kt) as a Roku sheet.
+' The server's message shows verbatim; the buttons are
+' the options it sent (pbChoiceButtons). Convert /
+' original re-ask playable with that confirm4k answer,
+' remembered for the item so the 401 / long-pause
+' re-asks re-send it instead of asking again. Get a copy
+' is NOT an answer — it fires the copies request and the
+' sheet stays up with the result as a note, exactly like
+' Android's button. Not now / Back answers nothing: a
+' fresh launch stops and the player closes (Android's
+' dismiss starts nothing — decide() returns null and no
+' overlay opens); a re-ask over loaded content leaves
+' the content alone and engages the fallback or surfaces
+' the message instead.
+' DIVERGENCE (marked): Android's sheet can remember the
+' answer for the device (its "Remember for this device"
+' checkbox, sent up front on later plays). The port
+' remembers only within the item — a fresh play of the
+' same item asks again.
+
+sub showChoice()
+    ch = m.choice
+    if ch = invalid then return
+    asked = ch.asked
+    never = hmBoolOrDef(asked.never, false) or hmPrimStr(asked.never) = "true"
+    if never
+        m.choiceTitle.text = "This server doesn't convert 4K"
+    else
+        m.choiceTitle.text = "Convert this 4K video?"
+    end if
+    m.choiceMessage.text = hmPrimStr(asked.message)
+    m.choiceNote.text = ""
+    m.choiceIdx = 0
+    for i = 0 to ch.buttons.Count() - 1
+        if ch.buttons[i].id = ch.defaultPick then m.choiceIdx = i
+    end for
+    m.choiceGroup.visible = true
+    paintChoiceButtons()
+end sub
+
+sub paintChoiceButtons()
+    group = m.choiceButtons
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    ch = m.choice
+    if ch = invalid then return
+    for i = 0 to ch.buttons.Count() - 1
+        bg = "0xFFFFFF14"
+        fg = "0xFFFFFFFF"
+        if i = m.choiceIdx
+            bg = m.theme.accent
+            fg = m.theme.on_accent
+        end if
+        r = CreateObject("roSGNode", "Rectangle")
+        r.translation = [0, i * 64]
+        r.width = 530
+        r.height = 52
+        r.color = bg
+        group.appendChild(r)
+        lbl = CreateObject("roSGNode", "Label")
+        lbl.translation = [20, i * 64]
+        lbl.width = 490
+        lbl.height = 52
+        lbl.vertAlign = "center"
+        lbl.color = fg
+        lbl.font = "font:MediumBoldSystemFont"
+        lbl.text = ch.buttons[i].label
+        group.appendChild(lbl)
+    end for
+end sub
+
+sub answerChoice(pick as string)
+    ch = m.choice
+    if ch = invalid then return
+    m.choice = invalid
+    m.choiceGroup.visible = false
+    m.confirmAnswer = pick
+    np = { item: ch.item, seq: m.attempt, autoplay: false }
+    if ch.isReload then np.resumeAtMs = ch.atMs
+    m.pendingStart = np
+    showLoading(true)
+    fireApi("playable", "get", pbPlayablePathConfirm(ch.item, m.capsQuery, pick), "", m.attempt)
+end sub
+
+sub cancelChoice()
+    ch = m.choice
+    m.choice = invalid
+    m.choiceGroup.visible = false
+    if ch = invalid then return
+    if ch.isReload
+        if m.fallbackUrl <> "" and not m.fallbackUsed
+            switchToFallback()
+        else
+            msg = hmPrimStr(ch.asked.message)
+            if msg = "" then msg = "Couldn't play that."
+            showCenter(msg)
+        end if
+    else
+        m.top.playerClosed = true
+    end if
+end sub
+
+function choiceKey(key as string) as boolean
+    ch = m.choice
+    if ch = invalid then return true
+    if key = "back"
+        cancelChoice()
+        return true
+    end if
+    n = ch.buttons.Count()
+    if n = 0 then return true
+    if key = "up"
+        if m.choiceIdx > 0
+            m.choiceIdx = m.choiceIdx - 1
+            paintChoiceButtons()
+        end if
+        return true
+    end if
+    if key = "down"
+        if m.choiceIdx < n - 1
+            m.choiceIdx = m.choiceIdx + 1
+            paintChoiceButtons()
+        end if
+        return true
+    end if
+    if key = "OK"
+        id = ch.buttons[m.choiceIdx].id
+        if id = "convert" or id = "original"
+            answerChoice(id)
+        else if id = "get_copy"
+            if not ch.copyBusy
+                body = pbCopyRequestBody(ch.asked)
+                if body <> ""
+                    ch.copyBusy = true
+                    m.choiceNote.text = "Asking…"
+                    fireApi("copyreq", "post", "/api/video/downloads/quality/copies", body, m.attempt)
+                end if
+            end if
+        else
+            cancelChoice()
+        end if
+        return true
+    end if
+    return true
+end function
+
 ' ------------------------------------------------------------ painting
 
 sub showLoading(b as boolean)
@@ -1255,7 +1888,7 @@ end sub
 
 sub onHudTimer()
     ' the 5 s TV auto-hide, while playing with nothing open
-    if m.playing and m.panel = "" and m.ask = invalid and not m.stillWatching
+    if m.playing and m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching
         showHud(false)
     end if
 end sub
@@ -1302,7 +1935,7 @@ function currentButtons() as object
             out.Push({ id: "next", label: "Next" })
         end if
         if canStartOver then out.Push({ id: "startover", label: "Start over" })
-        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0
+        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (m.playKind = "transcode" and m.serverTracksLoaded)
             out.Push({ id: "tracks", label: "Audio & Subtitles" })
         end if
         return out
@@ -1541,9 +2174,17 @@ end sub
 
 ' ------------------------------------------------------------ panels
 
-' The Video node's own track lists (its embedded streams —
-' the server-subtitle / audio-sync machinery of Android's
-' sheet is transcode-side and not carried, player.md §9).
+' The Video node's own track lists (its embedded streams).
+' On direct play the picks drive the node's own track
+' fields and the sheet lists these. On a conversion the
+' sheet lists the SERVER's tracks for the file instead
+' (fetchServerTracks — the conversion's own stream
+' carries one audio stream and no subtitles, so the
+' node's lists could never offer another &audio= or any
+' &burn=); these lists remain the sheet's fallback when
+' the server's list didn't load. The audio-sync (delay)
+' machinery of Android's sheet is not carried,
+' player.md §9.
 sub refreshTracks()
     m.audioTracks = []
     m.subTracks = []
@@ -1568,7 +2209,8 @@ sub openPanel(kind as string)
     buildPanelRows()
     ' land on the first selectable row
     for i = 0 to m.panelRowsData.Count() - 1
-        if m.panelRowsData[i].kind <> "header"
+        k = m.panelRowsData[i].kind
+        if k <> "header" and k <> "note" and k <> "suboff"
             m.panelIdx = i
             exit for
         end if
@@ -1587,24 +2229,66 @@ sub buildPanelRows()
     rows = []
     if m.panel = "tracks"
         m.panelTitle.text = "Audio & Subtitles"
-        rows.Push({ kind: "header", label: "Audio", value: "" })
-        sel = "  "
-        if m.audioSel = invalid or m.audioSel = -1 then sel = "• "
-        rows.Push({ kind: "audio", idx: -1, label: sel + "Default audio stream", value: "" })
-        for i = 0 to m.audioTracks.Count() - 1
+        if m.playKind = "transcode" and m.serverTracksLoaded
+            ' a conversion's sheet: the FILE's tracks from
+            ' the server, rows carrying the server indices
+            ' the picks reload with (&audio= / &burn=).
+            ' A subtitle that can't be burned (a text sub,
+            ' a sidecar) lists as a dimmed note row — it
+            ' can't be drawn on a conversion at all.
+            rows.Push({ kind: "header", label: "Audio", value: "" })
             sel = "  "
-            if m.audioSel <> invalid and m.audioSel = i then sel = "• "
-            rows.Push({ kind: "audio", idx: i, label: sel + trackLabel(m.audioTracks[i], i), value: "" })
-        end for
-        rows.Push({ kind: "header", label: "Subtitles", value: "" })
-        sel = "  "
-        if m.subSel = invalid or m.subSel = -1 then sel = "• "
-        rows.Push({ kind: "sub", idx: -1, label: sel + "Off", value: "" })
-        for i = 0 to m.subTracks.Count() - 1
+            if m.tcAudio = -1 then sel = "• "
+            rows.Push({ kind: "audio", idx: -1, label: sel + "Default audio stream", value: "" })
+            for i = 0 to m.serverAudio.Count() - 1
+                t = m.serverAudio[i]
+                sel = "  "
+                if m.tcAudio = t.index then sel = "• "
+                rows.Push({ kind: "audio", idx: t.index, label: sel + t.label, value: t.detail })
+            end for
+            rows.Push({ kind: "header", label: "Subtitles", value: "" })
             sel = "  "
-            if m.subSel <> invalid and m.subSel = i then sel = "• "
-            rows.Push({ kind: "sub", idx: i, label: sel + trackLabel(m.subTracks[i], i), value: "" })
-        end for
+            if m.tcBurn = -1 then sel = "• "
+            rows.Push({ kind: "sub", idx: -1, label: sel + "Off", value: "" })
+            for i = 0 to m.serverSubs.Count() - 1
+                t = m.serverSubs[i]
+                if t.burn >= 0
+                    sel = "  "
+                    if m.tcBurn = t.burn then sel = "• "
+                    rows.Push({ kind: "sub", idx: t.burn, label: sel + t.label, value: t.detail })
+                else
+                    dv = t.detail
+                    if dv <> "" then dv = dv + " · Not burnable"
+                    if dv = "" then dv = "Not burnable"
+                    rows.Push({ kind: "suboff", idx: -1, label: "  " + t.label, value: dv })
+                end if
+            end for
+        else
+            if m.playKind = "transcode"
+                ' the server's track list didn't load (or
+                ' hasn't yet): the node's own lists stand,
+                ' and the sheet says so
+                rows.Push({ kind: "note", label: "This stream's own tracks — the server's list didn't load.", value: "" })
+            end if
+            rows.Push({ kind: "header", label: "Audio", value: "" })
+            sel = "  "
+            if m.audioSel = invalid or m.audioSel = -1 then sel = "• "
+            rows.Push({ kind: "audio", idx: -1, label: sel + "Default audio stream", value: "" })
+            for i = 0 to m.audioTracks.Count() - 1
+                sel = "  "
+                if m.audioSel <> invalid and m.audioSel = i then sel = "• "
+                rows.Push({ kind: "audio", idx: i, label: sel + trackLabel(m.audioTracks[i], i), value: "" })
+            end for
+            rows.Push({ kind: "header", label: "Subtitles", value: "" })
+            sel = "  "
+            if m.subSel = invalid or m.subSel = -1 then sel = "• "
+            rows.Push({ kind: "sub", idx: -1, label: sel + "Off", value: "" })
+            for i = 0 to m.subTracks.Count() - 1
+                sel = "  "
+                if m.subSel <> invalid and m.subSel = i then sel = "• "
+                rows.Push({ kind: "sub", idx: i, label: sel + trackLabel(m.subTracks[i], i), value: "" })
+            end for
+        end if
     else if m.panel = "more"
         m.panelTitle.text = "More"
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
@@ -1701,9 +2385,20 @@ sub paintPanel()
             lbl.text = ucase(r.label)
             group.appendChild(lbl)
             y = y + 40
+        else if r.kind = "note"
+            lbl = CreateObject("roSGNode", "Label")
+            lbl.translation = [0, y + 8]
+            lbl.width = 500
+            lbl.height = 26
+            lbl.color = "0xFFFFFF8F"
+            lbl.font = "font:SmallSystemFont"
+            lbl.text = r.label
+            group.appendChild(lbl)
+            y = y + 40
         else
             bg = "0x00000000"
             fg = "0xFFFFFFFF"
+            if r.kind = "suboff" then fg = "0xFFFFFF8F"
             if i = m.panelIdx
                 bg = m.theme.accent
                 fg = m.theme.on_accent
@@ -1744,7 +2439,7 @@ sub panelMove(delta as integer)
     n = m.panelRowsData.Count()
     if n = 0 then return
     idx = m.panelIdx + delta
-    while idx >= 0 and idx < n and m.panelRowsData[idx].kind = "header"
+    while idx >= 0 and idx < n and (m.panelRowsData[idx].kind = "header" or m.panelRowsData[idx].kind = "note" or m.panelRowsData[idx].kind = "suboff")
         idx = idx + delta
     end while
     if idx >= 0 and idx < n
@@ -1758,12 +2453,26 @@ sub panelActivate()
     r = m.panelRowsData[m.panelIdx]
     if r.kind = "audio"
         m.audioSel = r.idx
-        if r.idx >= 0 then m.video.audioTrack = iplIntStr(r.idx)
+        if m.playKind = "transcode"
+            ' a conversion bakes its audio in: the pick
+            ' reloads through stream_transcode_url with
+            ' &audio= (the default row writes no param)
+            m.tcAudio = r.idx
+            applyTranscodeTracks()
+        else if r.idx >= 0
+            m.video.audioTrack = iplIntStr(r.idx)
+        end if
         buildPanelRows()
         paintPanel()
     else if r.kind = "sub"
         m.subSel = r.idx
-        if r.idx >= 0
+        if m.playKind = "transcode"
+            ' on a conversion a subtitle is burned in:
+            ' &burn= through the same reload (Off writes
+            ' no param)
+            m.tcBurn = r.idx
+            applyTranscodeTracks()
+        else if r.idx >= 0
             m.video.subtitleTrack = iplIntStr(r.idx)
         else
             m.video.subtitleTrack = ""
@@ -1824,6 +2533,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.closing then return true
     if m.ask <> invalid then return askKey(key)
+    if m.choice <> invalid then return choiceKey(key)
     if m.stillWatching then return stillKey(key)
     if m.panel <> ""
         if key = "back"

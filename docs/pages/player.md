@@ -154,18 +154,153 @@ When a remote video item loads, the overlay asks
 GET /api/player/playable/<type>/<id>?q=original[&part=] (or the auto
 variant) and learns: url, needsTranscode, duration, file_id. It plays
 the decision's url directly, or the transcode URL when the server
-says the file needs converting. **Roku divergence (server contract,
-Dec 10, 2026)**: the playable answer's `stream_url` — the
-token-bearing address of the original file — is the Roku play
-address; the transcode addresses stay header-auth only and Roku
-cannot use them. So the port fetches playable for the same reasons
-(duration, file id, the stream_url itself) and plays stream_url;
-when the answer says a transcode is needed the original still plays
-— marked DIVERGENCE at the site. On a 401
-{"success": false, "error": "invalid_cast_token"} **from the
-token-stream URL itself**, the client re-fetches playable for a fresh
-stream_url and retries **once** (the settled server contract; the
-Video node's error event is where the port sees it).
+says the file needs converting.
+
+**The Roku stream contract (server dev c3c182da, Dec 10, 2026 —
+this section is the port's current truth, superseding the
+Dec 10 first-build note that played the original file even when
+the answer said convert):**
+
+- **Ask first, with what the device can do.** For video types
+  (movie / episode / youtube / home) the port asks
+  `GET /api/player/playable/<type>/<id>?q=auto` plus the
+  device's capabilities as query params — `max_h` (the screen's
+  height in real pixels), `dec_h` (the tallest it decodes),
+  `codecs` (e.g. `h264,hevc`), `hdr` (1/0) — read from
+  roDeviceInfo once per player (video mode / display size /
+  display type / CanDecodeVideo probes; `pbCapsFromDevice`
+  shapes them, the Main10 decode probe stands in for panel
+  HDR — marked divergence at the site). `dec_h` is capped
+  by the decode probes: the display class may raise it
+  only up to what the level-5.1 probes support (2160),
+  and applies uncapped only when no probe answers at all
+  — the class is a panel property, not a decoder one. The server
+  (core/player/auto_quality) picks the copy and decides
+  whether to convert. Non-video items keep asking
+  `?q=original` (the server maps auto back to original for
+  them anyway).
+- **Play stream_url, never url.** The plain `url` needs the
+  device-token header the Video node won't send. `stream_url`
+  is its signed twin: the server base goes in front (it's
+  relative) and it becomes the ContentNode url. The port
+  never builds `/api/player/stream/...` itself. A stream
+  answer with no stream_url can't be played header-less —
+  the player shows the error. The one exception is
+  `mode="external"`: those answers carry the playable
+  address in `url` with **no** stream_url by design (the
+  server signs only `mode="stream"` answers), so an
+  external answer plays from `url` — still guarded by the
+  header-stream test, so an address of that shape fails
+  cleanly the same way. The token in `?ct=` is bound to
+  the profile, the item, the part **and the paired device**
+  it was minted for: revoking the device kills its links
+  immediately. Each link lives **6 hours**.
+- **Format.** A stream_url containing `/token-transcode/` is
+  a live conversion: fragmented mp4, StreamFormat `mp4`.
+  HLS playlists read as `hls`. Otherwise the format comes
+  from the answer's `mime` (`pbMimeStreamFormat`:
+  video/mp4 and video/quicktime → `mp4`,
+  video/x-matroska → `mkv`, video/webm → `webm`,
+  audio/mpeg → `mp3`, audio/flac → `flac`, audio/mp4 →
+  `m4a`, audio/ogg → `ogg`, plus wav / aac / wma); a mime
+  outside the table leaves StreamFormat unset and the node
+  reads the file as it is.
+- **Seeking a conversion.** The node can't seek inside a
+  converted stream. To jump to T seconds the port calls the
+  stream_url with `/start` inserted before the `?`, plus
+  `&t=T` — the same `ct=` rides along — and the answer is
+  `{start, seek}` (a copied picture can only start at a
+  keyframe, so start may sit before T). It then loads
+  stream_url + `&t=` + seek, and the real position is
+  **start + node.position** everywhere a position is shown,
+  saved, or judged (resume points, the 92% watched mark,
+  the up-next card). Direct play (`/token-stream/`) seeks
+  normally — Range requests, HEAD allowed. Every seek
+  entry point (seek bar, ±10 s skips, start over, the
+  resume-at-launch position) goes through this.
+- **A conversion with no duration.** When the playable
+  answer carries no duration for a conversion, the total
+  is an **estimate**: the /start offset plus the remainder
+  the node loaded (`pbTranscodeDurationMs`), firmed up as
+  seeks re-base the start. The watched / close-save rules
+  judge by it rather than by a 0 that would quietly
+  disable them. Direct play is unchanged (the node's own
+  duration rules).
+- **Tracks on a conversion.** The conversion's own stream
+  carries exactly one audio stream and no subtitle
+  streams (the server's transcode maps only `0:a:{audio}`
+  and passes `-sn`), so the Video node's track lists can
+  never offer another `&audio=N` or any `&burn=` there.
+  The sheet on a conversion is built from the server's
+  track list for the file — `GET /api/player/tracks/<type>/<id>`,
+  the route Android's sheet reads — audio in the file's
+  order with each track's server index, subtitles as
+  `s<n>` / `x<n>`; picks reload through the answer's
+  `stream_transcode_url` with `&audio=N` / `&burn=N`
+  appended (plus the /start flow to hold the position),
+  and a fresh conversion address (a refetch, a fallback
+  switch) has the standing picks re-applied. Only an
+  embedded **image** subtitle can burn (`&burn=` is its
+  number among the file's subtitles); text and sidecar
+  subtitles can't be drawn on a conversion and list as
+  non-selectable note rows. If the tracks fetch fails,
+  the sheet falls back to the node's own lists and says
+  so. Direct play keeps the Video node's own track
+  fields. No stream_transcode_url in the answer: track
+  switching on that conversion is unavailable, and the
+  panel says so rather than faking it.
+- **Fallback.** On a Video node error the tries run in
+  this order: a direct-play error with a fallback on
+  offer switches **first** to the answer's
+  `stream_fallback_url` (a conversion — the transcode
+  rules above then apply); the re-ask below runs when
+  there is no fallback to try or the fallback itself
+  failed; anything left surfaces the error.
+- **Re-ask playable.** The links expire, so the port asks
+  again: on a 401 `invalid_cast_token` (seen as the node's
+  error event — the node exposes no HTTP status), **once**,
+  landing back at the position reached; when resuming from
+  a pause with an answer older than **5 hours** in hand
+  (inside the token's last hour), reloading at the current
+  position before playing on; and after a profile switch —
+  which needs no machinery here, since the shell rebuilds
+  the player and every item launch fetches playable fresh,
+  so no answer (or token) crosses a switch.
+- **The 4K question.** With q=auto, converting a 4K file
+  can come back as `{"success": true, "needs_choice": ...}`
+  when the admin's rule is "ask". The port asks like
+  Android: a sheet (the resume-ask sheet's machinery)
+  showing the server's message and the options it sent —
+  Convert to {quality}, Play the original, Get a copy in
+  {library}, Not now. Convert / original re-ask with that
+  `confirm4k` answer, which the port remembers for the
+  item so the re-asks above re-send it instead of asking
+  again. Get a copy is **not** a confirm value (the
+  server reads only convert/original): it POSTs
+  /api/video/downloads/quality/copies and the sheet stays
+  up with the result as a note, exactly like Android's
+  button. A manual play waits for the person; an autoplay
+  advance's sheet answers itself after **10 s** with the
+  default pick (`pbNeedsChoiceDefault`: "original" only
+  when offered **and** the file plays as it is by the
+  server's own test — codec, height vs `dec_h`, HDR —
+  read off the answer's height + why, not the server's
+  codec-only offer; else "convert" when offered). Back /
+  Not now answers nothing and stops the launch — the
+  player closes, Android's dismiss behavior (its
+  decide() returns null and nothing starts). If a re-ask
+  after an error returns needs_choice **again** with the
+  answer already given, the port never replays the
+  errored content: it engages the fallback or surfaces
+  the server's message. One marked divergence: Android
+  can remember the answer for the device (its sheet's
+  checkbox, sent up front on later plays); the port
+  remembers only within the item, so a fresh play asks
+  again.
+- **Never log a stream address.** The `ct=` value is the
+  credential: `pbScrubCt` cuts it from any print line, and
+  the shell's deep-link print (the one print that can
+  carry an address) logs its args scrubbed.
 
 For live_tv the item's streamUrl is already the tuned session's
 playlist URL; Android waits (HEAD polls, 25 × 200 ms) for the relay's
@@ -186,7 +321,8 @@ as given.
   HUD hidden → close the video (onClose with the final position /
   duration).
 - Play/Pause toggles; the seek bar seeks (seekOrTranscode on Android;
-  a plain seek on Roku's direct stream).
+  a plain seek on Roku's direct stream, the /start reload on a
+  conversion — §3.1).
 - Next / Previous buttons when the queue / history has them (§4).
 - Speed cycle (1.0 → 1.25 → 1.5 → 2.0 → 1.0) exists on the overlay's
   bottom bar; **Roku's Video node has no playback-rate control** —
@@ -195,10 +331,17 @@ as given.
   the file's audio streams ("Default audio stream" = none picked),
   server subtitle tracks, audio sync for the transcode path. On
   Roku the Video node exposes its own audio/subtitle track lists
-  (availableAudioTracks / availableSubtitleTracks) once loading; the
-  port's sheet lists those and selects through the node. The
-  server-subtitle rendering and audio-sync machinery are transcode
-  machinery — not carried, divergence noted in §9.
+  (availableAudioTracks / availableSubtitleTracks) once loading;
+  the port's sheet lists those and selects through the node on
+  direct play — on a conversion the sheet lists the **server's**
+  tracks for the file instead (GET /api/player/tracks, §3.1: the
+  conversion's own stream carries one audio stream and no
+  subtitles, so the node's lists could never offer the picks),
+  and the picks reload through stream_transcode_url with the
+  subtitle burned in; a subtitle that can't burn (text, sidecar)
+  lists as a note row, and a failed tracks fetch falls back to
+  the node's lists with the sheet saying so. The
+  audio-sync machinery is not carried, divergence noted in §9.
 
 ### 3.3 The end of a video
 
@@ -343,14 +486,21 @@ themeData-style input (a settings AA from MainScene's shellSettings).
 
 ## 9. What Roku cannot do (flagged, not silently dropped)
 
-- **Transcode playback**: the playable answer's transcode addresses
-  are header-auth only; Roku plays the token stream_url of the
-  original instead (§3.1). A file Roku's Video node cannot decode at
-  all (e.g. HEVC in MKV) will error where Android converts.
+- **Transcode playback**: carried since the server grew signed
+  token twins for its converter addresses (dev c3c182da, §3.1):
+  conversions play through stream_url, seek through /start,
+  and take track picks through stream_transcode_url. What is
+  still not carried is the converter's audio-sync (delay)
+  machinery.
 - **Playback speed**: no rate control on Roku's Video node; the
   speed control isn't carried.
-- **Server-rendered subtitles + audio sync** (transcode machinery):
-  not carried; embedded tracks are listed from the node itself.
+- **Server-rendered subtitles + audio sync**: a subtitle on a
+  conversion is burned in through stream_transcode_url (§3.1) —
+  embedded image subtitles only; text and sidecar subtitles
+  can't be drawn on a Roku conversion at all and list as note
+  rows on the sheet. The audio-sync (delay) half of the
+  machinery is not carried. Embedded tracks on direct play
+  are listed from the node itself.
 - **Cast**: no Chromecast on Roku; the coordinator's cast branches
   don't exist in the port.
 - **Downloads / offline**: no local files; resolveOffline,
@@ -383,6 +533,23 @@ themeData-style input (a settings AA from MainScene's shellSettings).
   Roku's Video node gives the port no equivalent wired signal, so
   presence always sends buffering=false, the field's default.
   Marked DIVERGENCE at pbPresenceBody in playerlogic.brs.
+- **Connection speed / stall cap with q=auto**: Android sends a
+  measured kbps (its speed probe, re-measured at most every ten
+  minutes) and a cap it lowers a rung at a time when playback
+  stalls (two stalls in a minute, or a buffer running thin). The
+  port runs no speed probe and keeps no stall feedback, and
+  inventing a number would lie to the server, so neither rides
+  the playable ask. Server effect: `Caps.kbps` / `Caps.cap` stay
+  empty — `carried()` is always true (a big file is never "too
+  big for this connection") and `target_height` ignores
+  connection speed; the conversion target is picked from the
+  screen alone, and a stalling conversion never steps down.
+  Marked DIVERGENCE at pbCapsQuery in playerlogic.brs.
+- **Subtitle languages on the track sheet**: Android spells each
+  track's language name from its locale tables ("English"); the
+  port has no equivalent table, so a conversion's sheet shows
+  the server's language code as the file claims it. Labels,
+  details and ordering otherwise follow Android's sheet.
 
 ## 10. Roku shape of the build
 

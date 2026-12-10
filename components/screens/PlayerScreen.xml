@@ -82,6 +82,15 @@
         <Label translation="[745,435]" width="430" height="30" color="0xFFFFFFB8" font="font:SmallSystemFont" text="You're partway through" />
         <Group id="askButtons" translation="[745,500]" />
       </Group>
+      <!-- the 4K choice sheet (needs_choice) -->
+      <Group id="choiceGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000B8" />
+        <Rectangle translation="[660,250]" width="600" height="580" color="0x14141CFF" />
+        <Label id="choiceTitle" translation="[695,280]" width="530" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+        <Label id="choiceMessage" translation="[695,330]" width="530" height="110" color="0xFFFFFFB8" font="font:SmallSystemFont" wrap="true" text="" />
+        <Label id="choiceNote" translation="[695,450]" width="530" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="" />
+        <Group id="choiceButtons" translation="[695,495]" />
+      </Group>
       <!-- are you still watching? -->
       <Group id="stillGroup" visible="false">
         <Rectangle width="1920" height="1080" color="0x000000D9" />

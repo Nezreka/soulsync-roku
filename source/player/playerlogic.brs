@@ -287,11 +287,32 @@ end function
 
 ' ------------------------------------------------------------ playable
 
-' fetchPlayable's path: q=original, the part when the item
-' carries one, no delay (AudioDelay 0 writes no param).
-function pbPlayablePath(item as object) as string
-    p = "/api/player/playable/" + item.itemType + "/" + item.itemId + "?q=original"
+' fetchPlayable's path. Video types ask q=auto with the
+' device's capabilities riding along (the caps query the
+' screen builds once from roDeviceInfo, pbCapsQuery's
+' shape); the server picks the copy and whether to convert
+' (core/player/auto_quality). Everything else keeps
+' q=original — the server maps auto back to original for
+' non-video anyway. The part rides when the item carries
+' one; no delay (AudioDelay 0 writes no param).
+function pbPlayablePath(item as object, capsQuery as string) as string
+    return pbPlayablePathQ(item, capsQuery, "")
+end function
+
+' The needs_choice re-ask: the same path with the person's
+' (or the port's default) 4K answer as confirm4k.
+function pbPlayablePathConfirm(item as object, capsQuery as string, confirm as string) as string
+    return pbPlayablePathQ(item, capsQuery, confirm)
+end function
+
+function pbPlayablePathQ(item as object, capsQuery as string, confirm as string) as string
+    if pbIsServerVideoType(item.itemType)
+        p = "/api/player/playable/" + item.itemType + "/" + item.itemId + "?q=auto" + capsQuery
+    else
+        p = "/api/player/playable/" + item.itemType + "/" + item.itemId + "?q=original"
+    end if
     if item.part <> "" then p = p + "&part=" + hmUrlEncode(item.part)
+    if confirm <> "" then p = p + "&confirm4k=" + confirm
     return p
 end function
 
@@ -301,12 +322,17 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, url: "", streamUrl: "", needsTranscode: false, durationMs: 0&, fileId: "" }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid }
     if data = invalid or type(data) <> "roAssociativeArray" then return out
     out.has = true
+    out.mode = hmPrimStr(data.mode)
     out.url = hmPrimStr(data.url)
     out.streamUrl = hmPrimStr(data.stream_url)
+    out.streamFallbackUrl = hmPrimStr(data.stream_fallback_url)
+    out.streamTranscodeUrl = hmPrimStr(data.stream_transcode_url)
+    out.mime = hmPrimStr(data.mime)
     if data.DoesExist("transcode") and data.transcode <> invalid and type(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
+    if data.DoesExist("needs_choice") and data.needs_choice <> invalid and type(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
     durS = hmFloatOrInvalid(data.duration)
     if durS <> invalid then out.durationMs = pbLongOf(durS * 1000.0)
     out.fileId = hmPrimStr(data.file_id)
@@ -351,6 +377,620 @@ function pbIsHlsUrl(url as string) as boolean
     if q > 0 then u = left(u, q - 1)
     if len(u) < 5 then return false
     return lcase(right(u, 5)) = ".m3u8"
+end function
+
+' ------------------------------------------------------------ the stream contract (server dev c3c182da)
+' The current server playback contract, from SoulSync dev
+' c3c182da's api/player_stream.py + core/player/
+' auto_quality.py (the authority; docs/pages/player.md
+' §3.1 tells the same story):
+'  - playable's stream addresses come in signed twins: the
+'    plain url / fallback_url / transcode_url each get a
+'    token twin (stream_url / stream_fallback_url /
+'    stream_transcode_url) whose ?ct= cast token is bound
+'    to the profile, the item, the part AND the paired
+'    device it was minted for — revoking the device kills
+'    its links at once. The token lives 6 hours.
+'  - stream_url follows the plain url: when the answer
+'    converts, stream_url is the token-transcode address
+'    (a live conversion, fragmented mp4); otherwise the
+'    token-stream address of the file as it is.
+'  - a converted stream cannot be sought inside; the
+'    /start twin of the address answers where a ?t= start
+'    really lands ({start, seek}).
+
+' player_stream's VIDEO_TYPES: the types q=auto applies
+' to (and the only types the transcode routes serve).
+function pbIsServerVideoType(itemType as string) as boolean
+    return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home"
+end function
+
+' The device's capabilities for auto_quality's Caps, from
+' the raw roDeviceInfo readings the screen gathers (the
+' screen's probes are device-only; this shaping is pure):
+'   { videoMode ("2160p60"), displayW, displayH,
+'     displayType ("4K/UHD"), canH264, canHevc, canAv1,
+'     canVp9, canHevcMain10 }
+' maxH is the screen's height in real pixels: the video
+' mode's height first (what is actually on the glass),
+' then the display size, then the display class. decH is
+' the tallest the device decodes. The display class is a
+' PANEL property, not a decoder property, so it may raise
+' decH only as far as the decode probes support: every
+' probe is asked at level 5.1, whose frame ceiling is
+' 2160 (h264 and hevc level 5.1 both top out at
+' 4096x2160), so a probe that answers positively supports
+' 2160 and no more. When at least one probe answered, the
+' class raises decH up to that probe ceiling and no
+' further. Only when the probes gave nothing at all
+' (every probe false, e.g. CanDecodeVideo unsupported)
+' does the class term apply uncapped, as the last
+' evidence standing. Unknown heights stay 0 and the
+' query omits them (the server then judges by the rest).
+' Codecs are the probed set in the server's names; no
+' positive probe falls back to h264, the one codec every
+' Roku plays (and the server's own default).
+' DIVERGENCE (marked): hdr is the HEVC Main10 decode
+' probe standing in for panel HDR support — roDeviceInfo
+' offers no panel-HDR reading. A Roku TV that decodes
+' Main10 is an HDR set in practice, and the platform
+' tone-maps at output for an SDR display, so the probe
+' errs on the side the typical 4K Roku wants.
+function pbCapsFromDevice(raw as dynamic) as object
+    out = { maxH: 0, decH: 0, codecs: "h264", hdr: false }
+    if raw = invalid or type(raw) <> "roAssociativeArray" then return out
+    modeH = 0
+    vm = hmPrimStr(raw.videoMode)
+    i = 1
+    digits = ""
+    while i <= len(vm)
+        c = mid(vm, i, 1)
+        if c >= "0" and c <= "9"
+            digits = digits + c
+            i = i + 1
+        else
+            exit while
+        end if
+    end while
+    if digits <> "" then modeH = val(digits)
+    dispH = hmIntOrDef(raw.displayH, 0)
+    dtype = hmPrimStr(raw.displayType)
+    classH = 0
+    if instr(1, dtype, "8K") > 0
+        classH = 4320
+    else if instr(1, dtype, "4K") > 0
+        classH = 2160
+    else if dtype <> ""
+        classH = 1080
+    end if
+    maxH = modeH
+    if maxH <= 0 then maxH = dispH
+    if maxH <= 0 then maxH = classH
+    out.maxH = maxH
+    probed = hmBoolOrDef(raw.canH264, false) or hmBoolOrDef(raw.canHevc, false) or hmBoolOrDef(raw.canAv1, false) or hmBoolOrDef(raw.canVp9, false) or hmBoolOrDef(raw.canHevcMain10, false)
+    decH = maxH
+    if probed
+        raised = classH
+        if raised > 2160 then raised = 2160
+        if raised > decH then decH = raised
+    else
+        if classH > decH then decH = classH
+    end if
+    out.decH = decH
+    names = []
+    if hmBoolOrDef(raw.canH264, false) then names.Push("h264")
+    ' a Main10 decoder is an HEVC decoder (the profile
+    ' contains the codec), whichever probe answered
+    if hmBoolOrDef(raw.canHevc, false) or hmBoolOrDef(raw.canHevcMain10, false) then names.Push("hevc")
+    if hmBoolOrDef(raw.canAv1, false) then names.Push("av1")
+    if hmBoolOrDef(raw.canVp9, false) then names.Push("vp9")
+    if names.Count() > 0
+        joined = ""
+        for j = 0 to names.Count() - 1
+            if j > 0 then joined = joined + ","
+            joined = joined + names[j]
+        end for
+        out.codecs = joined
+    end if
+    out.hdr = hmBoolOrDef(raw.canHevcMain10, false)
+    return out
+end function
+
+' Caps as the playable query's tail: "&max_h=..&dec_h=..
+' &codecs=..&hdr=1" — heights only when known, hdr always
+' spelled (Caps.from_args reads "1" as true, else false).
+' DIVERGENCE (marked): no kbps and no cap ride along.
+' Android sends a measured connection speed (its
+' SpeedtestProbe) and a stall cap it lowers when playback
+' stalls; the port runs no speed probe and keeps no stall
+' feedback, and inventing a number would lie to the
+' server. With neither sent, the server's Caps.kbps and
+' Caps.cap stay empty: carried() is always true (a big
+' file is never "too big for this connection"), and
+' target_height ignores connection speed entirely — the
+' conversion target is picked from the screen alone.
+function pbCapsQuery(caps as object) as string
+    q = ""
+    if caps = invalid then return q
+    if caps.maxH > 0 then q = q + "&max_h=" + iplIntStr(caps.maxH)
+    if caps.decH > 0 then q = q + "&dec_h=" + iplIntStr(caps.decH)
+    q = q + "&codecs=" + hmUrlEncode(caps.codecs)
+    if caps.hdr then q = q + "&hdr=1" else q = q + "&hdr=0"
+    return q
+end function
+
+' A needs_choice answer (auto quality wants to convert a
+' 4K file and the admin's rule is "ask"): the player asks
+' the person on its 4K sheet (PlayerScreen's choice sheet,
+' Android's FourKDialog); this is the DEFAULT pick — the
+' button the sheet opens on and the answer an autoplay
+' advance gives itself after 10 seconds.
+' "original" only when it is offered AND the file is
+' actually decodable by the server's plays_as_is test
+' (core/player/auto_quality.py): codec in the device's
+' probed set AND height within dec_h (40px of slack) AND
+' HDR only on an HDR device. The answer itself does NOT
+' carry the file's codec or dynamic range — only its
+' height and the server's why. But "original" is offered
+' only when the codec leg already passed the server's
+' codec-only can_try, and the why tells the rest: with
+' the height inside dec_h, a why of "converted for this
+' screen" means plays_as_is passed outright (the file
+' plays as it is and only the size argues for converting),
+' while "this device can't play this file as it is" with
+' the codec and height legs green can only be the HDR leg
+' failing. Any other why (or a height past dec_h) means
+' the original does not play as it is here. Else "convert"
+' when offered, else "" — nothing playable is on offer and
+' the caller shows the server's message.
+function pbNeedsChoiceDefault(needsChoice as dynamic, caps as dynamic) as string
+    if needsChoice = invalid or type(needsChoice) <> "roAssociativeArray" then return ""
+    opts = needsChoice.options
+    if opts = invalid or type(opts) <> "roArray" then return ""
+    hasOriginal = false
+    hasConvert = false
+    for each o in opts
+        if o = "original" then hasOriginal = true
+        if o = "convert" then hasConvert = true
+    end for
+    if hasOriginal
+        decH = 0
+        if caps <> invalid and type(caps) = "roAssociativeArray" then decH = hmIntOrDef(caps.decH, 0)
+        height = hmIntOrDef(needsChoice.height, 0)
+        heightOk = true
+        if height > 0 and decH > 0 and height > decH + 40 then heightOk = false
+        why = hmPrimStr(needsChoice.reason)
+        if heightOk and (why = "" or why = "converted for this screen") then return "original"
+    end if
+    if hasConvert then return "convert"
+    return ""
+end function
+
+' The 4K sheet's buttons, in Android's FourKDialog order:
+' convert, original, get_copy, not-now. Each button is
+' {id, label}; the ids are the sheet's own vocabulary —
+' "convert" / "original" are the confirm4k values the
+' re-ask accepts, "get_copy" is NOT a confirm value (the
+' server reads only convert/original): it fires the
+' copies request below and the sheet stays up, exactly
+' like Android's button. get_copy renders only when the
+' answer carries the copy offer (a library_id and the
+' asked item_id), as Android gates it.
+function pbChoiceButtons(needsChoice as dynamic) as object
+    rows = []
+    if needsChoice <> invalid and type(needsChoice) = "roAssociativeArray"
+        opts = needsChoice.options
+        if opts = invalid or type(opts) <> "roArray" then opts = []
+        hasOpt = { convert: false, original: false, getCopy: false }
+        for each o in opts
+            if o = "convert" then hasOpt.convert = true
+            if o = "original" then hasOpt.original = true
+            if o = "get_copy" then hasOpt.getCopy = true
+        end for
+        quality = hmPrimStr(needsChoice.quality)
+        if hasOpt.convert
+            label = "Convert"
+            if quality <> "" then label = "Convert to " + quality
+            rows.Push({ id: "convert", label: label })
+        end if
+        if hasOpt.original then rows.Push({ id: "original", label: "Play the original" })
+        if hasOpt.getCopy and pbCopyRequestBody(needsChoice) <> ""
+            lib = ""
+            cp = needsChoice.copy
+            if cp <> invalid and type(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
+            label = "Get a copy"
+            if lib <> "" then label = "Get a copy in " + lib
+            rows.Push({ id: "get_copy", label: label })
+        end if
+    end if
+    ' the way out is always on the sheet, whatever the
+    ' answer carried
+    rows.Push({ id: "cancel", label: "Not now" })
+    return rows
+end function
+
+' The get_copy request body (Android's FourKDialog ask
+' for a copy): POST /api/video/downloads/quality/copies
+' {media_id, media_source: "library", library_id} — ""
+' when the answer carries no usable offer (no copy, no
+' library_id, no item_id).
+function pbCopyRequestBody(needsChoice as dynamic) as string
+    if needsChoice = invalid or type(needsChoice) <> "roAssociativeArray" then return ""
+    cp = needsChoice.copy
+    if cp = invalid or type(cp) <> "roAssociativeArray" then return ""
+    libId = hmIntOrDef(cp.library_id, 0)
+    itemId = hmIntOrDef(needsChoice.item_id, 0)
+    if libId <= 0 or itemId <= 0 then return ""
+    return "{""media_id"": " + iplIntStr(itemId) + ", ""media_source"": ""library"", ""library_id"": " + iplIntStr(libId) + "}"
+end function
+
+' Is this address a live conversion (the token-transcode
+' route)? Its bytes are fragmented mp4 and it cannot be
+' sought inside — the /start flow below is how it seeks.
+function pbIsTokenTranscodeUrl(url as string) as boolean
+    return instr(1, url, "/token-transcode/") > 0
+end function
+
+' The Video node's StreamFormat from the playable
+' answer's mime (the server's own word for the file —
+' Source.public's mime, from mime_for / audio_mime on the
+' server). Only the values the node names formats by are
+' mapped; a mime outside the table (an avi, a wmv-era
+' container, an octet-stream) leaves the format unset and
+' the node reads the file as it is, as it did before.
+function pbMimeStreamFormat(mime as string) as string
+    mm = lcase(mime)
+    if mm = "video/mp4" then return "mp4"
+    if mm = "video/quicktime" then return "mp4"
+    if mm = "video/x-matroska" then return "mkv"
+    if mm = "video/webm" then return "webm"
+    if mm = "audio/mpeg" then return "mp3"
+    if mm = "audio/flac" then return "flac"
+    if mm = "audio/mp4" then return "m4a"
+    if mm = "audio/ogg" then return "ogg"
+    if mm = "audio/wav" then return "wav"
+    if mm = "audio/aac" then return "aac"
+    if mm = "audio/x-ms-wma" then return "wma"
+    if mm = "audio/webm" then return "webm"
+    return ""
+end function
+
+' The Video node's StreamFormat for an address: a
+' conversion is fragmented mp4 whatever its query or
+' mime says; an HLS playlist is "hls"; anything else
+' takes the answer's mime (pbMimeStreamFormat), which
+' may itself leave it unset.
+function pbStreamFormatFor(url as string, mime as string) as string
+    if pbIsTokenTranscodeUrl(url) then return "mp4"
+    if pbIsHlsUrl(url) then return "hls"
+    return pbMimeStreamFormat(mime)
+end function
+
+' One query arg removed from a URL (every occurrence);
+' the URL's other args keep their order and spelling.
+function pbStripUrlArg(url as string, name as string) as string
+    q = instr(1, url, "?")
+    if q = 0 then return url
+    head = left(url, q - 1)
+    rest = mid(url, q + 1)
+    if rest = "" then return head
+    kept = []
+    for each pair in rest.Split("&")
+        k = pair
+        eq = instr(1, pair, "=")
+        if eq > 0 then k = left(pair, eq - 1)
+        if k <> name then kept.Push(pair)
+    end for
+    if kept.Count() = 0 then return head
+    out = head + "?"
+    for i = 0 to kept.Count() - 1
+        if i > 0 then out = out + "&"
+        out = out + kept[i]
+    end for
+    return out
+end function
+
+' A URL with one query arg set (replaced when present,
+' appended when not). The value rides raw — the callers
+' pass numbers and the server's own tokens.
+function pbWithUrlArg(url as string, name as string, value as string) as string
+    u = pbStripUrlArg(url, name)
+    if instr(1, u, "?") > 0 then return u + "&" + name + "=" + value
+    return u + "?" + name + "=" + value
+end function
+
+' The /start address for a converted stream: "/start"
+' inserted before the query, the SAME query the stream
+' carries (the token included), plus ?t= for the wanted
+' start in seconds (seconds text, pbSecondsText's shape).
+function pbStartUrl(url as string, tText as string) as string
+    q = instr(1, url, "?")
+    if q = 0 then return pbWithUrlArg(url + "/start", "t", tText)
+    return pbWithUrlArg(left(url, q - 1) + "/start" + mid(url, q), "t", tText)
+end function
+
+' pbStartUrl as an ApiTask path (the address must live
+' under the paired base; "" when it doesn't — the caller
+' then loads with &t= directly and gives up the snap
+' correction).
+function pbStartPath(base as string, url as string, tText as string) as string
+    if base = "" or url = "" then return ""
+    if left(url, len(base)) <> base then return ""
+    rest = mid(url, len(base) + 1)
+    if left(rest, 1) <> "/" then return ""
+    return pbStartUrl(rest, tText)
+end function
+
+' The load address for a converted stream starting at
+' the /start answer's seek: the stream address with
+' &t=<seek> (the token and the picked tracks ride along).
+function pbSeekLoadUrl(url as string, seekText as string) as string
+    return pbWithUrlArg(url, "t", seekText)
+end function
+
+' The /start answer: {start, seek} in seconds (Doubles) —
+' start is where the loaded stream's clock begins (a
+' keyframe at or before the ask when the picture is
+' copied; the ask itself when it is converted), seek the
+' t to load with. has=false when the answer carries
+' neither number.
+function pbParseStartAnswer(data as dynamic) as object
+    out = { has: false, startSec: 0.0, seekSec: 0.0 }
+    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    s = hmFloatOrInvalid(data.start)
+    k = hmFloatOrInvalid(data.seek)
+    if s = invalid and k = invalid then return out
+    out.has = true
+    if s <> invalid then out.startSec = s
+    if k <> invalid then out.seekSec = k
+    if s = invalid then out.startSec = out.seekSec
+    if k = invalid then out.seekSec = out.startSec
+    return out
+end function
+
+' The real position inside a converted stream: the
+' stream begins at startSec on the item's own clock, so
+' real = start + the node's position. Every position the
+' player shows, saves or judges (resume, watched, the
+' up-next card) is this real position.
+function pbRealPosMs(startSec as double, nodePosMs as longinteger) as longinteger
+    if nodePosMs < 0& then nodePosMs = 0&
+    return int(startSec * 1000.0) * 1& + nodePosMs
+end function
+
+' The converter's address with a picked audio track /
+' burned-in subtitle: stream_transcode_url plus &audio=N
+' / &burn=N (the server's own recipe; a -1 pick writes no
+' param — the default audio, no burn). Any t the address
+' carried is dropped: the caller re-seeks after the swap.
+function pbTranscodeTrackUrl(transcodeUrl as string, audioIdx as integer, burnIdx as integer) as string
+    u = pbStripUrlArg(pbStripUrlArg(pbStripUrlArg(transcodeUrl, "audio"), "burn"), "t")
+    if audioIdx >= 0 then u = pbWithUrlArg(u, "audio", iplIntStr(audioIdx))
+    if burnIdx >= 0 then u = pbWithUrlArg(u, "burn", iplIntStr(burnIdx))
+    return u
+end function
+
+' ------------------------------------------------------------ server tracks (a conversion's sheet)
+' A conversion's own stream carries exactly ONE audio
+' stream and NO subtitle streams (the server's transcode
+' maps only 0:a:{audio} and passes -sn), so the Video
+' node's track lists can never offer another &audio=N or
+' any &burn= on a conversion. The sheet on a conversion
+' is therefore built from the server's track list for the
+' FILE (GET /api/player/tracks/<type>/<id>, the route
+' Android's sheet reads — core/player/tracks.py): audio
+' in the file's order, each with its explicit server
+' index (the &audio= value; ffmpeg maps 0:a:{index});
+' subtitles as s<n> (embedded, n counts embedded subs —
+' the &burn= value, ffmpeg maps 0:s:{n}) or x<n>
+' (sidecar files). Only an embedded IMAGE subtitle can
+' be burned into a conversion (the web player's rule:
+' burn = the number in s<n> when kind is "image" and the
+' sub is not external); text and sidecar subtitles cannot
+' be drawn on a Roku conversion at all.
+
+' The tracks route's path for an item (the part rides
+' when the item carries one).
+function pbTracksPath(item as object) as string
+    p = "/api/player/tracks/" + item.itemType + "/" + item.itemId
+    if item.part <> "" then p = p + "?part=" + hmUrlEncode(item.part)
+    return p
+end function
+
+' One audio track's sheet label (Android's
+' ServerAudioTrack.label): the language, or "Audio N"
+' (1-based) when the file names none, plus the track's
+' own title when it has one. The language rides as the
+' server's code — Android spells the display name from
+' its locale tables, which the port has no equivalent
+' of; the code is what the file itself claims.
+function pbServerAudioLabel(track as object) as string
+    idx = hmIntOrDef(track.index, 0)
+    lang = hmPrimStr(track.language)
+    if lang = "" then lang = "Audio " + iplIntStr(idx + 1)
+    title = hmPrimStr(track.title)
+    if title <> "" then return lang + " · " + title
+    return lang
+end function
+
+' One audio track's sheet detail (Android's
+' ServerAudioTrack.detail): the channel layout in words
+' and the codec, upper-cased as Android spells it.
+function pbServerAudioDetail(track as object) as string
+    parts = []
+    ch = hmIntOrDef(track.channels, 0)
+    chLabel = ""
+    if ch = 1
+        chLabel = "Mono"
+    else if ch = 2
+        chLabel = "Stereo"
+    else if ch = 6
+        chLabel = "5.1"
+    else if ch = 8
+        chLabel = "7.1"
+    else if ch > 0
+        chLabel = iplIntStr(ch) + " ch"
+    end if
+    if chLabel <> "" then parts.Push(chLabel)
+    codec = hmPrimStr(track.codec)
+    if codec <> "" then parts.Push(ucase(codec))
+    out = ""
+    for i = 0 to parts.Count() - 1
+        if i > 0 then out = out + " · "
+        out = out + parts[i]
+    end for
+    return out
+end function
+
+' One subtitle's sheet label (Android's
+' SubtitleLanguages.label): the language (or "Unknown
+' language"), an (AI) mark for an AI-generated sub, and
+' the title when the sub carries one and is not AI.
+function pbServerSubLabel(track as object) as string
+    lang = hmPrimStr(track.language)
+    if lang = "" then lang = "Unknown language"
+    ai = hmBoolOrDef(track.ai, false)
+    if ai then return lang + " (AI)"
+    title = hmPrimStr(track.title)
+    if title <> "" then return lang + " · " + title
+    return lang
+end function
+
+' One subtitle's sheet detail (Android's
+' SubtitleLanguages.detail): the first that applies of
+' low-confidence (an AI sub the recognizer doubted),
+' Forced, SDH, File (a sidecar).
+function pbServerSubDetail(track as object) as string
+    if hmBoolOrDef(track.ai, false) and hmBoolOrDef(track.low_confidence, false) then return "low confidence"
+    if hmBoolOrDef(track.forced, false) then return "Forced"
+    if hmBoolOrDef(track.sdh, false) then return "SDH"
+    if hmBoolOrDef(track.external, false) then return "File"
+    return ""
+end function
+
+' The burn number a subtitle takes on a conversion: the
+' n in its s<n> id, and only for an embedded image sub;
+' -1 for everything else (text subs and sidecars cannot
+' be burned — see the section header).
+function pbServerSubBurn(track as object) as integer
+    if hmBoolOrDef(track.external, false) then return -1
+    if hmPrimStr(track.kind) <> "image" then return -1
+    id = hmPrimStr(track.id)
+    if left(id, 1) <> "s" then return -1
+    n = mid(id, 2)
+    if n = "" then return -1
+    for i = 1 to len(n)
+        c = mid(n, i, 1)
+        if c < "0" or c > "9" then return -1
+    end for
+    return val(n)
+end function
+
+' The tracks answer shaped for the sheet: audio rows
+' {index, label, detail} in the file's order (an entry
+' with no explicit index takes its position, Android's
+' own fallback), subtitle rows {burn, label, detail}
+' with burn -1 for the unburnable. has=false when the
+' answer carries neither list — the caller then keeps
+' the node's own lists and says so on the sheet.
+function pbParseServerTracks(data as dynamic) as object
+    out = { has: false, audio: [], subs: [] }
+    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    aud = data.audio
+    if aud <> invalid and type(aud) = "roArray"
+        apos = 0
+        for each t in aud
+            if t <> invalid and type(t) = "roAssociativeArray"
+                idx = hmIntOrDef(t.index, -1)
+                if idx < 0 then idx = apos
+                norm = { index: idx, language: hmPrimStr(t.language), title: hmPrimStr(t.title), channels: hmIntOrDef(t.channels, 0), codec: hmPrimStr(t.codec) }
+                out.audio.Push({ index: idx, label: pbServerAudioLabel(norm), detail: pbServerAudioDetail(norm) })
+            end if
+            apos = apos + 1
+        end for
+    end if
+    subs = data.subtitles
+    if subs <> invalid and type(subs) = "roArray"
+        for each t in subs
+            if t <> invalid and type(t) = "roAssociativeArray"
+                out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t) })
+            end if
+        end for
+    end if
+    out.has = out.audio.Count() > 0 or out.subs.Count() > 0
+    return out
+end function
+
+' A conversion's total length when the playable answer
+' carried no duration: an ESTIMATE — the loaded stream
+' begins transStartSec into the item and the node reports
+' the remainder it loaded, so the total is the two added.
+' It firms up as seeks re-base the start. 0 when the node
+' has reported no duration yet (nothing honest to say).
+function pbTranscodeDurationMs(startSec as double, nodeDurMs as longinteger) as longinteger
+    if nodeDurMs <= 0& then return 0&
+    return int(startSec * 1000.0) * 1& + nodeDurMs
+end function
+
+' What a Video node error means, as one decision, in
+' the order the tries run:
+'   "fallback" direct play failed and the playable
+'              answer named a fallback conversion not
+'              yet tried — switch to it FIRST (once). A
+'              decode failure is the common case and the
+'              conversion is the answer's own remedy;
+'              re-asking first would only re-mint the
+'              same unplayable direct address.
+'   "refetch"  the address was a token address and no
+'              retry has run yet — the token may simply
+'              be dead (the 401 rule: re-ask playable
+'              once; the node exposes no HTTP status, so
+'              an error with nothing better to try takes
+'              this path). This is also where a fallback
+'              that itself failed lands: the re-ask mints
+'              fresh addresses all round.
+'   "show"     nothing left to try: surface the error
+function pbNodeErrorAction(fromToken as boolean, retried as boolean, isTranscode as boolean, hasFallback as boolean, fallbackUsed as boolean) as string
+    if not isTranscode and hasFallback and not fallbackUsed then return "fallback"
+    if fromToken and not retried then return "refetch"
+    return "show"
+end function
+
+' The re-ask rule for a long pause: a playable answer
+' older than 5 hours may carry a token inside its last
+' hour (the TTL is 6), so resuming re-asks playable and
+' reloads at the position before playing on. fetchedMs
+' is when the answer in hand arrived (0 = no answer in
+' hand — a direct address, nothing to re-ask).
+function pbReaskDue(fetchedMs as longinteger, nowMs as longinteger) as boolean
+    if fetchedMs <= 0& then return false
+    return (nowMs - fetchedMs) > 18000000&
+end function
+
+' A log line with the credential cut out: a stream
+' address's ?ct= value is a cast token — it never reaches
+' print. The value is replaced with *** wherever a ct=
+' param sits (after a ? or &); every other character of
+' the text stands. Applied at every print site that can
+' touch an address (the shell's deep-link print is the
+' standing one; the player prints no addresses at all).
+function pbScrubCt(text as string) as string
+    out = ""
+    i = 1
+    n = len(text)
+    while i <= n
+        if mid(text, i, 3) = "ct=" and (i = 1 or mid(text, i - 1, 1) = "?" or mid(text, i - 1, 1) = "&")
+            out = out + "ct=***"
+            i = i + 3
+            while i <= n and mid(text, i, 1) <> "&"
+                i = i + 1
+            end while
+        else
+            out = out + mid(text, i, 1)
+            i = i + 1
+        end if
+    end while
+    return out
 end function
 
 ' ------------------------------------------------------------ up next

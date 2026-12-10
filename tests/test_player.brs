@@ -10,6 +10,19 @@
 ' (m.retried, reset per item in startItem()); the suite
 ' covers the logic pieces it is built from (playable
 ' parsing + stream_url resolution) and the report says so.
+' The same goes for the stream contract's screen state
+' (transcode seeking, the fallback switch, the long-pause
+' re-ask): the suite pins the pure pieces (caps shaping,
+' /start URL building + answer parsing, the position map,
+' the error decision, the re-ask age rule, the ct=
+' scrub) the screen's flow is built from. The alignment
+' pass adds pins for the pieces its screen flows are
+' built from the same way: the 4K sheet (the default
+' pick rule, the button shaping, the get_copy body), the
+' server track list's shaping for a conversion's sheet,
+' the external-mode parse, the mime -> StreamFormat
+' table, the dec_h probe rule inside caps shaping, and
+' the conversion duration estimate.
 ' Session-id STABILITY across player instances is the
 ' scene field PlayerScreen stores on MainScene; the pure
 ' shape (same input → same id) is what is tested here.
@@ -350,9 +363,9 @@ end sub
 
 sub tpTestStream()
     item = tpItem("movie", "5")
-    tpEq("playable path plain", pbPlayablePath(item), "/api/player/playable/movie/5?q=original")
+    tpEq("playable path plain", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto")
     item.part = "11"
-    tpEq("playable path part", pbPlayablePath(item), "/api/player/playable/movie/5?q=original&part=11")
+    tpEq("playable path part", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto&part=11")
     parsed = pbParsePlayable({
         url: "/api/player/stream/movie/5",
         stream_url: "/api/player/token-stream/movie/5?part=11&ct=tok",
@@ -386,6 +399,256 @@ sub tpTestStream()
     tpEq("artwork cross host kept", pbRelativeArtwork("http://other/x.jpg", "http://h:8008"), "http://other/x.jpg")
     tpEq("artwork file dropped", pbRelativeArtwork("file:///x.jpg", "http://h:8008"), "")
     tpEq("artwork relative kept", pbRelativeArtwork("/api/x.jpg", "http://h:8008"), "/api/x.jpg")
+end sub
+
+sub tpTestContract()
+    ' capabilities from device readings (pbCapsFromDevice):
+    ' a typical 4K Roku TV — 2160p output, HEVC + AV1 +
+    ' Main10 decode, no VP9 probe answer
+    caps = pbCapsFromDevice({ videoMode: "2160p60", displayW: 3840, displayH: 2160, displayType: "4K/UHD", canH264: true, canHevc: true, canAv1: true, canVp9: false, canHevcMain10: true })
+    tpEq("caps 4k max h", caps.maxH, 2160)
+    tpEq("caps 4k dec h", caps.decH, 2160)
+    tpEq("caps 4k codecs", caps.codecs, "h264,hevc,av1")
+    tpCheck("caps 4k hdr", caps.hdr)
+    tpEq("caps 4k query", pbCapsQuery(caps), "&max_h=2160&dec_h=2160&codecs=h264%2Chevc%2Cav1&hdr=1")
+    ' a 1080p set: mode and class agree, no Main10
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "HDTV", canH264: true, canHevc: true, canAv1: false, canVp9: true, canHevcMain10: false })
+    tpEq("caps 1080 max h", caps.maxH, 1080)
+    tpEq("caps 1080 dec h", caps.decH, 1080)
+    tpEq("caps 1080 codecs", caps.codecs, "h264,hevc,vp9")
+    tpCheck("caps 1080 no hdr", not caps.hdr)
+    ' a 4K device with its output set to 1080p: the screen
+    ' is 1080 but the probes (level 5.1) support 2160, so
+    ' the class may raise dec_h to the probe ceiling
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "4K/UHD", canH264: true, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
+    tpEq("caps downscaled max h", caps.maxH, 1080)
+    tpEq("caps downscaled dec h", caps.decH, 2160)
+    ' an 8K-class panel with 1080p output and answering
+    ' probes: the class term (4320) is capped at what the
+    ' probes support (2160) — the class never raises dec_h
+    ' above the probe ceiling
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "8K/UHD", canH264: true, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
+    tpEq("caps 8k class capped dec h", caps.decH, 2160)
+    ' no probe answered at all on a 4K-class set: the
+    ' class term applies uncapped, the last evidence
+    ' standing
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "4K/UHD", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
+    tpEq("caps no probes class fills dec h", caps.decH, 2160)
+    tpEq("caps hevc implied by main10", pbCapsFromDevice({ videoMode: "2160p60", displayW: 3840, displayH: 2160, displayType: "4K/UHD", canH264: true, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: true }).codecs, "h264,hevc")
+    ' nothing readable: heights omitted, h264 stands
+    caps = pbCapsFromDevice({ videoMode: "", displayW: 0, displayH: 0, displayType: "", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
+    tpEq("caps unknown max h", caps.maxH, 0)
+    tpEq("caps unknown query", pbCapsQuery(caps), "&codecs=h264&hdr=0")
+    tpEq("caps invalid raw", pbCapsQuery(pbCapsFromDevice(invalid)), "&codecs=h264&hdr=0")
+
+    ' playable paths: video takes q=auto + caps, the rest
+    ' keeps q=original; confirm4k rides the re-ask
+    movie = tpItem("movie", "5")
+    cq = "&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1"
+    tpEq("path auto caps", pbPlayablePath(movie, cq), "/api/player/playable/movie/5?q=auto&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1")
+    track = tpItem("track", "7")
+    tpEq("path track original", pbPlayablePath(track, cq), "/api/player/playable/track/7?q=original")
+    tpEq("path confirm", pbPlayablePathConfirm(movie, "", "original"), "/api/player/playable/movie/5?q=auto&confirm4k=original")
+
+    ' the needs_choice default pick (the sheet's opening
+    ' button + the autoplay self-answer): "original" only
+    ' when offered AND the file plays as it is by the
+    ' server's plays_as_is test — codec (the offer itself
+    ' proves the codec leg), height vs dec_h, HDR (the
+    ' why carries it: "converted for this screen" means
+    ' plays_as_is passed; "can't play as it is" with the
+    ' codec offered and the height fine can only be HDR)
+    caps2160 = { maxH: 2160, decH: 2160, codecs: "h264,hevc", hdr: true }
+    caps1080 = { maxH: 1080, decH: 1080, codecs: "h264,hevc", hdr: false }
+    tpEq("default original plays as is", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "converted for this screen", height: 2160 }, caps2160), "original")
+    tpEq("default original height slack", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "converted for this screen", height: 2200 }, caps2160), "original")
+    tpEq("default height past dec h converts", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "converted for this screen", height: 2160 }, caps1080), "convert")
+    tpEq("default hdr leg converts", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "this device can't play this file as it is", height: 2160 }, caps2160), "convert")
+    tpEq("default too big converts", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "too big for this connection", height: 2160 }, caps2160), "convert")
+    tpEq("default no dec h known", pbNeedsChoiceDefault({ options: ["convert", "original"], reason: "converted for this screen", height: 2160 }, invalid), "original")
+    tpEq("default convert only", pbNeedsChoiceDefault({ options: ["convert"] }, caps2160), "convert")
+    tpEq("default copy only is none", pbNeedsChoiceDefault({ options: ["get_copy"] }, caps2160), "")
+    tpEq("default invalid is none", pbNeedsChoiceDefault(invalid, caps2160), "")
+    tpEq("default no options is none", pbNeedsChoiceDefault({ reason: "x" }, caps2160), "")
+
+    ' the 4K sheet's buttons: the options the server sent,
+    ' in Android's order, get_copy gated on the offer
+    btns = pbChoiceButtons({ options: ["convert", "original", "get_copy"], quality: "1080p", item_id: 5, copy: { library_id: 3, library: "Movies" } })
+    tpEq("buttons full count", btns.Count(), 4)
+    tpEq("buttons convert label", btns[0].label, "Convert to 1080p")
+    tpEq("buttons original label", btns[1].label, "Play the original")
+    tpEq("buttons copy label", btns[2].label, "Get a copy in Movies")
+    tpEq("buttons cancel label", btns[3].label, "Not now")
+    btns = pbChoiceButtons({ options: ["convert"], quality: "720p" })
+    tpEq("buttons convert only count", btns.Count(), 2)
+    tpEq("buttons convert only first", btns[0].id, "convert")
+    btns = pbChoiceButtons({ options: ["convert", "get_copy"], quality: "1080p", item_id: 5 })
+    tpEq("buttons copy needs the offer", btns.Count(), 2)
+    tpEq("buttons invalid just cancel", pbChoiceButtons(invalid).Count(), 1)
+
+    ' the get_copy request body (not a confirm value: the
+    ' copies endpoint's own shape)
+    tpEq("copy body", pbCopyRequestBody({ item_id: 5, copy: { library_id: 3, library: "Movies" } }), "{""media_id"": 5, ""media_source"": ""library"", ""library_id"": 3}")
+    tpEq("copy body no offer", pbCopyRequestBody({ item_id: 5 }), "")
+    tpEq("copy body no item", pbCopyRequestBody({ copy: { library_id: 3 } }), "")
+    tpEq("copy body invalid", pbCopyRequestBody(invalid), "")
+
+    ' the playable parse keeps the signed twins + the ask
+    parsed = pbParsePlayable({
+        url: "/api/player/transcode/movie/5?q=1080p",
+        stream_url: "/api/player/token-transcode/movie/5?q=1080p&ct=tok",
+        stream_fallback_url: "/api/player/token-transcode/movie/5?q=720p&ct=tok2",
+        stream_transcode_url: "/api/player/token-transcode/movie/5?q=original&ct=tok3",
+        mime: "video/mp4", duration: 100.0, file_id: 3
+    })
+    tpEq("parse fallback twin", parsed.streamFallbackUrl, "/api/player/token-transcode/movie/5?q=720p&ct=tok2")
+    tpEq("parse transcode twin", parsed.streamTranscodeUrl, "/api/player/token-transcode/movie/5?q=original&ct=tok3")
+    tpEq("parse mime", parsed.mime, "video/mp4")
+    tpEq("parse mode unset", parsed.mode, "")
+    tpCheck("parse no choice", parsed.needsChoice = invalid)
+    ' an external answer: the address rides in url with no
+    ' stream_url by design, and the mode says so
+    ext = pbParsePlayable({ mode: "external", url: "https://cdn.example/x.mp4", mime: "video/mp4" })
+    tpEq("parse external mode", ext.mode, "external")
+    tpEq("parse external url", ext.url, "https://cdn.example/x.mp4")
+    tpEq("parse external no twin", ext.streamUrl, "")
+    asked = pbParsePlayable({ success: true, needs_choice: { options: ["original"], message: "This is a 4K file." } })
+    tpCheck("parse choice kept", asked.needsChoice <> invalid)
+    tpEq("parse choice message", asked.needsChoice.message, "This is a 4K file.")
+
+    ' transcode detection + the node's format: a
+    ' conversion is mp4 and a playlist is hls whatever the
+    ' mime says; anything else takes the answer's mime
+    tpCheck("transcode url seen", pbIsTokenTranscodeUrl("http://h/api/player/token-transcode/movie/5?q=1080p&ct=t"))
+    tpCheck("stream url not transcode", not pbIsTokenTranscodeUrl("http://h/api/player/token-stream/movie/5?ct=t"))
+    tpEq("format transcode mp4", pbStreamFormatFor("http://h/api/player/token-transcode/movie/5?ct=t", "video/mp4"), "mp4")
+    tpEq("format transcode beats mime", pbStreamFormatFor("http://h/api/player/token-transcode/movie/5?ct=t", "video/x-matroska"), "mp4")
+    tpEq("format hls", pbStreamFormatFor("http://h/live/stream.m3u8?ct=t", ""), "hls")
+    tpEq("format mkv from mime", pbStreamFormatFor("http://h/api/player/token-stream/movie/5?ct=t", "video/x-matroska"), "mkv")
+    tpEq("format no mime unset", pbStreamFormatFor("http://h/api/player/token-stream/movie/5?ct=t", ""), "")
+    tpEq("mime mp4", pbMimeStreamFormat("video/mp4"), "mp4")
+    tpEq("mime quicktime is mp4", pbMimeStreamFormat("video/quicktime"), "mp4")
+    tpEq("mime webm", pbMimeStreamFormat("video/webm"), "webm")
+    tpEq("mime mp3", pbMimeStreamFormat("audio/mpeg"), "mp3")
+    tpEq("mime flac", pbMimeStreamFormat("audio/flac"), "flac")
+    tpEq("mime m4a", pbMimeStreamFormat("audio/mp4"), "m4a")
+    tpEq("mime ogg", pbMimeStreamFormat("audio/ogg"), "ogg")
+    tpEq("mime wav", pbMimeStreamFormat("audio/wav"), "wav")
+    tpEq("mime aac", pbMimeStreamFormat("audio/aac"), "aac")
+    tpEq("mime wma", pbMimeStreamFormat("audio/x-ms-wma"), "wma")
+    tpEq("mime avi unset", pbMimeStreamFormat("video/x-msvideo"), "")
+    tpEq("mime octet unset", pbMimeStreamFormat("application/octet-stream"), "")
+    tpEq("mime empty unset", pbMimeStreamFormat(""), "")
+
+    ' query arg surgery
+    tpEq("strip arg keeps rest", pbStripUrlArg("http://h/x?q=1&audio=2&ct=t", "audio"), "http://h/x?q=1&ct=t")
+    tpEq("strip only arg", pbStripUrlArg("http://h/x?audio=2", "audio"), "http://h/x")
+    tpEq("strip absent stands", pbStripUrlArg("http://h/x?q=1", "audio"), "http://h/x?q=1")
+    tpEq("with arg appends", pbWithUrlArg("http://h/x?ct=t", "t", "600"), "http://h/x?ct=t&t=600")
+    tpEq("with arg replaces", pbWithUrlArg("http://h/x?ct=t&t=5", "t", "600"), "http://h/x?ct=t&t=600")
+    tpEq("with arg first", pbWithUrlArg("http://h/x", "t", "600"), "http://h/x?t=600")
+
+    ' the /start flow: address, path, answer, position map
+    turl = "http://h:8008/api/player/token-transcode/movie/5?q=1080p&ct=tok"
+    tpEq("start url", pbStartUrl(turl, "600"), "http://h:8008/api/player/token-transcode/movie/5/start?q=1080p&ct=tok&t=600")
+    tpEq("start path", pbStartPath("http://h:8008", turl, "600"), "/api/player/token-transcode/movie/5/start?q=1080p&ct=tok&t=600")
+    tpEq("start path outside base", pbStartPath("http://h:8008", "http://other/x?ct=t", "600"), "")
+    tpEq("seek load url", pbSeekLoadUrl(turl, "598.5"), "http://h:8008/api/player/token-transcode/movie/5?q=1080p&ct=tok&t=598.5")
+    ans = pbParseStartAnswer({ success: true, start: 598.5, seek: 598.5 })
+    tpCheck("start answer has", ans.has)
+    tpEq("start answer start", ans.startSec, 598.5)
+    tpEq("start answer seek", ans.seekSec, 598.5)
+    ans = pbParseStartAnswer({ start: 12.0 })
+    tpCheck("start answer partial", ans.has and ans.seekSec = 12.0)
+    tpCheck("start answer invalid", not pbParseStartAnswer(invalid).has)
+    tpCheck("start answer empty", not pbParseStartAnswer({ success: true }).has)
+    tpEq("real pos maps", pbRealPosMs(598.5, 2000&), 600500&)
+    tpEq("real pos zero start", pbRealPosMs(0.0, 2000&), 2000&)
+
+    ' track picks on a conversion
+    tpEq("track url audio", pbTranscodeTrackUrl("http://h/tc/movie/5?q=original&ct=tok", 2, -1), "http://h/tc/movie/5?q=original&ct=tok&audio=2")
+    tpEq("track url audio burn", pbTranscodeTrackUrl("http://h/tc/movie/5?q=original&ct=tok", 2, 1), "http://h/tc/movie/5?q=original&ct=tok&audio=2&burn=1")
+    tpEq("track url repick", pbTranscodeTrackUrl("http://h/tc/movie/5?q=original&ct=tok&audio=2&burn=1", -1, -1), "http://h/tc/movie/5?q=original&ct=tok")
+    tpEq("track url drops t", pbTranscodeTrackUrl("http://h/tc/movie/5?q=original&ct=tok&t=30", 0, -1), "http://h/tc/movie/5?q=original&ct=tok&audio=0")
+
+    ' the server track list (a conversion's sheet): the
+    ' route path, and the answer shaped into sheet rows —
+    ' audio with its server index (the &audio= value),
+    ' subtitles with their burn number (the n in s<n>,
+    ' embedded image subs only)
+    tpEq("tracks path", pbTracksPath(movie), "/api/player/tracks/movie/5")
+    tracks = pbParseServerTracks({
+        audio: [
+            { index: 0, language: "eng", title: "", codec: "aac", channels: 2 },
+            { index: 1, language: "jpn", title: "Commentary", codec: "ac3", channels: 6 },
+            { language: "", codec: "flac", channels: 1 }
+        ],
+        subtitles: [
+            { id: "s0", language: "eng", kind: "image", codec: "hdmv_pgs_subtitle", external: false },
+            { id: "s1", language: "eng", kind: "text", codec: "subrip", forced: true, external: false },
+            { id: "x0", language: "spa", kind: "text", external: true },
+            { id: "s2", language: "", kind: "image", ai: true, low_confidence: true, external: false }
+        ]
+    })
+    tpCheck("tracks has", tracks.has)
+    tpEq("tracks audio count", tracks.audio.Count(), 3)
+    tpEq("tracks audio idx", tracks.audio[0].index, 0)
+    tpEq("tracks audio label", tracks.audio[0].label, "eng")
+    tpEq("tracks audio detail", tracks.audio[0].detail, "Stereo · AAC")
+    tpEq("tracks audio titled", tracks.audio[1].label, "jpn · Commentary")
+    tpEq("tracks audio 51", tracks.audio[1].detail, "5.1 · AC3")
+    tpEq("tracks audio positional idx", tracks.audio[2].index, 2)
+    tpEq("tracks audio unnamed", tracks.audio[2].label, "Audio 3")
+    tpEq("tracks audio mono", tracks.audio[2].detail, "Mono · FLAC")
+    tpEq("tracks subs count", tracks.subs.Count(), 4)
+    tpEq("tracks sub image burns", tracks.subs[0].burn, 0)
+    tpEq("tracks sub text no burn", tracks.subs[1].burn, -1)
+    tpEq("tracks sub forced detail", tracks.subs[1].detail, "Forced")
+    tpEq("tracks sub sidecar no burn", tracks.subs[2].burn, -1)
+    tpEq("tracks sub sidecar detail", tracks.subs[2].detail, "File")
+    tpEq("tracks sub ai burns", tracks.subs[3].burn, 2)
+    tpEq("tracks sub ai label", tracks.subs[3].label, "Unknown language (AI)")
+    tpEq("tracks sub ai detail", tracks.subs[3].detail, "low confidence")
+    tpCheck("tracks invalid has not", not pbParseServerTracks(invalid).has)
+    tpCheck("tracks empty has not", not pbParseServerTracks({ success: true }).has)
+
+    ' a conversion's duration estimate when the answer
+    ' carried none: the /start offset + the loaded
+    ' remainder the node reports
+    tpEq("duration estimate", pbTranscodeDurationMs(600.0, 5400000&), 6000000&)
+    tpEq("duration estimate snap", pbTranscodeDurationMs(598.5, 2000&), 600500&)
+    tpEq("duration estimate none yet", pbTranscodeDurationMs(600.0, 0&), 0&)
+
+    ' the node-error decision matrix, in the order the
+    ' tries run: a direct-play error with a fallback on
+    ' offer switches FIRST (even on a token address — the
+    ' conversion is the answer's own remedy); the re-fetch
+    ' (the 401 rule) runs when there is no fallback to try
+    ' or the fallback itself failed
+    tpEq("error direct token falls back first", pbNodeErrorAction(true, false, false, true, false), "fallback")
+    tpEq("error retried falls back", pbNodeErrorAction(true, true, false, true, false), "fallback")
+    tpEq("error direct falls back", pbNodeErrorAction(false, false, false, true, false), "fallback")
+    tpEq("error token no fallback refetch", pbNodeErrorAction(true, false, false, false, false), "refetch")
+    tpEq("error fallback spent refetch", pbNodeErrorAction(true, false, false, true, true), "refetch")
+    tpEq("error transcode no fallback", pbNodeErrorAction(true, true, true, true, false), "show")
+    tpEq("error transcode first refetch", pbNodeErrorAction(true, false, true, false, false), "refetch")
+    tpEq("error transcode fallback field refetch", pbNodeErrorAction(true, false, true, true, false), "refetch")
+    tpEq("error fallback spent shows", pbNodeErrorAction(true, true, false, true, true), "show")
+    tpEq("error no fallback shows", pbNodeErrorAction(false, false, false, false, false), "show")
+
+    ' the long-pause re-ask rule (5 h against a 6 h TTL)
+    tpCheck("reask none in hand", not pbReaskDue(0&, 99999999&))
+    tpCheck("reask fresh", not pbReaskDue(10000000&, 10060000&))
+    tpCheck("reask at 5h not yet", not pbReaskDue(10000000&, 28000000&))
+    tpCheck("reask past 5h", pbReaskDue(10000000&, 28000001&))
+
+    ' the log scrub: ct= is a credential, it never prints
+    tpEq("scrub mid", pbScrubCt("http://h/api/player/token-stream/movie/5?ct=SECRET&part=1"), "http://h/api/player/token-stream/movie/5?ct=***&part=1")
+    tpEq("scrub at end", pbScrubCt("http://h/x?part=1&ct=SECRET"), "http://h/x?part=1&ct=***")
+    tpEq("scrub bare query", pbScrubCt("ct=SECRET&x=1"), "ct=***&x=1")
+    tpEq("scrub clean stands", pbScrubCt("http://h/x?part=1"), "http://h/x?part=1")
+    tpEq("scrub lookalike stands", pbScrubCt("http://h/x?xct=SECRET"), "http://h/x?xct=SECRET")
+    tpEq("scrub empty value", pbScrubCt("http://h/x?ct=&a=1"), "http://h/x?ct=***&a=1")
 end sub
 
 sub tpTestUpNext()
@@ -528,6 +791,8 @@ sub main()
     tpTestBodies()
     print "== stream resolution =="
     tpTestStream()
+    print "== stream contract =="
+    tpTestContract()
     print "== up next =="
     tpTestUpNext()
     print "== previous =="

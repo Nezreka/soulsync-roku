@@ -2422,7 +2422,7 @@ sub handleDeepLink(args as dynamic)
             ' TODO(milestone: shell prompts): surface the prompt.
             parsed = plParse(raw)
             if not parsed.ok
-                print "SoulSync: pairing link problem: "; parsed.message
+                print "SoulSync: pairing link problem: "; pbScrubCt(parsed.message)
             else
                 record = vaultLoad()
                 pairedFp = ""
@@ -2438,8 +2438,27 @@ sub handleDeepLink(args as dynamic)
     end if
     ' TODO(milestone: deeplink): route contentId/mediaType like the Android
     ' TV app's deep-link scroll-to handling.
-    print "SoulSync: deep link "; args
+    ' The args are logged scrubbed: a launch argument can
+    ' carry an address, and a ?ct= value is a credential
+    ' (pbScrubCt cuts it) — raw args never reach print.
+    print "SoulSync: deep link "; msScrubbedArgs(args)
 end sub
+
+' Launch args as a log-safe string: string values only,
+' each passed through pbScrubCt (playerlogic) so any
+' token an address carries is cut before it prints.
+function msScrubbedArgs(args as dynamic) as string
+    if type(args) <> "roAssociativeArray" then return ""
+    out = ""
+    for each k in args
+        v = args[k]
+        if type(v) = "String" or type(v) = "roString"
+            if out <> "" then out = out + " "
+            out = out + k + "=" + pbScrubCt(v)
+        end if
+    end for
+    return out
+end function
 
 ' ------------------------------------------------------------ exit confirm
 
