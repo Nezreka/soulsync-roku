@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="RendezvousTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="codeHash" type="string" value="" />
+    <field id="baseUrl" type="string" value="https://connect.ssync.net" />
+    <field id="mode" type="string" value="lookup" />
+    <!-- outputs -->
+    <field id="outcome" type="string" value="" />
+    <field id="userMessage" type="string" value="" />
+    <field id="failureReason" type="string" value="" />
+    <field id="retryAfterSeconds" type="integer" value="0" />
+    <field id="sealedAnswer" type="string" value="" />
+    <field id="answer" type="assocarray" />
+    <field id="statusOk" type="boolean" value="false" />
+    <field id="statusVersion" type="string" value="" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/RendezvousTask.brs" />
+</component>

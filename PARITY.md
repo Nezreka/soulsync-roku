@@ -9,6 +9,26 @@ tokens, same layout, same words, same focus behavior, verified with
 side-by-side screenshots per screen. Full rules in
 [docs/design-parity.md](docs/design-parity.md).
 
+**Every page gets its own study before it is built** (Boulder, Dec 10,
+2026): for each screen, a `docs/pages/<screen>.md` written from the
+Android code first — how the page actually works, where its state lives
+(server / profile / device), which endpoints it calls and when, focus
+and navigation behavior, empty/error/edge states, and anything global it
+must honor (see docs/how-it-works.md). No screen is built from the
+inventory alone, and no behavior is guessed: what the study cannot
+establish from code gets flagged as unknown.
+
+**Home layout device key — settled Dec 10, 2026 from the server contract**
+(core/player/home_layout.py): a layout is per profile, per screen, where
+a screen is a device id the client makes once and keeps (8–64 chars of
+[A-Za-z0-9_-]); "*" is the profile's shared layout, used when the user
+turns on "Sync this Home order with Web & TV". Android fetch/save uses
+the fixed string "android-phone" (its reset default "phone" is actually
+rejected by the server's id rule — an Android-side quirk, not a model to
+copy). Roku generates its own persistent screen id (e.g. "roku-" plus a
+kept random suffix, stored with the pairing record) and uses it for
+fetch, save, and reset. Roku is never labeled a phone.
+
 ## Pairing (SoulSync Connect)
 
 - [ ] Pairing code entry (16-character code, on-screen keyboard)
@@ -61,8 +81,9 @@ side-by-side screenshots per screen. Full rules in
 
 - [ ] Channel lineup + now-playing schedule (same schedule math as desktop:
       FNV-1a / mulberry32 parity where the Android TV app mirrors it)
-- [ ] Reminders
 - [ ] Favorites
+      (No Reminders item: they do not exist in the Android app — Boulder
+      confirmed Dec 10, 2026. Removed from scope.)
 
 ## More
 

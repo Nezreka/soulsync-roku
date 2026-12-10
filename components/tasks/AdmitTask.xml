@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="AdmitTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="operation" type="string" value="redeem" />
+    <field id="baseUrl" type="string" value="" />
+    <field id="certFingerprint" type="string" value="" />
+    <field id="code" type="string" value="" />
+    <field id="deviceName" type="string" value="" />
+    <field id="token" type="string" value="" />
+    <field id="profileId" type="string" value="" />
+    <field id="pin" type="string" value="" />
+    <field id="password" type="string" value="" />
+    <!-- outputs -->
+    <field id="outcome" type="string" value="" />
+    <field id="message" type="string" value="" />
+    <field id="deviceToken" type="string" value="" />
+    <field id="deviceId" type="integer" value="0" />
+    <field id="pickSeconds" type="integer" value="0" />
+    <field id="profiles" type="array" />
+    <field id="pickedProfileId" type="string" value="" />
+    <field id="pickedProfileName" type="string" value="" />
+    <field id="pinningMode" type="string" value="" />
+    <field id="probeAlive" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/AdmitTask.brs" />
+</component>

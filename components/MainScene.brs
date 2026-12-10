@@ -9,6 +9,7 @@ sub init()
     m.pairingScreen = m.top.findNode("pairingScreen")
 
     m.sidebar.observeField("selectedDestination", "onDestinationSelected")
+    m.pairingScreen.observeField("paired", "onPairingCompleted")
 
     if isPaired()
         showShell()
@@ -26,6 +27,10 @@ end function
 sub showPairing()
     m.pairingScreen.visible = true
     m.pairingScreen.setFocus(true)
+end sub
+
+sub onPairingCompleted()
+    if m.pairingScreen.paired = true then showShell()
 end sub
 
 sub showShell()
