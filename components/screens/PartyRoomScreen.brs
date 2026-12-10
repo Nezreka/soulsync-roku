@@ -75,6 +75,13 @@ sub onThemeData()
     if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
         if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+        ' The rows read the theme too (accent labels, ready
+        ' colors, pills), and the theme is NOT part of the
+        ' poll signature — before the signature skip, the
+        ' next poll's unconditional rebuild repainted them;
+        ' now a late theme must repaint explicitly, or a
+        ' quiet room keeps the default theme's colors.
+        if m.lastBuildSig <> "" then buildRows()
     end if
 end sub
 
@@ -103,6 +110,7 @@ sub resetRoomState()
     m.ownPressAtMs = 0&
     m.firstBuildDone = false
     m.joinedOnce = false
+    m.lastBuildSig = ""
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
@@ -365,7 +373,11 @@ sub absorb(p as object)
     m.party = p
     m.prevStatus = p.status
     m.loadingGroup.visible = false
-    buildRows()
+    ' The poll lands every 2s, but the rows only change
+    ' when the room does: rebuild when the build signature
+    ' moved, skip the teardown/rebuild when it did not
+    ' (buildRows records the signature of what it drew).
+    if currentBuildSignature() <> m.lastBuildSig then buildRows()
     if oldStatus <> "" and wpIsLobby(oldStatus) and p.status = "playing" and not m.busy
         launch(p)
     end if
@@ -484,7 +496,117 @@ sub buildRows()
         if not restored then m.focusRowIdx = firstFocusableRow()
     end if
     applyRowFocus()
+    ' Record what this build drew, so absorb() can skip
+    ' the rebuild when the next poll changes nothing.
+    m.lastBuildSig = currentBuildSignature()
 end sub
+
+' ------------------------------------------------ build signature
+
+' The signature of everything buildRows() can draw, so
+' the 2s poll only pays the teardown/rebuild when the
+' room actually changed. Two parts: the parsed envelope
+' (partyEnvelopeSignature) and the local state the rows
+' also read — the note line, the lobby mute, the
+' reaction limiter's cooling flag, the gone branch.
+' buildRows() itself stores the signature of what it
+' drew in m.lastBuildSig (every caller — say(), the
+' note timer, the action handlers — rebuilds directly
+' and so refreshes it); absorb() compares and skips.
+function currentBuildSignature() as string
+    parts = []
+    if m.gone
+        parts.Push("gone")
+    else if m.party = invalid
+        parts.Push("noparty")
+    else
+        parts.Push(partyEnvelopeSignature(m.party))
+    end if
+    parts.Push("note=" + m.note)
+    if m.lobbyMuted then parts.Push("muted") else parts.Push("unmuted")
+    if nowMs() < m.limiter.coolUntil then parts.Push("cooling") else parts.Push("cooled")
+    out = ""
+    for each pt in parts
+        if out <> "" then out = out + "|"
+        out = out + pt
+    end for
+    return out
+end function
+
+' Every envelope field buildRoomRows / buildSidePanel
+' (or a wp* helper they call) reads, at the granularity
+' it is drawn: the two time-dependent texts ride as
+' their exact strings (the headline carries the
+' scheduled countdown at minute granularity and the
+' live clock at second granularity; the break pill's
+' label carries the cooldown at minute granularity),
+' so the signature moves exactly when the words would.
+function sigFlag(b as boolean) as string
+    if b then return "1"
+    return "0"
+end function
+
+function sigInt(v as integer) as string
+    if v < 0 then return "-" + iplIntStr(-v)
+    return iplIntStr(v)
+end function
+
+function partyEnvelopeSignature(p as object) as string
+    s = "id=" + p.id
+    s = s + "|st=" + p.status
+    s = s + "|t=" + p.title
+    s = s + "|ty=" + p.itemType + "|iid=" + p.itemId
+    s = s + "|host=" + sigFlag(p.isHost) + sigFlag(p.isMember) + sigFlag(p.canControl) + sigFlag(p.majorityReady)
+    s = s + "|cm=" + p.controlMode
+    s = s + "|mc=" + iplIntStr(p.memberCount) + "|rc=" + iplIntStr(p.readyCount)
+    if p.hasHostProfile then s = s + "|hp=" + p.hostProfile.name else s = s + "|hp="
+    s = s + "|sub=" + p.meta.subtitle
+    effStartAt = -1.0
+    if m.top.startAtSec >= 0
+        effStartAt = m.top.startAtSec
+    else if p.meta.hasStartAt
+        effStartAt = p.meta.startAt
+    end if
+    s = s + "|sa=" + sigInt(int(effStartAt))
+    ' the state card's headline and the primary pill, as
+    ' drawn (wpPrimary's inputs are all covered above or
+    ' derived here the same way buildRoomRows does)
+    canStart = wpCanStart(p)
+    me = wpMe(p)
+    meReady = false
+    if me <> invalid then meReady = me.ready
+    prim = wpPrimary(p, canStart, meReady, wpOnMyBreak(p))
+    s = s + "|prim=" + prim
+    s = s + "|head=" + wpRoomHeadline(p, nowSec(), wpBreakName(p))
+    s = s + "|plabel=" + wpPrimaryLabel(prim, effStartAt >= 0, effStartAt, p, nowSec())
+    pb = wpPauseButton(p, wpBreakName(p), wpOnMyBreak(p))
+    s = s + "|pause=" + pb.label + sigFlag(pb.enabled)
+    s = s + "|hint=" + wpRoomHint(p, canStart)
+    s = s + "|eye=" + wpEyebrow(p)
+    ' the break pill (label at minute granularity) and
+    ' the break state the member list marks
+    s = s + "|brk=" + wpBreakLabel(p.peeCooldownRemaining, p.hasPeeBreak)
+    s = s + "|pee=" + sigFlag(p.hasPeeBreak) + iplIntStr(p.peeProfileId) + sigFlag(p.hasPeeProfile)
+    if p.hasPeeProfile then s = s + p.peeProfile.name
+    ' the lobby-music line and its row
+    s = s + "|lob=" + wpLobbyMusicLine(p)
+    if p.hasLobbyTrack then s = s + "|lt=" + p.lobbyTrack.trackId + "," + p.lobbyTrack.title + "," + p.lobbyTrack.artist
+    ' the member list, in order (name, state inputs)
+    for each mem in p.members
+        s = s + "|m=" + iplIntStr(mem.profileId) + "," + mem.profile.name + "," + sigFlag(mem.ready) + "," + mem.status + "," + sigFlag(mem.isHost) + "," + sigFlag(mem.you)
+    end for
+    ' the chat: every message's id + kind (the panel's
+    ' last-five selection depends on the whole sequence),
+    ' plus the name + body of the five lines it draws
+    s = s + "|msgs=" + iplIntStr(p.messages.Count())
+    for each msg in p.messages
+        s = s + "," + iplIntStr(msg.id) + ":" + msg.kind
+    end for
+    for each ln in wpChatLines(p)
+        s = s + "|chat=" + ln.name + ">" + ln.body
+    end for
+    return s
+end function
 
 function firstFocusableRow() as integer
     for ri = 0 to m.rows.Count() - 1

@@ -42,6 +42,14 @@ sub resetStartState()
     m.loaded = false
     m.revoked = false
     m.baseUrl = ""
+    ' A decode in flight belongs to the old page/profile —
+    ' stop it, or its completion would draw stale data
+    ' over the reset (the Home/Library task pattern).
+    if m.decodeTask <> invalid
+        m.decodeTask.control = "STOP"
+        m.top.removeChild(m.decodeTask)
+    end if
+    m.decodeTask = invalid
     m.lastHttpCode = 0
     m.lastResponseBody = ""
     m.phase = "picker"
@@ -196,18 +204,16 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     if tag = "catalog"
         m.catalogDone = true
         if outcome = "success"
-            m.catalog = hmDecodeCatalog(data)
-            m.candidates = wpPartyCandidates(m.catalog, m.query, m.baseUrl)
+            ' The decode runs on CatalogDecodeTask, not
+            ' this thread — the picker keeps its loading
+            ' state until onDecodeDone lands (see below).
+            startCatalogDecode(data)
         else
             m.loadFailed = true
             m.catalog = { movies: [], shows: [], recentEpisodes: [], youtube: [], kinds: { movies: false, shows: false, youtube: false }, libraries: [], watched: { movie: {}, episode: {}, youtube: {} } }
             m.candidates = []
+            finishCatalogLoad()
         end if
-        if not m.loaded
-            m.loaded = true
-            m.loadingGroup.visible = false
-        end if
-        buildRows()
         return
     end if
     if tag = "create"
@@ -232,6 +238,59 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         buildRows()
         return
     end if
+end sub
+
+' ------------------------------------------------ catalog decode
+
+' The catalog decode runs on the shared CatalogDecodeTask:
+' hmDecodeCatalog walks the whole library, and on a large
+' one it blows the render thread's watchdog (the Home
+' kill, Dec 11 2026). The page stays in its loading state
+' until the decode lands in onDecodeDone.
+sub startCatalogDecode(data as dynamic)
+    task = CreateObject("roSGNode", "CatalogDecodeTask")
+    if task = invalid
+        ' No task, no page: decode inline as a last
+        ' resort rather than sit on the loading state.
+        m.catalog = hmDecodeCatalog(data)
+        m.candidates = wpPartyCandidates(m.catalog, m.query, m.baseUrl)
+        finishCatalogLoad()
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onDecodeDone")
+    task.catalogData = data
+    m.decodeTask = task
+    task.control = "RUN"
+end sub
+
+sub onDecodeDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.decodeTask
+    if task = invalid then return
+    if task <> m.decodeTask
+        ' A superseded decode (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.decodeTask = invalid
+    m.top.removeChild(task)
+    ' A revocation that landed mid-decode: draw nothing,
+    ' fire nothing.
+    if m.revoked then return
+    m.catalog = task.catalogOut
+    m.candidates = wpPartyCandidates(m.catalog, m.query, m.baseUrl)
+    finishCatalogLoad()
+end sub
+
+sub finishCatalogLoad()
+    if not m.loaded
+        m.loaded = true
+        m.loadingGroup.visible = false
+    end if
+    buildRows()
 end sub
 
 ' ------------------------------------------------------------ rows

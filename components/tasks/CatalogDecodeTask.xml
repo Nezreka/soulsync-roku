@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  CatalogDecodeTask — the shared video-catalog decode,
+  off the render thread: takes the parsed catalog JSON
+  body and returns hmDecodeCatalog(body).
+
+  Why: hmDecodeCatalog walks the whole catalog (every
+  movie, show and episode array), and on a large library
+  it takes longer than the render thread's watchdog
+  allows — the same kill that hit Home (EXIT_SYSTEM_KILL,
+  Dec 11 2026). Home and Library grew their own build
+  tasks; the screens that only need the decode (Party
+  Start's picker, Collection's member resolution) share
+  this one instead. A Task thread has no such budget;
+  the screen keeps its loading state until `done`.
+
+  Contract: input `catalogData` (the parsed body),
+  output `catalogOut` (the decoded catalog — hmDecodeCatalog
+  never returns invalid; a non-AA body yields the empty
+  catalog), `done`.
+-->
+<component name="CatalogDecodeTask" extends="Task">
+  <interface>
+    <!-- input -->
+    <field id="catalogData" type="assocarray" />
+    <!-- outputs -->
+    <field id="catalogOut" type="assocarray" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/CatalogDecodeTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

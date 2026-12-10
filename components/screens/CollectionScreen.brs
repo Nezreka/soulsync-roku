@@ -35,6 +35,14 @@ sub resetCollectionState()
     m.loaded = false
     m.revoked = false
     m.baseUrl = ""
+    ' A decode in flight belongs to the old page/profile —
+    ' stop it, or its completion would draw stale data
+    ' over the reset (the Home/Library task pattern).
+    if m.decodeTask <> invalid
+        m.decodeTask.control = "STOP"
+        m.top.removeChild(m.decodeTask)
+    end if
+    m.decodeTask = invalid
     m.collections = invalid
     m.catalog = invalid
     m.collectionsDone = false
@@ -111,15 +119,70 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         m.collectionsDone = true
         if outcome = "success" then m.collections = hmParseCollections(data)
     else if tag = "catalog"
+        if outcome = "success"
+            ' The decode runs on CatalogDecodeTask, not
+            ' this thread — catalogDone (and the join
+            ' below) wait for onDecodeDone.
+            startCatalogDecode(data)
+            return
+        end if
         m.catalogDone = true
-        if outcome = "success" then m.catalog = hmDecodeCatalog(data)
     end if
+    maybeFinishCollectionLoad()
+end sub
+
+sub maybeFinishCollectionLoad()
     if m.collectionsDone and m.catalogDone and not m.loaded
         m.loaded = true
         m.loadingGroup.visible = false
         resolveCollection()
         buildRows()
     end if
+end sub
+
+' ------------------------------------------------ catalog decode
+
+' The catalog decode runs on the shared CatalogDecodeTask:
+' hmDecodeCatalog walks the whole library, and on a large
+' one it blows the render thread's watchdog (the Home
+' kill, Dec 11 2026). The page stays in its loading state
+' until the decode lands in onDecodeDone.
+sub startCatalogDecode(data as dynamic)
+    task = CreateObject("roSGNode", "CatalogDecodeTask")
+    if task = invalid
+        ' No task, no page: decode inline as a last
+        ' resort rather than sit on the loading state.
+        m.catalog = hmDecodeCatalog(data)
+        m.catalogDone = true
+        maybeFinishCollectionLoad()
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onDecodeDone")
+    task.catalogData = data
+    m.decodeTask = task
+    task.control = "RUN"
+end sub
+
+sub onDecodeDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.decodeTask
+    if task = invalid then return
+    if task <> m.decodeTask
+        ' A superseded decode (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.decodeTask = invalid
+    m.top.removeChild(task)
+    ' A revocation that landed mid-decode: draw nothing,
+    ' fire nothing.
+    if m.revoked then return
+    m.catalog = task.catalogOut
+    m.catalogDone = true
+    maybeFinishCollectionLoad()
 end sub
 
 sub resolveCollection()
