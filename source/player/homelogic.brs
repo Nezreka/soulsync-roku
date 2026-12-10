@@ -1706,10 +1706,32 @@ function hmBuildCopies(catalog as object) as object
     end for
     mg = hmCopiesGroup(catalog.movies, "movie", catalog.libraries, fourK)
     sg = hmCopiesGroup(catalog.shows, "show", catalog.libraries, fourK)
+    ' Episode id -> owning show, and title -> show, built
+    ' ONCE here. hmTvContinueCard used to find an episode's
+    ' show by scanning every show and every episode array
+    ' per card (converting each episode id to text as it
+    ' went); on a real library that blew the Roku
+    ' component-thread watchdog while the home shelves
+    ' built (device execution timeout &h23, Dec 11 2026).
+    ' First show in catalog order wins an episode id,
+    ' matching the old scan; the title map keeps the old
+    ' per-card build's last-wins assignment.
+    byEpisode = {}
+    byTitle = {}
+    for each s in catalog.shows
+        for each arr in s.episodes
+            if arr.Count() > 0
+                epKey = hmPrimStr(arr[0])
+                if epKey <> "" and not byEpisode.DoesExist(epKey) then byEpisode[epKey] = s
+            end if
+        end for
+        byTitle[lcase(hmTrim(s.title))] = s
+    end for
     return {
         movieMain: mg.mainOf, showMain: sg.mainOf,
         movie4k: mg.with4k, show4k: sg.with4k,
-        moviesById: mg.byId, showsById: sg.byId
+        moviesById: mg.byId, showsById: sg.byId,
+        showsByEpisodeId: byEpisode, showsByTitle: byTitle
     }
 end function
 
@@ -1916,19 +1938,12 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
         if parentId = 0 and recentEp <> invalid then parentId = recentEp.showId
         if parentId <> 0 and copies.showsById.DoesExist(iplIntStr(parentId)) then show = copies.showsById[iplIntStr(parentId)]
         if show = invalid and epId <> 0
-            ' the show whose episode list contains this episode
-            for each s in catalog.shows
-                for each arr in s.episodes
-                    if arr.Count() > 0 and hmPrimStr(arr[0]) = item.itemId then show = s
-                end for
-                if show <> invalid then exit for
-            end for
+            ' the show whose episode list contains this
+            ' episode, via the map hmBuildCopies built once
+            if copies.showsByEpisodeId.DoesExist(item.itemId) then show = copies.showsByEpisodeId[item.itemId]
         end if
         if show = invalid
-            byTitle = {}
-            for each s in catalog.shows
-                byTitle[lcase(hmTrim(s.title))] = s
-            end for
+            byTitle = copies.showsByTitle
             cands = []
             if metaParentTitle <> "" then cands.Push(metaParentTitle)
             if metaSubtitle <> "" then cands.Push(hmSplitFirst(metaSubtitle))
