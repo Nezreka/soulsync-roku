@@ -14,7 +14,13 @@
 ' bell's badge, the downloads meta behind the footer's
 ' admin gate, the active device profile behind the guest
 ' flag and the avatar, and the sidebar weather (refetched
-' every 15 minutes, as SidebarSkyUpdater loops). Home
+' every 15 minutes, as SidebarSkyUpdater loops). The shell
+' also owns the profile's theme (PlayerShell's applyAccent
+' / applyCanvas LaunchedEffects): every settings landing
+' re-derives the theme AA (source/player/theme.brs) and
+' re-renders the shell's own surfaces and the sidebar from
+' it; Home derives its own from its own settings fetch, as
+' it does its layout. Home
 ' publishes its catalog's own-page libraries
 ' (HomeWarmCache's mirror), and the sidebar re-derives from
 ' all of it on every change — a profile switch is a fresh
@@ -44,6 +50,7 @@
 ' Home (HomeTop); HomeScreen has no scroll-to-top call yet.
 
 sub init()
+    m.background = m.top.findNode("background")
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
     m.pairingScreen = m.top.findNode("pairingScreen")
@@ -101,6 +108,8 @@ end function
 ' sidebar starts with "SoulSync", no order, no badges).
 sub resetShellState()
     m.shellSettings = hmDefaultSettings()
+    m.theme = thDefaultTheme()
+    if m.background <> invalid then m.background.color = m.theme.bg
     m.serverPrefs = { name: "", sidebar_order: [], sidebar_hidden: [] }
     m.libraries = []
     m.isAdmin = false
@@ -175,10 +184,24 @@ function refreshShell() as boolean
     m.profileStubOpen = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = true
+    applyShellTheme()
     refreshShellState()
     applySidebarModel()
     return true
 end function
+
+' PlayerShell's applyAccent / applyCanvas, shell side: a
+' settings landing (or a profile switch's kept settings)
+' re-derives the theme and re-renders the shell's own
+' surfaces from it — the scene background and the stub
+' (the sidebar re-derives from the modelData handed to
+' it right after; the exit dialog reads m.theme when it
+' styles itself).
+sub applyShellTheme()
+    m.theme = thThemeFor(m.shellSettings)
+    if m.background <> invalid then m.background.color = m.theme.bg
+    if m.stubScreen <> invalid then m.stubScreen.themeData = m.theme
+end sub
 
 ' ------------------------------------------------------------ shell fetches
 
@@ -242,6 +265,7 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
     if tag = "sbSettings"
         if outcome = "success"
             m.shellSettings = hmParseSettings(data)
+            applyShellTheme()
             m.serverPrefs = sbParseServerPrefs(data)
             if m.serverPrefs.name <> "" then m.serverName = m.serverPrefs.name
             m.settingsAttempt = 0
@@ -369,6 +393,7 @@ end sub
 sub applySidebarModel()
     m.sidebar.modelData = {
         settings: m.shellSettings,
+        theme: m.theme,
         serverPrefs: m.serverPrefs,
         libraries: m.libraries,
         isAdmin: m.isAdmin,
@@ -409,6 +434,7 @@ sub ensureStub()
     stub = CreateObject("roSGNode", "StubScreen")
     if stub = invalid then return
     stub.visible = false
+    stub.themeData = m.theme
     m.contentRoot.appendChild(stub)
     m.stubScreen = stub
 end sub
@@ -643,15 +669,20 @@ sub hideExitConfirm()
 end sub
 
 sub styleExitButtons()
+    ' TvCinemaExitConfirmDialog's colors: the focused Stay
+    ' label is SoulSyncColors.Ink (the canvas' ink), the
+    ' Exit button is the Danger token at 0x28 alpha until
+    ' focused fills it; the rest is the dialog's fixed
+    ' white / panel literals, as on Android.
     if m.exitChoice = "stay"
         m.exitStayBg.color = "0xFFFFFFFF"
-        m.exitStayLabel.color = "0x0B0D14FF"
-        m.exitExitBg.color = "0x28EF4444"
+        m.exitStayLabel.color = m.theme.ink
+        m.exitExitBg.color = thAlpha(m.theme.danger, "28")
         m.exitExitLabel.color = "0xFFFFFFFF"
     else
         m.exitStayBg.color = "0xFFFFFF24"
         m.exitStayLabel.color = "0xFFFFFFFF"
-        m.exitExitBg.color = "0xEF4444FF"
+        m.exitExitBg.color = m.theme.danger
         m.exitExitLabel.color = "0xFFFFFFFF"
     end if
 end sub

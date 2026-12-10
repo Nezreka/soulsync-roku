@@ -63,12 +63,29 @@
 ' until those subsystems exist; hmBuildShelves notes it too.
 ' TODO(milestone: notifications): the HUD bell is not drawn;
 ' the clock pill is.
+'
+' Theme: the profile's theme AA (source/player/theme.brs)
+' is derived from this screen's own settings fetch, the
+' way the layout is; every settings landing re-derives it
+' and the built surfaces re-render from it (buildContent
+' on a data landing, applyTheme for the static chrome) —
+' PlayerShell's applyAccent / applyCanvas recomposition,
+' SceneGraph style. The spotlight's text stays white and
+' white-alpha over the backdrop, as TvSpotlightHome draws
+' it; the canvas the backdrop feathers into, the tiles'
+' ground and border, the progress fill and the rating
+' star's color are the theme's.
 
 sub init()
     m.pageGroup = m.top.findNode("pageGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.editor = m.top.findNode("editor")
     m.clockLabel = m.top.findNode("clockLabel")
+    m.canvasRect = m.top.findNode("canvasRect")
+    m.skeletonRects = []
+    for i = 0 to m.loadingGroup.getChildCount() - 1
+        m.skeletonRects.Push(m.loadingGroup.getChild(i))
+    end for
     m.pageGroup.clippingRect = [0, 0, 1620, 1080]
 
     m.editor.observeField("saveEvent", "onEditorSave")
@@ -88,8 +105,22 @@ sub init()
     m.top.appendChild(m.clockTimer)
 
     resetState()
+    applyTheme()
     updateClock()
     m.clockTimer.control = "start"
+end sub
+
+' The static chrome re-rendered from the theme: the
+' canvas under everything, the skeleton's card blocks
+' while the trio loads, the clock's text. The dynamic
+' surfaces (stage, shelves, tiles) read m.theme as
+' buildContent builds them.
+sub applyTheme()
+    if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+    for each r in m.skeletonRects
+        r.color = m.theme.card
+    end for
+    if m.clockLabel <> invalid then m.clockLabel.color = "0xFFFFFFEB"
 end sub
 
 sub resetState()
@@ -101,6 +132,7 @@ sub resetState()
     m.baseUrl = ""
     m.screenId = ""
     m.settings = hmDefaultSettings()
+    m.theme = thDefaultTheme()
     m.layout = hmDefaultLayout()
     m.layoutShared = true
     m.layoutCatalog = { version: 1, rows: [] }
@@ -158,6 +190,7 @@ function reloadHome() as boolean
     ' the previous profile survives it.
     m.refreshTimer.control = "stop"
     resetState()
+    applyTheme()
     m.started = true
     beginLoad()
     return true
@@ -295,6 +328,8 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     if tag = "settings"
         if outcome = "success"
             m.settings = hmParseSettings(data)
+            m.theme = thThemeFor(m.settings)
+            applyTheme()
             if m.loaded then buildContent(true)
         end if
         return
@@ -637,21 +672,23 @@ sub buildStage()
     m.stageBackdrop.loadDisplayMode = "scaleToFill"
     m.stageGroup.appendChild(m.stageBackdrop)
     ' feathering into the ambient canvas: three strips of
-    ' decreasing opacity stand in for the gradient brush
-    strips = [[389, 150, "0x07070AFF"], [539, 130, "0x07070AB0"], [669, 130, "0x07070A5C"]]
+    ' decreasing opacity stand in for the gradient brush —
+    ' the canvas color is the theme's bg, at the strips'
+    ' own alphas
+    strips = [[389, 150, "FF"], [539, 130, "B0"], [669, 130, "5C"]]
     for each st in strips
         r = CreateObject("roSGNode", "Rectangle")
         r.translation = [st[0], 0]
         r.width = st[1]
         r.height = 734
-        r.color = st[2]
+        r.color = thAlpha(m.theme.bg, st[2])
         m.stageGroup.appendChild(r)
     end for
     bottom = CreateObject("roSGNode", "Rectangle")
     bottom.translation = [0, 560]
     bottom.width = 1620
     bottom.height = 174
-    bottom.color = "0x07070A73"
+    bottom.color = thAlpha(m.theme.bg, "73")
     m.stageGroup.appendChild(bottom)
     m.stageInfo = CreateObject("roSGNode", "Group")
     m.stageGroup.appendChild(m.stageInfo)
@@ -721,7 +758,7 @@ function buildTile(card as object, tileW as integer, tileH as integer) as object
     bg = CreateObject("roSGNode", "Rectangle")
     bg.width = tileW
     bg.height = tileH
-    bg.color = "0x131520FF"
+    bg.color = m.theme.panel2
     group.appendChild(bg)
     if card.posterUrl <> ""
         poster = CreateObject("roSGNode", "Poster")
@@ -737,12 +774,13 @@ function buildTile(card as object, tileW as integer, tileH as integer) as object
         initial.horizAlign = "center"
         initial.vertAlign = "center"
         initial.font = "font:LargeBoldSystemFont"
-        initial.color = "0x9AA0AAFF"
+        initial.color = m.theme.text_secondary
         initial.text = ucase(left(card.title, 1))
         group.appendChild(initial)
     end if
-    ' unfocused chrome: a 1 dp white 8% border (four thin rects)
-    border = buildTileBorder(tileW, tileH, "0xFFFFFF14", 2)
+    ' unfocused chrome: a 1 dp border in the theme's Line
+    ' token (white 8%) — four thin rects
+    border = buildTileBorder(tileW, tileH, m.theme.line, 2)
     group.appendChild(border)
     if card.badge <> ""
         badgeGroup = CreateObject("roSGNode", "Group")
@@ -818,7 +856,7 @@ function buildTile(card as object, tileW as integer, tileH as integer) as object
         fill.translation = [12, tileH - 17]
         fill.width = int((tileW - 24) * frac)
         fill.height = 6
-        fill.color = hmAccentLightHex(m.settings)
+        fill.color = m.theme.accent_light
         group.appendChild(fill)
     end if
     ring = buildTileBorder(tileW, tileH, "0xFFFFFFFF", 4)
@@ -973,21 +1011,21 @@ sub updateSpotlight()
             ratingLabel.width = 120
             ratingLabel.height = 30
             ratingLabel.font = "font:SmallBoldSystemFont"
-            ratingLabel.color = "0xFBBF24FF"
+            ratingLabel.color = m.theme.warning
             ratingLabel.text = card.ratingText
             m.stageInfo.appendChild(ratingLabel)
             x = x + len(card.ratingText) * 13 + 16
         end if
         if card.contentRating <> ""
-            pillBg = CreateObject("roSGNode", "Rectangle")
-            pillBg.translation = [x, y + 2]
-            pillBg.width = len(card.contentRating) * 12 + 16
-            pillBg.height = 27
-            pillBg.color = "0xFFFFFF2E"
-            m.stageInfo.appendChild(pillBg)
+            ' Android's pill is border-only: a 1 dp white
+            ' @0.42 outline, NO fill, white @0.88 text
+            pillW = len(card.contentRating) * 12 + 16
+            pillBorder = buildTileBorder(pillW, 27, "0xFFFFFF6B", 2)
+            pillBorder.translation = [x, y + 2]
+            m.stageInfo.appendChild(pillBorder)
             pillLabel = CreateObject("roSGNode", "Label")
             pillLabel.translation = [x, y + 2]
-            pillLabel.width = pillBg.width
+            pillLabel.width = pillW
             pillLabel.height = 27
             pillLabel.horizAlign = "center"
             pillLabel.vertAlign = "center"
@@ -1195,7 +1233,8 @@ function openEditor() as boolean
         movieGenres: hmDistinctSortedGenres(m.catalog.movies),
         showGenres: hmDistinctSortedShowGenres(m.catalog.shows),
         catalog: m.layoutCatalog,
-        libraries: m.catalog.libraries
+        libraries: m.catalog.libraries,
+        theme: m.theme
     }
     m.editor.callFunc("openEditor", args)
     m.editor.visible = true

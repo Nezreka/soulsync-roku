@@ -21,10 +21,11 @@
 <component name="Sidebar" extends="Group">
   <interface>
     <!-- the shell's sidebar inputs (one AA, replaced whole):
-         {settings, serverPrefs, libraries, isAdmin, isGuest,
-         watchingCount, notifyCount, profileName, avatarUrl,
-         serverName, weatherLabel, railHidden, current} —
-         see Sidebar.brs' header for the derivation -->
+         {settings, theme, serverPrefs, libraries, isAdmin,
+         isGuest, watchingCount, notifyCount, profileName,
+         avatarUrl, serverName, weatherLabel, railHidden,
+         current} — see Sidebar.brs' header for the
+         derivation; theme is the profile's thThemeFor AA -->
     <field id="modelData" type="assocarray" onChange="onModelData" />
     <!-- a row was chosen: {dest, id, mediaType, label} -->
     <field id="selectedDestination" type="assocarray" alwaysNotify="true" />
@@ -35,9 +36,13 @@
     <function name="collapseSidebar" />
   </interface>
   <children>
-    <Rectangle id="scrim" width="1920" height="1080" color="0x00000085" visible="false" />
+    <Rectangle id="scrim" width="1920" height="1080" color="0x000000AD" visible="false" />
     <Group id="pillGroup" />
     <Group id="drawerGroup" visible="false">
+      <!-- Android's drawer carries a 1 dp white @0.14 border;
+           drawn the way Sidebar.brs draws the pill's: a
+           border-color rect 1 px proud of the ground rect -->
+      <Rectangle id="drawerBorder" translation="[20,20]" width="398" height="1040" color="0xFFFFFF24" />
       <Rectangle id="drawerBg" translation="[21,21]" width="396" height="1038" color="0x0A0C15F6" />
       <Group id="headerGroup" />
       <Group id="profileGroup" />

@@ -12,13 +12,19 @@
 <component name="StubScreen" extends="Group">
   <interface>
     <field id="labelText" type="string" value="" onChange="onLabelText" />
+    <!-- the active profile's theme AA (source/player/
+         theme.brs): the shell hands it over on create and
+         on every theme change; the stub's bare canvas and
+         labels render from it (bg / text primary /
+         text secondary) -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
   </interface>
   <children>
-    <Rectangle width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="bgRect" width="1620" height="1080" color="0x07070AFF" />
     <Label id="titleLabel" translation="[0,470]" width="1620" height="60"
            horizAlign="center" vertAlign="center" color="0xF4F5F7FF"
            font="font:LargeBoldSystemFont" text="" />
-    <Label translation="[0,545]" width="1620" height="34"
+    <Label id="subLabel" translation="[0,545]" width="1620" height="34"
            horizAlign="center" vertAlign="center" color="0x9AA0AAFF"
            font="font:SmallSystemFont" text="This screen is a later milestone." />
   </children>

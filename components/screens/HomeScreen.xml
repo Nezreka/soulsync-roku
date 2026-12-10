@@ -47,7 +47,7 @@
     </Group>
     <Group id="clockGroup" translation="[1330,27]">
       <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xF4F5F7EB" font="font:MediumSystemFont" text="" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
     </Group>
     <HomeEditor id="editor" visible="false" />
   </children>

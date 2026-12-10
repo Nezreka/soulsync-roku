@@ -5,6 +5,14 @@
 '
 ' Same steps, same words, same error messages as the Android TV app.
 '
+' Theme: this screen always renders in the DEFAULT theme
+' (emerald on dark, SoulSyncColors' initial state). No
+' profile exists until pairing completes, and Android
+' applies a profile's accent / canvas only inside
+' PlayerShell, after pairing — so the literals here are
+' the default palette on purpose, not an omission. The
+' palette tables live in source/player/theme.brs.
+'
 ' CLIENT-LAYER ISOLATION: every call into the Connect client layer
 ' lives behind exactly one function in this file, so a changed
 ' interface is a one-place rewire:

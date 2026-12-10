@@ -40,6 +40,16 @@
 '
 ' Inputs (modelData, one AA replaced whole by the shell):
 '   settings:    hmParseSettings' AA (this profile)
+'   theme:       thThemeFor's AA for this profile (source/
+'                player/theme.brs) — the accent, ink and
+'                text tokens the rows render from; a new
+'                theme re-renders the whole sidebar with
+'                the model, as Android's recomposition
+'                does. The drawer's and pill's grounds are
+'                NOT theme tokens: Android draws them from
+'                fixed literals (the floating drawer's
+'                0xF60A0C15 gradient, the pill's 0xC40A0C16),
+'                so they stay literals here too.
 '   serverPrefs: sbParseServerPrefs' AA (the envelope's
 '                server object)
 '   libraries:   HomeScreen's ownPageLibraries
@@ -115,7 +125,8 @@ sub init()
     m.hasProfile = false
     m.profileName = ""
     m.avatarUrl = ""
-    m.avatarColor = "0x1DB954FF"
+    m.theme = thDefaultTheme()
+    m.avatarColor = m.theme.accent
     m.serverName = "SoulSync"
     m.weatherLabel = ""
     m.model = { rows: [], focusIndex: -1, anySelected: false }
@@ -146,6 +157,7 @@ sub onModelData()
     notifyCount = 0
     current = { dest: "", id: "", mediaType: "" }
     if input.DoesExist("settings") and type(input.settings) = "roAssociativeArray" then settings = input.settings
+    if input.DoesExist("theme") and type(input.theme) = "roAssociativeArray" then m.theme = input.theme
     if input.DoesExist("serverPrefs") and type(input.serverPrefs) = "roAssociativeArray" then serverPrefs = input.serverPrefs
     if input.DoesExist("libraries") and type(input.libraries) = "roArray" then libraries = input.libraries
     if input.DoesExist("isAdmin") then isAdmin = input.isAdmin = true
@@ -159,7 +171,7 @@ sub onModelData()
     if input.DoesExist("railHidden") then m.railHidden = input.railHidden = true
     if input.DoesExist("current") and type(input.current) = "roAssociativeArray" then current = input.current
     m.hasProfile = m.profileName <> ""
-    m.avatarColor = hmAccentHex(settings)
+    m.avatarColor = m.theme.accent
 
     modelInput = {
         order: sbEffectiveOrder(settings, serverPrefs),
@@ -233,7 +245,7 @@ sub buildHeader()
     m.headerGroup.appendChild(brand)
     name = makeLabel(96, 34, 230, 38, m.serverName, "font:MediumBoldSystemFont", "0xFFFFFFFF")
     m.headerGroup.appendChild(name)
-    bar = makeRect(96, 76, 66, 3, "0x1ED760FF")
+    bar = makeRect(96, 76, 66, 3, m.theme.accent_light)
     m.headerGroup.appendChild(bar)
     if m.weatherLabel <> ""
         weather = makeLabel(187, 36, 210, 24, m.weatherLabel, "font:SmallSystemFont", "0xFFFFFF9E")
@@ -269,7 +281,7 @@ sub buildProfileRow()
     name = makeLabel(69, 0, 240, 60, m.profileName, "font:SmallBoldSystemFont", "0xFFFFFFFF")
     name.vertAlign = "center"
     g.appendChild(name)
-    chevron = makeLabel(330, 0, 30, 60, "›", "font:MediumSystemFont", "0x9AA0AAFF")
+    chevron = makeLabel(330, 0, 30, 60, "›", "font:MediumSystemFont", m.theme.text_secondary)
     chevron.horizAlign = "center"
     chevron.vertAlign = "center"
     g.appendChild(chevron)
@@ -347,23 +359,23 @@ function buildRow(row as object, y as integer) as dynamic
     g.translation = [sbColX(), y]
     m.listGroup.appendChild(g)
     if row.kind = "section"
-        lbl = makeLabel(18, 16, 340, 22, row.label, "font:SmallBoldSystemFont", "0x9AA0AAC7")
+        lbl = makeLabel(18, 16, 340, 22, row.label, "font:SmallBoldSystemFont", thAlpha(m.theme.text_secondary, "C7"))
         g.appendChild(lbl)
         return { }
     end if
     if row.kind = "divider"
-        g.appendChild(makeRect(6, 12, 360, 2, "0xFFFFFF14"))
+        g.appendChild(makeRect(6, 12, 360, 2, m.theme.line))
         return { }
     end if
     bg = makeRect(0, 0, sbColW(), sbRowH(), "0x00000000")
     g.appendChild(bg)
     bar = makeRect(12, 11, 5, 27, "0x00000000")
     g.appendChild(bar)
-    glyph = makeLabel(31, 0, 30, sbRowH(), row.glyph, "font:MediumSystemFont", "0xB3B3B3FF")
+    glyph = makeLabel(31, 0, 30, sbRowH(), row.glyph, "font:MediumSystemFont", m.theme.text_soft)
     glyph.horizAlign = "center"
     glyph.vertAlign = "center"
     g.appendChild(glyph)
-    lbl = makeLabel(79, 0, 275, sbRowH(), row.label, "font:SmallSystemFont", "0xB3B3B3FF")
+    lbl = makeLabel(79, 0, 275, sbRowH(), row.label, "font:SmallSystemFont", m.theme.text_soft)
     lbl.vertAlign = "center"
     g.appendChild(lbl)
     badgeBg = invalid
@@ -422,8 +434,8 @@ sub buildPill()
     homeTint = "0xFFFFFFC7"
     cur = { dest: "", id: "", mediaType: "" }
     if m.top.modelData <> invalid and m.top.modelData.DoesExist("current") then cur = m.top.modelData.current
-    if sbIsSelected("search", "", cur, false) then searchTint = "0x1ED760FF"
-    if sbIsSelected("/player", "", cur, false) then homeTint = "0x1ED760FF"
+    if sbIsSelected("search", "", cur, false) then searchTint = m.theme.accent_light
+    if sbIsSelected("/player", "", cur, false) then homeTint = m.theme.accent_light
     search = makeLabel(19, y, 69, 27, "⌕", "font:MediumSystemFont", searchTint)
     search.horizAlign = "center"
     search.vertAlign = "center"
@@ -511,12 +523,12 @@ sub applyFocusStyles()
     if m.profileNodes <> invalid
         if focusedIsProfile
             m.profileNodes.bg.color = "0xFFFFFFFF"
-            m.profileNodes.name.color = "0x0B0D14FF"
-            m.profileNodes.chevron.color = "0x0B0D14FF"
+            m.profileNodes.name.color = m.theme.ink
+            m.profileNodes.chevron.color = m.theme.ink
         else
             m.profileNodes.bg.color = "0xFFFFFF0D"
             m.profileNodes.name.color = "0xFFFFFFFF"
-            m.profileNodes.chevron.color = "0x9AA0AAFF"
+            m.profileNodes.chevron.color = m.theme.text_secondary
         end if
     end if
     for i = 0 to m.listRows.Count() - 1
@@ -525,22 +537,27 @@ sub applyFocusStyles()
             row = m.listRows[i]
             if i = focusedRow
                 nodes.bg.color = "0xFFFFFFFF"
-                nodes.label.color = "0x0B0D14FF"
-                nodes.glyph.color = "0x0B0D14FF"
+                nodes.label.color = m.theme.ink
+                nodes.glyph.color = m.theme.ink
                 nodes.label.font = "font:SmallBoldSystemFont"
             else if row.selected
-                nodes.bg.color = "0x1DB95430"
-                nodes.label.color = "0xF4F5F7FF"
-                nodes.glyph.color = "0x1ED760FF"
+                ' Android's selected wash is an accent
+                ' gradient (0.24 -> 0.06); the flat stand-in
+                ' uses the gradient's mean alpha, 0x26, over
+                ' the theme accent; the label is Android's
+                ' pure Color.White, not the theme text color
+                nodes.bg.color = thAlpha(m.theme.accent, "26")
+                nodes.label.color = "0xFFFFFFFF"
+                nodes.glyph.color = m.theme.accent_light
                 nodes.label.font = "font:SmallBoldSystemFont"
             else
                 nodes.bg.color = "0x00000000"
-                nodes.label.color = "0xB3B3B3FF"
-                nodes.glyph.color = "0xB3B3B3FF"
+                nodes.label.color = m.theme.text_soft
+                nodes.glyph.color = m.theme.text_soft
                 nodes.label.font = "font:SmallSystemFont"
             end if
             if row.selected
-                nodes.bar.color = "0x1ED760FF"
+                nodes.bar.color = m.theme.accent_light
             else
                 nodes.bar.color = "0x00000000"
             end if

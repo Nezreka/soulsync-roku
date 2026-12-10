@@ -8,8 +8,19 @@
 ' right-anchored dialog panel; this is a full overlay (see
 ' HomeEditor.xml). Controls, order, copy and draft semantics
 ' are the sheet's, unadapted.
+' Theme: HomeScreen hands the profile's theme AA (source/
+' player/theme.brs) in the openEditor args; every surface
+' below renders from it and applyTheme recolors the static
+' chrome, so the editor opens in the profile's own colors.
 
 sub init()
+    m.theme = thDefaultTheme()
+    m.bgRect = m.top.findNode("bgRect")
+    m.titleLabel = m.top.findNode("titleLabel")
+    m.sharedTitle = m.top.findNode("sharedTitle")
+    m.sharedHint = m.top.findNode("sharedHint")
+    m.billboardTitle = m.top.findNode("billboardTitle")
+    m.billboardHint = m.top.findNode("billboardHint")
     m.resetBtn = m.top.findNode("resetBtn")
     m.saveBtn = m.top.findNode("saveBtn")
     m.sharedSwitchNode = m.top.findNode("sharedSwitch")
@@ -41,8 +52,10 @@ end sub
 
 function openEditor(args as object) as boolean
     ' args = {layout, sharedFlag, movieGenres, showGenres,
-    ' catalog, libraries} — the draft starts as a COPY:
+    ' catalog, libraries, theme} — the draft starts as a COPY:
     ' dismissing discards it untouched.
+    if args.DoesExist("theme") and type(args.theme) = "roAssociativeArray" then m.theme = args.theme
+    applyTheme()
     m.draft = hmCopyLayout(args.layout)
     m.sharedFlag = args.sharedFlag
     m.movieGenres = args.movieGenres
@@ -56,9 +69,25 @@ function openEditor(args as object) as boolean
     return true
 end function
 
+' The static chrome recolored from the theme: the
+' overlay's ground is the canvas' panel solid, titles
+' the text primary, hints and section labels the text
+' secondary. The built controls read m.theme as they
+' build (buildAll runs right after this in openEditor).
+sub applyTheme()
+    if m.bgRect <> invalid then m.bgRect.color = m.theme.panel_solid
+    for each lbl in [m.titleLabel, m.sharedTitle, m.billboardTitle]
+        if lbl <> invalid then lbl.color = m.theme.text_primary
+    end for
+    for each lbl in [m.sharedHint, m.billboardHint, m.genreLabel, m.libLabel]
+        if lbl <> invalid then lbl.color = m.theme.text_secondary
+    end for
+end sub
+
 ' ------------------------------------------------------------ build
 
 sub buildAll()
+    buildHeaderButtons()
     buildSwitches()
     buildAddChips()
     buildRows()
@@ -68,6 +97,16 @@ sub buildAll()
 end sub
 
 sub buildHeaderButtons()
+    ' rebuilt on every buildAll: the buttons are themed
+    ' (accent / card raised), and the theme can change
+    ' between opens (a profile switch) after init built
+    ' them in the default theme
+    while m.resetBtn.getChildCount() > 0
+        m.resetBtn.removeChildIndex(0)
+    end while
+    while m.saveBtn.getChildCount() > 0
+        m.saveBtn.removeChildIndex(0)
+    end while
     m.resetBtnVisual = makeButton(m.resetBtn, 150, 64, "Reset", false)
     m.saveBtnVisual = makeButton(m.saveBtn, 170, 64, "Save", true)
 end sub
@@ -136,12 +175,12 @@ sub buildRows()
         border.translation = [-1, -1]
         border.width = 1526
         border.height = 134
-        border.color = "0xFFFFFF14"
+        border.color = m.theme.line
         card.appendChild(border)
         bg = CreateObject("roSGNode", "Rectangle")
         bg.width = 1524
         bg.height = 132
-        bg.color = "0x14141CFF"
+        bg.color = m.theme.card
         card.appendChild(bg)
 
         label = CreateObject("roSGNode", "Label")
@@ -149,7 +188,7 @@ sub buildRows()
         label.width = 880
         label.height = 42
         label.font = "font:MediumBoldSystemFont"
-        label.color = "0xF4F5F7FF"
+        label.color = m.theme.text_primary
         label.text = hmEditorRowLabel(row.id, m.defs, m.libraries)
         card.appendChild(label)
         hint = hmEditorRowHint(row.id, m.defs, m.libraries)
@@ -159,7 +198,7 @@ sub buildRows()
             hintLabel.width = 880
             hintLabel.height = 26
             hintLabel.font = "font:SmallSystemFont"
-            hintLabel.color = "0x9AA0AAFF"
+            hintLabel.color = m.theme.text_secondary
             hintLabel.text = hint
             card.appendChild(hintLabel)
         end if
@@ -224,25 +263,25 @@ function makeRing(parent as object, w as integer, h as integer) as object
     t = CreateObject("roSGNode", "Rectangle")
     t.width = w + 6
     t.height = 3
-    t.color = "0x1ED760FF"
+    t.color = m.theme.accent_light
     ring.appendChild(t)
     b = CreateObject("roSGNode", "Rectangle")
     b.translation = [0, h + 3]
     b.width = w + 6
     b.height = 3
-    b.color = "0x1ED760FF"
+    b.color = m.theme.accent_light
     ring.appendChild(b)
     l = CreateObject("roSGNode", "Rectangle")
     l.translation = [0, 3]
     l.width = 3
     l.height = h
-    l.color = "0x1ED760FF"
+    l.color = m.theme.accent_light
     ring.appendChild(l)
     r = CreateObject("roSGNode", "Rectangle")
     r.translation = [w + 3, 3]
     r.width = 3
     r.height = h
-    r.color = "0x1ED760FF"
+    r.color = m.theme.accent_light
     ring.appendChild(r)
     parent.appendChild(ring)
     return ring
@@ -253,9 +292,9 @@ function makeButton(parent as object, w as integer, h as integer, text as string
     bg.width = w
     bg.height = h
     if primary
-        bg.color = "0x1DB954FF"
+        bg.color = m.theme.accent
     else
-        bg.color = "0x1A1A24FF"
+        bg.color = m.theme.card_raised
     end if
     parent.appendChild(bg)
     label = CreateObject("roSGNode", "Label")
@@ -265,9 +304,9 @@ function makeButton(parent as object, w as integer, h as integer, text as string
     label.vertAlign = "center"
     label.font = "font:MediumBoldSystemFont"
     if primary
-        label.color = "0x04140AFF"
+        label.color = m.theme.on_accent
     else
-        label.color = "0xB3B3B3FF"
+        label.color = m.theme.text_soft
     end if
     label.text = text
     parent.appendChild(label)
@@ -296,11 +335,11 @@ end function
 
 sub refreshChip(visual as object, selected as boolean)
     if selected
-        visual.bg.color = "0x1DB954FF"
-        visual.label.color = "0x04140AFF"
+        visual.bg.color = m.theme.accent
+        visual.label.color = m.theme.on_accent
     else
-        visual.bg.color = "0x16161EFF"
-        visual.label.color = "0xB3B3B3FF"
+        visual.bg.color = m.theme.panel_solid
+        visual.label.color = m.theme.text_soft
     end if
 end sub
 
@@ -312,7 +351,7 @@ function makeSwitch(parent as object) as object
     knob = CreateObject("roSGNode", "Rectangle")
     knob.width = 38
     knob.height = 38
-    knob.color = "0xF4F5F7FF"
+    knob.color = m.theme.text_primary
     parent.appendChild(knob)
     ring = makeRing(parent, 92, 48)
     return { track: track, knob: knob, ring: ring }
@@ -320,10 +359,10 @@ end function
 
 sub refreshSwitch(sw as object, on as boolean)
     if on
-        sw.track.color = "0x1DB954FF"
+        sw.track.color = m.theme.accent
         sw.knob.translation = [48, 5]
     else
-        sw.track.color = "0x1A1A24FF"
+        sw.track.color = m.theme.card_raised
         sw.knob.translation = [6, 5]
     end if
 end sub
@@ -418,9 +457,9 @@ sub refreshAllStops()
             bgNode = vis.upBg
             if stp.kind = "down" then bgNode = vis.downBg
             if stp.disabled
-                bgNode.color = "0x101017FF"
+                bgNode.color = m.theme.panel
             else
-                bgNode.color = "0x1A1A24FF"
+                bgNode.color = m.theme.card_raised
             end if
         end if
     end for

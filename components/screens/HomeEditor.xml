@@ -29,22 +29,26 @@
     <function name="openEditor" />
   </interface>
   <children>
-    <Rectangle width="1620" height="1080" color="0x16161EFF" />
+    <!-- the static chrome's colors are the DEFAULT theme's
+         (panel solid / text primary / text secondary);
+         HomeEditor.brs recolors them from the profile's
+         theme AA on every open (applyTheme) -->
+    <Rectangle id="bgRect" width="1620" height="1080" color="0x16161EFF" />
 
-    <Label text="Customize Home" translation="[48,36]" width="700" height="56"
+    <Label id="titleLabel" text="Customize Home" translation="[48,36]" width="700" height="56"
            color="0xF4F5F7FF" font="font:LargeBoldSystemFont" />
     <Group id="resetBtn" translation="[1230,30]" />
     <Group id="saveBtn" translation="[1400,30]" />
 
-    <Label text="Shared layout across devices" translation="[48,128]" width="900" height="44"
+    <Label id="sharedTitle" text="Shared layout across devices" translation="[48,128]" width="900" height="44"
            color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-    <Label text="Use the same rows on every screen of this profile" translation="[48,174]" width="1000" height="36"
+    <Label id="sharedHint" text="Use the same rows on every screen of this profile" translation="[48,174]" width="1000" height="36"
            color="0x9AA0AAFF" font="font:SmallSystemFont" />
     <Group id="sharedSwitch" translation="[1472,128]" />
 
-    <Label text="Hero Billboard" translation="[48,228]" width="900" height="44"
+    <Label id="billboardTitle" text="Hero Billboard" translation="[48,228]" width="900" height="44"
            color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-    <Label text="Auto-rotating spotlight at top of Home" translation="[48,274]" width="900" height="36"
+    <Label id="billboardHint" text="Auto-rotating spotlight at top of Home" translation="[48,274]" width="900" height="36"
            color="0x9AA0AAFF" font="font:SmallSystemFont" />
     <Group id="billboardSwitch" translation="[1472,228]" />
 
