@@ -1602,13 +1602,15 @@ end sub
 function msDisc(x as integer, y as integer, size as integer, color as string) as object
     g = CreateObject("roSGNode", "MaskGroup")
     g.maskUri = "pkg:/images/ui/mask_" + size.toStr() + "x" + size.toStr() + "_r" + (size \ 2).toStr() + ".png"
-    ' device finding (Boulder's Roku TV, Dec 11 2026):
-    ' the firmware renders the mask at TWICE maskSize,
-    ' anchored at the group's origin — at [size, size]
-    ' the gate's discs clipped as a quarter-arc bite
-    ' out of the top-left instead of a circle. Halving
-    ' maskSize lands the mask at the intended size.
-    g.maskSize = [size \ 2, size \ 2]
+    ' Roku MaskGroup quirk (documented; developer
+    ' forum "Maskgroup Masksize bug"): maskSize is
+    ' measured in 720p units even when the manifest
+    ' declares ui_resolutions=fhd, so the mask lands
+    ' at 1.5x the intended size unless maskSize is
+    ' scaled by 2/3. Any area the mask does not cover
+    ' repeats the mask's edge rows (Roku docs), which
+    ' is what drew smear tails when this was halved.
+    g.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
     g.translation = [x, y]
     g.appendChild(msRect(0, 0, size, size, color))
     return g
@@ -1637,10 +1639,9 @@ function buildGateAvatar(p as object, x as integer, y as integer, size as intege
     if iniText = "" then iniText = "S"
     g.appendChild(uiLabel(iniText, 0, 0, size, size, fontSp, "extrabold", "0x000000FF", "center"))
     art = uiArt(pfGateAvatarUrl(m.baseUrl, p), 0, 0, size, size, size \ 2, "")
-    ' same device finding as msDisc: the mask renders
-    ' at twice maskSize on the TV, so halve it here
-    ' (gate-local until the app-wide mask pass)
-    art.group.maskSize = [size \ 2, size \ 2]
+    ' same MaskGroup 2/3 rule as msDisc (gate-local
+    ' until the app-wide mask pass)
+    art.group.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
     g.appendChild(art.group)
     return g
 end function
