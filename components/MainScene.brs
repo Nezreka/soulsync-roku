@@ -1658,15 +1658,13 @@ end function
 function buildGateTile(p as object, i as integer) as object
     tile = uiGroup(i * 448, 0)
     tile.scaleRotateCenter = [190, 227]
-    glow = CreateObject("roSGNode", "Poster")
-    glow.uri = "pkg:/images/ui/grad_radial.png"
-    glow.translation = [26, 0]
-    glow.width = 328
-    glow.height = 328
-    glow.loadDisplayMode = "scaleToFill"
-    uiTint(glow, m.theme.accent_light)
-    glow.opacity = 0.0
-    tile.appendChild(glow)
+    ' no radial glow poster behind the focused tile:
+    ' on Boulder's Roku TV the focused tile painted a
+    ' black square over the ring (Dec 11 2026) — the
+    ' glow layer is the prime suspect and the ring
+    ' alone carries the focus read for now. The glow
+    ' returns with the design pass once the tile's
+    ' compositing is understood.
     ring = msDisc(44, 18, 292, m.theme.accent_light)
     ring.opacity = 0.0
     tile.appendChild(ring)
@@ -1690,7 +1688,7 @@ function buildGateTile(p as object, i as integer) as object
     end if
     tile.observeField("focusedChild", "onGateTileFocus")
     m.gateTiles.Push(tile)
-    m.gateTileParts.Push({ group: tile, glow: glow, ring: ring, nameLbl: nameLbl })
+    m.gateTileParts.Push({ group: tile, ring: ring, nameLbl: nameLbl })
     return tile
 end function
 
@@ -1729,15 +1727,19 @@ sub styleGateTiles()
     for i = 0 to m.gateTileParts.count() - 1
         parts = m.gateTileParts[i]
         if i = m.gateIdx
-            parts.group.opacity = 1.0
+            ' 0.99, not 1.0: a group at exactly 1.0 is
+            ' composited directly, below 1.0 it renders
+            ' through a buffer — and the gate's masked
+            ' discs misrendered (black bounding square
+            ' over the ring) on the direct path on
+            ' Boulder's TV. 0.99 is visually identical.
+            parts.group.opacity = 0.99
             parts.group.scale = [1.12, 1.12]
-            parts.glow.opacity = 0.55
             parts.ring.opacity = 1.0
             parts.nameLbl.font = uiFont(17, "bold")
         else
             parts.group.opacity = 0.62
             parts.group.scale = [1.0, 1.0]
-            parts.glow.opacity = 0.0
             parts.ring.opacity = 0.0
             parts.nameLbl.font = uiFont(17, "semibold")
         end if
