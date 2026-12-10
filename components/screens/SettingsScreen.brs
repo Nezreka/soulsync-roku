@@ -16,11 +16,14 @@
 ' The data layer is source/player/settingslogic.brs.
 ' Study: docs/pages/player-settings.md.
 '
-' DIVERGENCE (marked): the Equalizer row renders with
-' its state but is not focusable — the EQ sheet belongs
-' to the audio player milestone (the phone face's
-' PlayerSettingsScreen does not render the row at all;
-' the TV rail keeps it visible per PlayerShell's copy).
+' The Equalizer row opens the equalizer sheet (the
+' audio player's sheet, shared with this screen): the
+' toggle, presets and bands edit the device prefs
+' exactly as Android's do.
+' DIVERGENCE (marked): the EQ has no audible effect on
+' Roku — BrightScript has no audio DSP hook; the prefs
+' are real and shared with the player, the processing
+' is not portable (docs/pages/audio-player.md §5).
 ' DIVERGENCE (marked): the subtitle preview is a flat
 ' panel with the sample line at the size's text size;
 ' Android tints it with the Home backdrop's ambient
@@ -38,6 +41,12 @@ sub init()
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalPanel = m.top.findNode("modalPanel")
     m.modalRows = m.top.findNode("modalRows")
+    m.eqGroup = m.top.findNode("eqGroup")
+    m.eqRows = m.top.findNode("eqRows")
+    m.eqOpen = false
+    m.eqIdx = 0
+    m.eqFocusRect = invalid
+    m.eqRowsData = []
     m.badgeTimer = m.top.findNode("badgeTimer")
     m.commTimer = m.top.findNode("commTimer")
     m.theme = thDefaultTheme()
@@ -155,6 +164,8 @@ sub startSettings()
     m.notifNote = ""
     m.modalOpen = false
     m.modalGroup.visible = false
+    m.eqOpen = false
+    m.eqGroup.visible = false
     cat = m.top.openCategory
     if cat = "notifications"
         m.category = "notifications"
@@ -634,19 +645,11 @@ sub buildDisplay()
         entries.Push({ label: lbl, action: "crossfade", data: n, active: m.devicePrefs.crossfade_seconds = n })
     end for
     ssChips(entries)
-    ' Equalizer: rendered, not focusable (see header).
+    ' Equalizer: the row opens the sheet (see header).
     ssLine(60)
+    ssStop(0, 1195, "eqopen", invalid, "")
     ssText("Equalizer", 24, 800, 18, m.theme.text_primary, true, "left")
-    eqText = "Off"
-    if m.devicePrefs.eq_enabled
-        eqText = m.devicePrefs.eq_preset
-        if eqText = "custom"
-            eqText = "Custom"
-        else
-            eqText = ucase(left(eqText, 1)) + mid(eqText, 2)
-        end if
-    end if
-    ssText(eqText, 1025, 170, 16, m.theme.text_secondary, true, "right")
+    ssText(pbEqLabel(m.devicePrefs), 1025, 170, 16, m.theme.text_secondary, true, "right")
     ssToggleRow("Smart album gapless", "", m.devicePrefs.smart_album_gapless, "devicetoggle", "smart_album_gapless", true)
     ssLabelLine("Pre-cache upcoming songs")
     entries = []
@@ -1178,6 +1181,8 @@ sub activateStop(stp as object)
         saveDevicePref("music_visual", stp.data)
     else if a = "subsize"
         saveDevicePref("subtitle_size", stp.data)
+    else if a = "eqopen"
+        openEqSheet()
     else if a = "customize"
         m.top.navigateRequest = { destination: "CustomizeHome" }
     else if a = "commtoggle"
@@ -1334,6 +1339,7 @@ end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
+    if m.eqOpen then return eqKey(key)
     if m.modalOpen then return modalKey(key)
     if m.zone = "rail"
         if key = "down"
@@ -1413,4 +1419,189 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     return false
+end function
+
+' ------------------------------------------------------------ equalizer sheet
+'
+' The EqualizerSheet (PlayerShell.kt): master toggle,
+' preset chips, five band sliders. The port's bands step
+' with Left/Right like the player's panel (Android's
+' sliders are continuous drags; TV focus has no drag).
+' Every change writes the device prefs whole (dpSave),
+' the way Android's updateEq writes its prefs.
+
+sub openEqSheet()
+    m.eqOpen = true
+    m.eqIdx = 0
+    m.eqGroup.visible = true
+    paintEqSheet()
+end sub
+
+sub closeEqSheet()
+    m.eqOpen = false
+    m.eqGroup.visible = false
+    if m.eqFocusRect <> invalid
+        if m.eqFocusRect.getParent() <> invalid then m.eqFocusRect.getParent().removeChild(m.eqFocusRect)
+        m.eqFocusRect = invalid
+    end if
+    rebuildLines()
+end sub
+
+sub buildEqRowsData()
+    rows = []
+    rows.Push({ kind: "toggle", x: 24, y: 116, w: 992, h: 56 })
+    presets = pbEqPresets()
+    all = []
+    for each p in presets
+        all.Push(p)
+    end for
+    all.Push({ key: "custom", label: "Custom", gains: [0.0, 0.0, 0.0, 0.0, 0.0] })
+    for i = 0 to all.Count() - 1
+        col = i mod 3
+        row = i \ 3
+        rows.Push({ kind: "preset", key: all[i].key, label: all[i].label, x: 36 + col * 326, y: 226 + row * 60, w: 310, h: 48 })
+    end for
+    labels = pbEqBandLabels()
+    for i = 0 to labels.Count() - 1
+        rows.Push({ kind: "band", band: i, label: labels[i] + " Hz", x: 24, y: 570 + i * 56, w: 992, h: 50 })
+    end for
+    m.eqRowsData = rows
+end sub
+
+sub paintEqSheet()
+    buildEqRowsData()
+    m.eqRows.removeChildrenIndex(m.eqRows.getChildCount(), 0)
+    m.eqFocusRect = invalid
+    prefs = m.devicePrefs
+    m.eqRows.appendChild(ssLabel("Equalizer", 36, 28, 828, 24, m.theme.text_primary, true, "left"))
+    m.eqRows.appendChild(ssLabel("Changes how music sounds on this device.", 36, 66, 828, 15, m.theme.text_secondary, false, "left"))
+    m.eqRows.appendChild(ssLabel("PRESET", 36, 190, 400, 14, m.theme.text_secondary, true, "left"))
+    m.eqRows.appendChild(ssLabel("BANDS", 36, 534, 400, 14, m.theme.text_secondary, true, "left"))
+    gains = pbEqGainsFor(prefs.eq_preset, prefs.eq_custom)
+    for i = 0 to m.eqRowsData.Count() - 1
+        r = m.eqRowsData[i]
+        if i = m.eqIdx
+            fr = ssRect(r.x - 5, r.y - 3, r.w + 10, r.h + 6, thAlpha(m.theme.accent, "3A"))
+            m.eqRows.appendChild(fr)
+            m.eqFocusRect = fr
+        end if
+        if r.kind = "toggle"
+            m.eqRows.appendChild(ssLabel("Equalizer", r.x + 12, r.y, 600, 18, m.theme.text_primary, true, "left"))
+            onOff = "Off"
+            if prefs.eq_enabled then onOff = "On"
+            m.eqRows.appendChild(ssLabel(onOff, r.x + 600, r.y, 380, 18, m.theme.text_secondary, true, "right"))
+        else if r.kind = "preset"
+            bg = m.theme.panel_solid
+            tc = m.theme.text_primary
+            if prefs.eq_enabled and prefs.eq_preset = r.key
+                bg = thAlpha(m.theme.accent, "55")
+                tc = m.theme.accent_light
+            end if
+            m.eqRows.appendChild(ssRect(r.x, r.y, r.w, r.h, bg))
+            m.eqRows.appendChild(ssLabel(r.label, r.x, r.y, r.w, 16, tc, prefs.eq_enabled and prefs.eq_preset = r.key, "center"))
+        else if r.kind = "band"
+            m.eqRows.appendChild(ssLabel(r.label, r.x + 12, r.y, 400, 18, m.theme.text_primary, false, "left"))
+            m.eqRows.appendChild(ssLabel(ssGainText(gains[r.band]), r.x + 592, r.y, 388, 18, m.theme.text_secondary, false, "right"))
+        end if
+    end for
+end sub
+
+function ssGainText(v as float) as string
+    sign = ""
+    av = v
+    if v < 0
+        sign = "-"
+        av = -v
+    end if
+    if av = int(av)
+        return sign + iplIntStr(int(av)) + ".0 dB"
+    end if
+    return sign + iplIntStr(int(av)) + ".5 dB"
+end function
+
+sub eqSave()
+    dpSave(m.devicePrefs)
+    pulseSaved()
+    paintEqSheet()
+end sub
+
+sub eqBandAdjustSs(delta as integer)
+    r = m.eqRowsData[m.eqIdx]
+    if r.kind <> "band" then return
+    gains = pbEqGainsFor(m.devicePrefs.eq_preset, m.devicePrefs.eq_custom)
+    v = gains[r.band] + delta * 1.0
+    if v > 12.0 then v = 12.0
+    if v < -12.0 then v = -12.0
+    gains[r.band] = v
+    m.devicePrefs.eq_enabled = true
+    m.devicePrefs.eq_preset = "custom"
+    m.devicePrefs.eq_custom = pbEqFormatCustom(gains)
+    eqSave()
+end sub
+
+function eqKey(key as string) as boolean
+    n = m.eqRowsData.Count()
+    if n = 0 then return true
+    if key = "back"
+        closeEqSheet()
+        return true
+    end if
+    if key = "left" or key = "right"
+        dir = 1
+        if key = "left" then dir = -1
+        r = m.eqRowsData[m.eqIdx]
+        if r.kind = "band"
+            eqBandAdjustSs(dir)
+        else if r.kind = "preset"
+            nxt = m.eqIdx + dir
+            if nxt >= 1 and nxt <= 13
+                m.eqIdx = nxt
+                paintEqSheet()
+            end if
+        end if
+        return true
+    end if
+    if key = "up" or key = "down"
+        dir = 1
+        if key = "up" then dir = -1
+        idx = m.eqIdx
+        nxt = idx
+        if idx = 0
+            if dir = 1 then nxt = 1
+        else if idx >= 1 and idx <= 13
+            cand = idx + dir * 3
+            if cand >= 1 and cand <= 13
+                nxt = cand
+            else if dir = 1
+                nxt = 14
+            else
+                nxt = 0
+            end if
+        else
+            cand = idx + dir
+            if cand >= 14 and cand < n
+                nxt = cand
+            else if dir = -1 and idx = 14
+                nxt = 13
+            end if
+        end if
+        if nxt <> idx
+            m.eqIdx = nxt
+            paintEqSheet()
+        end if
+        return true
+    end if
+    if key = "OK"
+        r = m.eqRowsData[m.eqIdx]
+        if r.kind = "toggle"
+            m.devicePrefs.eq_enabled = not m.devicePrefs.eq_enabled
+            eqSave()
+        else if r.kind = "preset"
+            m.devicePrefs.eq_enabled = true
+            m.devicePrefs.eq_preset = r.key
+            eqSave()
+        end if
+        return true
+    end if
+    return true
 end function

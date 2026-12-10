@@ -89,9 +89,9 @@ rejected — it resets the whole profile. Full mechanism in
       Android's separate prefs files; commercials editing,
       the issue queue, notification prefs with changes-only
       saves, and the social card all wired). Studies:
-      docs/pages/player-settings.md. The Equalizer row renders
-      with its state but is not focusable — its sheet belongs
-      to the audio player milestone.
+      docs/pages/player-settings.md. The Equalizer row opens
+      the equalizer sheet as of the player milestone (below);
+      the EQ still has no audible effect on Roku (no DSP).
 - [x] Notifications (bell in the Home HUD + sidebar footer, unread badge)
       — badge shipped with the sidebar; the full feed screen
       shipped Dec 10, 2026 with the utility pages (UtilityScreen
@@ -182,7 +182,25 @@ rejected — it resets the whole profile. Full mechanism in
       room and party create surfaces are still their own
       deferred studies)
 - [ ] Video playlists
-- [ ] Video playback: HLS + direct, seek, resume, progress sync to server
+- [x] Video playback: HLS + direct, seek, resume, progress sync to server
+      — Dec 10, 2026: the player milestone. PlayerScreen (one
+      Video node for both faces, as Android's one coordinator)
+      + source/player/playerlogic.brs: the full start-plan
+      rules (ask/resume/chip/holds), playable + token
+      stream_url resolution with the one-retry rule, up-next
+      card + still-watching, previous rules, presence (8s)
+      and progress saves (30s + pause + close, 92% credits),
+      live TV heartbeat/leave, the audio face (15s saves,
+      95%, shuffle/repeat, sleep timer, the EQ panel).
+      Studies: docs/pages/player.md + docs/pages/audio-player.md.
+      Not carried (documented in the studies): transcoded
+      playback (header-only addresses), playback speed,
+      server subtitle/audio-sync machinery, PiP/minimize,
+      cast, downloads, skip markers, rate prompts, synced
+      lyrics / visualizer / crossfade, in-player guide
+      surfing, watch-party state sync, the sleep fade, and
+      any audible EQ effect. On-device verification (track
+      lists, seek behavior, timings) still owed.
 
 ## Music
 
@@ -203,7 +221,13 @@ rejected — it resets the whole profile. Full mechanism in
       playback coordinator, as does playback itself)
 - [x] Discover mixes — the discover playlists ride the Music
       page's For You rail and the Playlists hub (above)
-- [ ] Audio Now Playing: queue, synced lyrics, playback speed
+- [x] Audio Now Playing: queue — Dec 10, 2026, with the
+      player milestone above (PlayerScreen's audio face:
+      queue + up-next jump, shuffle/repeat, resume chips,
+      15s progress saves, sleep timer, EQ panel). Synced
+      lyrics and playback speed are NOT carried — Roku has
+      neither a lyrics surface hook nor a rate control
+      (docs/pages/audio-player.md).
 
 ## YouTube, Podcasts, Audiobooks
 

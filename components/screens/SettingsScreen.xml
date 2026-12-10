@@ -33,6 +33,14 @@
       <Rectangle id="modalPanel" translation="[360,320]" width="900" height="440" color="0x14181FFF" />
       <Group id="modalRows" translation="[360,320]" />
     </Group>
+    <!-- the Equalizer sheet (the audio player's sheet,
+         shared with Settings > Display): its own taller
+         panel beside the unpair modal's -->
+    <Group id="eqGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000B3" />
+      <Rectangle translation="[440,90]" width="1040" height="900" color="0x14181FFF" />
+      <Group id="eqRows" translation="[440,90]" />
+    </Group>
     <Timer id="badgeTimer" duration="1.8" repeat="false" />
     <Timer id="commTimer" duration="3" repeat="true" />
   </children>

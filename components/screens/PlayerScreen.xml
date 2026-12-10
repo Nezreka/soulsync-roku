@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  PlayerScreen — the playback screen: a SceneGraph Video node
+  with the video HUD and the audio now-playing face over it.
+  The root group is translated [-300, 0] so the screen covers
+  the full 1920x1080 frame (MainScene's contentRoot sits at
+  x=300 beside the sidebar; the shell also hides the sidebar
+  while the player is the top screen). Static chrome only —
+  the .brs builds the button rows, panels and queue rows.
+  See PlayerScreen.brs for the translation map.
+-->
+<component name="PlayerScreen" extends="Group">
+  <interface>
+    <!-- the play hand-off: the ActivePlayable shape with the
+         rest of the queue under "queue" (MainScene.onPlayEvent
+         passes the source screen's playRequest through) -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- the shell's PlayerSettings AA (settingslogic's parse):
+         autoplay_next / still_watching_after / ask_resume -->
+    <field id="settingsData" type="assocarray" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- the player closed itself (Back at the root, Stop):
+         the shell pops the stack back to the screen beneath -->
+    <field id="playerClosed" type="boolean" value="false" alwaysNotify="true" />
+    <function name="startPlayer" />
+  </interface>
+  <children>
+    <Group translation="[-300,0]">
+      <Video id="video" width="1920" height="1080" visible="true" />
+      <!-- the audio face -->
+      <Group id="audioFace" visible="false">
+        <Rectangle id="audioBg" width="1920" height="1080" color="0x07070AFF" />
+        <Poster id="audioArt" translation="[110,230]" width="620" height="620" loadDisplayMode="scaleToFit" />
+        <Label id="audioTitle" translation="[790,225]" width="1060" height="52" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+        <Label id="audioSubtitle" translation="[790,285]" width="1060" height="36" color="0xFFFFFFB8" font="font:MediumSystemFont" text="" />
+        <Label id="audioChips" translation="[790,330]" width="1060" height="30" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
+        <Label id="audioChip" translation="[790,375]" width="700" height="34" color="0xFFFFFFFF" font="font:SmallBoldSystemFont" text="" />
+        <Group id="audioQueueGroup" translation="[790,440]" />
+        <Label id="audioPos" translation="[790,908]" width="90" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="0:00" />
+        <Rectangle id="audioSeekBg" translation="[890,918]" width="760" height="10" color="0xFFFFFF3D" />
+        <Rectangle id="audioSeekFill" translation="[890,918]" width="0" height="10" color="0xFFFFFFFF" />
+        <Label id="audioDur" translation="[1660,908]" width="110" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="0:00" />
+        <Group id="audioButtons" translation="[790,950]" />
+      </Group>
+      <!-- the video HUD -->
+      <Group id="hudGroup" visible="false">
+        <Rectangle translation="[0,820]" width="1920" height="260" color="0x000000B8" />
+        <Label id="vidTitle" translation="[60,838]" width="1560" height="44" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+        <Label id="vidSub" translation="[60,888]" width="1560" height="30" color="0xFFFFFFB8" font="font:SmallSystemFont" text="" />
+        <Label id="vidPos" translation="[60,952]" width="90" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="0:00" />
+        <Rectangle id="vidSeekBg" translation="[160,962]" width="1520" height="10" color="0xFFFFFF3D" />
+        <Rectangle id="vidSeekFill" translation="[160,962]" width="0" height="10" color="0xFFFFFFFF" />
+        <Rectangle id="vidSeekFocus" translation="[156,958]" width="1528" height="18" color="0x00000000" />
+        <Label id="vidDur" translation="[1695,952]" width="110" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="0:00" />
+        <Group id="vidButtons" translation="[60,1000]" />
+      </Group>
+      <Label id="chipLabel" translation="[60,760]" width="700" height="36" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" visible="false" />
+      <!-- up next card -->
+      <Group id="upNextGroup" visible="false">
+        <Rectangle translation="[1310,590]" width="550" height="200" color="0x000000D9" />
+        <Label id="upNextHead" translation="[1340,612]" width="490" height="30" color="0xFFFFFFB8" font="font:SmallBoldSystemFont" text="Up next" />
+        <Label id="upNextTitle" translation="[1340,650]" width="490" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+        <Label id="upNextSub" translation="[1340,695]" width="490" height="30" color="0xFFFFFFB8" font="font:SmallSystemFont" text="" />
+      </Group>
+      <!-- center feedback (skip flashes, errors, loading) -->
+      <Label id="centerLabel" translation="[460,470]" width="1000" height="60" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" visible="false" />
+      <Label id="loadingLabel" translation="[60,50]" width="800" height="40" color="0xFFFFFFFF" font="font:MediumSystemFont" text="" visible="false" />
+      <!-- side panels: tracks (video) and more (audio) -->
+      <Group id="panelGroup" visible="false">
+        <Rectangle translation="[1280,120]" width="580" height="840" color="0x0C0C12F2" />
+        <Label id="panelTitle" translation="[1320,150]" width="500" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+        <Group id="panelRows" translation="[1320,210]" />
+      </Group>
+      <!-- the resume ask sheet -->
+      <Group id="askGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000B8" />
+        <Rectangle translation="[710,360]" width="500" height="330" color="0x14141CFF" />
+        <Label id="askTitle" translation="[745,390]" width="430" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+        <Label translation="[745,435]" width="430" height="30" color="0xFFFFFFB8" font="font:SmallSystemFont" text="You're partway through" />
+        <Group id="askButtons" translation="[745,500]" />
+      </Group>
+      <!-- are you still watching? -->
+      <Group id="stillGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000D9" />
+        <Label translation="[460,440]" width="1000" height="52" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Are you still watching?" />
+        <Group id="stillButtons" translation="[710,540]" />
+      </Group>
+      <Timer id="tickTimer" repeat="true" duration="0.4" />
+      <Timer id="hudTimer" repeat="false" duration="5" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/screens/PlayerScreen.brs" />
+</component>

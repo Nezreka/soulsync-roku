@@ -9,6 +9,11 @@
          observes this and ends the channel (Android's
          Activity.finish()) -->
     <field id="exitApp" type="boolean" value="false" alwaysNotify="true" />
+    <!-- the presence session id (PlayerApiClient's
+         APP_PRESENCE_SESSION shape): minted once per
+         channel run by the player, kept here so it
+         outlives any one PlayerScreen instance -->
+    <field id="presenceSessionId" type="string" value="" />
   </interface>
   <children>
     <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />

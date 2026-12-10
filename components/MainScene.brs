@@ -102,6 +102,7 @@ sub init()
     m.baseDownloads = invalid
     m.baseSettings = invalid
     m.screenStack = []
+    m.playerScreen = invalid
     m.baseKind = "home"
     m.activeNode = invalid
     m.focusTarget = ""
@@ -597,6 +598,10 @@ sub clearStack()
     while m.screenStack.Count() > 0
         entry = m.screenStack.Pop()
         m.contentRoot.removeChild(entry.node)
+        if entry.kind = "player"
+            m.playerScreen = invalid
+            if m.sidebar <> invalid then m.sidebar.visible = true
+        end if
     end while
 end sub
 
@@ -610,6 +615,12 @@ sub popScreen()
     entry = m.screenStack.Pop()
     entry.node.visible = false
     m.contentRoot.removeChild(entry.node)
+    if entry.kind = "player"
+        ' the player covered the rail; the page beneath
+        ' gets it back
+        m.playerScreen = invalid
+        if m.sidebar <> invalid then m.sidebar.visible = true
+    end if
     activateNode(activeScreenNode())
     focusContent()
 end sub
@@ -2200,15 +2211,51 @@ sub onPlayEvent(event as object)
     if not isLiveScreen(node) then return
     req = node.playRequest
     if req = invalid then return
-    ' TODO(milestone: player): hand the play request to the
-    ' playback coordinator (stream URLs are token-bearing
-    ' per the player milestone's server spec). The payload
-    ' is Android's ActivePlayable, startIntent included.
-    intent = ""
-    if req.DoesExist("startIntent") then intent = req.startIntent
-    queueLen = 0
-    if req.DoesExist("queue") and type(req.queue) = "roArray" then queueLen = req.queue.Count()
-    print "SoulSync: play "; req.itemType; " "; req.itemId; " intent="; intent; " resumeMs="; req.resumeMs; " queue="; queueLen; " url="; req.streamUrl
+    ' The payload is Android's ActivePlayable, startIntent
+    ' included (docs/pages/player.md): the player milestone
+    ' hands it to the PlayerScreen, a normal stack push, so
+    ' closing the player returns to this screen with its
+    ' focus intact.
+    pushPlayer(req)
+end sub
+
+' The PlayerScreen for a play request. One instance lives
+' on the stack at a time; a request that arrives while it
+' is already the top screen (a hand-off the open player
+' itself surfaces) restarts it with the new request. The
+' sidebar hides while the player is up — Android's video
+' overlay and now-playing surface cover the rail too.
+sub pushPlayer(req as object)
+    if m.playerScreen <> invalid and isLiveScreen(m.playerScreen)
+        if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = m.playerScreen
+            m.playerScreen.playRequest = req
+            return
+        end if
+    end if
+    ply = CreateObject("roSGNode", "PlayerScreen")
+    if ply = invalid then return
+    ply.visible = false
+    ply.themeData = m.theme
+    ply.settingsData = m.shellSettings
+    ply.playRequest = req
+    m.contentRoot.appendChild(ply)
+    ply.observeField("deviceRevoked", "onScreenRevoked")
+    ply.observeField("playerClosed", "onPlayerClosed")
+    m.playerScreen = ply
+    if m.sidebar <> invalid then m.sidebar.visible = false
+    pushScreen(ply, "player")
+    ply.callFunc("startPlayer")
+    focusContent()
+end sub
+
+sub onPlayerClosed(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or node <> m.playerScreen then return
+    if node.playerClosed <> true then return
+    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        popScreen()
+    end if
 end sub
 
 sub handleDeepLink(args as dynamic)
