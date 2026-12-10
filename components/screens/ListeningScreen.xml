@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- ListeningScreen: the listening HUB — one component for
+     the sidebar's YouTube, Podcasts and Audiobooks
+     destinations, selected by the kind field, as
+     YouTubeScreen / PodcastsScreen / AudiobooksScreen are
+     three hubs built from the same shared pieces on
+     Android. Static chrome only: the canvas + accent wash,
+     the header (title, meta, mode tabs), the rows clip,
+     the loading skeleton, and the clock pill; the .brs
+     builds every row. -->
+<component name="ListeningScreen" extends="Group">
+  <interface>
+    <!-- "youtube", "podcasts" or "audiobooks" -->
+    <field id="kind" type="string" value="youtube" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- guest profiles: accepted, no hub surface reads it
+         this milestone (see the .brs header) -->
+    <field id="guestFlag" type="boolean" value="false" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- card activations for the shell: {destination, id,
+         title, focusVideoId} for YouTubeChannel,
+         {destination, subData} for PodcastDetail,
+         {destination, bookData} for AudiobookDetail -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- play hand-off for the shell: the vdPlayPayload shape
+         (see listeninglogic's ln*Playable builders) -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startListening" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="washRect" width="1620" height="1080" color="0x00000000" />
+    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="headerGroup">
+      <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="metaLabel" translation="[330,38]" width="700" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
+      <Group id="tabsGroup" translation="[93,68]" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[585,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[831,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[1077,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[1323,190]" width="198" height="222" color="0x14141CFF" />
+      <Rectangle translation="[93,470]" width="1428" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,510]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="ListeningScreen.brs" />
+</component>

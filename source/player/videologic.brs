@@ -309,7 +309,11 @@ function vdParseProgress(data as dynamic) as object
     if row = invalid or type(row) <> "roAssociativeArray" then return out
     posVal = hmFloatOrInvalid(row.position_seconds)
     if posVal <> invalid then out.positionSeconds = posVal
-    out.finished = hmBoolOrDef(row.finished, false)
+    ' fetchProgress reads finished as the primitive's
+    ' content compared to "true" (PlayerApiClient.kt):
+    ' a JSON 1 is NOT finished — hmBoolStrict is that
+    ' read, hmBoolOrDef's int fallback is not
+    out.finished = hmBoolStrict(row.finished)
     out.has = true
     return out
 end function

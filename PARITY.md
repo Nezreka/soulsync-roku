@@ -156,8 +156,26 @@ rejected — it resets the whole profile. Full mechanism in
 
 ## YouTube, Podcasts, Audiobooks
 
-- [ ] Library browse for all three
-- [ ] Episode / chapter playback, resume progress
+- [x] Library browse for all three — Dec 10, 2026: ListeningScreen
+      (the YouTube hub with its four tabs and page-layout rows,
+      the Podcasts hub with its feed fan-out, hero and New
+      episodes rail, the Audiobooks hub with BookShelf series /
+      listening / recently-added shelves and the All books
+      sorts) and ListeningDetailScreen (a YouTube channel as a
+      show with years for seasons, the request button for
+      missing videos, the bulk-mark asks and the Unwatched
+      freeze; podcast show pages with episode rows, filters and
+      played toggles; audiobook pages with the chapter sheet,
+      series and by-author shelves). Studies:
+      docs/pages/youtube.md, youtube-channel.md, podcasts.md,
+      podcast-detail.md, audiobooks.md, audiobook-detail.md.
+      Pure logic in source/player/listeninglogic.brs
+      (373-assertion harness suite). Screenshot verification
+      on a real Roku still owed
+- [ ] Episode / chapter playback, resume progress — the play
+      hand-offs carry Android's payloads and resume points
+      (chapter picks included); the player itself is the
+      playback milestone
 - [ ] Watchlist management
 
 ## Live Guide

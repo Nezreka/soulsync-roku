@@ -212,6 +212,10 @@ function refreshShell() as boolean
         m.contentRoot.removeChild(m.baseMusic)
         m.baseMusic = invalid
     end if
+    if m.baseListening <> invalid
+        m.contentRoot.removeChild(m.baseListening)
+        m.baseListening = invalid
+    end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -236,6 +240,7 @@ sub applyShellTheme()
     if m.background <> invalid then m.background.color = m.theme.bg
     if m.stubScreen <> invalid then m.stubScreen.themeData = m.theme
     if m.baseLibrary <> invalid then m.baseLibrary.themeData = m.theme
+    if m.baseListening <> invalid then m.baseListening.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -521,6 +526,7 @@ sub showHomeScreen()
     clearStack()
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -540,6 +546,7 @@ sub showStub(label as string)
     clearStack()
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -568,6 +575,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -602,6 +610,7 @@ sub showMusicBase(startOnPlaylists as boolean)
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
@@ -610,6 +619,41 @@ sub showMusicBase(startOnPlaylists as boolean)
     m.baseMusic.themeData = m.theme
     activateNode(m.baseMusic)
     m.baseMusic.callFunc("startMusic")
+end sub
+
+' The ListeningScreen base for the YouTube, Podcasts and
+' Audiobooks sidebar destinations (clearToRoot, like
+' every sidebar selection). One instance is reused across
+' the three kinds; startListening reloads it for the kind
+' asked for — Android routes the three destinations to
+' YouTubeScreen / PodcastsScreen / AudiobooksScreen.
+sub showListeningBase(kind as string)
+    if m.baseListening = invalid
+        lst = CreateObject("roSGNode", "ListeningScreen")
+        if lst = invalid
+            showHomeScreen()
+            return
+        end if
+        lst.visible = false
+        m.contentRoot.appendChild(lst)
+        lst.observeField("deviceRevoked", "onScreenRevoked")
+        lst.observeField("navigateRequest", "onNavigateEvent")
+        lst.observeField("playRequest", "onPlayEvent")
+        m.baseListening = lst
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "listening"
+    m.onStub = false
+    m.profileStubOpen = false
+    m.baseListening.kind = kind
+    m.baseListening.guestFlag = m.isGuest
+    m.baseListening.themeData = m.theme
+    activateNode(m.baseListening)
+    m.baseListening.callFunc("startListening")
 end sub
 
 ' A MusicDetailScreen pushed over the current screen
@@ -631,6 +675,40 @@ sub pushMusicDetail(kind as string, req as object)
     det.observeField("navigateRequest", "onNavigateEvent")
     det.observeField("playRequest", "onPlayEvent")
     pushScreen(det, "musicdetail")
+    det.callFunc("startDetail")
+    focusContent()
+end sub
+
+' A ListeningDetailScreen pushed over the current screen
+' (a YouTube channel, a podcast show, an audiobook). The
+' hub screens hand over the whole seed (subData /
+' bookData); Home's cards carry only the id, and the
+' screen resolves the seed itself from that.
+sub pushListeningDetail(kind as string, req as object)
+    det = CreateObject("roSGNode", "ListeningDetailScreen")
+    if det = invalid then return
+    det.visible = false
+    det.kind = kind
+    if req.DoesExist("id") then det.itemId = req.id
+    if kind = "ytchannel"
+        if req.DoesExist("id") then det.channelId = req.id
+        ttl = ""
+        if req.DoesExist("title") then ttl = req.title
+        if ttl = "" and req.DoesExist("channelName") then ttl = req.channelName
+        det.channelTitle = ttl
+        if req.DoesExist("focusVideoId") then det.focusVideoId = req.focusVideoId
+    else if kind = "podcast"
+        if req.DoesExist("subData") then det.subData = req.subData
+    else if kind = "audiobook"
+        if req.DoesExist("bookData") then det.bookData = req.bookData
+    end if
+    det.themeData = m.theme
+    det.guestFlag = m.isGuest
+    m.contentRoot.appendChild(det)
+    det.observeField("deviceRevoked", "onScreenRevoked")
+    det.observeField("navigateRequest", "onNavigateEvent")
+    det.observeField("playRequest", "onPlayEvent")
+    pushScreen(det, "listeningdetail")
     det.callFunc("startDetail")
     focusContent()
 end sub
@@ -734,7 +812,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -777,6 +855,10 @@ sub unpairToPairing()
     if m.baseMusic <> invalid
         m.contentRoot.removeChild(m.baseMusic)
         m.baseMusic = invalid
+    end if
+    if m.baseListening <> invalid
+        m.contentRoot.removeChild(m.baseListening)
+        m.baseListening = invalid
     end if
     m.baseKind = "home"
     m.activeNode = invalid
@@ -826,6 +908,15 @@ sub onDestinationSelected()
     else if dest = "Playlists"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showMusicBase(true)
+    else if dest = "YouTube"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("youtube")
+    else if dest = "Podcasts"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("podcasts")
+    else if dest = "Audiobooks"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("audiobooks")
     else if dest = "Library"
         m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
         kind = "movie"
@@ -905,6 +996,12 @@ sub onNavigateEvent(event as object)
         pushMusicDetail("playlist", req)
     else if dest = "DiscoverPlaylistDetail"
         pushMusicDetail("discover", req)
+    else if dest = "YouTubeChannel"
+        pushListeningDetail("ytchannel", req)
+    else if dest = "PodcastDetail"
+        pushListeningDetail("podcast", req)
+    else if dest = "AudiobookDetail"
+        pushListeningDetail("audiobook", req)
     else if dest <> ""
         pushStubScreen(dest)
     end if

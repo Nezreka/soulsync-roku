@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- ListeningDetailScreen: the pushed listening detail
+     pages — a YouTube channel (a show whose seasons are
+     years), a podcast show, an audiobook — one component,
+     as the shell pushes one MusicDetailScreen for music.
+     Static chrome only: the canvas, the faded backdrop art
+     top-right, the hero group the .brs fills per kind, the
+     rows clip, the loading skeleton, the overlay group
+     (text panel / mark ask / chapter sheet) and the clock
+     pill; the .brs builds the rest. -->
+<component name="ListeningDetailScreen" extends="Group">
+  <interface>
+    <!-- "ytchannel", "podcast" or "audiobook" -->
+    <field id="kind" type="string" value="podcast" />
+    <!-- ytchannel: the channel id and its fallback title -->
+    <!-- a bare id for pushes that carry no seed AA (Home's
+         PodcastDetail / AudiobookDetail actions carry only
+         the id; the screen resolves the seed itself) -->
+    <field id="itemId" type="string" value="" />
+    <field id="channelId" type="string" value="" />
+    <field id="channelTitle" type="string" value="" />
+    <!-- ytchannel: open on this video's year, focused -->
+    <field id="focusVideoId" type="string" value="" />
+    <!-- podcast: a parsed PodcastSub AA (lnParsePodcastSub) -->
+    <field id="subData" type="assocarray" />
+    <!-- audiobook: a parsed OwnedBook AA (lnParseBook) -->
+    <field id="bookData" type="assocarray" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- guest profiles hide the watched tools where Android does -->
+    <field id="guestFlag" type="boolean" value="false" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- card activations for the shell -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- play hand-off for the shell -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startDetail" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Poster id="backdropPoster" translation="[700,0]" width="920" height="700" loadDisplayMode="scaleToFill" opacity="0.3" />
+    <Group id="heroGroup" />
+    <Group id="rowsClip" translation="[0,470]" clippingRect="[0,0,1620,610]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[93,40]" width="220" height="220" color="0x14141CFF" />
+      <Rectangle translation="[345,48]" width="700" height="40" color="0x14141CFF" />
+      <Rectangle translation="[345,104]" width="420" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,520]" width="1428" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,570]" width="1428" height="60" color="0x14141CFF" />
+      <Rectangle translation="[93,646]" width="1428" height="60" color="0x14141CFF" />
+    </Group>
+    <Group id="overlayGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000B8" />
+      <Group id="overlayInner" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="ListeningDetailScreen.brs" />
+</component>
