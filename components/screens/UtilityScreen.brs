@@ -1,0 +1,1675 @@
+' UtilityScreen — the six utility destinations in one
+' component, selected by the mode field: Live Guide,
+' Calendar, Watchlist, Watching Now, Notifications,
+' Your Ratings.
+' TRANSLATION (method rule, Dec 10, 2026): a function-by-
+' function translation of the Android code at main
+' dece11dcae117ae8aa5eea50adb793068583615a (0.8.4):
+'   app/player/GuideScreen.kt + GuidePreload /
+'     GuideWatchlistWatchingScreens.kt's neighbours
+'     (the guide: channels, scheduler, favourites)
+'   app/player/CalendarLogic.kt + TvCinemaCalendar.kt
+'     (the calendar week, cards, modals, request flow)
+'   app/player/GuideWatchlistWatchingScreens.kt
+'     (WatchlistScreen)
+'   app/player/WatchPartyAndWatchingScreen.kt +
+'     TvWatchingNow.kt (WatchingNowScreen)
+'   core/player PlayerNotifications.kt +
+'     NotificationRoutes.kt + the notifications screen
+'   app/player/Social.kt (MyRatingsPage via RatingsHub)
+' All data shaping lives in source/player/utilitylogic.brs
+' as pure ut* functions (with the ln*/mu*/hm*/sb*
+' helpers it builds on); this file owns load
+' orchestration, rendering and the focus model, on
+' ListeningScreen.brs's architecture. Studies:
+' docs/pages/{guide,calendar,watchlist,watching-now,
+' notifications,your-ratings}.md (the CODE governs).
+'
+' DIVERGENCE (marked): the guide's channel-viewer
+' avatars / presence pins are not rendered and the
+' guide presence poll is not run — the port has no
+' avatar strip on this page yet. The guide search box
+' is not built either: the filter chips and the
+' Earlier / Later window shift are, the query stays "".
+' Make-a-Channel routes to the shell stub: Android's
+' create dialog (name entry + kind toggles + POST
+' /api/player/guide/channels) needs a text-entry
+' surface this component doesn't have yet.
+' DIVERGENCE: calendar cards don't fetch the TMDB
+' clear-logo overlay (GET /api/player/logos) — the
+' cards carry artwork, title and status only.
+' DIVERGENCE: notifications' Settings gear lands on
+' the shell's Settings stub (Player Settings is a
+' later milestone), as do the party room / party
+' create surfaces and ShareDetail.
+
+sub init()
+    m.canvasRect = m.top.findNode("canvasRect")
+    m.washRect = m.top.findNode("washRect")
+    m.rowsClip = m.top.findNode("rowsClip")
+    m.rowsGroup = m.top.findNode("rowsGroup")
+    m.titleLabel = m.top.findNode("titleLabel")
+    m.metaLabel = m.top.findNode("metaLabel")
+    m.loadingGroup = m.top.findNode("loadingGroup")
+    m.modalGroup = m.top.findNode("modalGroup")
+    m.modalContent = m.top.findNode("modalContent")
+    m.clockLabel = m.top.findNode("clockLabel")
+    m.theme = thDefaultTheme()
+    m.visitGen = 0
+    m.visitBase = 0
+    m.taskNodes = []
+    m.clockTimer = CreateObject("roSGNode", "Timer")
+    m.clockTimer.duration = 15
+    m.clockTimer.repeat = true
+    m.clockTimer.observeField("fire", "onClockTimer")
+    m.top.appendChild(m.clockTimer)
+    m.pollTimer = CreateObject("roSGNode", "Timer")
+    m.pollTimer.duration = 8
+    m.pollTimer.repeat = true
+    m.pollTimer.observeField("fire", "onPollTimer")
+    m.top.appendChild(m.pollTimer)
+    resetUtilityState()
+    updateClock()
+    m.clockTimer.control = "start"
+end sub
+
+sub onThemeData()
+    td = m.top.themeData
+    if td <> invalid and type(td) = "roAssociativeArray" and td.Count() > 0
+        m.theme = td
+        applyTheme()
+    end if
+end sub
+
+sub applyTheme()
+    if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+    if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
+    if m.loaded then rebuildLines()
+end sub
+
+sub updateClock()
+    dt = CreateObject("roDateTime")
+    dt.ToLocalTime()
+    h = dt.GetHours()
+    ap = "AM"
+    if h >= 12 then ap = "PM"
+    h12 = h mod 12
+    if h12 = 0 then h12 = 12
+    mins = dt.GetMinutes()
+    ms = iplIntStr(mins)
+    if mins < 10 then ms = "0" + ms
+    if m.clockLabel <> invalid then m.clockLabel.text = iplIntStr(h12) + ":" + ms + " " + ap
+end sub
+
+sub onClockTimer()
+    updateClock()
+    ' the guide's "now" moves with the clock: rebuild the
+    ' finished guide on the quarter hour tick so the
+    ' current programme stays current
+    if m.mode = "guide" and m.loaded then buildGuideChannels()
+end sub
+
+function nowSec() as longinteger
+    return CreateObject("roDateTime").AsSeconds() * 1&
+end function
+
+function todayIso() as string
+    dt = CreateObject("roDateTime")
+    dt.ToLocalTime()
+    return utIsoOf(dt.GetYear(), dt.GetMonth(), dt.GetDayOfMonth())
+end function
+
+function fmtClockSec(sec as longinteger) as string
+    dt = utDateTimeFromEpochSec(sec)
+    dt.ToLocalTime()
+    h = dt.GetHours()
+    ap = "AM"
+    if h >= 12 then ap = "PM"
+    h12 = h mod 12
+    if h12 = 0 then h12 = 12
+    mm = dt.GetMinutes()
+    ms = iplIntStr(mm)
+    if mm < 10 then ms = "0" + ms
+    return iplIntStr(h12) + ":" + ms + " " + ap
+end function
+
+sub resetUtilityState()
+    if m.taskNodes <> invalid
+        for each t in m.taskNodes
+            if t <> invalid
+                t.control = "STOP"
+                m.top.removeChild(t)
+            end if
+        end for
+        m.taskNodes = []
+    end if
+    if m.pollTimer <> invalid then m.pollTimer.control = "stop"
+    m.mode = "guide"
+    m.loaded = false
+    m.loading = false
+    m.revoked = false
+    m.baseUrl = ""
+    m.attempt = 0
+    m.tagEpoch = {}
+    m.pending = {}
+    m.lines = []
+    m.lineIdx = 0
+    m.stopIdx = 0
+    m.scrollY = 0
+    m.modal = invalid
+    if m.modalGroup <> invalid then m.modalGroup.visible = false
+    ' guide state
+    m.g = invalid
+    m.guideChannels = []
+    m.guideFilter = "all"
+    m.guideOffsetHours = 0
+    m.guideRaw = []
+    m.guideShiftPending = false
+    m.pendingTune = invalid
+    ' calendar state
+    m.cal = invalid
+    m.calEntries = []
+    m.calDay = ""
+    m.calFilter = "all"
+    m.calRequestMode = "none"
+    m.calRequested = {}
+    m.calReqState = {}
+    m.pendingReqKey = ""
+    ' watchlist state
+    m.wlItems = []
+    m.wlTab = "all"
+    m.wlByTitle = false
+    m.wlGrid = false
+    m.wlMovieTitles = {}
+    m.wlShowTitles = {}
+    m.wlFailed = false
+    ' watching state
+    m.watchPresence = invalid
+    m.watchParties = []
+    m.watchTogether = []
+    m.pendingJoinPlay = invalid
+    ' notifications state
+    m.notifyItems = []
+    m.notifyFailed = false
+    ' ratings state
+    m.ratingKind = ""
+    m.ratingSort = "recent"
+    m.ratingCounts = {}
+    m.ratingRows = []
+    m.ratingFailed = false
+    m.ratingsHavePage = false
+end sub
+
+' ------------------------------------------------------------ load orchestration
+
+sub startUtility()
+    resetUtilityState()
+    m.visitGen = m.visitGen + 1
+    m.visitBase = m.visitGen * 1000000
+    record = vaultLoad()
+    if record = invalid
+        m.top.deviceRevoked = true
+        return
+    end if
+    m.baseUrl = record.last_working_base_url
+    while right(m.baseUrl, 1) = "/"
+        m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
+    end while
+    m.mode = m.top.mode
+    titles = { guide: "Guide", calendar: "Calendar", watchlist: "Watchlist", watching: "Watching Now", notifications: "Notifications", ratings: "Your Ratings" }
+    ttl = "Guide"
+    if titles.DoesExist(m.mode) then ttl = titles[m.mode]
+    m.titleLabel.text = ttl
+    m.metaLabel.text = ""
+    m.loading = true
+    m.loadingGroup.visible = true
+    m.rowsClip.visible = false
+    applyTheme()
+    startLoads()
+end sub
+
+sub startLoads()
+    if m.mode = "guide"
+        fireApi("gcat", "get", "/api/player/video-catalog?guide=1", "")
+        fireApi("gprem", "get", "/api/player/guide/premieres", "")
+        fireApi("gsaved", "get", "/api/player/guide/channels", "")
+        fireApi("glineup", "get", "/api/player/guide/lineup", "")
+        fireApi("gfav", "get", "/api/player/guide/favorites", "")
+        fireApi("gcoll", "get", "/api/player/collections", "")
+        fireApi("gcomm", "get", "/api/player/commercials/config?guide=1", "")
+        fireApi("gmusic", "get", "/api/player/music-channels", "")
+        fireApi("gsongs", "get", "/api/library/v2/songs?page=1&limit=150&sort=title", "")
+        fireApi("gplaylists", "get", "/api/player/playlists", "")
+        ns = nowSec()
+        winStart = utGuideWindowStartSec(ns, 0)
+        fireApi("glive", "get", "/api/live/channels", "")
+        fireApi("gliveepg", "get", "/api/live/programs?start=" + vxLongToStr(winStart) + "&end=" + vxLongToStr(utGuideWindowEndSec(winStart)), "")
+    else if m.mode = "calendar"
+        wk = utIsoAddDays(todayIso(), -5)
+        m.calWeekStart = wk
+        m.calDay = todayIso()
+        fireApi("ccal", "get", "/api/video/calendar?start=" + wk + "&days=7&scope=watchlist", "")
+        fireApi("cfol", "get", "/api/video/calendar/followed?start=" + wk + "&days=7", "")
+        fireApi("copt", "get", "/api/video/requests/options", "")
+    else if m.mode = "watchlist"
+        fireApi("wlist", "get", "/api/player/watchlist", "")
+    else if m.mode = "watching"
+        fireApi("ppresence", "get", "/api/player/presence", "")
+        fireApi("pparties", "get", "/api/player/parties", "")
+        fireApi("ptogether", "get", "/api/player/presence/together", "")
+        m.pollTimer.control = "start"
+    else if m.mode = "notifications"
+        fireApi("nfeed", "get", "/api/player/notifications?limit=100", "")
+    else if m.mode = "ratings"
+        fireApi("rpage", "get", utRatingPath("", m.ratingSort), "")
+    end if
+end sub
+
+sub onPollTimer()
+    if m.mode = "watching" and m.loaded and not m.revoked
+        fireApi("ppresence", "get", "/api/player/presence", "")
+        fireApi("pparties", "get", "/api/player/parties", "")
+        fireApi("ptogether", "get", "/api/player/presence/together", "")
+    end if
+end sub
+
+sub fireApi(tag as string, operation as string, path as string, body as string)
+    m.attempt = m.attempt + 1
+    if m.tagEpoch = invalid then m.tagEpoch = {}
+    stamp = m.visitBase + m.attempt
+    m.tagEpoch[tag] = stamp
+    if m.pending = invalid then m.pending = {}
+    m.pending[tag] = true
+    task = CreateObject("roSGNode", "ApiTask")
+    if task = invalid
+        onApiResult(tag, "unreachable", invalid)
+        return
+    end if
+    m.top.appendChild(task)
+    if m.taskNodes = invalid then m.taskNodes = []
+    m.taskNodes.Push(task)
+    task.observeField("outcome", "onApiOutcomeField")
+    task.tag = tag
+    task.operation = operation
+    task.path = path
+    task.body = body
+    task.epoch = stamp
+    task.control = "RUN"
+end sub
+
+sub onApiOutcomeField(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then return
+    tag = task.tag
+    outcome = task.outcome
+    data = task.data
+    epoch = task.epoch
+    m.top.removeChild(task)
+    if m.taskNodes <> invalid
+        kept = []
+        for each t in m.taskNodes
+            if t <> task then kept.Push(t)
+        end for
+        m.taskNodes = kept
+    end if
+    if epoch < m.visitBase then return
+    if m.tagEpoch <> invalid and m.tagEpoch.DoesExist(tag) and epoch < m.tagEpoch[tag] then return
+    onApiResult(tag, outcome, data)
+end sub
+
+sub settle(tag as string)
+    if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
+    if not m.loaded and m.pending <> invalid and m.pending.Count() = 0
+        finishLoad()
+    else if m.loaded
+        rebuildLines()
+    end if
+end sub
+
+sub finishLoad()
+    if not m.loaded
+        m.loaded = true
+        m.loading = false
+        m.loadingGroup.visible = false
+        m.rowsClip.visible = true
+        if m.mode = "guide"
+            buildGuideChannels()
+        else
+            rebuildLines()
+        end if
+    end if
+end sub
+
+sub onApiResult(tag as string, outcome as string, data as dynamic)
+    if outcome = "unauthorized"
+        if not m.revoked
+            m.revoked = true
+            m.top.deviceRevoked = true
+        end if
+        settle(tag)
+        return
+    end if
+    if m.mode = "guide"
+        onGuideResult(tag, outcome, data)
+    else if m.mode = "calendar"
+        onCalendarResult(tag, outcome, data)
+    else if m.mode = "watchlist"
+        onWatchlistResult(tag, outcome, data)
+    else if m.mode = "watching"
+        onWatchingResult(tag, outcome, data)
+    else if m.mode = "notifications"
+        onNotifyResult(tag, outcome, data)
+    else if m.mode = "ratings"
+        onRatingsResult(tag, outcome, data)
+    end if
+end sub
+
+' ------------------------------------------------------------ rendering engine
+
+function usMkRect(w as integer, h as integer, color as string) as object
+    r = CreateObject("roSGNode", "Rectangle")
+    r.width = w
+    r.height = h
+    r.color = color
+    return r
+end function
+
+function usMkLabel(text as string, font as string, color as string, w as integer, h as integer) as object
+    l = CreateObject("roSGNode", "Label")
+    l.text = text
+    l.font = font
+    l.color = color
+    l.width = w
+    l.height = h
+    l.wrap = true
+    l.vertAlign = "center"
+    return l
+end function
+
+sub usBeginLines()
+    while m.rowsGroup.getChildCount() > 0
+        m.rowsGroup.removeChild(m.rowsGroup.getChild(0))
+    end while
+    m.lines = []
+    m.yCursor = 0
+end sub
+
+sub usPushLine(stops as object, height as integer)
+    m.lines.Push({ y: m.yCursor, h: height, stops: stops })
+    m.yCursor = m.yCursor + height + 10
+end sub
+
+sub usAddSection(text as string)
+    g = CreateObject("roSGNode", "Group")
+    g.translation = [93, m.yCursor + 6]
+    lbl = usMkLabel(text, "font:MediumBoldSystemFont", "0xFFFFFFEB", 1200, 30)
+    g.appendChild(lbl)
+    m.rowsGroup.appendChild(g)
+    usPushLine([], 40)
+end sub
+
+sub usAddText(text as string, big as boolean)
+    g = CreateObject("roSGNode", "Group")
+    g.translation = [93, m.yCursor + 4]
+    fnt = "font:MediumSystemFont"
+    if big then fnt = "font:LargeBoldSystemFont"
+    lbl = usMkLabel(text, fnt, "0xFFFFFFC8", 1434, 30)
+    g.appendChild(lbl)
+    m.rowsGroup.appendChild(g)
+    usPushLine([], 38)
+end sub
+
+sub usAddChips(chips as object)
+    ' chips: [{label, selected, action, data}]
+    stops = []
+    x = 93
+    y = m.yCursor
+    for each chip in chips
+        w = len(chip.label) * 11 + 34
+        if w < 64 then w = 64
+        g = CreateObject("roSGNode", "Group")
+        g.translation = [x, y + 4]
+        base = "0xFFFFFF14"
+        if chip.selected then base = thAlpha(m.theme.accent, "66")
+        bg = usMkRect(w, 44, base)
+        g.appendChild(bg)
+        lbl = usMkLabel(chip.label, "font:SmallBoldSystemFont", "0xFFFFFFFF", w, 44)
+        lbl.horizAlign = "center"
+        g.appendChild(lbl)
+        m.rowsGroup.appendChild(g)
+        stops.Push({ x: x, y: y, w: w, h: 52, bg: bg, baseColor: base, action: chip.action, data: chip.data })
+        x = x + w + 12
+    end for
+    usPushLine(stops, 52)
+end sub
+
+sub usAddCard(spec as object)
+    ' spec: {art, artW, title, line1, line2, right,
+    ' rightColor, mainAction, mainData, buttons:
+    ' [{label, action, data}]}
+    y = m.yCursor
+    x0 = 93
+    cardW = 1434
+    cardH = 98
+    if spec.DoesExist("h") then cardH = spec.h
+    g = CreateObject("roSGNode", "Group")
+    g.translation = [x0, y]
+    bg = usMkRect(cardW, cardH, "0xFFFFFF0D")
+    g.appendChild(bg)
+    artW = 122
+    if spec.DoesExist("artW") then artW = spec.artW
+    if spec.DoesExist("art") and spec.art <> ""
+        p = CreateObject("roSGNode", "Poster")
+        p.uri = spec.art
+        p.width = artW
+        p.height = cardH - 16
+        p.loadDisplayMode = "scaleToFill"
+        p.translation = [10, 8]
+        g.appendChild(p)
+    end if
+    textX = artW + 26
+    btnW = 0
+    buttons = []
+    if spec.DoesExist("buttons") then buttons = spec.buttons
+    btnW = buttons.Count() * 130
+    titleLbl = usMkLabel(spec.title, "font:MediumBoldSystemFont", "0xFFFFFFFF", cardW - textX - btnW - 170, 30)
+    titleLbl.translation = [textX, 10]
+    g.appendChild(titleLbl)
+    if spec.DoesExist("line1") and spec.line1 <> ""
+        l1 = usMkLabel(spec.line1, "font:SmallSystemFont", "0xFFFFFFB0", cardW - textX - btnW - 20, 24)
+        l1.translation = [textX, 42]
+        g.appendChild(l1)
+    end if
+    if spec.DoesExist("line2") and spec.line2 <> ""
+        l2 = usMkLabel(spec.line2, "font:SmallSystemFont", "0xFFFFFF8F", cardW - textX - btnW - 20, 24)
+        l2.translation = [textX, 66]
+        g.appendChild(l2)
+    end if
+    if spec.DoesExist("right") and spec.right <> ""
+        rc = "0xFFFFFFB0"
+        if spec.DoesExist("rightColor") and spec.rightColor <> "" then rc = spec.rightColor
+        rl = usMkLabel(spec.right, "font:SmallBoldSystemFont", rc, 170, 30)
+        rl.horizAlign = "right"
+        rl.translation = [cardW - btnW - 180, 10]
+        g.appendChild(rl)
+    end if
+    m.rowsGroup.appendChild(g)
+    stops = []
+    mainW = cardW - btnW
+    stops.Push({ x: x0, y: y, w: mainW, h: cardH, bg: bg, baseColor: "0xFFFFFF0D", action: spec.mainAction, data: spec.mainData })
+    bx = x0 + cardW - btnW + 6
+    for each b in buttons
+        bgB = usMkRect(118, 52, "0xFFFFFF1A")
+        bgB.translation = [bx - x0, (cardH - 52) / 2]
+        g.appendChild(bgB)
+        bl = usMkLabel(b.label, "font:SmallBoldSystemFont", "0xFFFFFFFF", 118, 52)
+        bl.horizAlign = "center"
+        bl.translation = [bx - x0, (cardH - 52) / 2]
+        g.appendChild(bl)
+        stops.Push({ x: bx, y: y, w: 118, h: cardH, bg: bgB, baseColor: "0xFFFFFF1A", action: b.action, data: b.data })
+        bx = bx + 130
+    end for
+    usPushLine(stops, cardH)
+end sub
+
+sub rebuildLines()
+    usBeginLines()
+    if m.mode = "guide"
+        renderGuide()
+    else if m.mode = "calendar"
+        renderCalendar()
+    else if m.mode = "watchlist"
+        renderWatchlist()
+    else if m.mode = "watching"
+        renderWatching()
+    else if m.mode = "notifications"
+        renderNotifications()
+    else if m.mode = "ratings"
+        renderRatings()
+    end if
+    if m.lineIdx >= m.lines.Count() then m.lineIdx = m.lines.Count() - 1
+    if m.lineIdx < 0 then m.lineIdx = 0
+    applyFocus()
+end sub
+
+sub applyFocus()
+    ' keep the focus on a line that has stops
+    guard = 0
+    while m.lines.Count() > 0 and m.lines[m.lineIdx].stops.Count() = 0 and guard < 200
+        if m.lineIdx < m.lines.Count() - 1 then m.lineIdx = m.lineIdx + 1 else m.lineIdx = 0
+        guard = guard + 1
+    end while
+    for li = 0 to m.lines.Count() - 1
+        line = m.lines[li]
+        for si = 0 to line.stops.Count() - 1
+            stp = line.stops[si]
+            if li = m.lineIdx and si = m.stopIdx
+                stp.bg.color = "0xFFFFFF40"
+            else
+                stp.bg.color = stp.baseColor
+            end if
+        end for
+    end for
+    if m.lines.Count() = 0 then return
+    line = m.lines[m.lineIdx]
+    if line.y - m.scrollY < 0 then m.scrollY = line.y
+    if line.y + line.h - m.scrollY > 920 then m.scrollY = line.y + line.h - 920
+    if m.scrollY < 0 then m.scrollY = 0
+    m.rowsGroup.translation = [0, -m.scrollY]
+end sub
+
+' ------------------------------------------------------------ modal
+
+sub openModal(spec as object)
+    m.modal = spec
+    m.modal.idx = 0
+    renderModal()
+    m.modalGroup.visible = true
+end sub
+
+sub closeModal()
+    m.modal = invalid
+    m.modalGroup.visible = false
+end sub
+
+sub renderModal()
+    if m.modal = invalid then return
+    while m.modalContent.getChildCount() > 0
+        m.modalContent.removeChild(m.modalContent.getChild(0))
+    end while
+    t = usMkLabel(m.modal.title, "font:LargeBoldSystemFont", "0xFFFFFFFF", 820, 36)
+    t.translation = [40, 30]
+    m.modalContent.appendChild(t)
+    yy = 78
+    for each lineText in m.modal.bodyLines
+        l = usMkLabel(lineText, "font:MediumSystemFont", "0xFFFFFFC8", 820, 28)
+        l.translation = [40, yy]
+        m.modalContent.appendChild(l)
+        yy = yy + 32
+    end for
+    yy = 380
+    for i = 0 to m.modal.stops.Count() - 1
+        stp = m.modal.stops[i]
+        base = "0xFFFFFF1A"
+        if i = m.modal.idx then base = "0xFFFFFF40"
+        bg = usMkRect(820, 52, base)
+        bg.translation = [40, yy]
+        m.modalContent.appendChild(bg)
+        l = usMkLabel(stp.label, "font:MediumBoldSystemFont", "0xFFFFFFFF", 820, 52)
+        l.horizAlign = "center"
+        l.translation = [40, yy]
+        m.modalContent.appendChild(l)
+        yy = yy + 62
+    end for
+end sub
+
+' ------------------------------------------------------------ keys
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not press then return false
+    if m.modal <> invalid
+        if key = "up"
+            if m.modal.idx > 0 then m.modal.idx = m.modal.idx - 1
+            renderModal()
+            return true
+        end if
+        if key = "down"
+            if m.modal.idx < m.modal.stops.Count() - 1 then m.modal.idx = m.modal.idx + 1
+            renderModal()
+            return true
+        end if
+        if key = "OK"
+            stp = m.modal.stops[m.modal.idx]
+            activateModalStop(stp)
+            return true
+        end if
+        if key = "back"
+            closeModal()
+            return true
+        end if
+        return true
+    end if
+    if m.lines.Count() = 0 then return false
+    if key = "up"
+        prev = m.lineIdx
+        i = m.lineIdx - 1
+        while i >= 0 and m.lines[i].stops.Count() = 0
+            i = i - 1
+        end while
+        if i >= 0
+            m.lineIdx = i
+            if m.stopIdx >= m.lines[m.lineIdx].stops.Count() then m.stopIdx = m.lines[m.lineIdx].stops.Count() - 1
+            applyFocus()
+        end if
+        return true
+    end if
+    if key = "down"
+        i = m.lineIdx + 1
+        while i < m.lines.Count() and m.lines[i].stops.Count() = 0
+            i = i + 1
+        end while
+        if i < m.lines.Count()
+            m.lineIdx = i
+            if m.stopIdx >= m.lines[m.lineIdx].stops.Count() then m.stopIdx = m.lines[m.lineIdx].stops.Count() - 1
+            applyFocus()
+        end if
+        return true
+    end if
+    if key = "left"
+        if m.stopIdx > 0
+            m.stopIdx = m.stopIdx - 1
+            applyFocus()
+            return true
+        end if
+        return false
+    end if
+    if key = "right"
+        if m.lineIdx < m.lines.Count() and m.stopIdx < m.lines[m.lineIdx].stops.Count() - 1
+            m.stopIdx = m.stopIdx + 1
+            applyFocus()
+            return true
+        end if
+        return false
+    end if
+    if key = "OK"
+        line = m.lines[m.lineIdx]
+        if m.stopIdx < line.stops.Count()
+            activateStop(line.stops[m.stopIdx])
+            return true
+        end if
+        return false
+    end if
+    return false
+end function
+
+sub activateModalStop(stp as object)
+    if stp.action = "close"
+        closeModal()
+        return
+    end if
+    if m.mode = "calendar" then activateCalendarModalStop(stp)
+end sub
+
+' ------------------------------------------------------------ route emit
+
+sub emitRoute(route as dynamic)
+    ' a utRouteFor destination AA → the shell's
+    ' navigateRequest shape (MainScene.onNavigateEvent).
+    if route = invalid then return
+    req = { destination: route.destination }
+    if route.id <> "" then req.id = route.id
+    if route.season >= 0 then req.season = route.season
+    if route.episode > 0 then req.episode = route.episode
+    if route.destination = "AlbumDetail" and route.track >= 0 then req.highlightTrackId = route.track
+    if route.destination = "YouTubeChannel"
+        req.title = route.name
+        if route.video <> "" then req.focusVideoId = route.video
+    end if
+    if route.destination = "PersonDetail" and route.name <> "" then req.seedTitle = route.name
+    if route.destination = "SearchQuery" then req.query = route.query
+    m.top.navigateRequest = req
+end sub
+
+sub activateStop(stp as object)
+    a = stp.action
+    if m.mode = "guide"
+        activateGuideStop(stp)
+    else if m.mode = "calendar"
+        if a = "cday"
+            ' a day pill toggles: the picked day again
+            ' goes back to the whole week
+            if m.calDay = stp.data then m.calDay = "" else m.calDay = stp.data
+            rebuildLines()
+        else if a = "calldays"
+            m.calDay = ""
+            rebuildLines()
+        else if a = "cfilter"
+            m.calFilter = stp.data
+            rebuildLines()
+        else if a = "ccard"
+            openCalendarModal(stp.data)
+        end if
+    else if m.mode = "watchlist"
+        activateWatchlistStop(stp)
+    else if m.mode = "watching"
+        activateWatchingStop(stp)
+    else if m.mode = "notifications"
+        activateNotifyStop(stp)
+    else if m.mode = "ratings"
+        activateRatingsStop(stp)
+    end if
+end sub
+
+' ------------------------------------------------------------ guide
+
+function guideStore() as object
+    if m.g = invalid
+        m.g = {
+            catalog: invalid, homeItems: [], songs: [], playlistDetails: [],
+            musicChannels: [], collections: [], saved: [], lineup: [],
+            favorites: [], premieres: [], commercials: invalid,
+            liveChannels: [], livePrograms: {},
+            clock: { has: false, offsetMin: invalid },
+            plQueue: []
+        }
+    end if
+    return m.g
+end function
+
+sub onGuideResult(tag as string, outcome as string, data as dynamic)
+    g = guideStore()
+    ok = outcome = "success" and data <> invalid
+    if tag = "gcat"
+        if ok
+            g.catalog = hmDecodeCatalog(data)
+            g.clock = utParseGuideClock(data)
+            g.homeItems = utParseGuideHome(data)
+        end if
+    else if tag = "gprem"
+        if ok
+            parsed = utParsePremieres(data)
+            if parsed <> invalid then g.premieres = parsed
+        end if
+    else if tag = "gsaved"
+        if ok then g.saved = utParseSavedChannels(data)
+    else if tag = "glineup"
+        if ok then g.lineup = utParseLineup(data)
+    else if tag = "gfav"
+        if ok then g.favorites = utParseFavoritesList(data)
+    else if tag = "gcoll"
+        if ok then g.collections = utParseGuideCollections(data)
+    else if tag = "gcomm"
+        if ok then g.commercials = utParseCommercials(data)
+    else if tag = "gmusic"
+        if ok then g.musicChannels = utParseMusicChannels(data)
+    else if tag = "gsongs"
+        if ok then g.songs = muParseSongsPage(data).items
+    else if tag = "gplaylists"
+        if ok
+            ' GuidePreload's candidates: your own
+            ' playlists with more than 2 tracks, the
+            ' first 8; a candidate whose id isn't an
+            ' Int is dropped at the detail fetch, its
+            ' slot already spent.
+            pls = muParsePlaylists(data)
+            cands = []
+            for each p in pls.all
+                if p.kind = "yours" and p.trackCount > 2 then cands.Push(p)
+            end for
+            queue = []
+            for i = 0 to cands.Count() - 1
+                if i >= 8 then exit for
+                pid = utPrimInt(cands[i].idStr)
+                if pid <> invalid then queue.Push(iplIntStr(pid))
+            end for
+            g.plQueue = queue
+            if queue.Count() > 0
+                fireApi("gpldetail", "get", "/api/player/playlists/" + queue[0], "")
+            end if
+        end if
+    else if tag = "gpldetail"
+        if ok
+            det = muParsePlaylistDetail(data)
+            if det <> invalid then g.playlistDetails.Push(det)
+        end if
+        if g.plQueue.Count() > 0 then g.plQueue.Shift()
+        if g.plQueue.Count() > 0
+            fireApi("gpldetail", "get", "/api/player/playlists/" + g.plQueue[0], "")
+            return
+        end if
+    else if tag = "glive"
+        if ok then g.liveChannels = utParseLiveChannels(data)
+    else if tag = "gliveepg"
+        if ok then g.livePrograms = utParseLivePrograms(data)
+    else if tag = "gtune"
+        ' the tune answer is consumed, never settled
+        ' into the guide store: a session plays, an
+        ' error (or a session-less 200) plays nothing
+        pend = m.pendingTune
+        m.pendingTune = invalid
+        if ok and pend <> invalid
+            sess = utParseTuneSession(data)
+            if sess.ok
+                ttl = pend.channel.name
+                if pend.prog <> invalid then ttl = pend.prog.title
+                m.top.playRequest = utGuideLivePlayable(pend.channel, ttl, utResolveServerPath(m.baseUrl, sess.playlistUrl))
+            end if
+        end if
+    else if tag = "gfavput"
+        ' fire-and-forget: the local apply already landed
+    end if
+    ' a moved window rebuilds once its premieres and
+    ' live TV answers have all landed
+    if m.guideShiftPending and (tag = "gprem" or tag = "glive" or tag = "gliveepg")
+        othersPending = false
+        for each t in ["gprem", "glive", "gliveepg"]
+            if t <> tag and m.pending <> invalid and m.pending.DoesExist(t) then othersPending = true
+        end for
+        if not othersPending
+            m.guideShiftPending = false
+            buildGuideChannels()
+        end if
+    end if
+    settle(tag)
+end sub
+
+sub refetchGuideWindow()
+    ' GuideScreen's LaunchedEffect(windowStartSec):
+    ' when the browse window moves, premieres and
+    ' live TV are asked again for the new window; the
+    ' showing guide stays up until they land (the
+    ' rebuild fires from onGuideResult).
+    m.guideShiftPending = true
+    ns = nowSec()
+    winStart = utGuideWindowStartSec(ns, m.guideOffsetHours)
+    fireApi("gprem", "get", "/api/player/guide/premieres", "")
+    fireApi("glive", "get", "/api/live/channels", "")
+    fireApi("gliveepg", "get", "/api/live/programs?start=" + vxLongToStr(winStart) + "&end=" + vxLongToStr(utGuideWindowEndSec(winStart)), "")
+end sub
+
+sub buildGuideChannels()
+    g = guideStore()
+    if g.catalog = invalid
+        m.guideChannels = []
+        return
+    end if
+    ns = nowSec()
+    offMin = g.clock.offsetMin
+    dayStartMs = utGuideDayStartMs(ns * 1000&, offMin)
+    m.guideRaw = utBuildRawChannels(g.catalog, g.homeItems, g.songs, g.playlistDetails, g.musicChannels, g.collections, g.saved, m.baseUrl, ns * 1000&)
+    winStart = utGuideWindowStartSec(ns, m.guideOffsetHours)
+    winEnd = utGuideWindowEndSec(winStart)
+    chans = utFinishChannels(m.guideRaw, g.lineup, g.premieres, g.commercials, winStart, winEnd, offMin, m.baseUrl)
+    live = utBuildLiveChannels(g.liveChannels, g.livePrograms, winStart, winEnd, m.baseUrl)
+    all = []
+    for each c in live
+        all.Push(c)
+    end for
+    for each c in chans
+        all.Push(c)
+    end for
+    m.guideChannels = all
+    m.guideWinStart = winStart
+    m.guideWinEnd = winEnd
+    m.metaLabel.text = utFormatDayLabel(utGuideDayKey(dayStartMs, offMin)) + " · " + fmtClockSec(winStart) + " - " + fmtClockSec(winEnd)
+    if m.loaded then rebuildLines()
+end sub
+
+sub renderGuide()
+    chips = []
+    for each f in [{ key: "all", label: "All" }, { key: "favorites", label: "Favorites" }, { key: "video", label: "Video" }, { key: "music", label: "Music" }, { key: "kids", label: "Kids" }]
+        chips.Push({ label: f.label, selected: m.guideFilter = f.key, action: "gfilter", data: f.key })
+    end for
+    chips.Push({ label: "Earlier", selected: false, action: "gearlier", data: "" })
+    chips.Push({ label: "Later", selected: false, action: "glater", data: "" })
+    chips.Push({ label: "Make a Channel", selected: false, action: "gmake", data: "" })
+    usAddChips(chips)
+    g = guideStore()
+    if g.catalog = invalid
+        usAddText("Couldn't load the guide.", true)
+        return
+    end if
+    ns = nowSec()
+    result = utGuideSections(m.guideChannels, m.guideFilter, g.favorites, "")
+    if result.sections.Count() = 0
+        usAddText("No channels match.", false)
+        return
+    end if
+    favSet = {}
+    for each fid in g.favorites
+        favSet[fid] = true
+    end for
+    for each section in result.sections
+        usAddSection(section.label)
+        for each ch in section.channels
+            cur = utGuideCurrentProgram(ch, ns)
+            nxt = utGuideNextProgram(ch, ns)
+            line1 = ""
+            line2 = ""
+            art = ""
+            if ch.mosaic.Count() > 0 then art = ch.mosaic[0]
+            if cur <> invalid
+                line1 = "Now: " + utGuideProgramLabel(cur) + " · " + fmtClockSec(cur.startSec) + " - " + fmtClockSec(cur.endSec)
+                if art = "" then art = cur.artworkUrl
+            else
+                line1 = "Nothing on in this window"
+            end if
+            if nxt <> invalid then line2 = "Next: " + utGuideProgramLabel(nxt) + " · " + fmtClockSec(nxt.startSec)
+            buttons = []
+            starLabel = "☆"
+            if favSet.DoesExist(ch.id) then starLabel = "★"
+            buttons.Push({ label: starLabel, action: "gstar", data: ch })
+            if cur <> invalid and cur.detailId >= 0 and (cur.itemType = "movie" or cur.itemType = "episode" or cur.itemType = "track")
+                buttons.Push({ label: "Details", action: "gdetails", data: cur })
+            end if
+            usAddCard({
+                art: art, title: iplIntStr(ch.number) + "  " + ch.name,
+                line1: line1, line2: line2,
+                mainAction: "gwatch", mainData: ch, buttons: buttons
+            })
+        end for
+    end for
+end sub
+
+sub activateGuideStop(stp as object)
+    a = stp.action
+    if a = "gfilter"
+        m.guideFilter = stp.data
+        rebuildLines()
+    else if a = "gearlier"
+        if m.guideOffsetHours > -24
+            m.guideOffsetHours = m.guideOffsetHours - 2
+            refetchGuideWindow()
+        end if
+    else if a = "glater"
+        if m.guideOffsetHours < 24
+            m.guideOffsetHours = m.guideOffsetHours + 2
+            refetchGuideWindow()
+        end if
+    else if a = "gmake"
+        ' DIVERGENCE: Android's create dialog (name +
+        ' kind toggles) needs a text-entry surface; the
+        ' shell stub stands in this milestone.
+        m.top.navigateRequest = { destination: "MakeChannel" }
+    else if a = "gstar"
+        ch = stp.data
+        g = guideStore()
+        favs = []
+        found = false
+        for each fid in g.favorites
+            if fid = ch.id then found = true else favs.Push(fid)
+        end for
+        if not found then favs.Push(ch.id)
+        g.favorites = favs
+        fireApi("gfavput", "put", "/api/player/guide/favorites", utFavoritesPutBody(favs))
+        buildGuideChannels()
+    else if a = "gwatch"
+        ' tuneInChannel: live TV tunes first and plays
+        ' only what the tune answer carries; music
+        ' plays its rotated pool queue; video plays the
+        ' active programme with its upcoming queue.
+        ch = stp.data
+        ns = nowSec()
+        cur = utGuideCurrentProgram(ch, ns)
+        if cur = invalid and ch.programs.Count() > 0 then cur = ch.programs[0]
+        if ch.liveTvChannelId <> ""
+            m.pendingTune = { channel: ch, prog: cur }
+            fireApi("gtune", "post", "/api/live/tune/" + ch.liveTvChannelId, "{}")
+            return
+        end if
+        if cur = invalid then return
+        if ch.isMusic and ch.musicPool.Count() > 0
+            playables = utGuideMusicPlayables(m.baseUrl, ch, cur.itemId)
+            if playables.Count() = 0 then return
+            rest = []
+            for i = 1 to playables.Count() - 1
+                rest.Push(playables[i])
+            end for
+            m.top.playRequest = muPlayRequest(playables[0], rest, "watch")
+        else
+            hand = utGuideVideoHandOff(m.baseUrl, ch, cur, ns)
+            m.top.playRequest = muPlayRequest(hand.primary, hand.queue, "watch")
+        end if
+    else if a = "gdetails"
+        cur = stp.data
+        if cur.itemType = "movie"
+            m.top.navigateRequest = { destination: "MovieDetail", id: iplIntStr(cur.detailId) }
+        else if cur.itemType = "track"
+            m.top.navigateRequest = { destination: "AlbumDetail", id: iplIntStr(cur.detailId) }
+        else
+            m.top.navigateRequest = { destination: "ShowDetail", id: iplIntStr(cur.detailId) }
+        end if
+    end if
+end sub
+
+' ------------------------------------------------------------ calendar
+
+sub onCalendarResult(tag as string, outcome as string, data as dynamic)
+    ok = outcome = "success" and data <> invalid
+    if tag = "ccal"
+        if ok
+            parsed = utParseCalendar(data)
+            if parsed <> invalid then m.cal = parsed
+        end if
+    else if tag = "cfol"
+        if ok
+            parsed = utParseCalendarFollowed(data)
+            if parsed <> invalid then m.calFollowed = parsed
+        end if
+    else if tag = "copt"
+        if ok then m.calRequestMode = utCalRequestMode(lnParseRequestModes(data))
+    else if tag = "creq"
+        key = m.pendingReqKey
+        if key <> ""
+            ' a 200 whose body maps to an error result
+            ' (postVideoRequest's in-band error) is an
+            ' error state, not a done one — the same
+            ' read the other request surfaces make
+            reqState = "error"
+            if outcome = "success"
+                reqState = "done"
+                if data <> invalid
+                    res = lnParseVideoRequestResult(data, 200)
+                    if res.kind = "error" then reqState = "error"
+                end if
+            end if
+            m.calReqState[key] = reqState
+            m.pendingReqKey = ""
+        end if
+        if m.modal <> invalid then renderModal()
+        return
+    end if
+    ' merge before settle: settle can finish the load
+    ' and rebuild, and the rebuild reads m.calEntries
+    if m.cal <> invalid
+        fol = []
+        if m.calFollowed <> invalid then fol = m.calFollowed
+        merged = utMergeCalendarEpisodes(m.cal.episodes, fol)
+        m.calEntries = utCalEntries(merged, m.cal.movies)
+    end if
+    settle(tag)
+end sub
+
+sub renderCalendar()
+    if m.cal = invalid
+        usAddText("Couldn't load the calendar.", true)
+        return
+    end if
+    ' TvCinemaCalendar's auto-deselect: a picked day
+    ' that ended up with nothing on it falls back to
+    ' the whole week once the entries are in
+    if m.calDay <> "" and m.calEntries.Count() > 0
+        dayHas = false
+        for each e in m.calEntries
+            if e.dateKey = m.calDay then dayHas = true
+        end for
+        if not dayHas then m.calDay = ""
+    end if
+    today = todayIso()
+    dayChips = [{ label: "All 7 Days", selected: m.calDay = "", action: "calldays", data: "" }]
+    for i = 0 to 6
+        iso = utIsoAddDays(m.calWeekStart, i)
+        dt = vdParseIsoDate(iso)
+        lbl = iso
+        if dt <> invalid
+            lbl = left(utFormatDayLabel(iso), 3) + " " + iplIntStr(dt.d)
+            if iso = today then lbl = "Today"
+        end if
+        dayChips.Push({ label: lbl, selected: m.calDay = iso, action: "cday", data: iso })
+    end for
+    usAddChips(dayChips)
+    counts = utCalCounts(m.calEntries)
+    filtChips = []
+    for each f in [{ key: "all", label: "All", n: counts.all }, { key: "owned", label: "Ready", n: counts.owned }, { key: "wishlist", label: "Wishlist", n: counts.wishlist }, { key: "missing", label: "Missing", n: counts.missing }, { key: "upcoming", label: "Upcoming", n: counts.upcoming }]
+        filtChips.Push({ label: f.label + " " + iplIntStr(f.n), selected: m.calFilter = f.key, action: "cfilter", data: f.key })
+    end for
+    usAddChips(filtChips)
+    m.metaLabel.text = utCalRangeLabel(m.calWeekStart)
+    dayEntries = []
+    for each e in m.calEntries
+        if m.calDay = "" or e.dateKey = m.calDay then dayEntries.Push(e)
+    end for
+    visible = utCalFilter(dayEntries, m.calFilter)
+    cards = utCalTvCards(visible, m.baseUrl)
+    if cards.Count() = 0
+        usAddText("Nothing out on this day for this filter. Pick another day, or All 7 Days.", false)
+        return
+    end if
+    for each card in cards
+        right = utCalShortLabel(card.acq, card.hasProgress, card.progress)
+        usAddCard({
+            art: card.cardArtUrl, title: card.title,
+            line1: card.subtitle, line2: card.timeLabel,
+            right: right, rightColor: utCalStatusColor(card.acq),
+            mainAction: "ccard", mainData: card, buttons: []
+        })
+    end for
+end sub
+
+sub openCalendarModal(card as object)
+    body = []
+    body.Push(card.subtitle)
+    if card.timeLabel <> "" then body.Push(card.timeLabel)
+    body.Push(utCalStatusLabel(card.acq, card.hasProgress, card.progress, true))
+    if card.overview <> "" then body.Push(card.overview)
+    stops = []
+    today = todayIso()
+    if card.isMovie
+        mv = card.mv
+        key = utCalRequestKey(true, mv.tmdbId, 0, 0)
+        canReq = utCalCanRequest(m.calRequestMode, mv.acq, mv.effectiveDate, today, mv.tmdbId > 0)
+        if canReq
+            lbl = "Request"
+            if m.calRequestMode = "download" then lbl = "Get"
+            if m.calReqState.DoesExist(key)
+                if m.calReqState[key] = "done" then lbl = "Requested" else lbl = "Error - tap to retry"
+            end if
+            stops.Push({ label: lbl, action: "crequest", data: card })
+        end if
+        if mv.hasLibrary
+            stops.Push({ label: "Open movie", action: "copenmovie", data: card })
+        end if
+    else
+        ep = card.ep
+        key = ""
+        if ep.hasResolvedTmdb then key = utCalRequestKey(false, ep.resolvedTmdb, ep.seasonNumber, ep.episodeNumber)
+        canReq = key <> "" and utCalCanRequest(m.calRequestMode, ep.acq, ep.airDate, today, ep.hasResolvedTmdb)
+        if canReq
+            lbl = "Request"
+            if m.calRequestMode = "download" then lbl = "Get"
+            if m.calReqState.DoesExist(key)
+                if m.calReqState[key] = "done" then lbl = "Requested" else lbl = "Error - tap to retry"
+            end if
+            stops.Push({ label: lbl, action: "crequest", data: card })
+        end if
+        if ep.hasShowId and not ep.notInLibrary
+            stops.Push({ label: "Go to episode", action: "copenshow", data: card })
+        end if
+    end if
+    stops.Push({ label: "Close", action: "close", data: invalid })
+    openModal({ title: card.title, bodyLines: body, stops: stops })
+end sub
+
+sub activateCalendarModalStop(stp as object)
+    card = stp.data
+    if stp.action = "crequest"
+        getFlag = m.calRequestMode = "download"
+        if card.isMovie
+            mv = card.mv
+            m.pendingReqKey = utCalRequestKey(true, mv.tmdbId, 0, 0)
+            yr = ""
+            if mv.hasYear then yr = iplIntStr(mv.year)
+            fireApi("creq", "post", "/api/video/requests", utCalRequestBody("movie", mv.tmdbId, mv.title, yr, -1, -1, getFlag))
+        else
+            ep = card.ep
+            m.pendingReqKey = utCalRequestKey(false, ep.resolvedTmdb, ep.seasonNumber, ep.episodeNumber)
+            ttl = ep.showTitle + " · S" + iplIntStr(ep.seasonNumber) + "E" + iplIntStr(ep.episodeNumber)
+            fireApi("creq", "post", "/api/video/requests", utCalRequestBody("episode", ep.resolvedTmdb, ttl, "", ep.seasonNumber, ep.episodeNumber, getFlag))
+        end if
+        closeModal()
+    else if stp.action = "copenmovie"
+        closeModal()
+        m.top.navigateRequest = { destination: "MovieDetail", id: iplIntStr(card.mv.effectiveLibraryId) }
+    else if stp.action = "copenshow"
+        closeModal()
+        m.top.navigateRequest = { destination: "ShowDetail", id: iplIntStr(card.ep.showId), season: card.ep.seasonNumber, episode: card.ep.episodeNumber }
+    end if
+end sub
+
+' ------------------------------------------------------------ watchlist
+
+sub onWatchlistResult(tag as string, outcome as string, data as dynamic)
+    ok = outcome = "success" and data <> invalid
+    if tag = "wlist"
+        if ok
+            parsed = utParseWatchlist(data)
+            if parsed <> invalid
+                m.wlItems = parsed
+                needsCatalog = false
+                for each item in parsed
+                    if (item.itemType = "movie" or item.itemType = "show") and item.meta.title = "" then needsCatalog = true
+                end for
+                if needsCatalog
+                    fireApi("wcat", "get", "/api/player/video-catalog", "")
+                end if
+            else
+                m.wlFailed = true
+            end if
+        else
+            m.wlFailed = true
+        end if
+    else if tag = "wcat"
+        if ok
+            cat = hmDecodeCatalog(data)
+            if cat <> invalid
+                for each mv in cat.movies
+                    m.wlMovieTitles[mv.idStr] = mv.title
+                end for
+                for each sh in cat.shows
+                    m.wlShowTitles[sh.idStr] = sh.title
+                end for
+            end if
+        end if
+    else if tag = "wdel"
+        return
+    end if
+    settle(tag)
+end sub
+
+sub renderWatchlist()
+    if m.wlItems.Count() = 0
+        usAddText("Nothing saved yet", true)
+        usAddText("Movies, shows and videos you save show up here.", false)
+        return
+    end if
+    chips = []
+    for each tab in utWatchlistTabs(m.wlItems)
+        chips.Push({ label: tab.label, selected: m.wlTab = tab.key, action: "wtab", data: tab.key })
+    end for
+    usAddChips(chips)
+    sortLbl = "Recently added"
+    if m.wlByTitle then sortLbl = "A to Z"
+    layoutLbl = "List"
+    if m.wlGrid then layoutLbl = "Grid"
+    usAddChips([
+        { label: sortLbl, selected: false, action: "wsort", data: "" },
+        { label: layoutLbl, selected: false, action: "wlayout", data: "" }
+    ])
+    visible = utWatchlistVisible(m.wlItems, m.wlTab, m.wlByTitle, m.wlMovieTitles, m.wlShowTitles)
+    if visible.Count() = 0
+        usAddText("Nothing saved yet", false)
+        return
+    end if
+    if m.wlGrid
+        i = 0
+        while i < visible.Count()
+            rowItems = []
+            for j = 0 to 5
+                if i + j < visible.Count() then rowItems.Push(visible[i + j])
+            end for
+            usAddGridRow(rowItems)
+            i = i + 6
+        end while
+    else
+        for each item in visible
+            buttons = [{ label: "✕", action: "wremove", data: item }]
+            usAddCard({
+                art: utWatchlistArt(item, m.baseUrl),
+                title: utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles),
+                line1: utWatchlistSubtitle(item.itemType), line2: "",
+                mainAction: "wcard", mainData: item, buttons: buttons
+            })
+        end for
+    end if
+end sub
+
+sub usAddGridRow(items as object)
+    stops = []
+    y = m.yCursor
+    x = 93
+    for each item in items
+        g = CreateObject("roSGNode", "Group")
+        g.translation = [x, y]
+        bg = usMkRect(222, 268, "0xFFFFFF0D")
+        g.appendChild(bg)
+        art = utWatchlistArt(item, m.baseUrl)
+        if art <> ""
+            p = CreateObject("roSGNode", "Poster")
+            p.uri = art
+            p.width = 198
+            p.height = 196
+            p.loadDisplayMode = "scaleToFill"
+            p.translation = [12, 10]
+            g.appendChild(p)
+        end if
+        lbl = usMkLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), "font:SmallBoldSystemFont", "0xFFFFFFFF", 198, 52)
+        lbl.translation = [12, 212]
+        g.appendChild(lbl)
+        m.rowsGroup.appendChild(g)
+        stops.Push({ x: x, y: y, w: 222, h: 268, bg: bg, baseColor: "0xFFFFFF0D", action: "wcard", data: item })
+        x = x + 234
+    end for
+    usPushLine(stops, 268)
+end sub
+
+sub activateWatchlistStop(stp as object)
+    a = stp.action
+    if a = "wtab"
+        m.wlTab = stp.data
+        m.lineIdx = 0
+        m.stopIdx = 0
+        rebuildLines()
+    else if a = "wsort"
+        m.wlByTitle = not m.wlByTitle
+        rebuildLines()
+    else if a = "wlayout"
+        m.wlGrid = not m.wlGrid
+        rebuildLines()
+    else if a = "wremove"
+        item = stp.data
+        kept = []
+        for each it in m.wlItems
+            if not (it.itemType = item.itemType and it.itemId = item.itemId) then kept.Push(it)
+        end for
+        m.wlItems = kept
+        fireApi("wdel", "delete", "/api/player/watchlist?item_type=" + hmUrlEncode(item.itemType) + "&item_id=" + hmUrlEncode(item.itemId), "")
+        rebuildLines()
+    else if a = "wcard"
+        nav = utWatchlistNav(stp.data)
+        if nav <> invalid then m.top.navigateRequest = nav
+    end if
+end sub
+
+' ------------------------------------------------------------ watching now
+
+sub onWatchingResult(tag as string, outcome as string, data as dynamic)
+    ok = outcome = "success" and data <> invalid
+    if tag = "ppresence"
+        if ok
+            parsed = utParsePresence(data)
+            if parsed <> invalid then m.watchPresence = parsed
+        end if
+    else if tag = "pparties"
+        if ok
+            parsed = utParseParties(data)
+            if parsed <> invalid then m.watchParties = parsed
+        end if
+    else if tag = "ptogether"
+        if ok
+            parsed = utParseTogether(data)
+            if parsed <> invalid then m.watchTogether = parsed
+        end if
+    else if tag = "pjoin"
+        if m.pendingJoinPlay <> invalid
+            m.top.playRequest = m.pendingJoinPlay
+            m.pendingJoinPlay = invalid
+        end if
+        return
+    end if
+    settle(tag)
+end sub
+
+sub renderWatching()
+    sessions = []
+    sharing = true
+    if m.watchPresence <> invalid
+        sessions = m.watchPresence.sessions
+        sharing = m.watchPresence.sharing
+    end if
+    m.metaLabel.text = utWatchSummary(sessions, m.watchParties, sharing)
+    usAddChips([{ label: "Start a watch party", selected: false, action: "wpartycreate", data: "" }])
+    if not sharing
+        ' the sharing-off notice is its own card
+        ' (WatchPartyAndWatchingScreen), not a
+        ' summary suffix
+        usAddText("Activity sharing is off in Settings, so others can't see what you're playing.", false)
+    end if
+    if sessions.Count() > 0
+        usAddSection("Playing now")
+        for each s in sessions
+            art = hmResolveArtwork(m.baseUrl, s.resolvedArtwork)
+            buttons = []
+            det = utWatchingDetails(s)
+            if det <> invalid then buttons.Push({ label: "Details", action: "wsessiondetails", data: det })
+            usAddCard({
+                art: art, title: s.resolvedTitle,
+                line1: utWatchStatus(s), line2: s.resolvedSubtitle,
+                right: utWatchTimeLine(s.resolvedPosition, s.hasResolvedDuration, s.resolvedDuration),
+                mainAction: "wsession", mainData: s, buttons: buttons
+            })
+        end for
+    end if
+    if m.watchParties.Count() > 0
+        usAddSection("Watch parties")
+        for each p in m.watchParties
+            art = hmResolveArtwork(m.baseUrl, p.meta.backdrop)
+            if art = "" then art = hmResolveArtwork(m.baseUrl, p.meta.artwork)
+            usAddCard({
+                art: art, title: p.title,
+                line1: utPartySubtitle(p), line2: utPartyPrimary(p),
+                right: utPartyStatus(p, nowSec() * 1.0),
+                mainAction: "wparty", mainData: p, buttons: []
+            })
+        end for
+    end if
+    if m.watchTogether.Count() > 0
+        usAddSection("Finish together")
+        for each t in m.watchTogether
+            sub1 = ""
+            if t.mine <> invalid and t.others.Count() > 0
+                sub1 = "You left off at " + utWatchClock(t.mine.position)
+            end if
+            usAddCard({
+                art: hmResolveArtwork(m.baseUrl, t.artwork), title: t.title,
+                line1: sub1, line2: "",
+                mainAction: "wtogether", mainData: t, buttons: []
+            })
+        end for
+    end if
+    if sessions.Count() = 0 and m.watchParties.Count() = 0 and m.watchTogether.Count() = 0
+        usAddText("Nothing playing right now", false)
+    end if
+end sub
+
+sub activateWatchingStop(stp as object)
+    a = stp.action
+    if a = "wpartycreate"
+        ' the party create surface is its own deferred
+        ' study (see watching-now.md); the shell stub
+        ' stands in.
+        m.top.navigateRequest = { destination: "WatchPartyCreate" }
+    else if a = "wsession"
+        s = stp.data
+        resume = int(s.resolvedPosition * 1000.0)
+        if resume < 0 then resume = 0
+        m.top.playRequest = { itemType: s.itemType, itemId: s.itemId, resumeMs: resume * 1&, streamUrl: "", startIntent: "watch" }
+    else if a = "wsessiondetails"
+        m.top.navigateRequest = stp.data
+    else if a = "wparty"
+        p = stp.data
+        if p.status = "playing" or p.status = "paused"
+            resume = int(p.livePosition * 1000.0)
+            if resume < 0 then resume = 0
+            req = { itemType: p.itemType, itemId: p.itemId, resumeMs: resume * 1&, streamUrl: "", startIntent: "watch", partyId: p.id }
+            if p.isMember
+                m.top.playRequest = req
+            else
+                m.pendingJoinPlay = req
+                fireApi("pjoin", "post", "/api/player/parties/" + hmUrlEncode(p.id) + "/join", "{""ready"":true,""rsvp"":false}")
+            end if
+        else
+            ' the party room is its own deferred surface.
+            m.top.navigateRequest = { destination: "WatchPartyRoom", id: p.id }
+        end if
+    else if a = "wtogether"
+        t = stp.data
+        resume = 0&
+        if t.mine <> invalid then resume = int(t.mine.position * 1000.0) * 1&
+        m.top.playRequest = { itemType: t.itemType, itemId: t.itemId, resumeMs: resume, streamUrl: "", startIntent: "watch" }
+    end if
+end sub
+
+' ------------------------------------------------------------ notifications
+
+sub onNotifyResult(tag as string, outcome as string, data as dynamic)
+    ok = outcome = "success" and data <> invalid
+    if tag = "nfeed"
+        if ok
+            feed = utParseNotifyFeed(data)
+            m.notifyItems = utNotifySortDesc(feed.items)
+        else
+            m.notifyFailed = true
+        end if
+    else if tag = "nread" or tag = "nreadall" or tag = "ndel"
+        return
+    end if
+    settle(tag)
+end sub
+
+function notifyUnreadCount() as integer
+    n = 0
+    for each item in m.notifyItems
+        if not item.read then n = n + 1
+    end for
+    return n
+end function
+
+sub renderNotifications()
+    if m.notifyFailed and m.notifyItems.Count() = 0
+        usAddText("Couldn't load notifications.", true)
+        return
+    end if
+    unread = notifyUnreadCount()
+    if unread > 0
+        m.metaLabel.text = iplIntStr(unread) + " unread"
+    else
+        m.metaLabel.text = "You're all caught up"
+    end if
+    chips = []
+    if unread > 0 then chips.Push({ label: "Mark all read", selected: false, action: "nmarkall", data: "" })
+    chips.Push({ label: "Settings", selected: false, action: "nsettings", data: "" })
+    usAddChips(chips)
+    if m.notifyItems.Count() = 0
+        usAddText("Nothing yet", true)
+        usAddText("New episodes, films worth watching and finished requests show up here.", false)
+        return
+    end if
+    ns = nowSec()
+    ' the New (unread) partition first, then Earlier —
+    ' the screen's stable partition of the id-desc list
+    ordered = []
+    for each item in m.notifyItems
+        if not item.read then ordered.Push(item)
+    end for
+    for each item in m.notifyItems
+        if item.read then ordered.Push(item)
+    end for
+    section = ""
+    for each item in ordered
+        want = "Earlier"
+        if not item.read then want = "New"
+        if want <> section
+            section = want
+            usAddSection(section)
+        end if
+        ago = utNotifyAgo(item.createdAt, ns)
+        line1 = utNotifyKindLabel(item.kind)
+        if ago <> "" then line1 = line1 + " · " + ago
+        buttons = [{ label: "✕", action: "nremove", data: item }]
+        usAddCard({
+            art: hmResolveArtwork(m.baseUrl, item.image), title: item.title,
+            line1: line1, line2: item.body,
+            mainAction: "nitem", mainData: item, buttons: buttons
+        })
+    end for
+end sub
+
+sub activateNotifyStop(stp as object)
+    a = stp.action
+    if a = "nmarkall"
+        for each item in m.notifyItems
+            item.read = true
+        end for
+        fireApi("nreadall", "post", "/api/player/notifications/read", "{""all"":true}")
+        rebuildLines()
+    else if a = "nsettings"
+        m.top.navigateRequest = { destination: "Settings" }
+    else if a = "nremove"
+        item = stp.data
+        wasUnread = not item.read
+        kept = []
+        for each it in m.notifyItems
+            if it.id <> item.id then kept.Push(it)
+        end for
+        m.notifyItems = kept
+        fireApi("ndel", "delete", "/api/player/notifications/" + vxLongToStr(item.id), "")
+        if wasUnread
+            ' deleting from New also reports the read
+            ' (the onRead asymmetry, notifications.md)
+            fireApi("nread", "post", "/api/player/notifications/read", utMarkReadBody([item.id]))
+        end if
+        rebuildLines()
+    else if a = "nitem"
+        item = stp.data
+        if not item.read
+            item.read = true
+            fireApi("nread", "post", "/api/player/notifications/read", utMarkReadBody([item.id]))
+        end if
+        if item.link <> ""
+            route = utRouteFor(item.link)
+            if route <> invalid then emitRoute(route)
+        end if
+        rebuildLines()
+    end if
+end sub
+
+' ------------------------------------------------------------ ratings
+
+sub onRatingsResult(tag as string, outcome as string, data as dynamic)
+    ok = outcome = "success" and data <> invalid
+    if tag = "rpage"
+        if ok
+            page = utParseRatingsPage(data)
+            if page <> invalid
+                m.ratingRows = page.ratings
+                m.ratingsHavePage = true
+                if m.ratingKind = "" then m.ratingCounts = page.counts
+            else if not m.ratingsHavePage
+                ' an undecodable page is a failed fetch
+                m.ratingFailed = true
+            end if
+        else
+            if not m.ratingsHavePage then m.ratingFailed = true
+        end if
+    end if
+    settle(tag)
+end sub
+
+sub renderRatings()
+    if m.ratingFailed and not m.ratingsHavePage
+        usAddText("Couldn't load your ratings", true)
+        return
+    end if
+    chips = []
+    for each pill in utRatingPills(m.ratingCounts)
+        chips.Push({ label: pill.label, selected: m.ratingKind = pill.key, action: "rkind", data: pill.key })
+    end for
+    usAddChips(chips)
+    sortChips = []
+    for each s in utRatingSorts()
+        sortChips.Push({ label: s.label, selected: m.ratingSort = s.key, action: "rsort", data: s.key })
+    end for
+    usAddChips(sortChips)
+    if m.ratingRows.Count() = 0
+        if m.ratingKind <> ""
+            usAddText("Nothing rated here yet", true)
+        else
+            usAddText("Nothing rated yet", true)
+        end if
+        return
+    end if
+    ns = nowSec()
+    for each row in m.ratingRows
+        stars = ""
+        for i = 0 to 4
+            if utStarsFill(row.rating, i) >= 0.5 then stars = stars + "★" else stars = stars + "☆"
+        end for
+        line2 = ""
+        if row.hasReview and not row.reviewSpoiler and hmTrim(row.reviewBody) <> ""
+            line2 = chr(8220) + row.reviewBody + chr(8221)
+        end if
+        artW = 46
+        if utRatingSquareKind(row.itemType) then artW = 82
+        usAddCard({
+            art: hmResolveArtwork(m.baseUrl, row.artwork), artW: artW,
+            title: row.title,
+            line1: utRatingSubtitle(row), line2: line2,
+            right: stars + "  " + utRatingAge(row.ratedAt, ns),
+            mainAction: "rrow", mainData: row, buttons: []
+        })
+    end for
+end sub
+
+sub activateRatingsStop(stp as object)
+    a = stp.action
+    if a = "rkind"
+        if m.ratingKind <> stp.data
+            m.ratingKind = stp.data
+            m.lineIdx = 0
+            m.stopIdx = 0
+            fireApi("rpage", "get", utRatingPath(m.ratingKind, m.ratingSort), "")
+        end if
+    else if a = "rsort"
+        if m.ratingSort <> stp.data
+            m.ratingSort = stp.data
+            fireApi("rpage", "get", utRatingPath(m.ratingKind, m.ratingSort), "")
+        end if
+    else if a = "rrow"
+        href = utHrefFor(stp.data)
+        if href <> ""
+            route = utRouteFor(href)
+            if route <> invalid then emitRoute(route)
+        end if
+    end if
+end sub

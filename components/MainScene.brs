@@ -77,6 +77,7 @@ sub init()
     m.stubScreen = invalid
     m.baseLibrary = invalid
     m.baseMusic = invalid
+    m.baseUtility = invalid
     m.screenStack = []
     m.baseKind = "home"
     m.activeNode = invalid
@@ -216,6 +217,10 @@ function refreshShell() as boolean
         m.contentRoot.removeChild(m.baseListening)
         m.baseListening = invalid
     end if
+    if m.baseUtility <> invalid
+        m.contentRoot.removeChild(m.baseUtility)
+        m.baseUtility = invalid
+    end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -241,6 +246,7 @@ sub applyShellTheme()
     if m.stubScreen <> invalid then m.stubScreen.themeData = m.theme
     if m.baseLibrary <> invalid then m.baseLibrary.themeData = m.theme
     if m.baseListening <> invalid then m.baseListening.themeData = m.theme
+    if m.baseUtility <> invalid then m.baseUtility.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -496,6 +502,8 @@ function activeScreenNode() as object
     if m.screenStack.Count() > 0 then return m.screenStack[m.screenStack.Count() - 1].node
     if m.baseKind = "library" and m.baseLibrary <> invalid then return m.baseLibrary
     if m.baseKind = "music" and m.baseMusic <> invalid then return m.baseMusic
+    if m.baseKind = "listening" and m.baseListening <> invalid then return m.baseListening
+    if m.baseKind = "utility" and m.baseUtility <> invalid then return m.baseUtility
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -527,6 +535,7 @@ sub showHomeScreen()
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -547,6 +556,7 @@ sub showStub(label as string)
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -576,6 +586,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -611,6 +622,7 @@ sub showMusicBase(startOnPlaylists as boolean)
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
@@ -645,6 +657,7 @@ sub showListeningBase(kind as string)
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "listening"
     m.onStub = false
@@ -654,6 +667,43 @@ sub showListeningBase(kind as string)
     m.baseListening.themeData = m.theme
     activateNode(m.baseListening)
     m.baseListening.callFunc("startListening")
+end sub
+
+' The UtilityScreen base for the Guide, Calendar,
+' Watchlist, Watching Now, Notifications and Your
+' Ratings sidebar destinations (clearToRoot, like every
+' sidebar selection). One instance is reused across the
+' six modes; startUtility reloads it for the mode asked
+' for — Android routes the six destinations to their
+' own screens, all served by this one component.
+sub showUtilityBase(mode as string)
+    if m.baseUtility = invalid
+        utl = CreateObject("roSGNode", "UtilityScreen")
+        if utl = invalid
+            showHomeScreen()
+            return
+        end if
+        utl.visible = false
+        m.contentRoot.appendChild(utl)
+        utl.observeField("deviceRevoked", "onScreenRevoked")
+        utl.observeField("navigateRequest", "onNavigateEvent")
+        utl.observeField("playRequest", "onPlayEvent")
+        m.baseUtility = utl
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "utility"
+    m.onStub = false
+    m.profileStubOpen = false
+    m.baseUtility.mode = mode
+    m.baseUtility.guestFlag = m.isGuest
+    m.baseUtility.themeData = m.theme
+    activateNode(m.baseUtility)
+    m.baseUtility.callFunc("startUtility")
 end sub
 
 ' A MusicDetailScreen pushed over the current screen
@@ -812,7 +862,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -859,6 +909,10 @@ sub unpairToPairing()
     if m.baseListening <> invalid
         m.contentRoot.removeChild(m.baseListening)
         m.baseListening = invalid
+    end if
+    if m.baseUtility <> invalid
+        m.contentRoot.removeChild(m.baseUtility)
+        m.baseUtility = invalid
     end if
     m.baseKind = "home"
     m.activeNode = invalid
@@ -917,6 +971,24 @@ sub onDestinationSelected()
     else if dest = "Audiobooks"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showListeningBase("audiobooks")
+    else if dest = "Guide"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("guide")
+    else if dest = "Calendar"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("calendar")
+    else if dest = "Watchlist"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("watchlist")
+    else if dest = "WatchingNow"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("watching")
+    else if dest = "Notifications"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("notifications")
+    else if dest = "YourRatings"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase("ratings")
     else if dest = "Library"
         m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
         kind = "movie"
@@ -1002,6 +1074,56 @@ sub onNavigateEvent(event as object)
         pushListeningDetail("podcast", req)
     else if dest = "AudiobookDetail"
         pushListeningDetail("audiobook", req)
+    else if dest = "Guide" or dest = "Calendar" or dest = "Watchlist" or dest = "WatchingNow" or dest = "Notifications" or dest = "YourRatings"
+        ' a base destination named by a notification /
+        ' ratings tap (NotificationRoutes): Android's
+        ' navigate goes to the destination itself, so the
+        ' shell switches the base rather than pushing
+        modes = { Guide: "guide", Calendar: "calendar", Watchlist: "watchlist", WatchingNow: "watching", Notifications: "notifications", YourRatings: "ratings" }
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showUtilityBase(modes[dest])
+        applySidebarModel()
+        focusContent()
+    else if dest = "Home"
+        m.currentDest = { dest: "Home", id: "", mediaType: "" }
+        showHomeScreen()
+        applySidebarModel()
+        focusContent()
+    else if dest = "Movies"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showLibraryBase("movie", 0, "Movies")
+        applySidebarModel()
+        focusContent()
+    else if dest = "Tv"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showLibraryBase("show", 0, "TV Shows")
+        applySidebarModel()
+        focusContent()
+    else if dest = "Music"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showMusicBase(false)
+        applySidebarModel()
+        focusContent()
+    else if dest = "Playlists"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showMusicBase(true)
+        applySidebarModel()
+        focusContent()
+    else if dest = "YouTube"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("youtube")
+        applySidebarModel()
+        focusContent()
+    else if dest = "Podcasts"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("podcasts")
+        applySidebarModel()
+        focusContent()
+    else if dest = "Audiobooks"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showListeningBase("audiobooks")
+        applySidebarModel()
+        focusContent()
     else if dest <> ""
         pushStubScreen(dest)
     end if

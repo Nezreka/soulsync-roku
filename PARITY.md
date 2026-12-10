@@ -83,7 +83,11 @@ rejected — it resets the whole profile. Full mechanism in
 - [ ] Player Settings screen (paired server, profile, sign out / unpair) —
       all six sections incl. the accent + canvas theme pickers
       (how-it-works §2.4)
-- [ ] Notifications (bell in the Home HUD + sidebar footer, unread badge)
+- [x] Notifications (bell in the Home HUD + sidebar footer, unread badge)
+      — badge shipped with the sidebar; the full feed screen
+      shipped Dec 10, 2026 with the utility pages (UtilityScreen
+      mode "notifications": New/Earlier sections, mark read,
+      remove, NotificationRoutes tap-through)
 - [ ] Downloads (sidebar footer) / Users & Downloads (admin variant)
 
 ## Home
@@ -129,7 +133,11 @@ rejected — it resets the whole profile. Full mechanism in
       request flow)
 - [ ] Reviews/ratings on detail pages
 - [ ] Watchlist add/remove
-- [ ] Watching Now
+- [x] Watching Now — Dec 10, 2026: UtilityScreen mode
+      "watching" (Playing now / Watch parties / Finish
+      together, 8s poll, join + resume hand-offs; the party
+      room and party create surfaces are still their own
+      deferred studies)
 - [ ] Video playlists
 - [ ] Video playback: HLS + direct, seek, resume, progress sync to server
 
@@ -176,30 +184,53 @@ rejected — it resets the whole profile. Full mechanism in
       hand-offs carry Android's payloads and resume points
       (chapter picks included); the player itself is the
       playback milestone
-- [ ] Watchlist management
+- [x] Watchlist management — Dec 10, 2026: UtilityScreen
+      mode "watchlist" (kind tabs with counts, Recently
+      added / A to Z, list + grid layouts, remove in list
+      view, item navigation into the detail screens;
+      YouTube items inert, as on Android)
 
 ## Live Guide
 
-- [ ] Channel lineup + now-playing schedule (same schedule math as desktop:
+- [x] Channel lineup + now-playing schedule (same schedule math as desktop:
       FNV-1a / mulberry32 parity where the Android TV app mirrors it)
-- [ ] Favorites
-- [ ] Guide commercials (the retro commercial breaks feature —
+      — Dec 10, 2026: UtilityScreen mode "guide"; the seeded
+      math is pinned by harness vectors computed independently
+      of the port. Not yet shipped: the channel-viewer
+      avatars / presence pins, the guide search box, and
+      Make-a-Channel (routes to the shell stub — Android's
+      create dialog needs a text-entry surface)
+- [x] Favorites — the star toggles on the guide rows
+      (PUT /api/player/guide/favorites, local apply first)
+- [x] Guide commercials (the retro commercial breaks feature —
       `commercials_enabled` / `commercials_era` / `commercials_mode` in
-      the profile settings)
+      the profile settings) — the breaks are scheduled from
+      the server config (GET /api/player/commercials/config?guide=1)
+      exactly as Android's scheduler places them; editing the
+      config itself lives in the Player Settings milestone
       (No Reminders item: they do not exist in the Android app — Boulder
       confirmed Dec 10, 2026. Removed from scope.)
 
 ## Social, shares & ratings
 
 - [ ] Shares: ShareDetail page, share inbox (Sent to You), comments
-- [ ] Your Ratings destination (sidebar; hidden for guest profiles)
+- [x] Your Ratings destination (sidebar; hidden for guest profiles)
+      — Dec 10, 2026: UtilityScreen mode "ratings" (kind
+      pills from the unfiltered counts, server-side sorts,
+      raw-rating stars, review lines, RateLinks tap-through
+      through the NotificationRoutes table)
 - [ ] Reviews/ratings surfaces on detail pages (also under Movies & TV)
 
 ## More
 
-- [ ] Calendar screen
+- [x] Calendar screen — Dec 10, 2026: UtilityScreen mode
+      "calendar" (7-day ribbon from today-5, followed-shows
+      merge, filter chips, TV cards, the item modal with
+      Request/Get per the request-mode gating; the TMDB
+      clear-logo overlay is not fetched)
 - [ ] Watch Party (its own destination — distinct from Watching Now)
-- [ ] Watching Now (its own destination — distinct from Watch Party)
+- [x] Watching Now (its own destination — distinct from Watch Party)
+      — see Movies & TV above
 - [x] Standalone Playlists destination (sidebar LISTEN section)
       — it is the MusicScreen with startOnPlaylists, exactly
       as Android routes it (see Music above)

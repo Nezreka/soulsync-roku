@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- UtilityScreen: the six utility destinations behind one
+     component, selected by the mode field — Live Guide,
+     Calendar, Watchlist, Watching Now, Notifications and
+     Your Ratings — the way ListeningScreen serves three
+     hubs. Static chrome only: the canvas + accent wash,
+     the header (title, meta, chip strip), the rows clip,
+     the loading skeleton, the clock pill, and the modal
+     layer (calendar item actions); the .brs builds every
+     row. -->
+<component name="UtilityScreen" extends="Group">
+  <interface>
+    <!-- "guide", "calendar", "watchlist", "watching",
+         "notifications" or "ratings" -->
+    <field id="mode" type="string" value="guide" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- guest profiles: accepted; the utility pages read
+         it only where Android does (nothing this milestone) -->
+    <field id="guestFlag" type="boolean" value="false" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- activations for the shell: the utRouteFor /
+         utWatchlistNav / utWatchingDetails destination
+         shapes (see utilitylogic.brs) -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- play hand-off for the shell: the ActivePlayable
+         shape MainScene.onPlayEvent logs until the player
+         milestone lands -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startUtility" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="washRect" width="1620" height="1080" color="0x00000000" />
+    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="headerGroup">
+      <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="metaLabel" translation="[93,58]" width="1100" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
+      <Group id="chipsGroup" translation="[93,92]" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
+      <Rectangle translation="[93,190]" width="1428" height="92" color="0x14141CFF" />
+      <Rectangle translation="[93,298]" width="1428" height="92" color="0x14141CFF" />
+      <Rectangle translation="[93,406]" width="1428" height="92" color="0x14141CFF" />
+      <Rectangle translation="[93,514]" width="1428" height="92" color="0x14141CFF" />
+    </Group>
+    <Group id="modalGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000B8" />
+      <Rectangle id="modalCard" translation="[360,240]" width="900" height="600" color="0x14141CFF" />
+      <Group id="modalContent" translation="[360,240]" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="UtilityScreen.brs" />
+</component>
