@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  UtilityBuildTask — the Utility screen's two heavy builds,
+  off the render thread, selected by `mode`:
+
+  "guide": decode the video catalog (hmDecodeCatalog),
+  build the raw channel pools (utBuildRawChannels) and
+  finish/schedule them plus the live channels
+  (utFinishChannels / utBuildLiveChannels) for the browse
+  window — the body of the old buildGuideChannels(),
+  verbatim. All three are pure logic over the whole
+  catalog, and on a large library they outlast the render
+  thread's watchdog (the device killed the app mid-build
+  on Home, EXIT_SYSTEM_KILL, Dec 11 2026); the guide also
+  used to re-run them every 15 seconds on the clock tick.
+
+  "watchlist": decode the video catalog and build the two
+  title maps (movie / show id -> title) the watchlist's
+  title backfill needs — the old onWatchlistResult("wcat")
+  decoded the whole catalog on the render thread just for
+  these two maps.
+
+  Inputs (guide): the parsed catalog JSON rides in
+  `catalogData` when the catalog just landed (decoded here,
+  once); pass invalid there and the already-decoded
+  `catalogIn` is reused. The rest snapshot the guide store
+  + browse offset at request time. Inputs (watchlist):
+  `catalogData` only.
+  Outputs (guide): catalogOut, guideRaw, guideChannels,
+  guideWinStart / guideWinEnd, guideDayStartMs.
+  Outputs (watchlist): movieTitles, showTitles.
+-->
+<component name="UtilityBuildTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="mode" type="string" value="" />
+    <field id="base" type="string" value="" />
+    <field id="catalogData" type="assocarray" />
+    <field id="catalogIn" type="assocarray" />
+    <field id="homeItems" type="array" />
+    <field id="songs" type="array" />
+    <field id="playlistDetails" type="array" />
+    <field id="musicChannels" type="array" />
+    <field id="collections" type="array" />
+    <field id="saved" type="array" />
+    <field id="lineup" type="array" />
+    <field id="premieres" type="array" />
+    <field id="commercials" type="assocarray" />
+    <field id="liveChannels" type="array" />
+    <field id="livePrograms" type="assocarray" />
+    <field id="clock" type="assocarray" />
+    <field id="offsetHours" type="integer" value="0" />
+    <!-- outputs -->
+    <field id="catalogOut" type="assocarray" />
+    <field id="guideRaw" type="array" />
+    <field id="guideChannels" type="array" />
+    <field id="guideWinStart" type="longinteger" value="0" />
+    <field id="guideWinEnd" type="longinteger" value="0" />
+    <field id="guideDayStartMs" type="longinteger" value="0" />
+    <field id="movieTitles" type="assocarray" />
+    <field id="showTitles" type="assocarray" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/UtilityBuildTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

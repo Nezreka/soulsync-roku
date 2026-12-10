@@ -104,10 +104,28 @@ end sub
 
 sub onClockTimer()
     updateClock()
-    ' the guide's "now" moves with the clock: rebuild the
-    ' finished guide on the quarter hour tick so the
-    ' current programme stays current
-    if m.mode = "guide" and m.loaded then buildGuideChannels()
+    ' the guide's "now" moves with the clock, so the
+    ' current programme stays current.
+    ' DIVERGENCE (watchdog fix, Dec 11 2026): this tick
+    ' used to call buildGuideChannels() — a full catalog
+    ' decode + channel build + schedule, every 15
+    ' seconds. That work now runs on a UtilityBuildTask,
+    ' and the built channels already carry the whole
+    ' browse window (4 hours of programmes), so a tick
+    ' only re-renders: renderGuide recomputes the
+    ' current/next programme from the clock on every
+    ' draw. A rebuild is requested only once "now" runs
+    ' past the built window's end (and only for the live
+    ' window — while browsing an offset window, the
+    ' built window is the one on screen and does not
+    ' expire).
+    if m.mode = "guide" and m.loaded
+        if m.guideOffsetHours = 0 and m.guideWinEnd > 0& and nowSec() >= m.guideWinEnd
+            buildGuideChannels()
+        else
+            rebuildLines()
+        end if
+    end if
 end sub
 
 function nowSec() as longinteger
@@ -144,6 +162,19 @@ sub resetUtilityState()
         end for
         m.taskNodes = []
     end if
+    ' UtilityBuildTask state (see buildGuideChannels): a
+    ' build in flight belongs to the old page/profile —
+    ' stop it, or its completion would draw stale data
+    ' over the reset.
+    if m.buildTask <> invalid
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+    end if
+    m.buildTask = invalid
+    m.guideBuildDirty = false
+    m.pendingGuideCatalogData = invalid
+    m.guideWinStart = 0&
+    m.guideWinEnd = 0&
     if m.pollTimer <> invalid then m.pollTimer.control = "stop"
     m.mode = "guide"
     m.loaded = false
@@ -345,6 +376,13 @@ sub finishLoad()
         m.rowsClip.visible = true
         if m.mode = "guide"
             buildGuideChannels()
+            ' Draw once either way: with a build in flight
+            ' renderGuide shows its loading state until the
+            ' build lands; with no build (catalog failed,
+            ' startGuideBuild early-returned) it shows the
+            ' "Couldn't load the guide." text now instead of
+            ' a blank page until the next clock tick.
+            rebuildLines()
         else
             rebuildLines()
         end if
@@ -826,7 +864,13 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
     ok = outcome = "success" and data <> invalid
     if tag = "gcat"
         if ok
-            g.catalog = hmDecodeCatalog(data)
+            ' The decode moved to the UtilityBuildTask
+            ' (see buildGuideChannels): the parsed body
+            ' waits in pendingGuideCatalogData and the
+            ' task decodes it, once. The clock / home
+            ' extractions stay here — small walks of the
+            ' same body, not catalog-sized work.
+            m.pendingGuideCatalogData = data
             g.clock = utParseGuideClock(data)
             g.homeItems = utParseGuideHome(data)
         end if
@@ -1075,8 +1119,90 @@ sub refetchGuideWindow()
     fireApi("gliveepg", "get", "/api/live/programs?start=" + vxLongToStr(winStart) + "&end=" + vxLongToStr(utGuideWindowEndSec(winStart)), "")
 end sub
 
+' buildGuideChannels is the request entry: the build runs
+' on a UtilityBuildTask, not this thread — the decode +
+' raw-channel build + scheduling walk the whole catalog,
+' the same work that blew the render-thread watchdog on
+' Home (Dec 11 2026). Requests that land while a build is
+' running coalesce into one follow-up build.
 sub buildGuideChannels()
+    if m.buildTask <> invalid
+        m.guideBuildDirty = true
+        return
+    end if
+    startGuideBuild()
+end sub
+
+sub startGuideBuild()
     g = guideStore()
+    if g.catalog = invalid and m.pendingGuideCatalogData = invalid
+        m.guideChannels = []
+        return
+    end if
+    task = CreateObject("roSGNode", "UtilityBuildTask")
+    if task = invalid
+        ' No task, no guide: fall back to the old inline
+        ' build rather than sit on the loading state.
+        buildGuideChannelsInline()
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onGuideBuildDone")
+    task.mode = "guide"
+    task.base = m.baseUrl
+    task.catalogData = m.pendingGuideCatalogData
+    task.catalogIn = g.catalog
+    task.homeItems = g.homeItems
+    task.songs = g.songs
+    task.playlistDetails = g.playlistDetails
+    task.musicChannels = g.musicChannels
+    task.collections = g.collections
+    task.saved = g.saved
+    task.lineup = g.lineup
+    task.premieres = g.premieres
+    task.commercials = g.commercials
+    task.liveChannels = g.liveChannels
+    task.livePrograms = g.livePrograms
+    task.clock = g.clock
+    task.offsetHours = m.guideOffsetHours
+    m.pendingGuideCatalogData = invalid
+    m.buildTask = task
+    m.guideBuildDirty = false
+    task.control = "RUN"
+end sub
+
+sub onGuideBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    if m.revoked then return
+    g = guideStore()
+    if task.catalogOut <> invalid then g.catalog = task.catalogOut
+    m.guideRaw = task.guideRaw
+    m.guideChannels = task.guideChannels
+    m.guideWinStart = task.guideWinStart
+    m.guideWinEnd = task.guideWinEnd
+    m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
+    if m.loaded then rebuildLines()
+    if m.guideBuildDirty then buildGuideChannels()
+end sub
+
+' The pre-task build, kept as the no-task fallback.
+sub buildGuideChannelsInline()
+    g = guideStore()
+    if m.pendingGuideCatalogData <> invalid
+        g.catalog = hmDecodeCatalog(m.pendingGuideCatalogData)
+        m.pendingGuideCatalogData = invalid
+    end if
     if g.catalog = invalid
         m.guideChannels = []
         return
@@ -1118,7 +1244,11 @@ sub renderGuide()
     usAddChips(chips)
     g = guideStore()
     if g.catalog = invalid
-        usAddText("Couldn't load the guide.", true)
+        if m.buildTask <> invalid or m.pendingGuideCatalogData <> invalid
+            usAddText("Loading the guide.", true)
+        else
+            usAddText("Couldn't load the guide.", true)
+        end if
         return
     end if
     ns = nowSec()
@@ -1454,20 +1584,79 @@ sub onWatchlistResult(tag as string, outcome as string, data as dynamic)
         end if
     else if tag = "wcat"
         if ok
-            cat = hmDecodeCatalog(data)
-            if cat <> invalid
-                for each mv in cat.movies
-                    m.wlMovieTitles[mv.idStr] = mv.title
-                end for
-                for each sh in cat.shows
-                    m.wlShowTitles[sh.idStr] = sh.title
-                end for
-            end if
+            ' The decode + title maps moved to the
+            ' UtilityBuildTask: settle() rides the
+            ' build's completion (onWatchlistBuildDone)
+            ' instead of this return.
+            startWatchlistBuild(data)
+            return
         end if
     else if tag = "wdel"
         return
     end if
     settle(tag)
+end sub
+
+sub startWatchlistBuild(data as dynamic)
+    if m.buildTask <> invalid
+        ' Guard the shared slot like buildGuideChannels
+        ' does: never leave a predecessor running untracked.
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+        m.buildTask = invalid
+    end if
+    task = CreateObject("roSGNode", "UtilityBuildTask")
+    if task = invalid
+        ' No task: fall back to the old inline decode
+        ' rather than never settling the tag.
+        applyWatchlistCatalog(hmDecodeCatalog(data))
+        settle("wcat")
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onWatchlistBuildDone")
+    task.mode = "watchlist"
+    task.catalogData = data
+    m.buildTask = task
+    task.control = "RUN"
+end sub
+
+sub onWatchlistBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    ' Settle before the revocation bail: the tag must drain
+    ' from m.pending either way, or finishLoad never fires
+    ' and the page wedges on its loading state.
+    if m.revoked
+        settle("wcat")
+        return
+    end if
+    if task.movieTitles <> invalid then m.wlMovieTitles = task.movieTitles
+    if task.showTitles <> invalid then m.wlShowTitles = task.showTitles
+    settle("wcat")
+end sub
+
+' The pre-task title-map build, kept as the no-task
+' fallback.
+sub applyWatchlistCatalog(cat as dynamic)
+    if cat <> invalid
+        for each mv in cat.movies
+            m.wlMovieTitles[mv.idStr] = mv.title
+        end for
+        for each sh in cat.shows
+            m.wlShowTitles[sh.idStr] = sh.title
+        end for
+    end if
 end sub
 
 sub renderWatchlist()
