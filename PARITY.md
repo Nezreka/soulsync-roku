@@ -4,6 +4,11 @@ Source of truth: `soulsync-mobile-app` (Android, Kotlin/Compose), TV
 experience only (Leanback / D-pad / sidebar layout). Every item ships, or
 gets an explicit call from Boulder — nothing is cut silently.
 
+**Design parity is part of parity** (Boulder, Dec 10, 2026): same design
+tokens, same layout, same words, same focus behavior, verified with
+side-by-side screenshots per screen. Full rules in
+[docs/design-parity.md](docs/design-parity.md).
+
 ## Pairing (SoulSync Connect)
 
 - [ ] Pairing code entry (16-character code, on-screen keyboard)

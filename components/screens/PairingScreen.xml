@@ -4,14 +4,14 @@
     <field id="paired" type="boolean" value="false" />
   </interface>
   <children>
-    <Rectangle width="1920" height="1080" color="0x0B0E14FF" />
+    <Rectangle width="1920" height="1080" color="0x07070AFF" />
     <Label text="Pair this Roku with your SoulSync server"
            translation="[0,240]" width="1920" height="60"
-           horizAlign="center" color="0xF2F5F9FF"
+           horizAlign="center" color="0xF4F5F7FF"
            font="font:LargeBoldSystemFont" />
     <Label text="In SoulSync, open Settings, then Devices, then Add a device, and enter the code it shows here."
            translation="[0,330]" width="1920" height="40"
-           horizAlign="center" color="0x9AA7B8FF"
+           horizAlign="center" color="0x9AA0AAFF"
            font="font:MediumSystemFont" />
     <Keyboard id="codeKeyboard" translation="[560,430]" showTextEditBox="true" />
   </children>

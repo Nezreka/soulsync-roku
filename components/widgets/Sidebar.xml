@@ -4,9 +4,9 @@
     <field id="selectedDestination" type="string" onChange="onSelectedDestination" />
   </interface>
   <children>
-    <Rectangle width="300" height="1080" color="0x10141DFF" />
+    <Rectangle width="300" height="1080" color="0x101017FF" />
     <Label text="SoulSync" translation="[36,48]" width="228" height="44"
-           horizAlign="left" color="0xF2F5F9FF"
+           horizAlign="left" color="0xF4F5F7FF"
            font="font:LargeBoldSystemFont" />
     <LabelList id="navList" translation="[24,140]" itemSize="[252,64]"
                itemSpacing="[0,8]" numRows="10" focusFootprint="true" />

@@ -4,7 +4,7 @@
     <function name="handleDeepLink" />
   </interface>
   <children>
-    <Rectangle id="background" width="1920" height="1080" color="0x0B0E14FF" />
+    <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />
     <Sidebar id="sidebar" translation="[0,0]" />
     <Group id="contentRoot" translation="[300,0]" />
     <PairingScreen id="pairingScreen" visible="false" />
