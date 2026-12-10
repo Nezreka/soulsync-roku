@@ -372,9 +372,10 @@ sub main()
     ' -------------------------------- review fixes
     ' guide window: 240 minutes end to end
     tuEq("guide window is 240 minutes", utGuideWindowEndSec(100000&), 114400&)
-    ' watching summary carries no sharing suffix; the
-    ' notice is its own card on the screen
-    tuEq("watch summary no sharing suffix", utWatchSummary(pres.sessions, [], false), "1 screen playing")
+    ' TV face: the sharing-off notice is a suffix on
+    ' the summary line (TvWatchingNow.kt), not a card
+    tuEq("watch summary sharing suffix", utWatchSummary(pres.sessions, [], false), "1 screen playing · your activity sharing is off, so nobody sees yours")
+    tuEq("watch summary sharing suffix empty", utWatchSummary([], [], false), "Nothing playing right now · your activity sharing is off, so nobody sees yours")
     ' favorites: one non-string element fails the
     ' whole decode (the caller reads it as empty)
     tuEq("favorites plain", utParseFavoritesList({ channels: ["a", "b"] }).Count(), 2)

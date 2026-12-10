@@ -1380,12 +1380,9 @@ sub renderWatching()
     end if
     m.metaLabel.text = utWatchSummary(sessions, m.watchParties, sharing)
     usAddChips([{ label: "Start a watch party", selected: false, action: "wpartycreate", data: "" }])
-    if not sharing
-        ' the sharing-off notice is its own card
-        ' (WatchPartyAndWatchingScreen), not a
-        ' summary suffix
-        usAddText("Activity sharing is off in Settings, so others can't see what you're playing.", false)
-    end if
+    ' TV face: the sharing-off notice is a suffix on the
+    ' summary line above (utWatchSummary), not its own
+    ' card — the card wording is the phone face's.
     if sessions.Count() > 0
         usAddSection("Playing now")
         for each s in sessions

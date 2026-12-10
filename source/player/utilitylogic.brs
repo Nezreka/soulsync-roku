@@ -3329,11 +3329,15 @@ function utWatchSummary(sessions as object, parties as object, sharing as boolea
     else
         out = hmJoinParts(parts, " · ")
     end if
-    ' WatchingNowText.summary is only the parts (or the
-    ' nothing-playing line): the sharing-off notice is
-    ' its own card on the screen (WatchPartyAnd
-    ' WatchingScreen.kt), never a suffix here. The
-    ' sharing parameter stays for the call shape.
+    ' TV face (TvWatchingNow.kt): when sharing is off the
+    ' caller appends this suffix to the summary line
+    ' itself. (The phone face shows a separate card,
+    ' "Activity sharing is off in Settings, so others
+    ' can't see what you're playing." — not ported;
+    ' this port follows the TV face.)
+    if not sharing
+        out = out + " · your activity sharing is off, so nobody sees yours"
+    end if
     return out
 end function
 

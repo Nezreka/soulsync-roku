@@ -1503,7 +1503,7 @@ sub pressFocused(row as object)
     if row.id = "cast"
         person = row.items[row.focusIdx]
         if person.tmdbId > 0
-            out = { destination: "PersonDetail", id: iplIntStr(person.tmdbId), season: -1, episode: -1, highlightTrackId: "", channelName: "" }
+            out = { destination: "PersonDetail", id: iplIntStr(person.tmdbId), season: -1, episode: -1, highlightTrackId: "", channelName: "", name: person.name }
             m.top.navigateRequest = out
         end if
         return

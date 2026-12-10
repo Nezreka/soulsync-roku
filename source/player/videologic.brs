@@ -32,6 +32,11 @@
 '   android/core/player/.../DetailPresentation.kt (mediaChips,
 '     scores, resolutionLabel, codecLabel, channelsLabel,
 '     languageName)
+'   android/app/.../player/PersonScreen.kt (PersonScreen,
+'     PersonBody) and PersonPage.kt (the vp* rules) and
+'     PlayerModels.kt (PersonDetail, PersonLibrary,
+'     PersonCredit, PersonJob, PersonWatch, PersonTitle,
+'     PersonImage, PersonLink, PersonCollaborator)
 ' The page studies (docs/pages/library.md, docs/pages/detail.md)
 ' are orientation; where they and the code disagree, the code
 ' wins. Divergences are marked DIVERGENCE at the site.
@@ -2383,4 +2388,854 @@ function vdCyclePill(f as object, pillId as string, decades as object, newSeed a
         out.genres = {}
     end if
     return out
+end function
+
+' ------------------------------------------------------------ person page (PersonScreen.kt + PersonPage.kt)
+' The person detail's parsing and rules, translated from
+' PersonScreen.kt (the row model + header + career card),
+' PersonPage.kt (tabs / filter / sort / career / age /
+' yearsActive / subtitle / upNextLine) and PlayerModels.kt
+' (PersonDetail, PersonLibrary, PersonCredit, PersonJob,
+' PersonWatch, PersonTitle, PersonImage, PersonLink,
+' PersonCollaborator) at dece11d. Parse strictness follows
+' the port's decoder family (the ln*Field reads): a typed
+' field of the wrong JSON type fails the whole decode, as
+' it does in kotlinx — for these two payloads that means
+' the half (person or library) reads as absent, exactly
+' Android's Error -> Unit landing. Nullable strings ride
+' the "" sentinel; nullable ints -1 (libraryId, episodes);
+' a credit's rating -1.0 for absent.
+
+function vpYearText(raw as object, key as string) as string
+    ' PersonCredit.year / PersonTitle.year: a JsonPrimitive
+    ' whose content is the year text, "" when the primitive
+    ' is absent, null, blank or the literal "null".
+    if not raw.DoesExist(key) then return ""
+    v = raw[key]
+    if v = invalid then return ""
+    s = hmPrimStr(v)
+    if s = "null" then return ""
+    return s
+end function
+
+function vpParseWatch(raw as dynamic) as object
+    ' PersonWatch: every field defaulted; a bad typed field
+    ' fails (invalid return), which fails the owning credit.
+    out = { state: "new", progress: 0.0, playable: false, episodes: -1, episodesWatched: -1 }
+    if raw = invalid then return out
+    if type(raw) <> "roAssociativeArray" then return invalid
+    f = lnStrField(raw, "state")
+    if not f.ok then return invalid
+    if f.present then out.state = f.value
+    d = lnDoubleField(raw, "progress")
+    if not d.ok then return invalid
+    if d.present then out.progress = d.value
+    b = lnBoolField(raw, "playable")
+    if not b.ok then return invalid
+    if b.present then out.playable = b.value
+    ei = lnIntField(raw, "episodes")
+    if not ei.ok then return invalid
+    if ei.present then out.episodes = ei.value
+    ew = lnIntField(raw, "episodes_watched")
+    if not ew.ok then return invalid
+    if ew.present then out.episodesWatched = ew.value
+    return out
+end function
+
+function vpParseJob(raw as dynamic) as object
+    if type(raw) <> "roAssociativeArray" then return invalid
+    out = { department: "", role: "" }
+    f = lnStrField(raw, "department")
+    if not f.ok then return invalid
+    if f.present then out.department = f.value
+    r = lnStrField(raw, "role")
+    if not r.ok then return invalid
+    if r.present then out.role = r.value
+    return out
+end function
+
+function vpParseCredit(raw as dynamic) as object
+    if type(raw) <> "roAssociativeArray" then return invalid
+    out = { kind: "movie", tmdbId: 0, title: "", role: "", department: "", jobs: [], yearText: "", date: "", poster: "", popularity: 0.0, rating: -1.0, votes: 0, upcoming: false, libraryId: -1, watch: invalid }
+    f = lnStrField(raw, "kind")
+    if not f.ok then return invalid
+    if f.present then out.kind = f.value
+    ti = lnIntField(raw, "tmdb_id")
+    if not ti.ok then return invalid
+    if ti.present then out.tmdbId = ti.value
+    t = lnStrField(raw, "title")
+    if not t.ok then return invalid
+    if t.present then out.title = t.value
+    r = lnStrField(raw, "role")
+    if not r.ok then return invalid
+    if r.present then out.role = r.value
+    dp = lnStrField(raw, "department")
+    if not dp.ok then return invalid
+    if dp.present then out.department = dp.value
+    if raw.DoesExist("jobs") and raw.jobs <> invalid
+        if type(raw.jobs) <> "roArray" then return invalid
+        for each jel in raw.jobs
+            job = vpParseJob(jel)
+            if job = invalid then return invalid
+            out.jobs.Push(job)
+        end for
+    end if
+    out.yearText = vpYearText(raw, "year")
+    dt = lnStrField(raw, "date")
+    if not dt.ok then return invalid
+    if dt.present then out.date = dt.value
+    po = lnStrField(raw, "poster")
+    if not po.ok then return invalid
+    if po.present then out.poster = po.value
+    pp = lnDoubleField(raw, "popularity")
+    if not pp.ok then return invalid
+    if pp.present then out.popularity = pp.value
+    ra = lnDoubleField(raw, "rating")
+    if not ra.ok then return invalid
+    if ra.present then out.rating = ra.value
+    vo = lnIntField(raw, "votes")
+    if not vo.ok then return invalid
+    if vo.present then out.votes = vo.value
+    up = lnBoolField(raw, "upcoming")
+    if not up.ok then return invalid
+    if up.present then out.upcoming = up.value
+    li = lnIntField(raw, "library_id")
+    if not li.ok then return invalid
+    if li.present then out.libraryId = li.value
+    if raw.DoesExist("watch") and raw.watch <> invalid
+        w = vpParseWatch(raw.watch)
+        if w = invalid then return invalid
+        out.watch = w
+    end if
+    return out
+end function
+
+function vpParseImage(raw as dynamic) as object
+    ' PersonImage: thumb and full are required strings.
+    if type(raw) <> "roAssociativeArray" then return invalid
+    th = lnStrField(raw, "thumb")
+    if not th.ok or not th.present then return invalid
+    fu = lnStrField(raw, "full")
+    if not fu.ok or not fu.present then return invalid
+    out = { thumb: th.value, full: fu.value, title: "" }
+    ti = lnStrField(raw, "title")
+    if not ti.ok then return invalid
+    if ti.present then out.title = ti.value
+    return out
+end function
+
+function vpParseTitle(raw as dynamic) as object
+    ' PersonTitle: library_id is a required Int.
+    if type(raw) <> "roAssociativeArray" then return invalid
+    li = lnIntField(raw, "library_id")
+    if not li.ok or not li.present then return invalid
+    out = { kind: "movie", libraryId: li.value, title: "", yearText: "", rating: -1.0, poster: "", roles: [], watch: invalid }
+    f = lnStrField(raw, "kind")
+    if not f.ok then return invalid
+    if f.present then out.kind = f.value
+    t = lnStrField(raw, "title")
+    if not t.ok then return invalid
+    if t.present then out.title = t.value
+    out.yearText = vpYearText(raw, "year")
+    ra = lnDoubleField(raw, "rating")
+    if not ra.ok then return invalid
+    if ra.present then out.rating = ra.value
+    po = lnStrField(raw, "poster")
+    if not po.ok then return invalid
+    if po.present then out.poster = po.value
+    if raw.DoesExist("roles") and raw.roles <> invalid
+        if type(raw.roles) <> "roArray" then return invalid
+        for each rel in raw.roles
+            if not lnIsStr(rel) then return invalid
+            out.roles.Push(rel)
+        end for
+    end if
+    if raw.DoesExist("watch") and raw.watch <> invalid
+        w = vpParseWatch(raw.watch)
+        if w = invalid then return invalid
+        out.watch = w
+    end if
+    return out
+end function
+
+function vpParseTitleList(raw as dynamic) as object
+    out = []
+    if raw = invalid then return out
+    if type(raw) <> "roArray" then return invalid
+    for each el in raw
+        t = vpParseTitle(el)
+        if t = invalid then return invalid
+        out.Push(t)
+    end for
+    return out
+end function
+
+function vpParseImageList(raw as dynamic) as object
+    out = []
+    if raw = invalid then return out
+    if type(raw) <> "roArray" then return invalid
+    for each el in raw
+        im = vpParseImage(el)
+        if im = invalid then return invalid
+        out.Push(im)
+    end for
+    return out
+end function
+
+function vpParsePerson(data as dynamic) as object
+    ' PersonDetail: name is required; the rest default.
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    nm = lnStrField(data, "name")
+    if not nm.ok or not nm.present then return invalid
+    out = { name: nm.value, biography: "", birthday: "", deathday: "", placeOfBirth: "", knownFor: "", photo: "", photos: [], stills: [], links: [], alsoKnownAs: [], credits: [], upNext: [] }
+    for each key in ["biography", "birthday", "deathday", "place_of_birth", "known_for", "photo"]
+        f = lnStrField(data, key)
+        if not f.ok then return invalid
+        if f.present
+            if key = "place_of_birth" then out.placeOfBirth = f.value
+            if key = "known_for" then out.knownFor = f.value
+            if key = "biography" then out.biography = f.value
+            if key = "birthday" then out.birthday = f.value
+            if key = "deathday" then out.deathday = f.value
+            if key = "photo" then out.photo = f.value
+        end if
+    end for
+    ph = vpParseImageList(data.photos)
+    if ph = invalid then return invalid
+    out.photos = ph
+    st = vpParseImageList(data.stills)
+    if st = invalid then return invalid
+    out.stills = st
+    if data.DoesExist("links") and data.links <> invalid
+        if type(data.links) <> "roArray" then return invalid
+        for each lel in data.links
+            if type(lel) <> "roAssociativeArray" then return invalid
+            site = lnStrField(lel, "site")
+            lab = lnStrField(lel, "label")
+            url = lnStrField(lel, "url")
+            if not site.ok or not site.present then return invalid
+            if not lab.ok or not lab.present then return invalid
+            if not url.ok or not url.present then return invalid
+            out.links.Push({ site: site.value, label: lab.value, url: url.value })
+        end for
+    end if
+    if data.DoesExist("also_known_as") and data.also_known_as <> invalid
+        if type(data.also_known_as) <> "roArray" then return invalid
+        for each ael in data.also_known_as
+            if not lnIsStr(ael) then return invalid
+            out.alsoKnownAs.Push(ael)
+        end for
+    end if
+    if data.DoesExist("credits") and data.credits <> invalid
+        if type(data.credits) <> "roArray" then return invalid
+        for each cel in data.credits
+            c = vpParseCredit(cel)
+            if c = invalid then return invalid
+            out.credits.Push(c)
+        end for
+    end if
+    un = vpParseTitleList(data.up_next)
+    if un = invalid then return invalid
+    out.upNext = un
+    return out
+end function
+
+function vpParseCollaborator(raw as dynamic) as object
+    ' PersonCollaborator: tmdb_id and name are required.
+    if type(raw) <> "roAssociativeArray" then return invalid
+    ti = lnIntField(raw, "tmdb_id")
+    if not ti.ok or not ti.present then return invalid
+    nm = lnStrField(raw, "name")
+    if not nm.ok or not nm.present then return invalid
+    out = { tmdbId: ti.value, name: nm.value, photo: "", shared: 0, job: "" }
+    po = lnStrField(raw, "photo")
+    if not po.ok then return invalid
+    if po.present then out.photo = po.value
+    sh = lnIntField(raw, "shared")
+    if not sh.ok then return invalid
+    if sh.present then out.shared = sh.value
+    jb = lnStrField(raw, "job")
+    if not jb.ok then return invalid
+    if jb.present then out.job = jb.value
+    return out
+end function
+
+function vpParsePersonLibrary(data as dynamic) as object
+    ' PersonLibrary: every field defaulted.
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    out = { name: "", hasName: false, photo: "", titles: [], upNext: [], collaborators: [], following: false, canFollow: false }
+    nm = lnStrField(data, "name")
+    if not nm.ok then return invalid
+    if nm.present
+        out.name = nm.value
+        out.hasName = true
+    end if
+    po = lnStrField(data, "photo")
+    if not po.ok then return invalid
+    if po.present then out.photo = po.value
+    ti = vpParseTitleList(data.titles)
+    if ti = invalid then return invalid
+    out.titles = ti
+    un = vpParseTitleList(data.up_next)
+    if un = invalid then return invalid
+    out.upNext = un
+    if data.DoesExist("collaborators") and data.collaborators <> invalid
+        if type(data.collaborators) <> "roArray" then return invalid
+        for each cel in data.collaborators
+            c = vpParseCollaborator(cel)
+            if c = invalid then return invalid
+            out.collaborators.Push(c)
+        end for
+    end if
+    fo = lnBoolField(data, "following")
+    if not fo.ok then return invalid
+    if fo.present then out.following = fo.value
+    cf = lnBoolField(data, "can_follow")
+    if not cf.ok then return invalid
+    if cf.present then out.canFollow = cf.value
+    return out
+end function
+
+function vpCreditsDedup(credits as object) as object
+    ' PersonBody's credits: distinctBy "kind:tmdbId",
+    ' first wins.
+    seen = {}
+    out = []
+    for each c in credits
+        key = c.kind + ":" + iplIntStr(c.tmdbId)
+        if not seen.DoesExist(key)
+            seen[key] = true
+            out.Push(c)
+        end if
+    end for
+    return out
+end function
+
+' ------------------------------------------------------------ PersonPage rules
+
+function vpIsShow(c as object) as boolean
+    return c.kind = "show" or c.kind = "tv"
+end function
+
+function vpDepartmentsOf(c as object) as object
+    out = []
+    seen = {}
+    for each job in c.jobs
+        if job.department <> "" and not seen.DoesExist(job.department)
+            seen[job.department] = true
+            out.Push(job.department)
+        end if
+    end for
+    if out.Count() = 0
+        d = c.department
+        if d = "" then d = "Acting"
+        out.Push(d)
+    end if
+    return out
+end function
+
+function vpRoleIn(c as object, department as string) as string
+    ' department "" is the null department: the credit's
+    ' own role. Otherwise the distinct non-blank roles of
+    ' the jobs in that department joined ", ", falling
+    ' back to the credit's role when the credit's own
+    ' department matches, else "" (Kotlin null).
+    if department = "" then return c.role
+    words = []
+    seen = {}
+    for each job in c.jobs
+        if job.department = department and job.role <> "" and not seen.DoesExist(job.role)
+            seen[job.role] = true
+            words.Push(job.role)
+        end if
+    end for
+    out = hmJoinParts(words, ", ")
+    if out <> "" then return out
+    if c.department = department then return c.role
+    return ""
+end function
+
+function vpTabs(credits as object) as object
+    ' Department tabs: counts over departmentsOf, sorted
+    ' Acting first, then count desc, then name asc.
+    counts = {}
+    order = []
+    for each c in credits
+        for each d in vpDepartmentsOf(c)
+            if not counts.DoesExist(d)
+                counts[d] = 0
+                order.Push(d)
+            end if
+            counts[d] = counts[d] + 1
+        end for
+    end for
+    tabs = []
+    for each d in order
+        tabs.Push({ department: d, count: counts[d], idx: tabs.Count() })
+    end for
+    return vpMergeSort(tabs, "tabs")
+end function
+
+function vpFilter(credits as object, department as string, showKey as string) as object
+    out = []
+    for each c in credits
+        keep = true
+        if department <> ""
+            found = false
+            for each d in vpDepartmentsOf(c)
+                if d = department then found = true
+            end for
+            keep = found
+        end if
+        if keep
+            if showKey = "owned" then keep = c.libraryId >= 0
+            if showKey = "missing" then keep = c.libraryId < 0
+            if showKey = "movie" then keep = not vpIsShow(c)
+            if showKey = "show" then keep = vpIsShow(c)
+        end if
+        if keep then out.Push(c)
+    end for
+    return out
+end function
+
+function vpShowOptions(credits as object, department as string) as object
+    ' The show-filter chip row's options: the Show enum in
+    ' order, counted against the department-filtered list;
+    ' ALL always survives, the rest only with a count in
+    ' 1 until the department list's size. Labels carry
+    ' their counts ("Everything 12").
+    inDept = vpFilter(credits, department, "all")
+    defs = [["all", "Everything"], ["owned", "In your library"], ["missing", "Not yet"], ["movie", "Movies"], ["show", "TV"]]
+    out = []
+    for each def in defs
+        n = vpFilter(inDept, "", def[0]).Count()
+        if def[0] = "all" or (n >= 1 and n < inDept.Count())
+            out.Push({ key: def[0], label: def[1] + " " + iplIntStr(n), count: n })
+        end if
+    end for
+    return out
+end function
+
+function vpDateKey(c as object) as string
+    ' no date yet sorts as the newest thing: it hasn't
+    ' come out
+    if c.date <> "" then return c.date
+    if c.yearText <> "" then return c.yearText + "-00-00"
+    return "9999-99-99"
+end function
+
+function vpRatedScore(c as object) as float
+    ' a 10 from four votes isn't their best work
+    if c.votes >= 50
+        if c.rating > 0 then return c.rating
+        if c.rating = 0 then return 0.0
+    end if
+    return 0.0
+end function
+
+function vpSort(credits as object, sortKey as string) as object
+    items = []
+    for each c in credits
+        items.Push({ c: c, idx: items.Count() })
+    end for
+    sorted = vpMergeSort(items, "sort-" + sortKey)
+    out = []
+    for each it in sorted
+        out.Push(it.c)
+    end for
+    return out
+end function
+
+' A stable merge sort over AA rows; the mode names the
+' comparison (BrightScript has no function values, so the
+' comparator is a switch, like lnStableSort's modes).
+function vpMergeSort(items as object, mode as string) as object
+    n = items.Count()
+    if n <= 1 then return items
+    mid = n \ 2
+    left = []
+    right = []
+    for i = 0 to n - 1
+        if i < mid then left.Push(items[i]) else right.Push(items[i])
+    end for
+    left = vpMergeSort(left, mode)
+    right = vpMergeSort(right, mode)
+    out = []
+    li = 0
+    ri = 0
+    while li < left.Count() and ri < right.Count()
+        if vpCmp(left[li], right[ri], mode) <= 0
+            out.Push(left[li])
+            li = li + 1
+        else
+            out.Push(right[ri])
+            ri = ri + 1
+        end if
+    end while
+    while li < left.Count()
+        out.Push(left[li])
+        li = li + 1
+    end while
+    while ri < right.Count()
+        out.Push(right[ri])
+        ri = ri + 1
+    end while
+    return out
+end function
+
+function vpCmp(a as object, b as object, mode as string) as integer
+    if mode = "tabs"
+        aAct = (a.department = "Acting")
+        bAct = (b.department = "Acting")
+        if aAct <> bAct
+            if aAct then return -1
+            return 1
+        end if
+        if a.count <> b.count
+            if a.count > b.count then return -1
+            return 1
+        end if
+        if a.department <> b.department
+            if a.department < b.department then return -1
+            return 1
+        end if
+        return 0
+    end if
+    ' credit sorts: a and b are {c, idx} decorations; the
+    ' index tiebreak keeps every sort stable
+    ca = a.c
+    cb = b.c
+    cmp = 0
+    if mode = "sort-popular"
+        if ca.popularity <> cb.popularity
+            if ca.popularity > cb.popularity then cmp = -1 else cmp = 1
+        end if
+    else if mode = "sort-rated"
+        sa = vpRatedScore(ca)
+        sb = vpRatedScore(cb)
+        if sa <> sb
+            if sa > sb then cmp = -1 else cmp = 1
+        else if ca.votes <> cb.votes
+            if ca.votes > cb.votes then cmp = -1 else cmp = 1
+        end if
+    else if mode = "sort-oldest"
+        ka = vpDateKey(ca)
+        kb = vpDateKey(cb)
+        if ka <> kb
+            if ka < kb then cmp = -1 else cmp = 1
+        end if
+    else
+        ' newest
+        ka = vpDateKey(ca)
+        kb = vpDateKey(cb)
+        if ka <> kb
+            if ka > kb then cmp = -1 else cmp = 1
+        end if
+    end if
+    if cmp <> 0 then return cmp
+    if a.idx < b.idx then return -1
+    if a.idx > b.idx then return 1
+    return 0
+end function
+
+function vpCareer(credits as object) as object
+    ' PersonPage.career: first/last/best read the released
+    ' credits; the counts read them all.
+    firstY = 0
+    lastY = 0
+    movies = 0
+    shows = 0
+    upcoming = 0
+    best = invalid
+    for each c in credits
+        if vpIsShow(c) then shows = shows + 1 else movies = movies + 1
+        if c.upcoming then upcoming = upcoming + 1
+        if not c.upcoming
+            yi = vpYearInt(c.yearText)
+            if yi > 1800
+                if firstY = 0 or yi < firstY then firstY = yi
+                if yi > lastY then lastY = yi
+            end if
+            if c.votes >= 50 and c.rating > 0
+                if best = invalid or c.rating > best.rating or (c.rating = best.rating and c.votes > best.votes)
+                    best = c
+                end if
+            end if
+        end if
+    end for
+    return { first: firstY, last: lastY, movies: movies, shows: shows, upcoming: upcoming, best: best }
+end function
+
+function vpYearInt(yearText as string) as integer
+    ' Kotlin toIntOrNull on the year text.
+    if yearText = "" then return 0
+    if not hmIsIntText(yearText) then return 0
+    return int(val(yearText))
+end function
+
+function vpDateParts(s as string) as object
+    ' age's date split: parts that don't parse drop out;
+    ' anything but exactly 3 parts is no date.
+    out = []
+    if s = "" then return out
+    for each part in s.Split("-")
+        if hmIsIntText(part) then out.Push(int(val(part)))
+    end for
+    if out.Count() <> 3 then return []
+    return out
+end function
+
+function vpAge(birthday as string, deathday as string, todayY as integer, todayM as integer, todayD as integer) as integer
+    ' age at death or today; -1 (Kotlin null) without a
+    ' usable birthday, or when the result is negative.
+    b = vpDateParts(birthday)
+    if b.Count() <> 3 then return -1
+    e = vpDateParts(deathday)
+    if e.Count() <> 3 then e = [todayY, todayM, todayD]
+    age = e[0] - b[0]
+    if e[1] < b[1] or (e[1] = b[1] and e[2] < b[2]) then age = age - 1
+    if age < 0 then return -1
+    return age
+end function
+
+function vpYearsActive(firstY as integer, lastY as integer, alive as boolean, thisYear as integer) as string
+    if firstY = 0 or lastY = 0 then return ""
+    if firstY = lastY then return iplIntStr(firstY)
+    if alive and lastY >= thisYear - 1 then return iplIntStr(firstY) + "–now"
+    return iplIntStr(firstY) + "–" + iplIntStr(lastY)
+end function
+
+function vpMonthYear(dateStr as string) as string
+    ' "Mar 2027" from 2027-03-14; a bad month keeps the
+    ' year; no 4-char year part is "" (Kotlin null).
+    if dateStr = "" then return ""
+    parts = dateStr.Split("-")
+    if parts.Count() = 0 then return ""
+    y = parts[0]
+    if len(y) <> 4 then return ""
+    if parts.Count() < 2 then return y
+    if not hmIsIntText(parts[1]) then return y
+    mon = int(val(parts[1]))
+    if mon < 1 or mon > 12 then return y
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return months[mon - 1] + " " + y
+end function
+
+function vpSubtitle(c as object, department as string) as string
+    ' the card's line: when, then the job in the tab it
+    ' sits in
+    whenText = ""
+    if c.upcoming
+        my = vpMonthYear(c.date)
+        if my = "" then my = c.yearText
+        whenText = "Coming " + my
+    else if c.yearText <> ""
+        whenText = c.yearText
+    else
+        whenText = "Date to come"
+    end if
+    parts = [whenText]
+    role = vpRoleIn(c, department)
+    if role <> "" then parts.Push(role)
+    return hmJoinParts(parts, " · ")
+end function
+
+function vpUpNextLine(t as object) as string
+    ' up next's line: where you are in it
+    w = t.watch
+    words = ""
+    eps = -1
+    watched = -1
+    state = ""
+    if w <> invalid
+        state = w.state
+        eps = w.episodes
+        watched = w.episodesWatched
+    end if
+    if state = "started" and t.kind = "show" and eps > 0
+        wv = watched
+        if wv < 0 then wv = 0
+        words = iplIntStr(wv) + " of " + iplIntStr(eps) + " episodes"
+    else if state = "started"
+        words = "Keep watching"
+    else if t.kind = "show" and eps > 0
+        words = iplIntStr(eps) + " episodes"
+    else
+        words = "Not watched yet"
+    end if
+    parts = []
+    if t.yearText <> "" then parts.Push(t.yearText)
+    parts.Push(words)
+    return hmJoinParts(parts, " · ")
+end function
+
+' ------------------------------------------------------------ screen-shaped helpers
+
+function vpUpNextOf(person as object, library as object) as object
+    if person <> invalid and person.upNext.Count() > 0 then return person.upNext
+    if library <> invalid then return library.upNext
+    return []
+end function
+
+function vpOwnedCount(credits as object, library as object) as integer
+    n = 0
+    for each c in credits
+        if c.libraryId >= 0 then n = n + 1
+    end for
+    if n > 0 then return n
+    if library <> invalid then return library.titles.Count()
+    return 0
+end function
+
+function vpHeaderName(person as object, library as object, fallbackName as string) as string
+    if person <> invalid then return person.name
+    if library <> invalid and library.hasName then return library.name
+    return fallbackName
+end function
+
+function vpHeaderPhoto(person as object, library as object) as string
+    if person <> invalid and person.photo <> "" then return person.photo
+    if library <> invalid then return library.photo
+    return ""
+end function
+
+function vpHeaderMeta(person as object, library as object, credits as object, thisYear as integer) as string
+    career = vpCareer(credits)
+    alive = true
+    if person <> invalid then alive = person.deathday = ""
+    parts = []
+    active = vpYearsActive(career.first, career.last, alive, thisYear)
+    if active <> "" then parts.Push(active)
+    if credits.Count() > 0 then parts.Push(iplIntStr(credits.Count()) + " titles")
+    owned = vpOwnedCount(credits, library)
+    if owned > 0 then parts.Push(iplIntStr(owned) + " in your library")
+    return hmJoinParts(parts, " · ")
+end function
+
+function vpScenes(person as object, credits as object, base as string) as object
+    ' scenesOf: TMDB's tagged stills, then the backdrops
+    ' of their best-known titles you own (the first 10
+    ' owned credits, in credit order)
+    out = []
+    if person <> invalid
+        for each im in person.stills
+            out.Push(im)
+        end for
+    end if
+    taken = 0
+    for each c in credits
+        if c.libraryId >= 0 and taken < 10
+            taken = taken + 1
+            if vpIsShow(c)
+                out.Push({ thumb: hmShowBackdropW(base, c.libraryId, 780), full: hmShowBackdropW(base, c.libraryId, 1280), title: c.title })
+            else
+                out.Push({ thumb: hmMovieBackdropW(base, c.libraryId, 780), full: hmMovieBackdropW(base, c.libraryId, 1280), title: c.title })
+            end if
+        end if
+    end for
+    return out
+end function
+
+function vpCreditArt(c as object, base as string) as string
+    ' creditArt: an owned credit draws its library poster;
+    ' an unowned one its TMDB poster (resolved).
+    if c.libraryId >= 0
+        if vpIsShow(c) then return hmShowPoster(base, c.libraryId)
+        return hmMoviePoster(base, c.libraryId)
+    end if
+    return hmResolveArtwork(base, c.poster)
+end function
+
+function vpCreditTarget(c as object, base as string) as object
+    ' PersonBody.open: owned -> its detail page; unowned
+    ' with a tmdb id -> the UnownedTitle destination;
+    ' neither -> no target. The unowned poster goes
+    ' through artwork resolve (Android: posterUrl =
+    ' api.artwork.resolve(c.poster)), the same
+    ' resolution SearchScreen's own UnownedTitle
+    ' emission applies — never the raw payload path.
+    if c.libraryId >= 0
+        if vpIsShow(c) then return { destination: "ShowDetail", id: iplIntStr(c.libraryId) }
+        return { destination: "MovieDetail", id: iplIntStr(c.libraryId) }
+    end if
+    if c.tmdbId > 0
+        kind = "movie"
+        if vpIsShow(c) then kind = "show"
+        subTxt = c.role
+        if subTxt = ""
+            if kind = "show" then subTxt = "TV Show" else subTxt = "Movie"
+        end if
+        return { destination: "UnownedTitle", id: iplIntStr(c.tmdbId), kind: kind, title: c.title, year: c.yearText, subtitle: subTxt, poster: hmResolveArtwork(base, c.poster) }
+    end if
+    return invalid
+end function
+
+function vpTitleTarget(t as object) as object
+    ' an up-next title's tap: its detail page by kind
+    if t.kind = "show" then return { destination: "ShowDetail", id: iplIntStr(t.libraryId) }
+    return { destination: "MovieDetail", id: iplIntStr(t.libraryId) }
+end function
+
+function vpCareerFacts(person as object, library as object, credits as object, todayY as integer, todayM as integer, todayD as integer) as object
+    ' CareerCard's facts, in order, each present only
+    ' when its source exists. (Links are not facts: the
+    ' TV face never renders them.)
+    facts = []
+    k = vpCareer(credits)
+    birthday = ""
+    deathday = ""
+    if person <> invalid
+        if person.knownFor <> "" then facts.Push({ label: "Known for", value: person.knownFor })
+        birthday = person.birthday
+        deathday = person.deathday
+    end if
+    age = vpAge(birthday, deathday, todayY, todayM, todayD)
+    if birthday <> ""
+        v = birthday
+        if deathday = "" and age >= 0 then v = v + " (age " + iplIntStr(age) + ")"
+        facts.Push({ label: "Born", value: v })
+    end if
+    if deathday <> ""
+        v = deathday
+        if age >= 0 then v = v + " (aged " + iplIntStr(age) + ")"
+        facts.Push({ label: "Died", value: v })
+    end if
+    if person <> invalid and person.placeOfBirth <> ""
+        facts.Push({ label: "Birthplace", value: person.placeOfBirth })
+    end if
+    alive = deathday = ""
+    active = vpYearsActive(k.first, k.last, alive, todayY)
+    if active <> "" then facts.Push({ label: "Years active", value: active })
+    if k.movies > 0 then facts.Push({ label: "Movies", value: iplIntStr(k.movies) })
+    if k.shows > 0 then facts.Push({ label: "TV shows", value: iplIntStr(k.shows) })
+    if k.best <> invalid
+        facts.Push({ label: "Best rated", value: k.best.title + " (" + hmFormatRating1(k.best.rating) + ")" })
+    end if
+    if k.upcoming > 0 then facts.Push({ label: "Coming up", value: iplIntStr(k.upcoming) })
+    owned = vpOwnedCount(credits, library)
+    if owned > 0 then facts.Push({ label: "In your library", value: iplIntStr(owned) })
+    return facts
+end function
+
+function vpFollowBody(name as string, photo as string) as string
+    ' followPerson's POST body: {"name": ..., "photo": ...}
+    ' with a JSON null for an absent photo.
+    out = "{""name"":" + vxEscapeJsonString(name) + ",""photo"":"
+    if photo = "" then out = out + "null" else out = out + vxEscapeJsonString(photo)
+    return out + "}"
+end function
+
+function vpParseFollowResult(data as dynamic, requested as boolean) as boolean
+    ' the answer is the response's "following" read
+    ' strictly (toBooleanStrictOrNull), falling back to
+    ' the requested state.
+    if data <> invalid and type(data) = "roAssociativeArray" and data.DoesExist("following")
+        v = data.following
+        if type(v) = "Boolean" then return v
+        if type(v) = "String" or type(v) = "roString"
+            if v = "true" then return true
+            if v = "false" then return false
+        end if
+    end if
+    return requested
 end function

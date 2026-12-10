@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- PersonScreen: a person's page (PersonScreen.kt's
+     PersonBody at dece11d): header, up next, known for,
+     photos, stills, the filmography with its department /
+     show / sort chips, collaborators, career. Static
+     chrome only; the .brs builds the rows. -->
+<component name="PersonScreen" extends="Group">
+  <interface>
+    <!-- the person's TMDB id, as text -->
+    <field id="personId" type="string" value="" />
+    <!-- the name the caller already knows (the cast row's) -->
+    <field id="personName" type="string" value="" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startPerson" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+    </Group>
+    <Group id="viewerGroup" visible="false" />
+    <!-- the follow failure note: Android toasts the
+         server's message; the port's inline stand-in -->
+    <Group id="followNoteGroup" visible="false">
+      <Label id="followNoteLabel" translation="[117,1006]" width="1300" height="40" color="0xFFFFFFFF" font="font:MediumSystemFont" text="" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="PersonScreen.brs" />
+</component>

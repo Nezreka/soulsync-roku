@@ -303,6 +303,10 @@ function refreshShell() as boolean
         m.contentRoot.removeChild(m.baseSettings)
         m.baseSettings = invalid
     end if
+    if m.baseSearch <> invalid
+        m.contentRoot.removeChild(m.baseSearch)
+        m.baseSearch = invalid
+    end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -331,6 +335,7 @@ sub applyShellTheme()
     if m.baseUtility <> invalid then m.baseUtility.themeData = m.theme
     if m.baseDownloads <> invalid then m.baseDownloads.themeData = m.theme
     if m.baseSettings <> invalid then m.baseSettings.themeData = m.theme
+    if m.baseSearch <> invalid then m.baseSearch.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -590,6 +595,7 @@ function activeScreenNode() as object
     if m.baseKind = "utility" and m.baseUtility <> invalid then return m.baseUtility
     if m.baseKind = "downloads" and m.baseDownloads <> invalid then return m.baseDownloads
     if m.baseKind = "settings" and m.baseSettings <> invalid then return m.baseSettings
+    if m.baseKind = "search" and m.baseSearch <> invalid then return m.baseSearch
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -602,6 +608,7 @@ sub clearStack()
             m.playerScreen = invalid
             if m.sidebar <> invalid then m.sidebar.visible = true
         end if
+        if entry.kind = "share" then m.shareScreen = invalid
     end while
 end sub
 
@@ -621,6 +628,7 @@ sub popScreen()
         m.playerScreen = invalid
         if m.sidebar <> invalid then m.sidebar.visible = true
     end if
+    if entry.kind = "share" then m.shareScreen = invalid
     activateNode(activeScreenNode())
     focusContent()
 end sub
@@ -634,6 +642,7 @@ sub showHomeScreen()
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -656,6 +665,7 @@ sub showStub(label as string)
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -687,6 +697,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -724,6 +735,7 @@ sub showMusicBase(startOnPlaylists as boolean)
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
@@ -760,6 +772,7 @@ sub showListeningBase(kind as string)
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "listening"
     m.onStub = false
@@ -798,6 +811,7 @@ sub showUtilityBase(mode as string)
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "utility"
     m.onStub = false
@@ -832,6 +846,7 @@ sub showDownloadsBase(mode as string)
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "downloads"
     m.onStub = false
@@ -978,6 +993,99 @@ sub pushDetail(kind as string, itemId as string, initialSeason as integer, highl
     pushScreen(det, "detail")
     det.callFunc("startDetail")
     focusContent()
+end sub
+
+' PersonDetail (PersonScreen.kt via the cast row, a
+' collaborator card, or a notification route): the
+' person's page, pushed over the current screen.
+sub pushPerson(req as object)
+    scr = CreateObject("roSGNode", "PersonScreen")
+    if scr = invalid then return
+    scr.visible = false
+    idStr = ""
+    if req.DoesExist("id") then idStr = req.id
+    nm = ""
+    if req.DoesExist("name") then nm = req.name
+    scr.personId = idStr
+    scr.personName = nm
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("navigateRequest", "onNavigateEvent")
+    pushScreen(scr, "person")
+    scr.callFunc("startPerson")
+    focusContent()
+end sub
+
+' ShareDetail (SocialScreens.kt's ShareDetailScreen via
+' a notification's shares/<id> route): the shared item's
+' landing card, pushed over the current screen.
+sub pushShare(req as object)
+    scr = CreateObject("roSGNode", "ShareScreen")
+    if scr = invalid then return
+    scr.visible = false
+    idStr = ""
+    if req.DoesExist("id") then idStr = req.id
+    scr.shareId = idStr
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("navigateRequest", "onNavigateEvent")
+    scr.observeField("playRequest", "onPlayEvent")
+    scr.observeField("closeRequest", "onShareCloseRequest")
+    m.shareScreen = scr
+    pushScreen(scr, "share")
+    scr.callFunc("startShare")
+    focusContent()
+end sub
+
+' ShareDetail's hide landed: Android calls Back; the
+' port's screen asks the shell to pop it (the
+' playerClosed pattern).
+sub onShareCloseRequest(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or node <> m.shareScreen then return
+    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        popScreen()
+    end if
+end sub
+
+' The Search base (SearchScreen): one instance reused
+' across visits, holding the SearchSession (query +
+' filter) between them, the way Android's shell does.
+' A handed-over query (a notification's SearchQuery
+' route) rides INTO startSearch, so the base applies
+' it before its first search runs — one run, no flash
+' of the session's stale results first.
+sub showSearchBase(handedQuery = "" as string)
+    if m.baseSearch = invalid
+        scr = CreateObject("roSGNode", "SearchScreen")
+        if scr = invalid
+            showHomeScreen()
+            return
+        end if
+        scr.visible = false
+        m.contentRoot.appendChild(scr)
+        scr.observeField("deviceRevoked", "onScreenRevoked")
+        scr.observeField("navigateRequest", "onNavigateEvent")
+        scr.observeField("playRequest", "onPlayEvent")
+        m.baseSearch = scr
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "search"
+    m.onStub = false
+    m.baseSearch.themeData = m.theme
+    activateNode(m.baseSearch)
+    m.baseSearch.callFunc("startSearch", handedQuery)
 end sub
 
 ' A fresh StubScreen pushed for a destination whose
@@ -1887,7 +1995,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.baseSearch or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -1947,6 +2055,10 @@ sub unpairToPairing()
         m.contentRoot.removeChild(m.baseSettings)
         m.baseSettings = invalid
     end if
+    if m.baseSearch <> invalid
+        m.contentRoot.removeChild(m.baseSearch)
+        m.baseSearch = invalid
+    end if
     m.baseKind = "home"
     m.activeNode = invalid
     m.onStub = false
@@ -1985,6 +2097,9 @@ sub onDestinationSelected()
     if dest = "Home"
         m.currentDest = { dest: "Home", id: "", mediaType: "" }
         showHomeScreen()
+    else if dest = "Search"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showSearchBase()
     else if dest = "Movies"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showLibraryBase("movie", 0, "Movies")
@@ -2104,6 +2219,10 @@ sub onNavigateEvent(event as object)
         episode = 0
         if req.DoesExist("episode") then episode = req.episode
         pushDetail("show", idStr, -1, episode, 0)
+    else if dest = "PersonDetail"
+        pushPerson(req)
+    else if dest = "ShareDetail"
+        pushShare(req)
     else if dest = "ArtistDetail"
         pushMusicDetail("artist", req)
     else if dest = "AlbumDetail"
@@ -2118,6 +2237,22 @@ sub onNavigateEvent(event as object)
         pushListeningDetail("podcast", req)
     else if dest = "AudiobookDetail"
         pushListeningDetail("audiobook", req)
+    else if dest = "Search"
+        m.currentDest = { dest: "Search", id: "", mediaType: "" }
+        showSearchBase()
+        applySidebarModel()
+        focusContent()
+    else if dest = "SearchQuery"
+        ' a notification's search route with its query:
+        ' the query rides into the base's start (it wins
+        ' over the session and resets the filter), so
+        ' the base searches once with it
+        q = ""
+        if req.DoesExist("query") then q = req.query
+        m.currentDest = { dest: "Search", id: "", mediaType: "" }
+        showSearchBase(q)
+        applySidebarModel()
+        focusContent()
     else if dest = "Guide" or dest = "Calendar" or dest = "Watchlist" or dest = "WatchingNow" or dest = "Notifications" or dest = "YourRatings"
         ' a base destination named by a notification /
         ' ratings tap (NotificationRoutes): Android's
