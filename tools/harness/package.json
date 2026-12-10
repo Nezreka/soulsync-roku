@@ -1,0 +1,16 @@
+{
+  "name": "harness",
+  "version": "1.0.0",
+  "description": "Desktop BrightScript test harness for the SoulSync Roku port (brs interpreter + Roku component shims)",
+  "main": "index.js",
+  "scripts": {
+    "test": "./run.sh samples/shim_proof.brs",
+    "hello": "./run.sh --no-shims samples/hello.brs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "brs": "^0.45.0"
+  }
+}
