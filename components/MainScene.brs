@@ -42,6 +42,20 @@
 ' sheet is its own milestone.
 ' TODO(milestone: screens): one real screen per destination
 ' replaces the stub, destination by destination.
+'
+' Navigation (PlayerShell's back stack, Dec 10, 2026 —
+' the video browsing milestone): sidebar selections are
+' clearToRoot — they reset the stack to a base screen
+' (Home, a stub, or the LibraryScreen serving Movies / TV
+' Shows / a per-library page). A content screen's
+' navigateRequest PUSHES: MovieDetail / ShowDetail /
+' EpisodeDetail open a DetailScreen over the current
+' screen; destinations not yet built push a fresh
+' StubScreen. Back pops the stack (the screen underneath
+' was kept alive hidden, so its focus state is intact —
+' Android's TvFocusMemory result), then pops the base to
+' Home, then opens the sidebar. DetailScreen consumes
+' Back itself while its season view is up.
 ' TODO(milestone: profile sheet): the profile sheet
 ' (switch profile / sign out), wired to refreshShell +
 ' HomeScreen.reloadHome on a switch.
@@ -61,6 +75,10 @@ sub init()
     m.exitExitLabel = m.top.findNode("exitExitLabel")
     m.homeScreen = invalid
     m.stubScreen = invalid
+    m.baseLibrary = invalid
+    m.screenStack = []
+    m.baseKind = "home"
+    m.activeNode = invalid
     m.focusTarget = ""
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     m.onStub = false
@@ -145,6 +163,8 @@ sub showShell()
     ensureHome()
     if m.homeScreen <> invalid
         m.homeScreen.visible = true
+        m.activeNode = m.homeScreen
+        m.baseKind = "home"
         m.homeScreen.callFunc("startHome")
     end if
     refreshShellState()
@@ -182,8 +202,17 @@ function refreshShell() as boolean
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     m.onStub = false
     m.profileStubOpen = false
+    clearStack()
+    if m.baseLibrary <> invalid
+        m.contentRoot.removeChild(m.baseLibrary)
+        m.baseLibrary = invalid
+    end if
+    m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
-    if m.homeScreen <> invalid then m.homeScreen.visible = true
+    if m.homeScreen <> invalid
+        m.homeScreen.visible = true
+        m.activeNode = m.homeScreen
+    end if
     applyShellTheme()
     refreshShellState()
     applySidebarModel()
@@ -201,6 +230,10 @@ sub applyShellTheme()
     m.theme = thThemeFor(m.shellSettings)
     if m.background <> invalid then m.background.color = m.theme.bg
     if m.stubScreen <> invalid then m.stubScreen.themeData = m.theme
+    if m.baseLibrary <> invalid then m.baseLibrary.themeData = m.theme
+    for each entry in m.screenStack
+        entry.node.themeData = m.theme
+    end for
 end sub
 
 ' ------------------------------------------------------------ shell fetches
@@ -423,8 +456,8 @@ sub ensureHome()
     if home = invalid then return
     m.contentRoot.appendChild(home)
     home.observeField("deviceRevoked", "onHomeRevoked")
-    home.observeField("navigateRequest", "onHomeNavigate")
-    home.observeField("playRequest", "onHomePlay")
+    home.observeField("navigateRequest", "onNavigateEvent")
+    home.observeField("playRequest", "onPlayEvent")
     home.observeField("ownPageLibraries", "onOwnPageLibraries")
     m.homeScreen = home
 end sub
@@ -439,13 +472,54 @@ sub ensureStub()
     m.stubScreen = stub
 end sub
 
+' The one visible content screen at a time: the base
+' screen or the stack's top. Screens underneath stay alive
+' (hidden), which is what makes Back land with focus
+' restored.
+sub activateNode(node as object)
+    if m.activeNode <> invalid and m.activeNode <> node then m.activeNode.visible = false
+    if node <> invalid then node.visible = true
+    m.activeNode = node
+end sub
+
+function activeScreenNode() as object
+    if m.screenStack.Count() > 0 then return m.screenStack[m.screenStack.Count() - 1].node
+    if m.baseKind = "library" and m.baseLibrary <> invalid then return m.baseLibrary
+    if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
+    return m.homeScreen
+end function
+
+sub clearStack()
+    while m.screenStack.Count() > 0
+        entry = m.screenStack.Pop()
+        m.contentRoot.removeChild(entry.node)
+    end while
+end sub
+
+sub pushScreen(node as object, kind as string)
+    m.screenStack.Push({ node: node, kind: kind })
+    activateNode(node)
+end sub
+
+sub popScreen()
+    if m.screenStack.Count() = 0 then return
+    entry = m.screenStack.Pop()
+    entry.node.visible = false
+    m.contentRoot.removeChild(entry.node)
+    activateNode(activeScreenNode())
+    focusContent()
+end sub
+
 sub showHomeScreen()
     ensureHome()
+    clearStack()
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
+    m.baseKind = "home"
     m.onStub = false
     m.profileStubOpen = false
     if m.homeScreen <> invalid
-        m.homeScreen.visible = true
+        activateNode(m.homeScreen)
         m.homeScreen.callFunc("startHome")
     end if
 end sub
@@ -456,11 +530,80 @@ sub showStub(label as string)
         showHomeScreen()
         return
     end if
+    clearStack()
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "stub"
     m.stubScreen.labelText = label
-    m.stubScreen.visible = true
+    activateNode(m.stubScreen)
     m.onStub = true
     m.profileStubOpen = false
+end sub
+
+' The LibraryScreen base for Movies / TV Shows / a
+' per-library page (clearToRoot, like every sidebar
+' selection). One instance is reused; startLibrary
+' reloads it for the new page.
+sub showLibraryBase(kind as string, libraryId as integer, title as string)
+    if m.baseLibrary = invalid
+        lib = CreateObject("roSGNode", "LibraryScreen")
+        if lib = invalid
+            showHomeScreen()
+            return
+        end if
+        lib.visible = false
+        m.contentRoot.appendChild(lib)
+        lib.observeField("deviceRevoked", "onScreenRevoked")
+        lib.observeField("navigateRequest", "onNavigateEvent")
+        m.baseLibrary = lib
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "library"
+    m.onStub = false
+    m.profileStubOpen = false
+    m.baseLibrary.kind = kind
+    m.baseLibrary.libraryId = libraryId
+    m.baseLibrary.pageTitle = title
+    m.baseLibrary.themeData = m.theme
+    activateNode(m.baseLibrary)
+    m.baseLibrary.callFunc("startLibrary")
+end sub
+
+' A DetailScreen pushed over the current screen.
+sub pushDetail(kind as string, itemId as string, initialSeason as integer, highlightEpisodeId as integer, highlightEpisodeNumber as integer)
+    det = CreateObject("roSGNode", "DetailScreen")
+    if det = invalid then return
+    det.visible = false
+    det.kind = kind
+    det.itemId = itemId
+    det.initialSeason = initialSeason
+    det.highlightEpisodeId = highlightEpisodeId
+    det.highlightEpisodeNumber = highlightEpisodeNumber
+    det.themeData = m.theme
+    det.guestFlag = m.isGuest
+    det.episodeBadges = m.shellSettings.show_episode_badges
+    m.contentRoot.appendChild(det)
+    det.observeField("deviceRevoked", "onScreenRevoked")
+    det.observeField("navigateRequest", "onNavigateEvent")
+    det.observeField("playRequest", "onPlayEvent")
+    pushScreen(det, "detail")
+    det.callFunc("startDetail")
+    focusContent()
+end sub
+
+' A fresh StubScreen pushed for a destination whose
+' screen is a later milestone (Person, Collection, ...).
+sub pushStubScreen(label as string)
+    stub = CreateObject("roSGNode", "StubScreen")
+    if stub = invalid then return
+    stub.visible = false
+    stub.themeData = m.theme
+    stub.labelText = label
+    m.contentRoot.appendChild(stub)
+    pushScreen(stub, "stub")
+    focusContent()
 end sub
 
 ' The profile placeholder borrows the stub screen the
@@ -472,12 +615,15 @@ sub openProfileStub()
     ensureStub()
     if m.stubScreen = invalid then return
     if not m.profileStubOpen
-        m.profileReturnOnStub = m.onStub
+        ' the modal borrows the stub over the ACTIVE
+        ' screen (base or stack top); the base stub's own
+        ' label is restored when the base is the stub
+        m.profileReturnOnStub = (m.baseKind = "stub" and m.screenStack.Count() = 0)
         m.profileReturnLabel = ""
-        if m.onStub then m.profileReturnLabel = m.stubScreen.labelText
+        if m.profileReturnOnStub then m.profileReturnLabel = m.stubScreen.labelText
         m.profileStubOpen = true
     end if
-    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    if m.activeNode <> invalid and m.activeNode <> m.stubScreen then m.activeNode.visible = false
     m.stubScreen.labelText = m.profileName
     m.stubScreen.visible = true
 end sub
@@ -490,16 +636,17 @@ sub closeProfileStub()
         m.stubScreen.visible = true
     else
         m.stubScreen.visible = false
-        if m.homeScreen <> invalid then m.homeScreen.visible = true
+        if m.activeNode <> invalid then m.activeNode.visible = true
     end if
 end sub
 
 sub focusContent()
     m.sidebar.callFunc("collapseSidebar")
-    if (m.onStub or m.profileStubOpen) and m.stubScreen <> invalid
+    if m.profileStubOpen and m.stubScreen <> invalid
         m.stubScreen.setFocus(true)
-    else if m.homeScreen <> invalid
-        m.homeScreen.setFocus(true)
+    else
+        node = activeScreenNode()
+        if node <> invalid then node.setFocus(true)
     end if
     m.focusTarget = "content"
 end sub
@@ -513,6 +660,33 @@ end sub
 sub onHomeRevoked()
     if m.homeScreen = invalid then return
     if m.homeScreen.deviceRevoked <> true then return
+    unpairToPairing()
+end sub
+
+' Is this node a screen the user is actually on — a base
+' screen or a live stack entry? A popped screen keeps its
+' field observers after removal, so a late revocation
+' landing on a detached node must not unpair the device
+' out from under the screen that replaced it.
+function isLiveScreen(node as object) as boolean
+    if node = invalid then return false
+    if node = m.homeScreen or node = m.baseLibrary or node = m.stubScreen then return true
+    for each entry in m.screenStack
+        if entry.node = node then return true
+    end for
+    return false
+end function
+
+sub onScreenRevoked(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    if node.deviceRevoked <> true then return
+    if not isLiveScreen(node) then return
+    unpairToPairing()
+end sub
+
+sub unpairToPairing()
     ' The server revoked this device (or the vault vanished):
     ' clear the pairing record and return to pairing with a
     ' FRESH pairing screen (the old one may hold a spent code).
@@ -523,12 +697,21 @@ sub onHomeRevoked()
     ' flight from the revoked session
     m.shellEpoch = m.shellEpoch + 1
     m.weatherTimer.control = "stop"
-    m.contentRoot.removeChild(m.homeScreen)
-    m.homeScreen = invalid
+    clearStack()
+    if m.homeScreen <> invalid
+        m.contentRoot.removeChild(m.homeScreen)
+        m.homeScreen = invalid
+    end if
     if m.stubScreen <> invalid
         m.contentRoot.removeChild(m.stubScreen)
         m.stubScreen = invalid
     end if
+    if m.baseLibrary <> invalid
+        m.contentRoot.removeChild(m.baseLibrary)
+        m.baseLibrary = invalid
+    end if
+    m.baseKind = "home"
+    m.activeNode = invalid
     m.onStub = false
     m.profileStubOpen = false
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
@@ -563,6 +746,26 @@ sub onDestinationSelected()
     if dest = "Home"
         m.currentDest = { dest: "Home", id: "", mediaType: "" }
         showHomeScreen()
+    else if dest = "Movies"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showLibraryBase("movie", 0, "Movies")
+    else if dest = "Tv"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showLibraryBase("show", 0, "TV Shows")
+    else if dest = "Library"
+        m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
+        kind = "movie"
+        libId = 0
+        title = "Library"
+        if sel.DoesExist("label") and sel.label <> "" then title = sel.label
+        for each lib in m.libraries
+            if lib.idStr = sel.id
+                kind = lib.kind
+                libId = lib.id
+                title = lib.name
+            end if
+        end for
+        showLibraryBase(kind, libId, title)
     else if dest <> ""
         m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
         label = dest
@@ -585,19 +788,56 @@ sub onRailToggled()
     focusContent()
 end sub
 
-sub onHomeNavigate()
-    req = m.homeScreen.navigateRequest
-    ' TODO(milestone: screens): route to the destination screen
-    ' (MovieDetail, ShowDetail, EpisodeDetail, AlbumDetail, ...).
-    print "SoulSync: home navigate "; req.destination; " "; req.id
+' A content screen's card activation (Home, Library and
+' Detail all publish the same navigateRequest shape):
+' detail destinations push a DetailScreen; everything
+' whose screen is a later milestone pushes a stub.
+sub onNavigateEvent(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    req = node.navigateRequest
+    if req = invalid or type(req) <> "roAssociativeArray" then return
+    dest = ""
+    if req.DoesExist("destination") then dest = req.destination
+    idStr = ""
+    if req.DoesExist("id") then idStr = req.id
+    if dest = "MovieDetail"
+        pushDetail("movie", idStr, -1, 0, 0)
+    else if dest = "ShowDetail"
+        season = -1
+        episode = 0
+        if req.DoesExist("season") then season = req.season
+        if req.DoesExist("episode") then episode = req.episode
+        ' the request's episode is a NUMBER within the
+        ' season (the New Episodes click's shape); it rides
+        ' as the highlight number, and DetailScreen converts
+        ' it to an ID the way Android's ShowDetail wrapper
+        ' does. pushDetail's last argument is a real ID, so
+        ' it stays 0 here.
+        pushDetail("show", idStr, season, 0, episode)
+    else if dest = "EpisodeDetail"
+        episode = 0
+        if req.DoesExist("episode") then episode = req.episode
+        pushDetail("show", idStr, -1, episode, 0)
+    else if dest <> ""
+        pushStubScreen(dest)
+    end if
 end sub
 
-sub onHomePlay()
-    req = m.homeScreen.playRequest
+sub onPlayEvent(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    req = node.playRequest
+    if req = invalid then return
     ' TODO(milestone: player): hand the play request to the
-    ' playback coordinator (stream URLs are token-bearing per
-    ' the player milestone's server spec).
-    print "SoulSync: home play "; req.itemType; " "; req.itemId
+    ' playback coordinator (stream URLs are token-bearing
+    ' per the player milestone's server spec). The payload
+    ' is Android's ActivePlayable, startIntent included.
+    intent = ""
+    if req.DoesExist("startIntent") then intent = req.startIntent
+    print "SoulSync: play "; req.itemType; " "; req.itemId; " intent="; intent; " resumeMs="; req.resumeMs; " url="; req.streamUrl
 end sub
 
 sub handleDeepLink(args as dynamic)
@@ -748,9 +988,15 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if m.focusTarget = "content"
-            if m.onStub
-                ' Back pops to Home, as the Android back stack
-                ' pops to the root destination.
+            if m.screenStack.Count() > 0
+                ' Back pops the stack to the screen
+                ' underneath (kept alive, focus intact).
+                popScreen()
+                return true
+            end if
+            if m.baseKind <> "home"
+                ' Back pops the base to Home, as the Android
+                ' back stack pops to the root destination.
                 m.currentDest = { dest: "Home", id: "", mediaType: "" }
                 showHomeScreen()
                 applySidebarModel()

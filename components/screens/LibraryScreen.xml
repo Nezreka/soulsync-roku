@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- LibraryScreen: one component serving the Movies page,
+     the TV Shows page and every per-library page, as
+     TvCinemaBrowseScaffold serves all three on Android.
+     Static chrome only: the canvas, the header (title, count,
+     mode tabs), the clock pill, and the groups the .brs fills
+     per mode (discover stage + shelves, filter pills + grid,
+     collection rows, genre tiles). -->
+<component name="LibraryScreen" extends="Group">
+  <interface>
+    <!-- "movie" or "show" -->
+    <field id="kind" type="string" value="movie" />
+    <!-- 0 is the main page; otherwise the library's own page -->
+    <field id="libraryId" type="integer" value="0" />
+    <field id="pageTitle" type="string" value="" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- card activations for the shell: {destination, id,
+         season, episode, highlightTrackId, channelName} -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startLibrary" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="bgGroup" />
+    <Group id="contentGroup" />
+    <Group id="headerGroup">
+      <Label id="titleLabel" translation="[117,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="countLabel" translation="[0,32]" width="300" height="26" color="0xFFFFFF8F" font="font:SmallSystemFont" text="" />
+      <Group id="tabsGroup" translation="[117,68]" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[117,150]" width="1199" height="420" color="0x14141CFF" />
+      <Rectangle translation="[117,640]" width="210" height="24" color="0x14141CFF" />
+      <Rectangle translation="[117,680]" width="197" height="294" color="0x14141CFF" />
+      <Rectangle translation="[341,680]" width="197" height="294" color="0x14141CFF" />
+      <Rectangle translation="[565,680]" width="197" height="294" color="0x14141CFF" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="LibraryScreen.brs" />
+</component>

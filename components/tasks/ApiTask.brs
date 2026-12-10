@@ -8,7 +8,7 @@ end sub
 
 sub runTask()
     op = lcase(m.top.operation)
-    if op <> "get" and op <> "put" and op <> "delete"
+    if op <> "get" and op <> "put" and op <> "post" and op <> "delete"
         m.top.outcome = "http_error"
         m.top.response = "Unknown Api operation: " + m.top.operation
         return
@@ -108,8 +108,8 @@ function apiHttp(method as string, url as string, body as string, token as strin
     end if
 
     started = false
-    if method = "put"
-        xfer.SetRequest("PUT")
+    if method = "put" or method = "post"
+        xfer.SetRequest(ucase(method))
         xfer.AddHeader("Content-Type", "application/json; charset=utf-8")
         started = xfer.AsyncPostFromString(body)
     else if method = "delete"

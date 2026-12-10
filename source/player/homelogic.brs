@@ -954,6 +954,7 @@ function hmDefaultSettings() as object
         show_movie_ratings: false,
         show_tv_episode_count: true,
         show_year_on_cards: true,
+        show_episode_badges: false,
         sidebar_order: [],
         sidebar_hidden: []
     }
@@ -970,6 +971,7 @@ function hmParseSettings(data as dynamic) as object
     out.show_movie_ratings = hmBoolOrDef(s.show_movie_ratings, false)
     out.show_tv_episode_count = hmBoolOrDef(s.show_tv_episode_count, true)
     out.show_year_on_cards = hmBoolOrDef(s.show_year_on_cards, true)
+    out.show_episode_badges = hmBoolOrDef(s.show_episode_badges, false)
     ' per-profile theme (current main): the shell swaps accent and
     ' canvas from these; Home reads the accent for its own marks
     out.accent_color = hmPrimStr(s.accent_color)

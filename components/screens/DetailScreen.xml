@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- DetailScreen: a movie's or a show's detail page
+     (TvCinemaMovieDetail / TvCinemaShowDetail + the season
+     view from TvShowSeasonView.kt). Static chrome only: the
+     canvas, the backdrop group, the hero group, the rows
+     group, the loading skeleton, the error group and the
+     clock pill; the .brs builds the rest. -->
+<component name="DetailScreen" extends="Group">
+  <interface>
+    <!-- "movie" or "show" -->
+    <field id="kind" type="string" value="movie" />
+    <field id="itemId" type="string" value="" />
+    <!-- the season to open on (shows), -1 for none -->
+    <field id="initialSeason" type="integer" value="-1" />
+    <!-- the episode to highlight (shows), 0 for none -->
+    <field id="highlightEpisodeId" type="integer" value="0" />
+    <!-- the highlight as an episode NUMBER within the
+         initial season (the New Episodes click's shape);
+         the ShowDetail wrapper converts it to an ID once
+         the show loads. highlightEpisodeId wins when set. -->
+    <field id="highlightEpisodeNumber" type="integer" value="0" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- guest profiles hide the watchlist + watched actions -->
+    <field id="guestFlag" type="boolean" value="false" />
+    <!-- PlayerSettings.show_episode_badges -->
+    <field id="episodeBadges" type="boolean" value="false" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- the play hand-off: Home's playRequest shape plus
+         Android's startIntent (AUTO / RESUME / START_OVER / SAVED) -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startDetail" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="bgGroup" />
+    <Group id="heroGroup" />
+    <Group id="rowsClip" clippingRect="[0,430,1620,650]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Rectangle translation="[117,150]" width="700" height="126" color="0x14141CFF" />
+      <Rectangle translation="[117,320]" width="500" height="28" color="0x14141CFF" />
+      <Rectangle translation="[117,380]" width="907" height="87" color="0x14141CFF" />
+      <Rectangle translation="[117,560]" width="220" height="51" color="0x14141CFF" />
+      <Rectangle translation="[117,700]" width="156" height="200" color="0x14141CFF" />
+      <Rectangle translation="[300,700]" width="156" height="200" color="0x14141CFF" />
+    </Group>
+    <Group id="errorGroup" visible="false">
+      <Label id="errorLabel" translation="[117,300]" width="1200" height="40" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Group id="retryGroup" translation="[117,380]">
+        <Rectangle id="retryBg" width="170" height="51" color="0xFFFFFFFF" />
+        <Label width="170" height="51" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Retry" />
+      </Group>
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="DetailScreen.brs" />
+</component>

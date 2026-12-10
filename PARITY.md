@@ -105,13 +105,26 @@ rejected — it resets the whole profile. Full mechanism in
 
 ## Movies & TV
 
-- [ ] Library browse (Movies, TV Shows)
-- [ ] Per-library pages (each movie/show library is its own page) +
-      Home Videos library pages
-- [ ] Detail screen: seasons & episodes, extras, notes
+- [x] Library browse (Movies, TV Shows) — Dec 10, 2026: LibraryScreen
+      (one component, TvCinemaBrowseScaffold translation) with all
+      four modes (Discover shelves, SmartFilters grid, Collections,
+      Genres); screenshot verification on a real Roku still owed
+- [x] Per-library pages (each movie/show library is its own page) +
+      Home Videos library pages — same component, libraryId-scoped
+      page set (the sidebar routes library:<id> here)
+- [x] Detail screen: seasons & episodes, extras, notes — Dec 10,
+      2026: DetailScreen (movie + show + the season view), minus
+      the marked out-of-scope sections (reviews, extras, similar —
+      other subsystems) and the episode request button (video
+      requests); screenshot verification still owed
 - [ ] EpisodeDetail as its own page (not just a detail-screen section)
-- [ ] Person detail (cast & crew)
+      — note: EpisodeDetail navigation lands on the show's
+      DetailScreen with the episode highlighted (the Android TV
+      destination resolves the same way in the shell)
+- [ ] Person detail (cast & crew) — cast cards emit the
+      PersonDetail navigation; the shell stub-routes it for now
 - [ ] Collections: shelves on Home + the collection detail page
+      (shelves done with Home; the detail page stub-routes)
 - [ ] UnownedTitle + Request (titles the server doesn't own, with the
       request flow)
 - [ ] Reviews/ratings on detail pages

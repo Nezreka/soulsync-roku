@@ -1,0 +1,863 @@
+' test_video.brs — desktop-harness tests for the video
+' browsing milestone's pure logic (source/player/videologic.brs):
+' the detail parsers, ResumeRules, DetailPresentation, season /
+' episode helpers, the discover shelf builders, the wrappers'
+' page set, and SmartFilters (incl. the splitmix64 port).
+'
+' Run from the harness directory:
+'   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/connect/x25519.brs \
+'            ~/workspace/soulsync-roku/source/connect/chacha.brs \
+'            ~/workspace/soulsync-roku/source/connect/hpke.brs \
+'            ~/workspace/soulsync-roku/source/connect/ed25519.brs \
+'            ~/workspace/soulsync-roku/source/connect/iplabel.brs \
+'            ~/workspace/soulsync-roku/source/connect/verifier.brs \
+'            ~/workspace/soulsync-roku/source/connect/vault.brs \
+'            ~/workspace/soulsync-roku/source/player/homelogic.brs \
+'            ~/workspace/soulsync-roku/source/player/videologic.brs \
+'            ~/workspace/soulsync-roku/tests/test_video.brs
+' All files share one scope; this file's main() is the entry point.
+
+function tvState() as object
+    if m.tv = invalid then m.tv = { passed: 0, failed: 0 }
+    return m.tv
+end function
+
+sub tvCheck(name as string, cond as boolean)
+    st = tvState()
+    if cond
+        st.passed = st.passed + 1
+        print "PASS "; name
+    else
+        st.failed = st.failed + 1
+        print "FAIL "; name
+    end if
+end sub
+
+sub tvEq(name as string, got as dynamic, want as dynamic)
+    ok = false
+    if type(got) = type(want)
+        ok = (got = want)
+    else if (type(got) = "Integer" or type(got) = "LongInteger") and (type(want) = "Integer" or type(want) = "LongInteger")
+        ok = (got = want)
+    else if (type(got) = "Float" or type(got) = "Double") and (type(want) = "Float" or type(want) = "Double")
+        ok = (got = want)
+    end if
+    if not ok then print "  got: "; got; " want: "; want
+    tvCheck(name, ok)
+end sub
+
+sub main()
+    print "== detail parsing =="
+    tvTestDetailParse()
+    print "== resume rules =="
+    tvTestResume()
+    print "== detail presentation =="
+    tvTestPresentation()
+    print "== seasons + episodes =="
+    tvTestSeasons()
+    print "== up next =="
+    tvTestUpNext()
+    print "== credits =="
+    tvTestCredits()
+    print "== api bodies =="
+    tvTestBodies()
+    print "== scores + page set =="
+    tvTestPageSet()
+    print "== movie shelves =="
+    tvTestMovieShelves()
+    print "== show shelves =="
+    tvTestShowShelves()
+    print "== smart filters =="
+    tvTestFilters()
+    print "== pills =="
+    tvTestPills()
+    st = tvState()
+    print ""
+    print "VIDEO TESTS: "; st.passed; " passed, "; st.failed; " failed"
+    if st.failed = 0 then print "ALL PASS"
+end sub
+
+' ------------------------------------------------------------ fixtures
+
+function tvMovie(id as integer, over as object) as object
+    out = {
+        id: id, idStr: iplIntStr(id), title: "Movie " + iplIntStr(id),
+        year: 2020, contentRating: "PG-13", rating: 7.5,
+        genres: ["Drama"], addedAt: "2026-01-01T00:00:00",
+        hasPoster: true, hasBackdrop: true, tmdbId: 1000 + id,
+        runtimeSeconds: 7200, studio: "Studio", collection: "",
+        libraryId: 0, positionSeconds: 0.0, durationSeconds: -1,
+        placeWatched: false, progress: -1.0
+    }
+    for each k in over
+        out[k] = over[k]
+    end for
+    return out
+end function
+
+function tvShow(id as integer, over as object) as object
+    s = {
+        id: id, idStr: iplIntStr(id), title: "Show " + iplIntStr(id),
+        year: 2021, contentRating: "TV-MA", rating: 8.0,
+        genres: ["Drama"], addedAt: "2026-01-01T00:00:00",
+        hasPoster: true, hasBackdrop: true, tmdbId: 2000 + id,
+        episodeCount: 10, firstEpisodeId: "", episodes: [],
+        network: "HBO", libraryId: 0
+    }
+    for each k in over
+        s[k] = over[k]
+    end for
+    return s
+end function
+
+function tvEp(id as integer, num as integer, over as object) as object
+    e = {
+        id: id, idStr: iplIntStr(id), episodeNumber: num,
+        title: "Ep " + iplIntStr(num), overview: "", airDate: "",
+        runtimeMinutes: 45, hasStill: true, owned: true, wanted: "",
+        rating: -1.0, watched: false, resolution: "",
+        positionSeconds: 0.0, durationSeconds: -1.0, bar: -1.0
+    }
+    for each k in over
+        e[k] = over[k]
+    end for
+    return e
+end function
+
+function tvSeason(id as integer, num as integer, eps as object, over as object) as object
+    s = {
+        id: id, seasonNumber: num, title: "", hasPoster: false,
+        episodeTotal: 0, episodeOwned: 0, episodes: eps
+    }
+    for each k in over
+        s[k] = over[k]
+    end for
+    return s
+end function
+
+' ------------------------------------------------------------ detail parsing
+
+sub tvTestDetailParse()
+    raw = ParseJSON("{""id"":7,""title"":""Raw Title"",""display_title"":""Display Title"",""year"":1999,""runtime_minutes"":""136"",""rating"":8.7,""genres"":[""Action"",""Sci-Fi""],""content_rating"":""R"",""has_poster"":true,""has_backdrop"":true,""watched"":null,""imdb_rating"":8.7,""rt_rating"":83,""metacritic"":73,""logo"":""/logos/7.png"",""cast"":[{""name"":""Keanu"",""character"":""Neo"",""tmdb_id"":6384}],""crew"":[{""name"":""Lana"",""job"":""Director""}],""files"":[{""resolution"":""2160"",""video_codec"":""hevc"",""audio_codec"":""truehd"",""audio_channels"":8,""dynamic_range"":""HDR10"",""atmos"":1,""audio_languages"":""en""}],""subtitle_langs"":[""en"",""es""]}")
+    d = vdParseMovieDetail(raw)
+    tvCheck("movie detail parses", d <> invalid)
+    tvEq("display title swapped in", d.title, "Display Title")
+    tvEq("lenient runtime minutes", d.runtimeMinutes, 136)
+    tvEq("watched null reads false", d.watched, false)
+    tvEq("cast parsed", d.cast.Count(), 1)
+    tvEq("cast tmdb", d.cast[0].tmdbId, 6384)
+    tvEq("file atmos", d.files[0].atmos, 1)
+    tvEq("subtitle langs", d.subtitleLangs.Count(), 2)
+    tvCheck("movie detail invalid on junk", vdParseMovieDetail({}) = invalid)
+    tvCheck("movie detail invalid on null", vdParseMovieDetail(invalid) = invalid)
+    ' title is a required String in PlayerModels.kt: missing
+    ' or mistyped fails the whole decode
+    tvCheck("movie detail missing title fails", vdParseMovieDetail(ParseJSON("{""id"":7}")) = invalid)
+    tvCheck("movie detail mistyped title fails", vdParseMovieDetail(ParseJSON("{""id"":7,""title"":42}")) = invalid)
+    tvCheck("show detail missing title fails", vdParseShowDetail(ParseJSON("{""id"":3}")) = invalid)
+    tvCheck("show detail mistyped title fails", vdParseShowDetail(ParseJSON("{""id"":3,""title"":true}")) = invalid)
+    ' view_offset_ms is a plain Long: a fractional wire value
+    ' fails the next-up decode, and with it the show's
+    tvCheck("next up float offset fails", vdParseNextUp(ParseJSON("{""season_number"":1,""episode_number"":2,""view_offset_ms"":2.5}")) = invalid)
+    tvCheck("next up float offset fails detail", vdParseShowDetail(ParseJSON("{""id"":3,""title"":""S"",""next_up"":{""season_number"":1,""episode_number"":2,""view_offset_ms"":1.5}}")) = invalid)
+
+    rawShow = ParseJSON("{""id"":3,""title"":""Show"",""network"":""HBO"",""rating"":9.1,""seasons"":[{""id"":31,""season_number"":1,""episode_total"":2,""episodes"":[{""id"":311,""episode_number"":1,""title"":""Pilot"",""owned"":true,""watched"":true,""position_seconds"":0,""duration_seconds"":null},{""id"":312,""episode_number"":2,""owned"":true,""position_seconds"":600,""duration_seconds"":2700}]}],""next_up"":{""episode_id"":312,""season_number"":1,""episode_number"":2,""resume"":true,""view_offset_ms"":600000}}")
+    sd = vdParseShowDetail(rawShow)
+    tvCheck("show detail parses", sd <> invalid)
+    tvEq("season count", sd.seasons.Count(), 1)
+    tvEq("episode count", sd.seasons[0].episodes.Count(), 2)
+    tvEq("watched ep bar none", sd.seasons[0].episodes[0].bar, -1.0)
+    bar = sd.seasons[0].episodes[1].bar
+    tvCheck("part-watched bar fraction", bar > 0.21 and bar < 0.23)
+    tvEq("next up id", sd.nextUp.episodeId, 312)
+    tvEq("next up offset", sd.nextUp.viewOffsetMs, 600000&)
+    tvCheck("next up absent is invalid", vdParseShowDetail(ParseJSON("{""id"":1,""title"":""X""}")).nextUp = invalid)
+
+    p = vdParseProgress(ParseJSON("{""progress"":{""position_seconds"":42.5,""finished"":false}}"))
+    tvCheck("progress has", p.has)
+    tvEq("progress seconds", p.positionSeconds, 42.5)
+    p2 = vdParseProgress(ParseJSON("{""progress"":null}"))
+    tvCheck("progress null has not", not p2.has)
+    p3 = vdParseProgress(ParseJSON("{}"))
+    tvCheck("progress absent has not", not p3.has)
+end sub
+
+' ------------------------------------------------------------ resume rules
+
+sub tvTestResume()
+    tvEq("resume at min is 0", vdResumePointMs(15000&, false), 0&)
+    tvEq("resume past min", vdResumePointMs(15001&, false), 15001&)
+    tvEq("finished is 0", vdResumePointMs(999999&, true), 0&)
+    tvEq("from seconds", vdResumePointFromSeconds(42.5, false), 42500&)
+    tvEq("from seconds finished", vdResumePointFromSeconds(42.5, true), 0&)
+    prog = { has: true, positionSeconds: 100.0, finished: false }
+    tvEq("progress wins over fallback", vdResumeFromProgress(prog, 5000&), 100000&)
+    none = { has: false, positionSeconds: 0.0, finished: false }
+    tvEq("no row falls to fallback", vdResumeFromProgress(none, 20000&), 20000&)
+    tvEq("fallback itself is gated", vdResumeFromProgress(none, 10000&), 0&)
+    tvEq("clock zero", vdClock(0&), "0:00")
+    tvEq("clock negative clamps", vdClock(-90000&), "0:00")
+    tvEq("clock 42:10", vdClock(2530000&), "42:10")
+    tvEq("clock 1:02:03", vdClock(3723000&), "1:02:03")
+    tvEq("resume label", vdResumeLabel(2530000&), "Resume 42:10")
+    tvEq("detail runtime none", vdFmtDetailRuntime(0), "")
+    tvEq("detail runtime 45m", vdFmtDetailRuntime(45), "45m")
+    tvEq("detail runtime 2h16", vdFmtDetailRuntime(136), "2h 16m")
+end sub
+
+' ------------------------------------------------------------ detail presentation
+
+sub tvTestPresentation()
+    tvEq("res 2160", vdResolutionLabel("2160"), "4K")
+    tvEq("res 4k", vdResolutionLabel("4K"), "4K")
+    tvEq("res 1080p", vdResolutionLabel("1080p"), "1080p")
+    tvEq("res 720", vdResolutionLabel("720"), "720p")
+    tvEq("res sd", vdResolutionLabel("SD"), "SD")
+    tvEq("res empty", vdResolutionLabel(""), "")
+    tvEq("res odd", vdResolutionLabel("480i"), "480i")
+    tvEq("codec hevc", vdCodecLabel("hevc"), "HEVC")
+    tvEq("codec h264", vdCodecLabel("h264"), "H.264")
+    tvEq("codec unknown upper", vdCodecLabel("prores"), "PRORES")
+    tvEq("channels 8", vdChannelsLabel(8), "7.1")
+    tvEq("channels 6", vdChannelsLabel(6), "5.1")
+    tvEq("channels 2", vdChannelsLabel(2), "Stereo")
+    tvEq("channels 1", vdChannelsLabel(1), "Mono")
+    tvEq("channels 0", vdChannelsLabel(0), "")
+    tvEq("lang en", vdLanguageName("en"), "English")
+    tvEq("lang first of list", vdLanguageName("fr,en"), "French")
+    tvEq("lang unknown upper", vdLanguageName("xx"), "XX")
+    tvEq("lang empty", vdLanguageName(""), "")
+
+    f = { resolution: "2160", videoCodec: "hevc", audioCodec: "truehd", audioChannels: 8, dynamicRange: "HDR10", atmos: 1, audioLanguages: "en", sizeBytes: 0.0 }
+    chips = vdMediaChips([f], ["en", "es"])
+    tvEq("chips count", chips.Count(), 3)
+    tvEq("video chip", chips[0], "4K · HEVC · HDR10")
+    tvEq("audio chip", chips[1], "English · TrueHD 7.1 · Atmos")
+    tvEq("subtitle chip many", chips[2], "2 subtitles")
+    chips2 = vdMediaChips([f, f], ["en"])
+    tvEq("versions chip 2", chips2[3], "2 versions")
+    tvEq("subtitle chip one", chips2[2], "English subtitles")
+    f2 = { resolution: "1080", videoCodec: "h264", audioCodec: "aac", audioChannels: 2, dynamicRange: "SDR", atmos: 0, audioLanguages: "", sizeBytes: 0.0 }
+    chips3 = vdMediaChips([f2], [])
+    tvEq("sdr dropped from chip", chips3[0], "1080p · H.264")
+    tvEq("no subs no chip", chips3.Count(), 2)
+    tvEq("empty files no chips", vdMediaChips([], ["en"]).Count(), 1)
+
+    sc = vdScores(8.7, 83, 73, 8.5)
+    tvEq("scores all four", sc.Count(), 4)
+    tvEq("imdb value", sc[0].value, "8.7")
+    tvEq("rt value", sc[1].value, "83%")
+    tvCheck("rt good at 83", sc[1].good)
+    tvEq("mc good at 73", sc[2].good, true)
+    tvEq("scores line", vdScoresLine(sc), "IMDb 8.7  ·  RT 83%  ·  MC 73  ·  ★ 8.5")
+    sc2 = vdScores(-1.0, -1, -1, 7.25)
+    tvEq("scores tmdb only", sc2.Count(), 1)
+    tvEq("tmdb rounds half up", sc2[0].value, "7.3")
+    tvEq("scores none", vdScores(-1.0, -1, -1, -1.0).Count(), 0)
+end sub
+
+' ------------------------------------------------------------ seasons + episodes
+
+sub tvTestSeasons()
+    s0 = tvSeason(30, 0, [tvEp(301, 1, {})], {})
+    s2 = tvSeason(32, 2, [tvEp(321, 1, {})], {})
+    s1 = tvSeason(31, 1, [tvEp(311, 1, {}), tvEp(312, 2, {})], {})
+    ordered = vdOrderedSeasons([s0, s2, s1])
+    tvEq("specials sort last", ordered[2].seasonNumber, 0)
+    tvEq("season 1 first", ordered[0].seasonNumber, 1)
+    tvEq("season label number", vdSeasonLabel(s1), "Season 1")
+    tvEq("season label specials", vdSeasonLabel(s0), "Specials")
+    titled = tvSeason(33, 3, [], { title: "Part Two" })
+    tvEq("season label title wins", vdSeasonLabel(titled), "Part Two")
+    tvEq("heading two seasons", vdSeasonsHeading([s1, s2]), "2 Seasons")
+    tvEq("heading one + specials", vdSeasonsHeading([s1, s0]), "1 Season + Specials")
+    tvEq("heading specials only", vdSeasonsHeading([s0]), "Specials")
+    tvEq("heading one", vdSeasonsHeading([s1]), "1 Season")
+    tvEq("count uses list size", vdSeasonCountText(s1), "2 Episodes")
+    one = tvSeason(34, 4, [tvEp(341, 1, {})], {})
+    tvEq("count singular", vdSeasonCountText(one), "1 Episode")
+    empty = tvSeason(35, 5, [], { episodeTotal: 9 })
+    tvEq("count falls to total", vdSeasonCountText(empty), "9 Episodes")
+
+    today = 20261210
+    owned = tvEp(1, 1, {})
+    tvEq("state owned", vdEpisodeState(owned, today), "OWNED")
+    future = tvEp(2, 2, { owned: false, airDate: "2026-12-25" })
+    tvEq("state upcoming", vdEpisodeState(future, today), "UPCOMING")
+    tvEq("pretty day", vdPrettyDay("2026-12-25"), "Dec 25, 2026")
+    tvEq("state tag airs", vdEpisodeStateTag(future, today), "Airs Dec 25, 2026")
+    past = tvEp(3, 3, { owned: false, airDate: "2026-11-01" })
+    tvEq("state missing", vdEpisodeState(past, today), "MISSING")
+    tvEq("state tag missing", vdEpisodeStateTag(past, today), "Missing")
+    tvEq("state tag requested", vdEpisodeStateTag(tvEp(4, 4, { owned: false, airDate: "2026-11-01", wanted: "requested" }), today), "Requested")
+    nodate = tvEp(5, 5, { owned: false })
+    tvEq("no date is upcoming", vdEpisodeState(nodate, today), "UPCOMING")
+    tvEq("no date tag", vdEpisodeStateTag(nodate, today), "Not aired yet")
+    preview = tvEp(6, 6, { owned: false, airDate: "2026-11-01", wanted: "preview" })
+    tvEq("preview has no tag", vdEpisodeStateTag(preview, today), "")
+    tvEq("bad date no pretty", vdPrettyDay("2026-13-40"), "")
+    tvEq("leap day valid", vdPrettyDay("2028-02-29"), "Feb 29, 2028")
+    tvEq("leap day invalid year", vdPrettyDay("2026-02-29"), "")
+
+    ov = {}
+    tvCheck("ep not watched", not vdIsEpWatched(owned, ov))
+    ov["311"] = true
+    ep311 = tvEp(311, 1, {})
+    tvCheck("override watched", vdIsEpWatched(ep311, ov))
+    ov["311"] = false
+    tvCheck("override unwatched wins", not vdIsEpWatched(tvEp(311, 1, { watched: true }), ov))
+    full = tvSeason(31, 1, [tvEp(311, 1, { watched: true }), tvEp(312, 2, { watched: true })], {})
+    tvCheck("season watched", vdSeasonWatched(full, {}))
+    tvCheck("show watched", vdShowWatched({ seasons: [full] }, {}))
+    tvCheck("empty show not watched", not vdShowWatched({ seasons: [] }, {}))
+    partial = tvSeason(31, 1, [tvEp(311, 1, { watched: true }), tvEp(312, 2, {})], {})
+    tvCheck("partial season not watched", not vdSeasonWatched(partial, {}))
+
+    ' the ShowDetail wrapper's number -> ID conversion
+    ' (MoviesAndTvScreens): the New Episodes click hands
+    ' over an episode NUMBER, the wrapper resolves it to
+    ' the episode's ID through the initial season, and the
+    ' detail matches on the ID from there
+    hshow = { seasons: [s1, s2] }
+    hid = vdHighlightEpisodeIdFromNumber(hshow, 1, 2)
+    tvEq("highlight number converts to id", hid, 312)
+    tvEq("highlight converted id focuses", vdSeasonFocusEpisodeId(hshow, s1, hid), 312)
+    tvEq("highlight unknown number is 0", vdHighlightEpisodeIdFromNumber(hshow, 1, 9), 0)
+    tvEq("highlight wrong season misses", vdHighlightEpisodeIdFromNumber(hshow, 2, 2), 0)
+    tvEq("highlight unknown season is 0", vdHighlightEpisodeIdFromNumber(hshow, 7, 1), 0)
+    tvEq("highlight number 0 is 0", vdHighlightEpisodeIdFromNumber(hshow, 1, 0), 0)
+end sub
+
+' ------------------------------------------------------------ up next
+
+sub tvTestUpNext()
+    e1 = tvEp(11, 1, { watched: true })
+    e2 = tvEp(12, 2, {})
+    e3 = tvEp(13, 3, {})
+    s1 = tvSeason(1, 1, [e1, e2, e3], {})
+    ' next up matched by episode id
+    nu = { episodeId: 13, seasonNumber: 1, episodeNumber: 3, resume: true, viewOffsetMs: 5000& }
+    det = { seasons: [s1], nextUp: nu }
+    fp = vdFirstPlayable(det)
+    tvEq("first playable is next up", fp.episode.id, 13)
+    tvEq("hero offset from next up", vdNextUpOffsetMs(det, 1, e3), 5000&)
+    ' next up matched by season+episode numbers
+    nu2 = { episodeId: 999, seasonNumber: 1, episodeNumber: 2, resume: false, viewOffsetMs: 0& }
+    det2 = { seasons: [s1], nextUp: nu2 }
+    fp2 = vdFirstPlayable(det2)
+    tvEq("first playable by numbers", fp2.episode.id, 12)
+    tvEq("no resume no offset", vdNextUpOffsetMs(det2, 1, e2), 0&)
+    ' no next up: first unwatched owned, payload order
+    detNoNu = { seasons: [s1], nextUp: invalid }
+    fp3 = vdFirstPlayable(detNoNu)
+    tvEq("first unwatched", fp3.episode.id, 12)
+    ' unowned next up is skipped
+    e2u = tvEp(12, 2, { owned: false })
+    s1b = tvSeason(1, 1, [e1, e2u, e3], {})
+    nuUnowned = { episodeId: 12, seasonNumber: 1, episodeNumber: 2, resume: true, viewOffsetMs: 1000& }
+    fp4 = vdFirstPlayable({ seasons: [s1b], nextUp: nuUnowned })
+    tvEq("unowned next up skipped to unwatched", fp4.episode.id, 13)
+    ' all watched: first owned
+    s1c = tvSeason(1, 1, [tvEp(11, 1, { watched: true }), tvEp(12, 2, { watched: true })], {})
+    fp5 = vdFirstPlayable({ seasons: [s1c], nextUp: invalid })
+    tvEq("all watched first owned", fp5.episode.id, 11)
+    ' nothing owned: invalid
+    s1d = tvSeason(1, 1, [tvEp(11, 1, { owned: false })], {})
+    tvCheck("nothing owned no play", vdFirstPlayable({ seasons: [s1d], nextUp: invalid }) = invalid)
+    ' hero fallback: numbers only, never the episode id
+    nuIdOnly = { episodeId: 13, seasonNumber: 9, episodeNumber: 9, resume: true, viewOffsetMs: 7000& }
+    tvEq("hero fallback ignores id", vdHeroFallbackMs({ seasons: [s1], nextUp: nuIdOnly }, 1, e3), 0&)
+    tvEq("hero fallback numbers", vdHeroFallbackMs(det, 1, e3), 5000&)
+    tvEq("hero fallback not resume", vdHeroFallbackMs(det2, 1, e2), 0&)
+    ' season focus seeds
+    tvEq("focus highlight", vdSeasonFocusEpisodeId(detNoNu, s1, 13), 13)
+    tvEq("focus up next in season", vdSeasonFocusEpisodeId(det, s1, 0), 13)
+    tvEq("focus first unwatched", vdSeasonFocusEpisodeId(detNoNu, s1, 0), 12)
+    tvEq("focus falls to first", vdSeasonFocusEpisodeId({ seasons: [s1c], nextUp: invalid }, s1c, 0), 11)
+end sub
+
+' ------------------------------------------------------------ credits
+
+sub tvTestCredits()
+    crew = [
+        { name: "A", job: "Director", tmdbId: 1, photo: "" },
+        { name: "B", job: "director", tmdbId: 2, photo: "" },
+        { name: "C", job: "Co-Director", tmdbId: 3, photo: "" },
+        { name: "D", job: "Screenplay", tmdbId: 4, photo: "" },
+        { name: "E", job: "Writer", tmdbId: 5, photo: "" },
+        { name: "F", job: "Story", tmdbId: 6, photo: "" },
+        { name: "G", job: "Writer", tmdbId: 7, photo: "" },
+        { name: "H", job: "Executive Producer", tmdbId: 8, photo: "" },
+        { name: "I", job: "Creator", tmdbId: 9, photo: "" }
+    ]
+    dirs = vdDirectors(crew)
+    tvEq("directors equals only", dirs.Count(), 2)
+    wr = vdWriters(crew)
+    tvEq("writers take 3", wr.Count(), 3)
+    tvEq("writers order", wr[0].name, "D")
+    cr = vdCreators(crew)
+    tvEq("creators contains+equals", cr.Count(), 3)
+    tvEq("movie credit line", vdMovieCreditLine({ crew: crew }), "Directed by A, B   ·   Written by D, E, F")
+    tvEq("show credit line", vdShowCreditLine({ crew: crew }), "Created & produced by A, B, H")
+    cast = [{ name: "A", character: "Lead", tmdbId: 1, photo: "" }, { name: "Z", character: "Support", tmdbId: 26, photo: "" }]
+    merged = vdMovieCastAndCrew({ cast: cast, crew: crew })
+    tvEq("merged skips cast-named crew", merged.Count(), 6)
+    tvEq("merged crew character is job", merged[2].character, "director")
+    tvEq("movie meta line", vdMovieMetaLine({ year: 1999, runtimeMinutes: 136, genres: ["Action", "Sci-Fi", "Drama", "Comedy"] }), "1999  ·  2h 16m  ·  Action, Sci-Fi, Drama")
+    tvEq("show meta line", vdShowMetaLine({ year: 2021, network: "HBO", genres: ["Drama"], seasons: [tvSeason(1, 1, [], {}), tvSeason(2, 2, [], {}), tvSeason(0, 0, [], {})] }), "2021  ·  2 Seasons  ·  HBO  ·  Drama")
+    tvEq("show meta one season", vdShowMetaLine({ year: 2021, network: "", genres: [], seasons: [tvSeason(1, 1, [], {})] }), "2021  ·  1 Season")
+    tvEq("episode meta line", vdEpisodeMetaLine(tvSeason(9, 2, [], {}), tvEp(1, 3, { airDate: "2026-11-02", runtimeMinutes: 42 })), "S2 · E3   Nov 2, 2026   42m")
+end sub
+
+' ------------------------------------------------------------ api bodies
+
+sub tvTestBodies()
+    tvEq("mark watched body", vdMarkWatchedBody("movie", "7", true, []), "{""item_type"":""movie"",""item_id"":""7"",""watched"":true}")
+    ' the detail screens' show and season toggles send NO
+    ' item_ids (markWatched("show"/"season", id, watched))
+    tvEq("mark watched show body has no ids", vdMarkWatchedBody("show", "3", false, []), "{""item_type"":""show"",""item_id"":""3"",""watched"":false}")
+    tvEq("mark watched season body", vdMarkWatchedBody("season", "31", true, []), "{""item_type"":""season"",""item_id"":""31"",""watched"":true}")
+    ' the item_ids form is the helper's other shape, the one
+    ' the listening / YouTube callers use — never the show's
+    tvEq("mark watched body with ids (helper form)", vdMarkWatchedBody("podcast_episode", "3", false, ["11", "12"]), "{""item_type"":""podcast_episode"",""item_id"":""3"",""watched"":false,""item_ids"":[""11"",""12""]}")
+    tvEq("watchlist delete path", vdWatchlistDeletePath("episode", "42"), "/api/player/watchlist?item_type=episode&item_id=42")
+    p = vdPlayPayload("movie", "7", "T", "1999", "a", "s", 0&, 8160000&, "", "AUTO")
+    tvEq("play payload keeps intent auto", p.startIntent, "AUTO")
+    tvEq("play payload kind", p.kind, "play")
+    tvEq("play payload item", p.itemId, "7")
+    p2 = vdPlayPayload("episode", "9", "E", "S", "", "", 123000&, 0&, "3", "RESUME")
+    tvEq("play payload resume", p2.resumeMs, 123000&)
+    tvEq("play payload parent", p2.parentId, "3")
+    tvEq("play payload intent", p2.startIntent, "RESUME")
+end sub
+
+' ------------------------------------------------------------ scores + page set
+
+sub tvTestPageSet()
+    tvCheck("clamp 9.7", vdClampRating(9.7) > 6.79 and vdClampRating(9.7) < 6.81)
+    tvEq("clamp raw", vdClampRating(8.0), 8.0)
+    tvEq("clamp absent", vdClampRating(-1.0), 5.0)
+    mv = tvMovie(1, { rating: 8.0 })
+    ms = vdMovieScore(mv)
+    tvCheck("movie score full", ms > 9.44 and ms < 9.46)
+    bare = tvMovie(2, { rating: 8.0, hasPoster: false, hasBackdrop: false, contentRating: "", studio: "", collection: "" })
+    tvCheck("movie score bare", vdMovieScore(bare) > 7.99 and vdMovieScore(bare) < 8.01)
+    sh = tvShow(1, { rating: 8.0, episodeCount: 10 })
+    ss = vdShowScore(sh)
+    tvCheck("show score full", ss > 9.54 and ss < 9.56)
+    sh2 = tvShow(2, { rating: 8.0, episodeCount: 3, network: "" })
+    tvCheck("show score no bonuses", vdShowScore(sh2) > 9.14 and vdShowScore(sh2) < 9.16)
+
+    cat = {
+        movies: [
+            tvMovie(1, { libraryId: 5 }),
+            tvMovie(2, { libraryId: 0 }),
+            tvMovie(3, { libraryId: 9 })
+        ],
+        shows: [tvShow(1, { libraryId: 0 }), tvShow(2, { libraryId: 5 })],
+        recentEpisodes: [],
+        libraries: [{ id: 5, idStr: "5", kind: "movie", name: "Kids", ownPage: true }]
+    }
+    main = vdPageItems(cat, "movie", 0)
+    tvEq("main page excludes own-page library", main.Count(), 2)
+    lib = vdPageItems(cat, "movie", 5)
+    tvEq("library page only its own", lib.Count(), 1)
+    tvEq("library page item", lib[0].id, 1)
+
+    epA = { id: 1, idStr: "1", showId: 1, showTitle: "Show 1", seasonNumber: 1, episodeNumber: 1, title: "E", hasStill: false, addedAt: "", seasonId: 0, hasSeasonPoster: false, airDate: "", runtimeSeconds: -1, overview: "", newInShow: 1, progress: -1.0 }
+    epB = { id: 2, idStr: "2", showId: 2, showTitle: "Show 2", seasonNumber: 1, episodeNumber: 1, title: "E", hasStill: false, addedAt: "", seasonId: 0, hasSeasonPoster: false, airDate: "", runtimeSeconds: -1, overview: "", newInShow: 1, progress: -1.0 }
+    cat2 = { movies: [], shows: cat.shows, recentEpisodes: [epA, epB], libraries: cat.libraries }
+    pageEps = vdPageRecentEpisodes(cat2, vdPageItems(cat2, "show", 0))
+    tvEq("recent eps main page keeps main shows", pageEps.Count(), 1)
+    tvEq("recent eps kept show", pageEps[0].showId, 1)
+
+    cols = [
+        { id: 1, name: "Saga", mediaType: "movie", summary: "", poster: "", memberPosters: [], pinned: false, members: [], group: "", home: false, homeTitle: "" },
+        { id: 2, name: "Box Set", mediaType: "show", summary: "", poster: "", memberPosters: [], pinned: false, members: [], group: "", home: false, homeTitle: "" }
+    ]
+    tvEq("hub collections movies", vdHubCollections(cols, "movie").Count(), 1)
+    tvEq("hub collections shows", vdHubCollections(cols, "show").Count(), 1)
+
+    gm = [
+        tvMovie(1, { genres: ["Drama", "Action"] }),
+        tvMovie(2, { genres: ["Drama"] }),
+        tvMovie(3, { genres: ["Comedy", "Drama"] })
+    ]
+    gc = vdGenreCounts(gm)
+    tvEq("genre counts size", gc.Count(), 3)
+    tvEq("genre top", gc[0].name, "Drama")
+    tvEq("genre top count", gc[0].count, 3)
+    tvEq("genre tie first seen", gc[1].name, "Action")
+
+    nets = vdNetworks([tvShow(1, {}), tvShow(2, {}), tvShow(3, {}), tvShow(4, { network: "AMC" }), tvShow(5, { network: "AMC" }), tvShow(6, { network: "Solo" })])
+    tvEq("networks min two", nets.Count(), 2)
+    tvEq("networks order", nets[0].name, "HBO")
+
+    grouped = [
+        tvMovie(1, { collection: "Saga", studio: "X" }),
+        tvMovie(2, { collection: "Saga", studio: "Y" }),
+        tvMovie(3, { studio: "A24" }),
+        tvMovie(4, { studio: "A24" }),
+        tvMovie(5, { studio: "A24" }),
+        tvMovie(6, { studio: "Tiny" })
+    ]
+    ng = vdNamedGroups(grouped)
+    tvEq("named groups are collections only", ng.Count(), 1)
+    tvEq("named group name", ng[0].name, "Saga")
+    tvEq("named group size", ng[0].items.Count(), 2)
+
+    colRow = { id: 9, name: "C", mediaType: "movie", summary: "", poster: "/api/video/collections/9/poster", memberPosters: [], pinned: false, members: [601, 602], group: "", home: false, homeTitle: "" }
+    posters = vdCollectionRowPosters("http://x", colRow, "movie")
+    tvEq("unsafe collection poster skipped", posters.Count(), 2)
+    tvEq("member poster by id", posters[0], hmMoviePoster("http://x", 601))
+    colRow2 = { id: 9, name: "C", mediaType: "movie", summary: "", poster: "http://cdn/p.jpg", memberPosters: [], pinned: false, members: [601], group: "", home: false, homeTitle: "" }
+    posters2 = vdCollectionRowPosters("http://x", colRow2, "movie")
+    tvEq("safe poster leads", posters2[0], "http://cdn/p.jpg")
+    tvEq("row posters capped", posters2.Count(), 2)
+end sub
+
+' ------------------------------------------------------------ movie shelves
+
+function tvShelfIds(shelves as object) as object
+    out = []
+    for each s in shelves
+        out.Push(s.id)
+    end for
+    return out
+end function
+
+function tvHasShelf(shelves as object, id as string) as boolean
+    for each s in shelves
+        if s.id = id then return true
+    end for
+    return false
+end function
+
+function tvGetShelf(shelves as object, id as string) as object
+    for each s in shelves
+        if s.id = id then return s
+    end for
+    return invalid
+end function
+
+sub tvTestMovieShelves()
+    ' small library: recently added (take 20) eats everything
+    ' after new releases, exactly like Android
+    small = []
+    for i = 1 to 16
+        yr = 2010
+        if i <= 4 then yr = 2026
+        small.Push(tvMovie(i, { year: yr, addedAt: "2026-0" + iplIntStr(1 + (i mod 9)) + "-15T00:00:00" }))
+    end for
+    catS = { movies: small, shows: [], recentEpisodes: [], libraries: [] }
+    copiesS = hmBuildCopies(catS)
+    pageS = vdPageItems(catS, "movie", 0)
+    shelvesS = vdMovieShelves("http://x", hmCopiesMovies(copiesS, pageS), pageS, [], 2026)
+    tvCheck("small lib new releases", tvHasShelf(shelvesS, "new-releases"))
+    tvCheck("small lib recently added", tvHasShelf(shelvesS, "recent"))
+    tvCheck("small lib no top10", not tvHasShelf(shelvesS, "top-10"))
+    tvEq("new releases count", tvGetShelf(shelvesS, "new-releases").cards.Count(), 4)
+    tvEq("new releases subtitle", tvGetShelf(shelvesS, "new-releases").subtitle, "2025–2026")
+
+    ' bigger library exercising the gated shelves
+    big = []
+    for i = 1 to 4
+        big.Push(tvMovie(100 + i, { year: 2026, rating: 7.0, addedAt: "2026-06-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    for i = 1 to 20
+        big.Push(tvMovie(200 + i, { year: 2010, rating: 6.0, addedAt: "2026-05-" + iplIntStr(10 + i) + "T00:00:00" }))
+    end for
+    ratings = [9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 8.0, 8.0, 8.0, 8.0]
+    for i = 1 to 10
+        big.Push(tvMovie(300 + i, { year: 2015, rating: ratings[i - 1], addedAt: "2019-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    for i = 1 to 4
+        big.Push(tvMovie(400 + i, { year: 2018, rating: 8.2, hasBackdrop: false, addedAt: "2018-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    for i = 1 to 4
+        big.Push(tvMovie(500 + i, { year: 2015, rating: 7.0, runtimeSeconds: 5400, addedAt: "2017-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    memberA = tvMovie(601, { year: 2012, rating: 6.5, collection: "Saga", addedAt: "2016-01-01T00:00:00" })
+    memberB = tvMovie(602, { year: 2013, rating: 6.5, collection: "Saga", addedAt: "2016-01-02T00:00:00" })
+    big.Push(memberA)
+    big.Push(memberB)
+    cols = [{ id: 9, idStr: "9", name: "Saga", mediaType: "movie", summary: "Two films.", poster: "", memberPosters: [], pinned: true, members: [601, 602], group: "", home: false, homeTitle: "" }]
+    catB = { movies: big, shows: [], recentEpisodes: [], libraries: [] }
+    copiesB = hmBuildCopies(catB)
+    pageB = vdPageItems(catB, "movie", 0)
+    shelvesB = vdMovieShelves("http://x", hmCopiesMovies(copiesB, pageB), pageB, cols, 2026)
+    ids = tvShelfIds(shelvesB)
+    tvEq("big lib shelf order", hmJoinParts(ids, ","), "new-releases,recent,top-10,collections,acclaimed,quick")
+    top = tvGetShelf(shelvesB, "top-10")
+    tvEq("top10 full", top.cards.Count(), 10)
+    tvEq("top10 first rank", top.cards[0].rank, 1)
+    tvEq("top10 first is a 9.0", top.cards[0].title, "Movie 301")
+    tvCheck("top10 first rating high", top.cards[0].ratingText = "★ 9.0")
+    cur = tvGetShelf(shelvesB, "collections")
+    tvEq("curated subtitle", cur.subtitle, "1 collections")
+    tvEq("curated card badge pinned", cur.cards[0].badge, "★")
+    tvEq("curated card subtitle", cur.cards[0].subtitle, "2 films · SoulSync Collection")
+    acc = tvGetShelf(shelvesB, "acclaimed")
+    tvEq("acclaimed takes the backdropless", acc.cards.Count(), 4)
+    qw = tvGetShelf(shelvesB, "quick")
+    tvEq("quick watches count", qw.cards.Count(), 4)
+    tvEq("quick watches subtitle", qw.subtitle, "Under 100 minutes")
+end sub
+
+' ------------------------------------------------------------ show shelves
+
+sub tvTestShowShelves()
+    shows = []
+    for i = 1 to 20
+        shows.Push(tvShow(100 + i, { rating: 6.0, network: "FillerNet", addedAt: "2026-05-" + iplIntStr(10 + i) + "T00:00:00" }))
+    end for
+    topRatings = [9.0, 8.5, 8.0, 7.8]
+    for i = 1 to 4
+        shows.Push(tvShow(200 + i, { rating: topRatings[i - 1], network: "NetA", addedAt: "2019-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    for i = 1 to 4
+        shows.Push(tvShow(300 + i, { rating: 7.0, network: "NetB", episodeCount: 6, addedAt: "2018-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    for i = 1 to 5
+        shows.Push(tvShow(400 + i, { rating: 6.5, network: "HBO", addedAt: "2017-01-0" + iplIntStr(i) + "T00:00:00" }))
+    end for
+    epNew = { id: 900, idStr: "900", showId: 101, showTitle: "Show 101", seasonNumber: 2, episodeNumber: 5, title: "Latest", hasStill: false, addedAt: "2026-06-01T00:00:00", seasonId: 0, hasSeasonPoster: false, airDate: "", runtimeSeconds: 2700, overview: "", newInShow: 3, progress: -1.0 }
+    epOld = { id: 901, idStr: "901", showId: 101, showTitle: "Show 101", seasonNumber: 2, episodeNumber: 3, title: "Earlier", hasStill: false, addedAt: "2026-05-01T00:00:00", seasonId: 0, hasSeasonPoster: false, airDate: "", runtimeSeconds: 2700, overview: "", newInShow: 3, progress: -1.0 }
+    cat = { movies: [], shows: shows, recentEpisodes: [epNew, epOld], libraries: [] }
+    copies = hmBuildCopies(cat)
+    pageShows = vdPageItems(cat, "show", 0)
+    recentEps = vdPageRecentEpisodes(cat, pageShows)
+    tvEq("recent eps both kept", recentEps.Count(), 2)
+    shelves = vdShowShelves("http://x", hmCopiesShows(copies, pageShows), pageShows, recentEps, [])
+    ids = tvShelfIds(shelves)
+    tvEq("show shelf order", hmJoinParts(ids, ","), "new-eps,recent,top-10,mini,net-HBO")
+    ne = tvGetShelf(shelves, "new-eps")
+    tvEq("new ep badge", ne.cards[0].badge, "3 new")
+    tvEq("new ep subtitle", ne.cards[0].subtitle, "3 new episodes · latest S2 • E5")
+    tvEq("new ep action season", ne.cards[0].action.season, 2)
+    tvEq("new ep action episode number", ne.cards[0].action.episode, 3)
+    bo = tvGetShelf(shelves, "net-HBO")
+    tvEq("best of subtitle is total", bo.subtitle, "5 series")
+    tvEq("best of cards", bo.cards.Count(), 5)
+    mini = tvGetShelf(shelves, "mini")
+    tvEq("mini cards", mini.cards.Count(), 4)
+    tvEq("mini subtitle", mini.subtitle, "12 episodes or fewer")
+end sub
+
+' ------------------------------------------------------------ smart filters
+
+function tvSortableTitles(list as object) as object
+    out = []
+    for each s in list
+        out.Push(s.card.title)
+    end for
+    return out
+end function
+
+sub tvTestFilters()
+    ' splitmix64 vectors (verified against the reference)
+    m0 = vdMix64(0&)
+    tvEq("mix64(0) hi", m0.hi, 3793791033&)
+    tvEq("mix64(0) lo", m0.lo, 2065550767&)
+    m1 = vdMix64(12345&)
+    tvEq("mix64(12345) hi", m1.hi, 571572824&)
+    tvEq("mix64(12345) lo", m1.lo, 2849051040&)
+    neg = vdMix64(-1&)
+    tvCheck("mix64(-1) runs", neg.hi >= 0& and neg.lo >= 0&)
+
+    f = vdFilterDefault()
+    watchedM = vdMovieFacts(tvMovie(1, { placeWatched: true }))
+    progM = vdMovieFacts(tvMovie(2, { positionSeconds: 120.0 }))
+    plainM = vdMovieFacts(tvMovie(3, {}))
+    tvCheck("all passes watched", vdMatches(watchedM, f))
+    f.watch = "UNWATCHED"
+    tvCheck("unwatched fails watched", not vdMatches(watchedM, f))
+    tvCheck("unwatched fails in-progress", not vdMatches(progM, f))
+    tvCheck("unwatched passes plain", vdMatches(plainM, f))
+    f.watch = "IN_PROGRESS"
+    tvCheck("in-progress passes prog", vdMatches(progM, f))
+    tvCheck("in-progress fails watched", not vdMatches(watchedM, f))
+    tvCheck("in-progress fails plain", not vdMatches(plainM, f))
+    f.watch = "WATCHED"
+    tvCheck("watched passes watched", vdMatches(watchedM, f))
+    tvCheck("watched fails plain", not vdMatches(plainM, f))
+    showF = vdShowFacts(tvShow(1, {}))
+    tvCheck("show passes any watch state", vdMatches(showF, f))
+    tvCheck("show knows no watch", not vdKnowsWatch(vdBuildSortables("http://x", [tvShow(1, {})], "show")))
+    tvCheck("movie knows watch", vdKnowsWatch(vdBuildSortables("http://x", [tvMovie(1, {})], "movie")))
+
+    f = vdFilterDefault()
+    f.length = "SHORT"
+    tvCheck("89 min is short", vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: 5340 })), f))
+    tvCheck("90 min is not short", not vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: 5400 })), f))
+    f.length = "FEATURE"
+    tvCheck("90 min is feature", vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: 5400 })), f))
+    tvCheck("120 min is not feature", not vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: 7200 })), f))
+    f.length = "LONG"
+    tvCheck("120 min is long", vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: 7200 })), f))
+    f.length = "SHORT"
+    tvCheck("no runtime fails length", not vdMatches(vdMovieFacts(tvMovie(1, { runtimeSeconds: -1 })), f))
+
+    f = vdFilterDefault()
+    f.minRating = 6.0
+    tvCheck("unrated fails min rating", not vdMatches(vdMovieFacts(tvMovie(1, { rating: -1.0 })), f))
+    tvCheck("6.5 passes min 6", vdMatches(vdMovieFacts(tvMovie(1, { rating: 6.5 })), f))
+    f = vdFilterDefault()
+    f.decades["1990"] = true
+    tvCheck("1994 in 1990s", vdMatches(vdMovieFacts(tvMovie(1, { year: 1994 })), f))
+    tvCheck("2001 not in 1990s", not vdMatches(vdMovieFacts(tvMovie(1, { year: 2001 })), f))
+    tvCheck("yearless fails decades", not vdMatches(vdMovieFacts(tvMovie(1, { year: 0 })), f))
+    f = vdFilterDefault()
+    f.contentRatings["pg-13"] = true
+    tvCheck("content rating case-insensitive", vdMatches(vdMovieFacts(tvMovie(1, { contentRating: "PG-13" })), f))
+    tvCheck("content rating miss", not vdMatches(vdMovieFacts(tvMovie(1, { contentRating: "R" })), f))
+    f = vdFilterDefault()
+    f.studios["a24"] = true
+    tvCheck("studio case-insensitive", vdMatches(vdMovieFacts(tvMovie(1, { studio: "A24" })), f))
+    f = vdFilterDefault()
+    f.genres["comedy"] = true
+    tvCheck("genre any-match", vdMatches(vdMovieFacts(tvMovie(1, { genres: ["Drama", "Comedy"] })), f))
+    tvCheck("genre miss", not vdMatches(vdMovieFacts(tvMovie(1, { genres: ["Drama"] })), f))
+
+    tvEq("active count empty", vdActiveCount(vdFilterDefault()), 0)
+    busy = vdFilterDefault()
+    busy.watch = "WATCHED"
+    busy.minRating = 7.0
+    busy.genres["Drama"] = true
+    busy.genres["Comedy"] = true
+    tvEq("active count sums", vdActiveCount(busy), 4)
+
+    ' sorts through the full apply path
+    pool = [
+        tvMovie(1, { title: "The Matrix", addedAt: "2026-01-02T00:00:00", rating: 7.0 }),
+        tvMovie(2, { title: "Avatar", addedAt: "", rating: -1.0 }),
+        tvMovie(3, { title: "Batman", addedAt: "2026-01-01T00:00:00", rating: 9.0 })
+    ]
+    sorts = vdBuildSortables("http://x", pool, "movie")
+    sf = vdFilterDefault()
+    sf.sort = "TITLE"
+    sf.descending = false
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("title sort strips article", hmJoinParts(tvSortableTitles(out), ","), "Avatar,Batman,The Matrix")
+    sf.descending = true
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("title sort desc", hmJoinParts(tvSortableTitles(out), ","), "The Matrix,Batman,Avatar")
+    sf = vdFilterDefault()
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("added desc, blank last", hmJoinParts(tvSortableTitles(out), ","), "The Matrix,Batman,Avatar")
+    sf.descending = false
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("added asc, blank still last", hmJoinParts(tvSortableTitles(out), ","), "Batman,The Matrix,Avatar")
+    sf.sort = "RATING"
+    sf.descending = false
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("rating asc, unrated last", hmJoinParts(tvSortableTitles(out), ","), "The Matrix,Batman,Avatar")
+    sf.descending = true
+    out = vdFilterSortables(sorts, "", "", sf)
+    tvEq("rating desc, unrated last", hmJoinParts(tvSortableTitles(out), ","), "Batman,The Matrix,Avatar")
+    sf.sort = "RANDOM"
+    sf.seed = 42&
+    outA = vdFilterSortables(sorts, "", "", sf)
+    outB = vdFilterSortables(sorts, "", "", sf)
+    tvEq("random is deterministic", hmJoinParts(tvSortableTitles(outA), ","), hmJoinParts(tvSortableTitles(outB), ","))
+    tvEq("random keeps all", outA.Count(), 3)
+    ' Android's sortedBy on the mixed Long is SIGNED:
+    ' stableIds 1, 2, 3 with seed 42 order as 1, 3, 2
+    ' (an unsigned limb compare would give 3, 2, 1)
+    tvEq("random signed order", hmJoinParts(tvSortableTitles(outA), ","), "The Matrix,Batman,Avatar")
+
+    ' genre / group pre-filters
+    pool2 = [
+        tvMovie(1, { title: "A", genres: ["Comedy"], collection: "Saga", studio: "X" }),
+        tvMovie(2, { title: "B", genres: ["Drama"], studio: "Saga" }),
+        tvMovie(3, { title: "C", genres: ["Drama"], studio: "Other" })
+    ]
+    sorts2 = vdBuildSortables("http://x", pool2, "movie")
+    out = vdFilterSortables(sorts2, "comedy", "", vdFilterDefault())
+    tvEq("genre pre-filter", out.Count(), 1)
+    out = vdFilterSortables(sorts2, "", "saga", vdFilterDefault())
+    tvEq("group is collection else studio", out.Count(), 2)
+
+    dec = vdLibraryDecades(vdBuildSortables("http://x", [tvMovie(1, { year: 1994 }), tvMovie(2, { year: 1999 }), tvMovie(3, { year: 2003 }), tvMovie(4, { year: 0 })], "movie"))
+    tvEq("decades distinct desc", dec.Count(), 2)
+    tvEq("decades first", dec[0], 2000)
+    tvEq("decades second", dec[1], 1990)
+    tvEq("decade of", vdDecadeOf(1994), 1990)
+    tvEq("decade of none", vdDecadeOf(0), 0)
+    tvEq("sort title the", vdSortTitle("The Matrix"), "matrix")
+    tvEq("sort title an", vdSortTitle("An Affair"), "affair")
+    tvEq("sort title bare a", vdSortTitle("A"), "a")
+end sub
+
+' ------------------------------------------------------------ pills
+
+sub tvTestPills()
+    f = vdFilterDefault()
+    decades = [2000, 1990]
+    pills = vdPills(f, decades, true)
+    tvEq("movie pill count", pills.Count(), 6)
+    tvEq("pill 1 sort", pills[0].label, "Sort: Date added")
+    tvCheck("pill sort unselected", not pills[0].selected)
+    tvEq("pill 2 dir", pills[1].label, "Newest first")
+    tvEq("pill 3 watch", pills[2].label, "Watched: Any")
+    tvEq("pill 4 decade", pills[3].label, "Any decade")
+    tvEq("pill 5 rating", pills[4].label, "Any rating")
+    tvEq("pill 6 length", pills[5].label, "Any length")
+    pillsShow = vdPills(f, decades, false)
+    tvEq("show pill count", pillsShow.Count(), 4)
+    pillsOne = vdPills(f, [1990], true)
+    tvEq("one decade no decade pill", pillsOne.Count(), 5)
+
+    cycled = vdCyclePill(f, "sort", decades, 777&)
+    tvEq("sort cycles to title", cycled.sort, "TITLE")
+    tvEq("title default is a-to-z", cycled.descending, false)
+    tvEq("sort cycle reseeds", cycled.seed, 777&)
+    cycled2 = vdCyclePill(cycled, "sort", decades, 888&)
+    tvEq("sort cycles to year", cycled2.sort, "YEAR")
+    tvEq("year default newest", cycled2.descending, true)
+    toggled = vdCyclePill(f, "dir", decades, 0&)
+    tvEq("dir toggles", toggled.descending, false)
+    w = vdCyclePill(f, "watch", decades, 0&)
+    tvEq("watch cycles", w.watch, "UNWATCHED")
+    r = vdCyclePill(f, "rating", decades, 0&)
+    tvEq("rating cycles to 6", r.minRating, 6.0)
+    d1 = vdCyclePill(f, "decade", decades, 0&)
+    tvEq("decade cycles to first", vdSingleDecade(d1), 2000)
+    d2 = vdCyclePill(d1, "decade", decades, 0&)
+    tvEq("decade cycles to second", vdSingleDecade(d2), 1990)
+    d3 = vdCyclePill(d2, "decade", decades, 0&)
+    tvEq("decade cycles back to any", vdSingleDecade(d3), 0)
+    ln = vdCyclePill(f, "length", decades, 0&)
+    tvEq("length cycles", ln.length, "SHORT")
+
+    rf = vdFilterDefault()
+    rf.sort = "RANDOM"
+    rf.seed = 5&
+    rpills = vdPills(rf, decades, true)
+    tvEq("random dir pill", rpills[1].label, "Shuffle again")
+    reshuffled = vdCyclePill(rf, "dir", decades, 999&)
+    tvEq("shuffle reseeds only", reshuffled.seed, 999&)
+    tvEq("shuffle keeps sort", reshuffled.sort, "RANDOM")
+
+    busy = vdFilterDefault()
+    busy.sort = "TITLE"
+    busy.descending = false
+    busy.watch = "WATCHED"
+    busy.minRating = 8.0
+    busy.length = "LONG"
+    busy.decades["1990"] = true
+    cleared = vdCyclePill(busy, "clear", decades, 0&)
+    tvEq("clear keeps sort", cleared.sort, "TITLE")
+    tvEq("clear keeps direction", cleared.descending, false)
+    tvEq("clear resets watch", cleared.watch, "ALL")
+    tvEq("clear resets rating", cleared.minRating, -1.0)
+    tvEq("clear resets decades", cleared.decades.Count(), 0)
+    tvEq("clear resets length", cleared.length, "ANY")
+    tvEq("clear empties count", vdActiveCount(cleared), 0)
+    busyPills = vdPills(busy, decades, true)
+    lastPill = busyPills[busyPills.Count() - 1]
+    tvEq("clear pill appears when active", lastPill.id, "clear")
+    tvEq("busy watch pill label", busyPills[2].label, "Watched")
+    tvCheck("busy watch pill selected", busyPills[2].selected)
+end sub
