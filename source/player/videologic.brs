@@ -3449,6 +3449,13 @@ function vlShuffled(entries as object) as object
     seed = now.asSeconds() * 1000& + now.getMilliseconds()
     for i = n - 1 to 1 step -1
         seed = (seed * 1103515245& + 12345&) mod 2147483648&
+        ' The multiply wraps past int64 at current epoch
+        ' times and can land negative; BrightScript's mod
+        ' keeps the dividend's sign, and a negative j indexes
+        ' off the array (invalid elements in the shuffle).
+        ' Normalize into [0, 2^31) — the remainder's magnitude
+        ' is always < 2^31, so the add cannot overflow.
+        if seed < 0 then seed = seed + 2147483648&
         j = int(seed mod (i + 1))
         tmp = out[i]
         out[i] = out[j]
