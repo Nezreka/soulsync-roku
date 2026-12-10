@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+  <interface>
+    <function name="handleDeepLink" />
+  </interface>
+  <children>
+    <Rectangle id="background" width="1920" height="1080" color="0x0B0E14FF" />
+    <Sidebar id="sidebar" translation="[0,0]" />
+    <Group id="contentRoot" translation="[300,0]" />
+    <PairingScreen id="pairingScreen" visible="false" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+</component>

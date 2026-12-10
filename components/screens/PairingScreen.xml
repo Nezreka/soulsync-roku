@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PairingScreen" extends="Group">
+  <interface>
+    <field id="paired" type="boolean" value="false" />
+  </interface>
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0B0E14FF" />
+    <Label text="Pair this Roku with your SoulSync server"
+           translation="[0,240]" width="1920" height="60"
+           horizAlign="center" color="0xF2F5F9FF"
+           font="font:LargeBoldSystemFont" />
+    <Label text="In SoulSync, open Settings, then Devices, then Add a device, and enter the code it shows here."
+           translation="[0,330]" width="1920" height="40"
+           horizAlign="center" color="0x9AA7B8FF"
+           font="font:MediumSystemFont" />
+    <Keyboard id="codeKeyboard" translation="[560,430]" showTextEditBox="true" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/screens/PairingScreen.brs" />
+</component>

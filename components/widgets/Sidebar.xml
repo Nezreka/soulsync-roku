@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="Sidebar" extends="Group">
+  <interface>
+    <field id="selectedDestination" type="string" onChange="onSelectedDestination" />
+  </interface>
+  <children>
+    <Rectangle width="300" height="1080" color="0x10141DFF" />
+    <Label text="SoulSync" translation="[36,48]" width="228" height="44"
+           horizAlign="left" color="0xF2F5F9FF"
+           font="font:LargeBoldSystemFont" />
+    <LabelList id="navList" translation="[24,140]" itemSize="[252,64]"
+               itemSpacing="[0,8]" numRows="10" focusFootprint="true" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/widgets/Sidebar.brs" />
+</component>

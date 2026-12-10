@@ -1,0 +1,76 @@
+# Parity checklist — Roku vs the Android TV app
+
+Source of truth: `soulsync-mobile-app` (Android, Kotlin/Compose), TV
+experience only (Leanback / D-pad / sidebar layout). Every item ships, or
+gets an explicit call from Boulder — nothing is cut silently.
+
+## Pairing (SoulSync Connect)
+
+- [ ] Pairing code entry (16-character code, on-screen keyboard)
+- [ ] `code_hash` = SHA-256 of the code, `POST /v1/lookup` to the rendezvous
+- [ ] HPKE open (RFC 9180 Base, X25519 + HKDF-SHA256 + ChaCha20-Poly1305)
+      passing `spec/conformance-vectors.json`
+- [ ] Ed25519 signature verify on the inner envelope; lookup_id recompute
+      and constant-time compare; code_hash compare
+- [ ] 12-character fingerprint verify screen
+- [ ] Profile picker after direct connection
+- [ ] Paired server stored in registry (addresses, cert fingerprint,
+      playback-only device token); LAN-first candidate racing, WAN failover
+- [ ] Certificate pinning on all direct server calls
+
+## Shell
+
+- [ ] Left sidebar navigation (TV layout), focusable, glass/ink theme
+- [ ] D-pad spatial focus everywhere; no dead focus traps
+- [ ] Settings screen (paired server, profile, sign out / unpair)
+
+## Home
+
+- [ ] Hero carousel
+- [ ] Rails (Continue Watching, Recently Added, and the shared layout)
+- [ ] Top 10 ranked badges
+- [ ] Home editor: show/hide + reorder rails, synced with web /player layout
+
+## Movies & TV
+
+- [ ] Library browse (Movies, TV Shows)
+- [ ] Detail screen: seasons & episodes, extras, notes
+- [ ] Person detail (cast & crew)
+- [ ] Watchlist add/remove
+- [ ] Watching Now
+- [ ] Video playback: HLS + direct, seek, resume, progress sync to server
+
+## Music
+
+- [ ] Artists, Albums, Tracks, Playlists browse
+- [ ] Discover mixes
+- [ ] Audio Now Playing: queue, synced lyrics, playback speed
+
+## YouTube, Podcasts, Audiobooks
+
+- [ ] Library browse for all three
+- [ ] Episode / chapter playback, resume progress
+- [ ] Watchlist management
+
+## Live Guide
+
+- [ ] Channel lineup + now-playing schedule (same schedule math as desktop:
+      FNV-1a / mulberry32 parity where the Android TV app mirrors it)
+- [ ] Reminders
+- [ ] Favorites
+
+## More
+
+- [ ] Calendar screen
+- [ ] Watch Party / Watching screen
+- [ ] Search
+
+## Known platform questions (investigate, do not cut)
+
+- [ ] Offline downloads — Android TV app has them; Roku registry/storage
+      limits may not allow a real equivalent. Verdict owed to Boulder.
+- [ ] Casting *from* the app (Android CastManager) — Roku has no equivalent
+      sender role. Verdict owed to Boulder.
+- [ ] Downloads/Admin screens in the Android app — the paired device token
+      is playback-only by design; check what the TV app actually exposes
+      before porting anything here.
