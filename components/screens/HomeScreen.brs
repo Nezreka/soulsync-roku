@@ -135,6 +135,10 @@ sub resetState()
     m.focusCardIdx = 0
     m.focusCardKey = ""
     m.activeKey = ""
+    ' a reset (profile switch) empties the published libraries
+    ' with the catalog: the sidebar re-derives from nothing
+    ' until the new profile's catalog lands
+    m.top.ownPageLibraries = []
 end sub
 
 ' ------------------------------------------------------------ lifecycle
@@ -458,6 +462,7 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
             m.catalogCacheBase = m.baseUrl
             m.catalogHash = h
             m.copies = hmBuildCopies(m.catalog)
+            publishLibraries()
         end if
     else if tag = "layout"
         parsed = hmParseHomeLayoutResponse(data)
@@ -467,6 +472,16 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
             m.layoutCatalog = parsed.catalog
         end if
     end if
+end sub
+
+' HomeWarmCache's catalog setter, mirrored for the shell:
+' the libraries with a page of their own are published on
+' the ownPageLibraries field, and the sidebar lists them.
+' Called wherever the catalog lands (initial load and the
+' revalidation path); an unchanged catalog body skips the
+' re-decode above, so it never republishes.
+sub publishLibraries()
+    m.top.ownPageLibraries = sbOwnPageLibraries(m.catalog.libraries)
 end sub
 
 sub finishLoad()
@@ -504,6 +519,7 @@ sub finishLoad()
             m.layoutCatalog = parsed.catalog
         end if
     end if
+    publishLibraries()
 
     m.loaded = true
     m.loadingGroup.visible = false

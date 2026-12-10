@@ -8,6 +8,10 @@ sub Main(args as dynamic)
 
     scene = screen.CreateScene("MainScene")
     screen.show()
+    ' The exit-confirm dialog's Exit App choice (Android's
+    ' Activity.finish()): the scene raises exitApp and the
+    ' channel ends.
+    scene.observeField("exitApp", m.port)
 
     ' Deep-link delivery: the standard contentId slot, or a
     ' "pair" launch parameter carrying a soulsync://pair link
@@ -22,6 +26,8 @@ sub Main(args as dynamic)
         msgType = type(msg)
         if msgType = "roSGScreenEvent"
             if msg.isScreenClosed() then return
+        else if msgType = "roSGNodeEvent"
+            if msg.getField() = "exitApp" and msg.getData() = true then return
         end if
     end while
 end sub

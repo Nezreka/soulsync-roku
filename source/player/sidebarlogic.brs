@@ -1,0 +1,1032 @@
+' sidebarlogic.brs — the TV sidebar's data model as pure logic:
+' which places exist, in what order, with what labels, badges
+' and selection, plus the wire parses that feed it.
+'
+' TRANSLATION (method rule, Dec 10, 2026): a function-by-
+' function translation of the Android TV sidebar at Android
+' main dece11d (0.8.4):
+'   - PlayerShell.kt: PlayerSidebar's place construction (the
+'     fixed places, the WATCH / LISTEN sections, the footer),
+'     its is*Sel selection mapping, PlayerNavPrefs, and the
+'     shell's badge sources (fetchPresence / NotificationCenter
+'     / fetchMyDownloads / fetchActiveDeviceProfile).
+'   - core/player NavOrder.kt: arrange() and shown(), ported
+'     as sbNavArrange / sbNavShown.
+'   - core/player PlayerModels.kt: PlayerSettings'
+'     effectiveSidebarOrder / effectiveSidebarHidden,
+'     ServerPrefs, PlayerLibrary.hasOwnPage, WatchingSession,
+'     MyDownloadsResponse, DeviceProfileInfo.
+'   - core/player PlayerNotifications.kt: NotificationsJson
+'     .parseFeed's unread read.
+'   - core/player SidebarWeather.kt: SidebarWeather.parse,
+'     tempLabel, Holidays.on / localDate (for the header's
+'     weather label, SidebarSky.kt's SidebarWeatherLabel).
+' The component (components/widgets/Sidebar.brs) renders the
+' model built here; MainScene owns the fetches.
+'
+' DIVERGENCE: Material icons become text glyphs (sbGlyphFor) —
+' the port's standing treatment (HomeScreen's header note);
+' the label text is Android's everywhere.
+' DIVERGENCE: the animated sky canvas and the holiday props
+' (SidebarSky / SidebarHolidayProps) have no SceneGraph
+' equivalent in this port; the header carries the sky's DATA
+' (the weather label, computed exactly as Android computes
+' it) over the plain drawer ground. Of the sky's fields the
+' weather AA keeps only what the label needs — scene, temp,
+' condition, holidays, the utc offset and the country code;
+' the rest of the snapshot (is_day, wind, the daily times)
+' is not read.
+
+' ------------------------------------------------------------ NavOrder
+
+' NavOrder.HOME: the one place hiding can never remove.
+function sbHomePlaceId() as string
+    return "/player"
+end function
+
+' NavOrder.arrange(ids, order, hidden): the saved places
+' first, in their order; a place the order doesn't name keeps
+' its usual spot after them; a saved place the player doesn't
+' have is skipped; a hidden place is left out, but never Home.
+' hiddenSet is a set AA ({id: true}). Kotlin's associate keeps
+' the LAST rank for a duplicated id in order; the sort is
+' stable (sortedWith), mirrored by the insertion sort here.
+function sbNavArrange(ids as object, order as object, hiddenSet as object) as object
+    rank = {}
+    if order <> invalid
+        for i = 0 to order.Count() - 1
+            rank[order[i]] = i
+        end for
+    end if
+    deco = []
+    if ids <> invalid
+        for i = 0 to ids.Count() - 1
+            id = ids[i]
+            gone = id <> sbHomePlaceId() and hiddenSet <> invalid and hiddenSet.DoesExist(id)
+            if not gone
+                entry = { id: id, idx: i, grouped: 1, key: i }
+                if rank.DoesExist(id)
+                    entry.grouped = 0
+                    entry.key = rank[id]
+                end if
+                deco.Push(entry)
+            end if
+        end for
+    end if
+    ' stable insertion sort by (grouped, key)
+    for i = 1 to deco.Count() - 1
+        cur = deco[i]
+        j = i - 1
+        while j >= 0 and sbDecoAfter(deco[j], cur)
+            deco[j + 1] = deco[j]
+            j = j - 1
+        end while
+        deco[j + 1] = cur
+    end for
+    out = []
+    for each entry in deco
+        out.Push(entry.id)
+    end for
+    return out
+end function
+
+function sbDecoAfter(a as object, b as object) as boolean
+    if a.grouped <> b.grouped then return a.grouped > b.grouped
+    return a.key > b.key
+end function
+
+' NavOrder.shown(id, hidden)
+function sbNavShown(id as string, hiddenSet as object) as boolean
+    if id = sbHomePlaceId() then return true
+    if hiddenSet = invalid then return true
+    return not hiddenSet.DoesExist(id)
+end function
+
+' -------------------------------------------------- effective sidebar state
+
+' PlayerSettingsEnvelope.server (PlayerModels.kt): what the
+' admin set for everyone in player setup. data is the whole
+' settings response AA ({settings, server}).
+function sbParseServerPrefs(data as dynamic) as object
+    out = { name: "", sidebar_order: [], sidebar_hidden: [] }
+    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    srv = data.server
+    if srv = invalid or type(srv) <> "roAssociativeArray" then return out
+    out.name = hmPrimStr(srv.name)
+    out.sidebar_order = hmStringList(srv.sidebar_order)
+    out.sidebar_hidden = hmStringList(srv.sidebar_hidden)
+    return out
+end function
+
+' PlayerSettings.effectiveSidebarOrder: this profile's own
+' order, else the server's. settings is hmParseSettings' AA.
+function sbEffectiveOrder(settings as object, serverPrefs as object) as object
+    if settings <> invalid and settings.DoesExist("sidebar_order") and type(settings.sidebar_order) = "roArray" and settings.sidebar_order.Count() > 0
+        return settings.sidebar_order
+    end if
+    if serverPrefs <> invalid and serverPrefs.DoesExist("sidebar_order") then return serverPrefs.sidebar_order
+    return []
+end function
+
+' PlayerSettings.effectiveSidebarHidden: what the server
+' hides for everyone, plus what this profile hid, as a set AA.
+function sbEffectiveHiddenSet(settings as object, serverPrefs as object) as object
+    set = {}
+    if serverPrefs <> invalid and serverPrefs.DoesExist("sidebar_hidden") and type(serverPrefs.sidebar_hidden) = "roArray"
+        for each id in serverPrefs.sidebar_hidden
+            set[id] = true
+        end for
+    end if
+    if settings <> invalid and settings.DoesExist("sidebar_hidden") and type(settings.sidebar_hidden) = "roArray"
+        for each id in settings.sidebar_hidden
+            set[id] = true
+        end for
+    end if
+    return set
+end function
+
+' ------------------------------------------------------------ libraries
+
+' PlayerLibrary.hasOwnPage: own_page, or a home videos
+' library (it is never part of Movies or TV Shows). libraries
+' are hmDecodeCatalog's library AAs.
+function sbHasOwnPage(lib as object) as boolean
+    if lib = invalid then return false
+    if lib.DoesExist("ownPage") and lib.ownPage = true then return true
+    return lib.DoesExist("kind") and lib.kind = "home"
+end function
+
+' HomeWarmCache's ownPageLibraries: the catalog's libraries
+' with a page of their own, in catalog order.
+function sbOwnPageLibraries(libraries as object) as object
+    out = []
+    if libraries = invalid then return out
+    for each lib in libraries
+        if sbHasOwnPage(lib) then out.Push(lib)
+    end for
+    return out
+end function
+
+' PlayerSidebar's libraryPlaces(kind): one place per own-page
+' library of the kind, in catalog order. A movie/show library
+' is labelled with its name as-is; a home videos library
+' falls back to "Home videos" when its name is blank
+' (lib.name.ifBlank { "Home videos" }).
+function sbLibraryPlaces(libraries as object, kind as string) as object
+    out = []
+    for each lib in sbOwnPageLibraries(libraries)
+        if lib.kind = kind
+            place = { id: "lib:" + lib.idStr, label: lib.name, dest: "Library", destId: lib.idStr, placeKind: kind, mediaType: "" }
+            if kind = "home"
+                if place.label = "" then place.label = "Home videos"
+                place.dest = "HomeVideos"
+            end if
+            out.Push(place)
+        end if
+    end for
+    return out
+end function
+
+' ------------------------------------------------------------ places
+
+' The fixed places and the two sections' places, exactly as
+' PlayerSidebar builds them (ids are the web player's place
+' ids; the fixed top places are SidebarItems, not places, and
+' carry Roku destination ids of their own: "search",
+' "profile", and the footer's "admin" / "downloads" /
+' "notifications" / "settings" / "collapse").
+function sbFixedPlace(id as string, label as string, dest as string) as object
+    return { id: id, label: label, dest: dest, destId: "", placeKind: "", mediaType: "" }
+end function
+
+' PlayerSidebar's watchPlaces: Movies, the movie libraries,
+' TV Shows, the show libraries, YouTube, Video playlists,
+' the home videos libraries.
+function sbWatchPlaces(libraries as object) as object
+    out = [sbFixedPlace("/player/movies", "Movies", "Movies")]
+    for each p in sbLibraryPlaces(libraries, "movie")
+        out.Push(p)
+    end for
+    out.Push(sbFixedPlace("/player/tv", "TV Shows", "Tv"))
+    for each p in sbLibraryPlaces(libraries, "show")
+        out.Push(p)
+    end for
+    out.Push(sbFixedPlace("/player/youtube", "YouTube", "YouTube"))
+    out.Push(sbFixedPlace("/player/video-playlists", "Video playlists", "VideoPlaylists"))
+    for each p in sbLibraryPlaces(libraries, "home")
+        out.Push(p)
+    end for
+    return out
+end function
+
+' PlayerSidebar's listenPlaces.
+function sbListenPlaces() as object
+    return [
+        sbFixedPlace("/player/music", "Music", "Music"),
+        sbFixedPlace("/player/music/playlists", "Playlists", "Playlists"),
+        sbFixedPlace("/player/podcasts", "Podcasts", "Podcasts"),
+        sbFixedPlace("/player/audiobooks", "Audiobooks", "Audiobooks")
+    ]
+end function
+
+' ------------------------------------------------------------ selection
+
+' PlayerSidebar's is*Sel mapping, over the shell's current
+' destination AA {dest, id, mediaType} (dest is the Roku
+' destination kind: "Home", "MovieDetail", "Library", ... —
+' the PlayerDestination kinds by name). placeKind is the
+' library kind for lib: places ("" for the rest).
+function sbIsSelected(placeId as string, placeKind as string, current as object, isAdmin as boolean) as boolean
+    dest = ""
+    curId = ""
+    mediaType = ""
+    if current <> invalid
+        if current.DoesExist("dest") then dest = current.dest
+        if current.DoesExist("id") then curId = current.id
+        if current.DoesExist("mediaType") then mediaType = current.mediaType
+    end if
+    if placeId = "search" then return dest = "Search" or dest = "SearchQuery"
+    if placeId = "/player" then return dest = "Home"
+    if placeId = "/player/guide" then return dest = "Guide"
+    if placeId = "/player/calendar" then return dest = "Calendar"
+    if placeId = "/player/watchlist" then return dest = "Watchlist"
+    if placeId = "/player/ratings" then return dest = "YourRatings"
+    if placeId = "/player/watching" then return dest = "WatchingNow"
+    if placeId = "/player/movies"
+        return dest = "Movies" or dest = "MovieDetail" or (dest = "CollectionDetail" and mediaType = "movie")
+    end if
+    if placeId = "/player/tv"
+        return dest = "Tv" or dest = "ShowDetail" or dest = "EpisodeDetail" or (dest = "CollectionDetail" and mediaType <> "movie")
+    end if
+    if placeId = "/player/youtube" then return dest = "YouTube" or dest = "YouTubeChannel"
+    if placeId = "/player/video-playlists" then return dest = "VideoPlaylists"
+    if placeId = "/player/music"
+        return dest = "Music" or dest = "AlbumDetail" or dest = "ArtistDetail"
+    end if
+    if placeId = "/player/music/playlists"
+        return dest = "Playlists" or dest = "PlaylistDetail" or dest = "DiscoverPlaylistDetail"
+    end if
+    if placeId = "/player/podcasts" then return dest = "Podcasts" or dest = "PodcastDetail"
+    if placeId = "/player/audiobooks" then return dest = "Audiobooks" or dest = "AudiobookDetail"
+    if left(placeId, 4) = "lib:"
+        libId = mid(placeId, 5)
+        if placeKind = "home"
+            return (dest = "HomeVideos" or dest = "HomeVideoAlbum") and curId = libId
+        end if
+        return dest = "Library" and curId = libId
+    end if
+    if placeId = "admin"
+        return isAdmin and (dest = "AdminUsers" or dest = "Downloads")
+    end if
+    if placeId = "downloads"
+        return (not isAdmin) and dest = "Downloads"
+    end if
+    if placeId = "notifications" then return dest = "Notifications"
+    if placeId = "settings" then return dest = "Settings"
+    return false
+end function
+
+' ------------------------------------------------------------ glyphs
+
+' DIVERGENCE: Android draws Material icons (SidebarPlace.icon
+' / the fixed items' Icons.Default.*); SceneGraph has no icon
+' font, so a text glyph stands in, the port's standing
+' treatment. The labels are the content; the glyph is a mark.
+function sbGlyphFor(placeId as string, placeKind as string) as string
+    if placeId = "search" then return "⌕"
+    if placeId = "/player" then return "⌂"
+    if placeId = "/player/guide" then return "▦"
+    if placeId = "/player/calendar" then return "▩"
+    if placeId = "/player/watchlist" then return "⚑"
+    if placeId = "/player/ratings" then return "★"
+    if placeId = "/player/watching" then return "◉"
+    if placeId = "/player/movies" then return "▣"
+    if placeId = "/player/tv" then return "▤"
+    if placeId = "/player/youtube" then return "►"
+    if placeId = "/player/video-playlists" then return "♫"
+    if placeId = "/player/music" then return "♪"
+    if placeId = "/player/music/playlists" then return "☰"
+    if placeId = "/player/podcasts" then return "◎"
+    if placeId = "/player/audiobooks" then return "♩"
+    if left(placeId, 4) = "lib:"
+        if placeKind = "home" then return "▥"
+        if placeKind = "show" then return "▤"
+        return "▣"
+    end if
+    if placeId = "admin" then return "✚"
+    if placeId = "downloads" then return "↓"
+    if placeId = "notifications" then return "✦"
+    if placeId = "settings" then return "⚙"
+    return ""
+end function
+
+' ------------------------------------------------------------ the model
+
+' sbBuildModel(input) -> {rows, focusIndex, anySelected}
+'
+' input (all keys optional; defaults are the fresh-profile
+' state Android starts from):
+'   order:        effective sidebar order (sbEffectiveOrder)
+'   hiddenSet:    effective hidden set AA (sbEffectiveHiddenSet)
+'   libraries:    the catalog's library AAs (hmDecodeCatalog)
+'   isAdmin:      MyDownloadsResponse.is_admin
+'   isGuest:      the active profile's guest flag
+'   watchingCount: presence sessions that aren't this profile
+'   notifyCount:  the notifications feed's unread
+'   hasProfile:   a profile row exists (Android TV: a profile
+'                 name and a profile click; the Search row
+'                 shares the gate)
+'   profileName:  the pairing record's profile name
+'   railHidden:   the rail is hidden (the toggle's label)
+'   current:      {dest, id, mediaType} — where the shell is
+'
+' A row: {kind: "profile" | "item" | "section" | "divider" |
+' "toggle", id, label, glyph, badge, selected, focusable,
+' dest, destId, mediaType}. Section and divider rows are
+' never focusable; the toggle row is the collapse control.
+function sbBuildModel(input as object) as object
+    order = []
+    hiddenSet = {}
+    libraries = []
+    isAdmin = false
+    isGuest = false
+    watchingCount = 0
+    notifyCount = 0
+    hasProfile = false
+    profileName = ""
+    railHidden = false
+    current = { dest: "", id: "", mediaType: "" }
+    if input <> invalid
+        if input.DoesExist("order") and type(input.order) = "roArray" then order = input.order
+        if input.DoesExist("hiddenSet") and type(input.hiddenSet) = "roAssociativeArray" then hiddenSet = input.hiddenSet
+        if input.DoesExist("libraries") and type(input.libraries) = "roArray" then libraries = input.libraries
+        if input.DoesExist("isAdmin") then isAdmin = input.isAdmin = true
+        if input.DoesExist("isGuest") then isGuest = input.isGuest = true
+        if input.DoesExist("watchingCount") then watchingCount = input.watchingCount
+        if input.DoesExist("notifyCount") then notifyCount = input.notifyCount
+        if input.DoesExist("hasProfile") then hasProfile = input.hasProfile = true
+        if input.DoesExist("profileName") then profileName = hmPrimStr(input.profileName)
+        if input.DoesExist("railHidden") then railHidden = input.railHidden = true
+        if input.DoesExist("current") and type(input.current) = "roAssociativeArray" then current = input.current
+    end if
+
+    rows = []
+    ' the profile row (TV, expanded): avatar + name + chevron,
+    ' opening the profile sheet. The Search row shares its
+    ' gate in PlayerSidebar (isTv && !collapsed && profileName
+    ' != null && onProfileClick != null).
+    if hasProfile
+        rows.Push({ kind: "profile", id: "profile", label: profileName, glyph: "", badge: 0, selected: false, focusable: true, dest: "Profile", destId: "", mediaType: "" })
+        rows.Push(sbItemRow(sbFixedPlace("search", "Search", "Search"), current, isAdmin, 0))
+    end if
+    rows.Push(sbItemRow(sbFixedPlace("/player", "Home", "Home"), current, isAdmin, 0))
+    if sbNavShown("/player/guide", hiddenSet)
+        rows.Push(sbItemRow(sbFixedPlace("/player/guide", "Live Guide", "Guide"), current, isAdmin, 0))
+    end if
+    if sbNavShown("/player/calendar", hiddenSet)
+        rows.Push(sbItemRow(sbFixedPlace("/player/calendar", "Calendar", "Calendar"), current, isAdmin, 0))
+    end if
+    if sbNavShown("/player/watchlist", hiddenSet) and not isGuest
+        rows.Push(sbItemRow(sbFixedPlace("/player/watchlist", "Watchlist", "Watchlist"), current, isAdmin, 0))
+    end if
+    if sbNavShown("/player/ratings", hiddenSet) and not isGuest
+        rows.Push(sbItemRow(sbFixedPlace("/player/ratings", "Your ratings", "YourRatings"), current, isAdmin, 0))
+    end if
+    if sbNavShown("/player/watching", hiddenSet)
+        rows.Push(sbItemRow(sbFixedPlace("/player/watching", "Watching now", "WatchingNow"), current, isAdmin, watchingCount))
+    end if
+
+    ' the two sections, drawn in the profile's own order with
+    ' the places it left out gone; a section with nothing
+    ' shown is not drawn at all
+    sections = [
+        { title: "WATCH", places: sbWatchPlaces(libraries) },
+        { title: "LISTEN", places: sbListenPlaces() }
+    ]
+    for each section in sections
+        byId = {}
+        ids = []
+        for each place in section.places
+            byId[place.id] = place
+            ids.Push(place.id)
+        end for
+        shownIds = sbNavArrange(ids, order, hiddenSet)
+        if shownIds.Count() > 0
+            rows.Push({ kind: "section", id: "", label: section.title, glyph: "", badge: 0, selected: false, focusable: false, dest: "", destId: "", mediaType: "" })
+            for each pid in shownIds
+                rows.Push(sbItemRow(byId[pid], current, isAdmin, 0))
+            end for
+        end if
+    end for
+
+    rows.Push({ kind: "divider", id: "", label: "", glyph: "", badge: 0, selected: false, focusable: false, dest: "", destId: "", mediaType: "" })
+    if isAdmin
+        rows.Push(sbItemRow(sbFixedPlace("admin", "Users & Downloads", "AdminUsers"), current, isAdmin, 0))
+    else
+        rows.Push(sbItemRow(sbFixedPlace("downloads", "Downloads", "Downloads"), current, isAdmin, 0))
+    end if
+    rows.Push(sbItemRow(sbFixedPlace("notifications", "Notifications", "Notifications"), current, isAdmin, notifyCount))
+    rows.Push(sbItemRow(sbFixedPlace("settings", "Player Settings", "Settings"), current, isAdmin, 0))
+    toggleLabel = "Hide Sidebar"
+    if railHidden then toggleLabel = "Pin Sidebar Rail"
+    rows.Push({ kind: "toggle", id: "collapse", label: toggleLabel, glyph: "‹", badge: 0, selected: false, focusable: true, dest: "", destId: "", mediaType: "" })
+
+    ' where focus lands when the drawer opens: the active
+    ' item's row (Android's activeItemFocusRequester rides the
+    ' selected places); when nothing is selected, Home's row
+    ' carries it (activeMod(isHomeSel || !anySidebarSelected)).
+    ' anySelected also counts a Library / HomeVideos /
+    ' HomeVideoAlbum destination with no row to show (its
+    ' place hidden), exactly as anySidebarSelected does.
+    anySelected = false
+    focusIndex = -1
+    homeIndex = -1
+    for i = 0 to rows.Count() - 1
+        if rows[i].selected
+            anySelected = true
+            if focusIndex < 0 then focusIndex = i
+        end if
+        if rows[i].id = "/player" then homeIndex = i
+    end for
+    curDest = ""
+    if current.DoesExist("dest") then curDest = current.dest
+    if curDest = "Library" or curDest = "HomeVideos" or curDest = "HomeVideoAlbum" then anySelected = true
+    if focusIndex < 0 and not anySelected then focusIndex = homeIndex
+    if focusIndex < 0 then focusIndex = homeIndex
+    return { rows: rows, focusIndex: focusIndex, anySelected: anySelected }
+end function
+
+function sbItemRow(place as object, current as object, isAdmin as boolean, badge as integer) as object
+    return {
+        kind: "item", id: place.id, label: place.label,
+        glyph: sbGlyphFor(place.id, place.placeKind),
+        badge: badge,
+        selected: sbIsSelected(place.id, place.placeKind, current, isAdmin),
+        focusable: true,
+        dest: place.dest, destId: place.destId, mediaType: place.mediaType
+    }
+end function
+
+' ------------------------------------------------------------ wire parses
+
+' PlayerApiClient decodes the shell's bodies with one Json
+' (ignoreUnknownKeys = true, coerceInputValues = true,
+' isLenient = true) into @Serializable models: a field that
+' doesn't decode fails the WHOLE body — the fetch fails and
+' the shell keeps its last value. The sbDec* checks mirror
+' that decode field by field (unknown keys are ignored, a
+' JSON null — invalid here — coerces to the field's
+' default). What decodes, per field kind:
+'   Boolean: a JSON boolean, or the quoted literals
+'     "true"/"false" (isLenient's quoted-literal rule);
+'     anything else ("yes", 1, "True") fails.
+'   Int/Long: a JSON integer, or quoted integer text; a
+'     fractional form (4.0, "4.0") fails — its text isn't
+'     integer text.
+'   Double: any JSON number, or quoted number text.
+'   String: any JSON primitive (its content); an object or
+'     array fails.
+function sbDecBool(v as dynamic) as boolean
+    if v = invalid then return true
+    t = type(v)
+    if t = "Boolean" then return true
+    if t = "String" or t = "roString" then return v = "true" or v = "false"
+    return false
+end function
+
+' The decoded value of a Boolean field sbDecBool passed
+' (absent / null read as the model's default, false).
+function sbBoolValue(v as dynamic) as boolean
+    if type(v) = "Boolean" then return v
+    if type(v) = "String" or type(v) = "roString" then return v = "true"
+    return false
+end function
+
+function sbDecInt(v as dynamic) as boolean
+    if v = invalid then return true
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" then return true
+    if t = "String" or t = "roString" then return hmIsIntText(v)
+    return false
+end function
+
+function sbDecDouble(v as dynamic) as boolean
+    if v = invalid then return true
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double" then return true
+    if t = "String" or t = "roString" then return hmIsNumberText(v)
+    return false
+end function
+
+function sbDecString(v as dynamic) as boolean
+    if v = invalid then return true
+    t = type(v)
+    if t = "roAssociativeArray" or t = "roArray" then return false
+    return true
+end function
+
+' WatchingSession's decode (PlayerModels.kt): every typed
+' field, nested models included — one mistype anywhere
+' fails the session, and with it the whole response.
+function sbDecSession(s as dynamic) as boolean
+    if type(s) <> "roAssociativeArray" then return false
+    if not sbDecInt(s.profile_id) then return false
+    if not sbDecString(s.profile_name) then return false
+    if not sbDecString(s.avatar_color) then return false
+    if not sbDecBool(s.you) then return false
+    if not sbDecString(s.item_type) then return false
+    if not sbDecString(s.item_id) then return false
+    if not sbDecString(s.title) then return false
+    if not sbDecString(s.subtitle) then return false
+    if not sbDecString(s.artwork) then return false
+    if not sbDecBool(s.playing) then return false
+    if not sbDecBool(s.paused) then return false
+    if not sbDecBool(s.live) then return false
+    if not sbDecDouble(s.position) then return false
+    if not sbDecDouble(s.duration) then return false
+    if not sbDecDouble(s.position_seconds) then return false
+    if not sbDecDouble(s.duration_seconds) then return false
+    prof = s.profile
+    if prof <> invalid
+        ' SocialProfileRef?
+        if type(prof) <> "roAssociativeArray" then return false
+        if not sbDecString(prof.name) then return false
+        if not sbDecString(prof.avatar_color) then return false
+        if not sbDecString(prof.avatar_url) then return false
+    end if
+    meta = s.meta
+    if meta <> invalid
+        ' ProgressMeta?
+        if type(meta) <> "roAssociativeArray" then return false
+        for each k in ["title", "subtitle", "artwork", "backdrop", "href", "parent_id", "parent_title"]
+            if not sbDecString(meta[k]) then return false
+        end for
+        if not sbDecDouble(meta.start_at) then return false
+    end if
+    ch = s.channel
+    if ch <> invalid
+        ' PresenceChannelRef?
+        if type(ch) <> "roAssociativeArray" then return false
+        if not sbDecString(ch.id) then return false
+        if not sbDecString(ch.name) then return false
+        if not sbDecInt(ch.number) then return false
+    end if
+    return true
+end function
+
+' The Watching now badge: PlayerShell's watchingOthersCount
+' = fetchPresence().sessions.count { !it.you }
+' (GET /api/player/presence, PresenceResponse). The decode
+' is whole-body: sessions that isn't an array, a mistyped
+' sharing, or any session that fails sbDecSession makes
+' the fetch fail — invalid here, and the shell keeps its
+' last count.
+function sbParsePresenceCount(data as dynamic) as dynamic
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if not sbDecBool(data.sharing) then return invalid
+    count = 0
+    sessions = data.sessions
+    if sessions <> invalid
+        if type(sessions) <> "roArray" then return invalid
+        for each s in sessions
+            if not sbDecSession(s) then return invalid
+            if not sbBoolValue(s.you) then count = count + 1
+        end for
+    end if
+    return count
+end function
+
+' The Notifications badge: NotificationCenter's unread,
+' from PlayerNotifications.parseFeed (GET
+' /api/player/notifications?limit=50): the feed's "unread"
+' read with the file's long() helper, or — when it doesn't
+' read — the count of items not read; never below zero.
+' A body that isn't an object is an empty feed (0).
+function sbParseNotifyUnread(data as dynamic) as dynamic
+    ' PlayerNotifications.parseFeed: a body that isn't a
+    ' JSON object is an empty feed (unread 0), not an error.
+    if data = invalid or type(data) <> "roAssociativeArray" then return 0
+    if data.DoesExist("unread")
+        n = sbNotifyLong(data.unread)
+        if n <> invalid
+            if n < 0 then n = 0
+            return n
+        end if
+    end if
+    count = 0
+    if data.DoesExist("notifications") and type(data.notifications) = "roArray"
+        for each item in data.notifications
+            if type(item) = "roAssociativeArray"
+                ' parseFeed maps parseNotification over the
+                ' items first: an item whose id doesn't read
+                ' via long() is DROPPED before any counting,
+                ' read or not.
+                if sbNotifyLong(item.id) <> invalid
+                    if not sbNotifyItemRead(item) then count = count + 1
+                end if
+            end if
+        end for
+    end if
+    return count
+end function
+
+' PlayerNotifications' JsonElement.long(): longOrNull,
+' else the content read as a double and truncated — so a
+' fractional number, or a numeric string, still reads.
+function sbNotifyLong(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" then return int(v)
+    if t = "Float" or t = "Double" then return int(v)
+    if t = "String" or t = "roString"
+        f = hmFloatOrInvalid(v)
+        if f <> invalid then return int(f)
+    end if
+    return invalid
+end function
+
+' One feed item's read flag, as parseNotification reads
+' it: read = bool(read) ?: (read_at is a non-blank string).
+function sbNotifyItemRead(item as object) as boolean
+    b = sbNotifyBool(item.read)
+    if b <> invalid then return b
+    ra = item.read_at
+    if (type(ra) = "String" or type(ra) = "roString") and ra.Trim() <> "" then return true
+    return false
+end function
+
+' PlayerNotifications' JsonElement.bool(): a JSON boolean,
+' else the content read leniently ("1"/"true"/"yes"/"on",
+' "0"/"false"/"no"/"off", case-insensitive); invalid when
+' neither reads.
+function sbNotifyBool(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = type(v)
+    if t = "Boolean" then return v
+    s = ""
+    if t = "String" or t = "roString"
+        s = v
+    else if t = "Integer" or t = "LongInteger"
+        s = iplIntStr(v)
+    else
+        return invalid
+    end if
+    s = LCase(s)
+    if s = "1" or s = "true" or s = "yes" or s = "on" then return true
+    if s = "0" or s = "false" or s = "no" or s = "off" then return false
+    return invalid
+end function
+
+' One downloads row's decode (PlayerDownloadRow): every
+' typed field; a mistype anywhere fails the whole body.
+function sbDecDownloadRow(r as dynamic) as boolean
+    if type(r) <> "roAssociativeArray" then return false
+    if not sbDecInt(r.id) then return false
+    if not sbDecInt(r.profile_id) then return false
+    if not sbDecString(r.profile_name) then return false
+    if not sbDecString(r.device_id) then return false
+    if not sbDecString(r.device_name) then return false
+    if not sbDecString(r.item_type) then return false
+    if not sbDecString(r.item_id) then return false
+    if not sbDecString(r.title) then return false
+    if not sbDecString(r.subtitle) then return false
+    if not sbDecString(r.artwork) then return false
+    if not sbDecString(r.quality) then return false
+    if not sbDecInt(r.size_bytes) then return false
+    if not sbDecString(r.status) then return false
+    if not sbDecString(r.downloaded_at) then return false
+    if not sbDecString(r.removed_at) then return false
+    return true
+end function
+
+' The footer's admin gate: fetchMyDownloads'
+' MyDownloadsResponse.is_admin (GET /api/player/downloads).
+' The decode is whole-body, like presence: success,
+' allow_downloads, max_items, is_admin and every downloads
+' row must decode, or the fetch fails — invalid here, and
+' the shell's isAdmin stays as it was.
+function sbParseDownloadsAdmin(data as dynamic) as dynamic
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if not sbDecBool(data.success) then return invalid
+    if not sbDecBool(data.allow_downloads) then return invalid
+    if not sbDecInt(data.max_items) then return invalid
+    if not sbDecBool(data.is_admin) then return invalid
+    dls = data.downloads
+    if dls <> invalid
+        if type(dls) <> "roArray" then return invalid
+        for each r in dls
+            if not sbDecDownloadRow(r) then return invalid
+        end for
+    end if
+    return { isAdmin: sbBoolValue(data.is_admin) }
+end function
+
+' fetchActiveDeviceProfile (GET /api/devices/me): the
+' profile object, or invalid when there is none / it doesn't
+' decode (Android returns null then, and the shell falls back
+' to the device profiles list for the avatar and reads guest
+' as false). guest is a strict boolean read
+' (toBooleanStrictOrNull ?: false), as in the Kotlin.
+function sbParseActiveProfile(data as dynamic) as dynamic
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    prof = data.profile
+    if prof = invalid or type(prof) <> "roAssociativeArray" then return invalid
+    idVal = hmIntOrInvalid(prof.id)
+    if idVal = invalid then return invalid
+    ' Android reads the id through JsonPrimitive.content ->
+    ' toIntOrNull: a number written with a decimal point
+    ' ("5.5", and even "5.0") doesn't parse, where a
+    ' truncating read would succeed — so any float-typed id
+    ' fails outright, exactly as the content read does.
+    if type(prof.id) = "Float" or type(prof.id) = "Double" then return invalid
+    return {
+        id: hmIdStr(idVal),
+        name: hmPrimStr(prof.name),
+        avatarColor: hmPrimStr(prof.avatar_color),
+        avatarUrl: hmPrimStr(prof.avatar_url),
+        guest: hmBoolStrict(prof.guest)
+    }
+end function
+
+' fetchDeviceProfiles (GET /api/devices/me/profiles), read
+' the way PlayerShell's avatar fallback reads it: the
+' avatar_url of the profile whose id matches, else "".
+' The list itself is built with mapNotNull strictness: an
+' entry whose id doesn't read via content.toIntOrNull, or
+' whose name isn't a readable primitive, is SKIPPED — it
+' can't be the match. (The list's guest flags are NOT read
+' here: Android takes guest only from fetchActiveDeviceProfile.)
+function sbParseProfileListAvatar(data as dynamic, profileId as string) as string
+    if data = invalid or type(data) <> "roAssociativeArray" then return ""
+    if not data.DoesExist("profiles") or type(data.profiles) <> "roArray" then return ""
+    for each p in data.profiles
+        if type(p) = "roAssociativeArray"
+            pid = sbProfileListId(p.id)
+            if pid <> invalid and pid = profileId and sbProfileListNameOk(p)
+                return hmPrimStr(p.avatar_url)
+            end if
+        end if
+    end for
+    return ""
+end function
+
+' content.toIntOrNull for a list entry's id, as a string:
+' an integer, or integer text; a float-typed id never
+' reads (its text is "4.0", not integer text).
+function sbProfileListId(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" then return hmIdStr(v)
+    if t = "String" or t = "roString"
+        if hmIsIntText(v) then return hmIdStr(int(val(v)))
+    end if
+    return invalid
+end function
+
+' fetchDeviceProfiles requires a readable name: the
+' entry's name must be a JSON primitive (its content is
+' the name); an absent name, an object or an array skips
+' the entry.
+function sbProfileListNameOk(p as object) as boolean
+    if not p.DoesExist("name") then return false
+    t = type(p.name)
+    return t = "String" or t = "roString" or t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double" or t = "Boolean"
+end function
+
+' ------------------------------------------------------------ weather
+
+' JsonPrimitive.booleanOrNull (SidebarWeather.parse's
+' holidays read): a JSON boolean or nothing — the string
+' "true" and the number 1 are NOT booleans here, so they
+' read as the ?: false default.
+function sbBooleanOrNull(v as dynamic) as boolean
+    if type(v) = "Boolean" then return v
+    return false
+end function
+
+' JsonPrimitive.intOrNull (SidebarWeather.parse's utc
+' offset read): integer text only — 3600.7 (and "3600.7")
+' read as null, never truncated.
+function sbIntOrNull(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" then return v
+    if t = "String" or t = "roString"
+        if hmIsIntText(v) then return int(val(v))
+    end if
+    return invalid
+end function
+
+' SidebarWeather.parse (GET /api/weather): null when
+' weather is off, not set up, or unreadable — the header
+' then shows no label and there's no sky. Only the fields
+' the label needs are read and kept (scene, temp,
+' condition, holidays, utc offset, country code), with the
+' Kotlin's strictness: scene and snapshot.current must be
+' there, scene a string; condition stays invalid (the
+' Kotlin's null) when it isn't a string.
+function sbParseWeather(data as dynamic) as dynamic
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    scene = data.scene
+    if scene = invalid or (type(scene) <> "String" and type(scene) <> "roString") then return invalid
+    snap = data.snapshot
+    if snap = invalid or type(snap) <> "roAssociativeArray" then return invalid
+    cur = snap.current
+    if cur = invalid or type(cur) <> "roAssociativeArray" then return invalid
+    out = {
+        scene: scene,
+        temp: hmFloatOrInvalid(cur.temp),
+        condition: invalid,
+        holidaysOn: false,
+        utcOffsetSeconds: 0,
+        countryCode: ""
+    }
+    if cur.DoesExist("condition") and (type(cur.condition) = "String" or type(cur.condition) = "roString")
+        out.condition = cur.condition
+    end if
+    if data.DoesExist("holidays") then out.holidaysOn = sbBooleanOrNull(data.holidays)
+    off = sbIntOrNull(snap.utc_offset_seconds)
+    if off <> invalid then out.utcOffsetSeconds = int(off)
+    loc = data.location
+    if loc <> invalid and type(loc) = "roAssociativeArray" and loc.DoesExist("country_code") and (type(loc.country_code) = "String" or type(loc.country_code) = "roString")
+        out.countryCode = loc.country_code
+    end if
+    return out
+end function
+
+' Math.round (the JVM's): floor(x + 0.5). Written so it
+' holds whether Int() truncates or floors on the runtime:
+' the result must never sit above t.
+function sbRoundJava(x as double) as integer
+    t = x + 0.5
+    f = int(t)
+    if f > t then f = f - 1
+    return f
+end function
+
+' SidebarWeather.tempLabel: the rounded temp and a degree
+' sign; "" when the snapshot carries no temp.
+function sbWeatherTempLabel(weather as object) as string
+    if weather = invalid or weather.temp = invalid then return ""
+    return iplIntStr(sbRoundJava(weather.temp)) + "°"
+end function
+
+' SidebarWeatherLabel's text:
+' listOfNotNull(tempLabel, holiday?.label ?: condition)
+' joined with " · " — an empty-string condition is NOT
+' null, so it joins too, leaving a trailing separator.
+' nowSec is the current Unix time (seconds); the holiday
+' is read on the LOCATION's date (the server's utc
+' offset), as Holidays.localDate does.
+function sbWeatherLabel(weather as object, nowSec as longinteger) as string
+    if weather = invalid then return ""
+    parts = []
+    tempLabel = sbWeatherTempLabel(weather)
+    if tempLabel <> "" then parts.Push(tempLabel)
+    holiday = sbWeatherHoliday(weather, nowSec)
+    if holiday <> invalid
+        parts.Push(holiday.label)
+    else if weather.condition <> invalid
+        parts.Push(weather.condition)
+    end if
+    out = ""
+    for i = 0 to parts.Count() - 1
+        if i > 0 then out = out + " · "
+        out = out + parts[i]
+    end for
+    return out
+end function
+
+' SidebarWeather.holiday(): the holiday on the location's
+' local date, when decorations are on; invalid otherwise.
+function sbWeatherHoliday(weather as object, nowSec as longinteger) as dynamic
+    if weather = invalid then return invalid
+    if not weather.holidaysOn then return invalid
+    d = sbLocalDate(weather.utcOffsetSeconds, nowSec)
+    return sbHolidayOn(d.y, d.m, d.d, weather.countryCode)
+end function
+
+' ------------------------------------------------------------ holidays
+
+' Holidays.dayNumber: days since 1970-01-01 for a civil
+' date (java.time.LocalDate.toEpochDay), via the
+' days-from-civil algorithm (Howard Hinnant's, public
+' domain math).
+function sbDayNumber(y as integer, mo as integer, d as integer) as longinteger
+    yy = y
+    if mo <= 2 then yy = yy - 1
+    era = sbFloorDiv(yy, 400)
+    yoe = yy - era * 400
+    mp = mo + 9
+    if mo > 2 then mp = mo - 3
+    doy = (153 * mp + 2) \ 5 + d - 1
+    doe = yoe * 365 + yoe \ 4 - yoe \ 100 + doy
+    return era * 146097& + doe - 719468&
+end function
+
+' The civil date for a day number (civil-from-days).
+function sbCivilFromDays(z as longinteger) as object
+    zz = z + 719468&
+    era = sbFloorDivL(zz, 146097&)
+    doe = zz - era * 146097&
+    yoe = (doe - doe \ 1460& + doe \ 36524& - doe \ 146096&) \ 365&
+    y = yoe + era * 400&
+    doy = doe - (365& * yoe + yoe \ 4& - yoe \ 100&)
+    mp = (5& * doy + 2&) \ 153&
+    d = doy - (153& * mp + 2&) \ 5& + 1&
+    mm = mp + 3&
+    if mp >= 10& then mm = mp - 9&
+    if mm <= 2& then y = y + 1&
+    return { y: int(y), m: int(mm), d: int(d) }
+end function
+
+function sbFloorDiv(a as integer, b as integer) as integer
+    q = a \ b
+    if (a mod b) <> 0 and ((a < 0) <> (b < 0)) then q = q - 1
+    return q
+end function
+
+function sbFloorDivL(a as longinteger, b as longinteger) as longinteger
+    q = a \ b
+    if (a mod b) <> 0& and ((a < 0&) <> (b < 0&)) then q = q - 1&
+    return q
+end function
+
+' Holidays.localDate: the location's calendar date from
+' the server's utc offset.
+function sbLocalDate(utcOffsetSeconds as integer, nowSec as longinteger) as object
+    days = sbFloorDivL(nowSec + utcOffsetSeconds, 86400&)
+    return sbCivilFromDays(days)
+end function
+
+' The Java DayOfWeek value (Monday = 1 .. Sunday = 7) of a
+' day number: day 0 (1970-01-01) was a Thursday (4).
+function sbDayOfWeek(dayNum as longinteger) as integer
+    r = (dayNum + 3&) mod 7&
+    if r < 0& then r = r + 7&
+    return int(r) + 1
+end function
+
+' Holidays.nthWeekday: the day-of-month of the nth given
+' weekday (Java DayOfWeek value) of a month, 1-based n.
+function sbNthWeekday(y as integer, mo as integer, dayOfWeek as integer, n as integer) as integer
+    firstDow = sbDayOfWeek(sbDayNumber(y, mo, 1))
+    shift = (dayOfWeek - firstDow + 7) mod 7
+    return 1 + shift + (n - 1) * 7
+end function
+
+' Holidays.thanksgiving: US — the fourth Thursday of
+' November; CA — the second Monday of October; anywhere
+' else, none.
+function sbThanksgiving(y as integer, countryCode as string) as dynamic
+    cc = ucase(countryCode)
+    if cc = "US" then return { m: 11, d: sbNthWeekday(y, 11, 4, 4) }
+    if cc = "CA" then return { m: 10, d: sbNthWeekday(y, 10, 1, 2) }
+    return invalid
+end function
+
+' Holidays.on(y, m, d, countryCode): the holiday showing on
+' a date, as {id, label, isDay} — isDay is the day itself
+' (or its eve, where the eve is the big night) — or invalid.
+function sbHolidayOn(y as integer, mo as integer, d as integer, countryCode as string) as dynamic
+    today = sbDayNumber(y, mo, d)
+    halloween = sbDayNumber(y, 10, 31)
+    if today >= halloween - 7& and today <= halloween
+        return { id: "halloween", label: "Halloween", isDay: today = halloween }
+    end if
+    tg = sbThanksgiving(y, countryCode)
+    if tg <> invalid
+        day = sbDayNumber(y, tg.m, tg.d)
+        if today >= day - 3& and today <= day + 1&
+            return { id: "thanksgiving", label: "Thanksgiving", isDay: today = day }
+        end if
+    end if
+    if mo = 12 and d >= 18 and d <= 26
+        return { id: "christmas", label: "Christmas", isDay: d = 24 or d = 25 }
+    end if
+    if (mo = 12 and d = 31) or (mo = 1 and d = 1)
+        return { id: "new_year", label: "New Year's", isDay: mo = 12 }
+    end if
+    lunar = sbLunarNewYear(y)
+    if lunar <> invalid
+        day = sbDayNumber(y, lunar.m, lunar.d)
+        if today >= day - 1& and today <= day + 4&
+            return { id: "lunar_new_year", label: "Lunar New Year", isDay: today = day - 1& or today = day }
+        end if
+    end if
+    return invalid
+end function
+
+' Holidays' LUNAR_NEW_YEAR table, 2026-2040.
+function sbLunarNewYear(y as integer) as dynamic
+    table = {
+        "2026": { m: 2, d: 17 }, "2027": { m: 2, d: 6 }, "2028": { m: 1, d: 26 },
+        "2029": { m: 2, d: 13 }, "2030": { m: 2, d: 3 }, "2031": { m: 1, d: 23 },
+        "2032": { m: 2, d: 11 }, "2033": { m: 1, d: 31 }, "2034": { m: 2, d: 19 },
+        "2035": { m: 2, d: 8 }, "2036": { m: 1, d: 28 }, "2037": { m: 2, d: 15 },
+        "2038": { m: 2, d: 4 }, "2039": { m: 1, d: 24 }, "2040": { m: 2, d: 12 }
+    }
+    key = iplIntStr(y)
+    if table.DoesExist(key) then return table[key]
+    return invalid
+end function

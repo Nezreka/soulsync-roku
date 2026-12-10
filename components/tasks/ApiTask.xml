@@ -43,6 +43,11 @@
     <field id="baseUrl" type="string" value="" />
     <field id="token" type="string" value="" />
     <field id="tag" type="string" value="" />
+    <!-- caller-owned correlation stamp: the shell sets its
+         current epoch on every fetch and drops outcomes
+         stamped with an older one (a profile switch /
+         revocation supersedes in-flight calls) -->
+    <field id="epoch" type="integer" value="0" />
     <!-- outputs -->
     <field id="outcome" type="string" value="" />
     <field id="httpCode" type="integer" value="0" />

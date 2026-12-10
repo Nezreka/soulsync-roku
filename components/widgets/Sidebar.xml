@@ -1,15 +1,48 @@
 <?xml version="1.0" encoding="utf-8" ?>
+<!-- Sidebar — the TV player's navigation.
+     Translation of PlayerSidebar (PlayerShell.kt, Android main
+     dece11d) in its TV form: a collapsed floating glass pill on
+     the left edge (brand mark, profile avatar, Search, Home,
+     Menu) that expands, when focus lands on it, into the
+     floating drawer — profile header with the weather label,
+     the fixed places, the WATCH and LISTEN sections in the
+     profile's own order, and the footer. The data model is
+     built by source/player/sidebarlogic.brs; this component
+     only renders it and owns the focus/scroll model.
+     Static containers only: every row is built by Sidebar.brs.
+
+     DIVERGENCE (shell geometry): Android's pill floats over
+     full-bleed content and non-spotlight pages inset 68 dp for
+     it; the Roku shell keeps the 300 px sidebar zone the Home
+     screen was built against (contentRoot at x=300), so the
+     pill rests in that zone and the expanded drawer (396 px,
+     Android's 264 dp) overlays the content's first 96 px
+     behind the same full-screen dim Android draws. -->
 <component name="Sidebar" extends="Group">
   <interface>
-    <field id="selectedDestination" type="string" onChange="onSelectedDestination" />
+    <!-- the shell's sidebar inputs (one AA, replaced whole):
+         {settings, serverPrefs, libraries, isAdmin, isGuest,
+         watchingCount, notifyCount, profileName, avatarUrl,
+         serverName, weatherLabel, railHidden, current} —
+         see Sidebar.brs' header for the derivation -->
+    <field id="modelData" type="assocarray" onChange="onModelData" />
+    <!-- a row was chosen: {dest, id, mediaType, label} -->
+    <field id="selectedDestination" type="assocarray" alwaysNotify="true" />
+    <!-- the collapse toggle row was chosen: the shell flips
+         its railHidden state and hands a new model back -->
+    <field id="railToggled" type="boolean" alwaysNotify="true" />
+    <function name="expandSidebar" />
+    <function name="collapseSidebar" />
   </interface>
   <children>
-    <Rectangle width="300" height="1080" color="0x101017FF" />
-    <Label text="SoulSync" translation="[36,48]" width="228" height="44"
-           horizAlign="left" color="0xF4F5F7FF"
-           font="font:LargeBoldSystemFont" />
-    <LabelList id="navList" translation="[24,140]" itemSize="[252,64]"
-               itemSpacing="[0,8]" numRows="10" focusFootprint="true" />
+    <Rectangle id="scrim" width="1920" height="1080" color="0x00000085" visible="false" />
+    <Group id="pillGroup" />
+    <Group id="drawerGroup" visible="false">
+      <Rectangle id="drawerBg" translation="[21,21]" width="396" height="1038" color="0x0A0C15F6" />
+      <Group id="headerGroup" />
+      <Group id="profileGroup" />
+      <Group id="listGroup" />
+    </Group>
   </children>
   <script type="text/brightscript" uri="pkg:/components/widgets/Sidebar.brs" />
 </component>

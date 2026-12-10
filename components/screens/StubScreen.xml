@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- StubScreen: the shell's placeholder for a destination
+     whose screen is a later milestone. Android navigates to
+     the real screen (PlayerContent in PlayerShell.kt); until
+     the Roku port builds it, the shell routes here so the
+     shell state (current destination, sidebar selection,
+     focus) stays truthful instead of silently staying on
+     Home. Clearly a stub: the destination's own label on the
+     bare canvas, nothing dressed up as the real page.
+     TODO(milestone: screens): one real screen per destination
+     replaces this, destination by destination. -->
+<component name="StubScreen" extends="Group">
+  <interface>
+    <field id="labelText" type="string" value="" onChange="onLabelText" />
+  </interface>
+  <children>
+    <Rectangle width="1620" height="1080" color="0x07070AFF" />
+    <Label id="titleLabel" translation="[0,470]" width="1620" height="60"
+           horizAlign="center" vertAlign="center" color="0xF4F5F7FF"
+           font="font:LargeBoldSystemFont" text="" />
+    <Label translation="[0,545]" width="1620" height="34"
+           horizAlign="center" vertAlign="center" color="0x9AA0AAFF"
+           font="font:SmallSystemFont" text="This screen is a later milestone." />
+  </children>
+  <script type="text/brightscript" uri="StubScreen.brs" />
+</component>

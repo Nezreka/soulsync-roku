@@ -2,12 +2,48 @@
 <component name="MainScene" extends="Scene">
   <interface>
     <function name="handleDeepLink" />
+    <!-- re-derive every profile-scoped shell value (the
+         profile-switch epoch reset; see MainScene.brs) -->
+    <function name="refreshShell" />
+    <!-- the exit-confirm dialog's Exit App choice: main.brs
+         observes this and ends the channel (Android's
+         Activity.finish()) -->
+    <field id="exitApp" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <children>
     <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />
-    <Sidebar id="sidebar" translation="[0,0]" />
     <Group id="contentRoot" translation="[300,0]" />
+    <!-- the sidebar renders after the content: its expanded
+         drawer (and the dim under it) overlay the page, as
+         on Android TV -->
+    <Sidebar id="sidebar" translation="[0,0]" />
     <PairingScreen id="pairingScreen" visible="false" />
+    <!-- the exit-confirm dialog (TvCinemaExitConfirmDialog):
+         Back on the TV sidebar asks before the app closes.
+         Flat panel for Android's gradient (the port's
+         standing SceneGraph note); the copy and the Stay /
+         Exit App choices are Android's, Stay focused first. -->
+    <Group id="exitConfirm" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000B2" />
+      <Rectangle translation="[540,300]" width="840" height="480" color="0xFA141828" />
+      <Poster id="exitBrand" translation="[925,336]" width="70" height="70"
+              loadWidth="140" loadHeight="140" loadDisplayMode="scaleToFit"
+              uri="pkg:/images/icon_side_hd.png" />
+      <Label translation="[540,436]" width="840" height="52" horizAlign="center"
+             vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont"
+             text="Exit SoulSync?" />
+      <Label translation="[540,492]" width="840" height="34" horizAlign="center"
+             vertAlign="center" color="0xFFFFFFAD" font="font:SmallSystemFont"
+             text="Are you sure you want to close the app?" />
+      <Rectangle id="exitStayBg" translation="[620,586]" width="330" height="72" color="0xFFFFFFFF" />
+      <Label id="exitStayLabel" translation="[620,586]" width="330" height="72"
+             horizAlign="center" vertAlign="center" color="0x0B0D14FF"
+             font="font:MediumBoldSystemFont" text="Stay" />
+      <Rectangle id="exitExitBg" translation="[970,586]" width="330" height="72" color="0x28EF4444" />
+      <Label id="exitExitLabel" translation="[970,586]" width="330" height="72"
+             horizAlign="center" vertAlign="center" color="0xFFFFFFFF"
+             font="font:MediumBoldSystemFont" text="Exit App" />
+    </Group>
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
 </component>

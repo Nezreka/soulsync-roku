@@ -20,6 +20,10 @@
     <!-- shell chrome signals (top bar state) -->
     <field id="hasHero" type="boolean" value="false" />
     <field id="scrolled" type="boolean" value="false" />
+    <!-- the catalog's own-page libraries (HomeWarmCache
+         .ownPageLibraries): the shell's sidebar lists them;
+         republished whenever the catalog lands or changes -->
+    <field id="ownPageLibraries" type="array" />
     <!-- the shell (profile sheet) opens the layout editor by
          setting this once Home is up -->
     <field id="openEditorInitially" type="boolean" value="false" onChange="onOpenEditorInitially" />

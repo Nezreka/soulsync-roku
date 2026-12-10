@@ -953,7 +953,9 @@ function hmDefaultSettings() as object
         still_watching_after: 3,
         show_movie_ratings: false,
         show_tv_episode_count: true,
-        show_year_on_cards: true
+        show_year_on_cards: true,
+        sidebar_order: [],
+        sidebar_hidden: []
     }
 end function
 
@@ -972,6 +974,27 @@ function hmParseSettings(data as dynamic) as object
     ' canvas from these; Home reads the accent for its own marks
     out.accent_color = hmPrimStr(s.accent_color)
     out.canvas_theme = hmPrimStr(s.canvas_theme)
+    ' the sidebar's places in this profile's own order / left out
+    ' (PlayerSettings.sidebarOrder / sidebarHidden); the shell
+    ' combines them with the server's in sidebarlogic.brs
+    ' (effectiveSidebarOrder / effectiveSidebarHidden). Lenient
+    ' per element, like the rest of this parse: a non-string
+    ' entry is skipped, never a failed decode.
+    out.sidebar_order = hmStringList(s.sidebar_order)
+    out.sidebar_hidden = hmStringList(s.sidebar_hidden)
+    return out
+end function
+
+' A JSON array read as a list of strings: non-array -> empty,
+' non-string elements skipped (the manual-parse house style;
+' kotlinx would fail the whole list on a mistyped element).
+function hmStringList(v as dynamic) as object
+    out = []
+    if v = invalid or type(v) <> "roArray" then return out
+    for each el in v
+        t = type(el)
+        if t = "String" or t = "roString" then out.Push(el)
+    end for
     return out
 end function
 
@@ -987,6 +1010,18 @@ function hmAccentFor(settings as object) as object
     if name = "rose" then return { accent: &hF43F5EFF, accentLight: &hFB7185FF }
     if name = "crimson" then return { accent: &hE50914FF, accentLight: &hF83842FF }
     return { accent: &h1DB954FF, accentLight: &h1ED760FF }
+end function
+
+' the accent as a SceneGraph color string (RRGGBBAA)
+function hmAccentHex(settings as object) as string
+    name = ""
+    if settings <> invalid then name = lcase(hmPrimStr(settings.accent_color))
+    if name = "violet" then return "0xA855F7FF"
+    if name = "ocean" then return "0x38BDF8FF"
+    if name = "amber" then return "0xF59E0BFF"
+    if name = "rose" then return "0xF43F5EFF"
+    if name = "crimson" then return "0xE50914FF"
+    return "0x1DB954FF"
 end function
 
 ' the accent light as a SceneGraph color string (RRGGBBAA)
