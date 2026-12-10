@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- SettingsScreen: the Player Settings destination —
+     Android's TV settings face: a six-category rail on
+     the left, the selected category's cards on the right.
+     Translation of app/player PlayerSettingsScreen.kt
+     (TvSettingsScreen / TvSettingsRail) at Android main
+     dece11d (0.8.4). Study: docs/pages/player-settings.md. -->
+<component name="SettingsScreen" extends="Group">
+  <interface>
+    <field id="themeData" type="assocarray" alwaysNotify="true" onChange="onThemeData" />
+    <field id="guestFlag" type="boolean" value="false" />
+    <field id="deviceRevoked" type="boolean" value="false" alwaysNotify="true" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <field id="settingsChanged" type="assocarray" alwaysNotify="true" />
+    <field id="unpairRequest" type="boolean" value="false" alwaysNotify="true" />
+    <field id="openCategory" type="string" value="" />
+    <function name="startSettings" />
+  </interface>
+  <children>
+    <Rectangle id="canvas" width="1620" height="1080" color="0x000000FF" />
+    <Rectangle id="wash" width="1620" height="1080" color="0x00000000" />
+    <Group id="railGroup" translation="[93,24]">
+      <Label id="railTitle" width="248" height="34" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" text="Settings" />
+      <Label id="railProfile" translation="[0,40]" width="248" height="24" font="font:SmallBoldSystemFont" color="0xFFFFFF8F" text="" />
+      <Label id="savedBadge" translation="[0,72]" width="248" height="24" font="font:SmallBoldSystemFont" color="0xFFFFFFFF" text="Saved" visible="false" />
+      <Group id="railRows" translation="[0,120]" />
+    </Group>
+    <Group id="rowsClip" translation="[365,40]" clippingRect="[0,0,1225,1000]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="modalGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000B3" />
+      <Rectangle id="modalPanel" translation="[360,320]" width="900" height="440" color="0x14181FFF" />
+      <Group id="modalRows" translation="[360,320]" />
+    </Group>
+    <Timer id="badgeTimer" duration="1.8" repeat="false" />
+    <Timer id="commTimer" duration="3" repeat="true" />
+  </children>
+  <script type="text/brightscript" uri="SettingsScreen.brs" />
+</component>

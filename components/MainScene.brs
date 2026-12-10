@@ -73,22 +73,73 @@ sub init()
     m.exitStayLabel = m.top.findNode("exitStayLabel")
     m.exitExitBg = m.top.findNode("exitExitBg")
     m.exitExitLabel = m.top.findNode("exitExitLabel")
+    m.sheetGroup = m.top.findNode("profileSheet")
+    m.sheetPanel = m.top.findNode("sheetPanel")
+    m.sheetRows = m.top.findNode("sheetRows")
+    m.gateGroup = m.top.findNode("profileGate")
+    m.gateBg = m.top.findNode("gateBg")
+    m.gateRows = m.top.findNode("gateRows")
+    m.credGroup = m.top.findNode("credOverlay")
+    m.credPanel = m.top.findNode("credPanel")
+    m.credHeading = m.top.findNode("credHeading")
+    m.credErrorLabel = m.top.findNode("credError")
+    m.credKeyboard = m.top.findNode("credKeyboard")
+    m.credBox = msTextBox(m.credKeyboard)
+    if m.credBox <> invalid then m.credBox.secureMode = true
+    m.credSubmitBtn = m.top.findNode("credSubmitBtn")
+    m.credSubmitBg = m.top.findNode("credSubmitBg")
+    m.credSubmitLabel = m.top.findNode("credSubmitLabel")
+    m.credCancelBtn = m.top.findNode("credCancelBtn")
+    m.credCancelBg = m.top.findNode("credCancelBg")
+    m.credCancelLabel = m.top.findNode("credCancelLabel")
+    m.credSubmitBtn.observeField("focusedChild", "onCredFocusChanged")
+    m.credCancelBtn.observeField("focusedChild", "onCredFocusChanged")
     m.homeScreen = invalid
     m.stubScreen = invalid
     m.baseLibrary = invalid
     m.baseMusic = invalid
     m.baseUtility = invalid
+    m.baseDownloads = invalid
+    m.baseSettings = invalid
     m.screenStack = []
     m.baseKind = "home"
     m.activeNode = invalid
     m.focusTarget = ""
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     m.onStub = false
-    m.profileStubOpen = false
-    m.profileReturnOnStub = false
-    m.profileReturnLabel = ""
     m.exitOpen = false
     m.exitChoice = "stay"
+    ' profile sheet + gate state (docs/pages/profiles.md)
+    m.sheetOpen = false
+    m.sheetProfiles = []
+    m.sheetLoaded = false
+    m.sheetError = ""
+    m.sheetBusy = false
+    m.sheetStops = []
+    m.sheetIdx = 0
+    m.sheetFocusRect = invalid
+    m.sheetCredFor = invalid
+    m.sheetPin = ""
+    m.sheetServerName = ""
+    m.sheetLookupId = ""
+    m.gateOpen = false
+    m.gatePicked = false
+    m.gateMode = "loading"
+    m.gateProfiles = []
+    m.gateStops = []
+    m.gateIdx = 0
+    m.gateFocusRect = invalid
+    m.gateError = ""
+    m.gateRetries = 0
+    m.gateTarget = invalid
+    m.gatePin = ""
+    m.switchBusy = false
+    m.switchContext = ""
+    m.switchProfile = invalid
+    m.pfTasks = {}
+    m.credOpen = false
+    m.credContext = ""
+    m.credProfile = invalid
     m.shellEpoch = 0
     m.railHidden = false
     resetShellState()
@@ -103,6 +154,12 @@ sub init()
     m.weatherTimer.repeat = true
     m.weatherTimer.observeField("fire", "onWeatherTimer")
     m.top.appendChild(m.weatherTimer)
+
+    m.gateRetryTimer = CreateObject("roSGNode", "Timer")
+    m.gateRetryTimer.duration = 1.2
+    m.gateRetryTimer.repeat = false
+    m.gateRetryTimer.observeField("fire", "onGateRetryTimer")
+    m.top.appendChild(m.gateRetryTimer)
 
     m.sidebar.observeField("selectedDestination", "onDestinationSelected")
     m.sidebar.observeField("railToggled", "onRailToggled")
@@ -161,6 +218,23 @@ end sub
 
 sub showShell()
     m.pairingScreen.visible = false
+    ' The "Who's watching?" gate (ProfileGate.shouldShow):
+    ' until a profile is picked this launch, a paired
+    ' device whose auto-sign-in pick is not the paired
+    ' profile stands at the gate instead of the shell.
+    record = vaultLoad()
+    if record <> invalid
+        autoId = dpAutoSignInProfile(record.lookup_id)
+        if pfGateShouldShow(m.gatePicked, autoId, record.profile_id)
+            beginGate(record)
+            return
+        end if
+    end if
+    proceedShell()
+end sub
+
+sub proceedShell()
+    m.pairingScreen.visible = false
     m.sidebar.visible = true
     ensureHome()
     if m.homeScreen <> invalid
@@ -203,7 +277,6 @@ function refreshShell() as boolean
     m.serverName = keepServerName
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     m.onStub = false
-    m.profileStubOpen = false
     clearStack()
     if m.baseLibrary <> invalid
         m.contentRoot.removeChild(m.baseLibrary)
@@ -220,6 +293,14 @@ function refreshShell() as boolean
     if m.baseUtility <> invalid
         m.contentRoot.removeChild(m.baseUtility)
         m.baseUtility = invalid
+    end if
+    if m.baseDownloads <> invalid
+        m.contentRoot.removeChild(m.baseDownloads)
+        m.baseDownloads = invalid
+    end if
+    if m.baseSettings <> invalid
+        m.contentRoot.removeChild(m.baseSettings)
+        m.baseSettings = invalid
     end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
@@ -247,6 +328,8 @@ sub applyShellTheme()
     if m.baseLibrary <> invalid then m.baseLibrary.themeData = m.theme
     if m.baseListening <> invalid then m.baseListening.themeData = m.theme
     if m.baseUtility <> invalid then m.baseUtility.themeData = m.theme
+    if m.baseDownloads <> invalid then m.baseDownloads.themeData = m.theme
+    if m.baseSettings <> invalid then m.baseSettings.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -504,6 +587,8 @@ function activeScreenNode() as object
     if m.baseKind = "music" and m.baseMusic <> invalid then return m.baseMusic
     if m.baseKind = "listening" and m.baseListening <> invalid then return m.baseListening
     if m.baseKind = "utility" and m.baseUtility <> invalid then return m.baseUtility
+    if m.baseKind = "downloads" and m.baseDownloads <> invalid then return m.baseDownloads
+    if m.baseKind = "settings" and m.baseSettings <> invalid then return m.baseSettings
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -536,10 +621,11 @@ sub showHomeScreen()
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
-    m.profileStubOpen = false
     if m.homeScreen <> invalid
         activateNode(m.homeScreen)
         m.homeScreen.callFunc("startHome")
@@ -557,12 +643,13 @@ sub showStub(label as string)
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
     activateNode(m.stubScreen)
     m.onStub = true
-    m.profileStubOpen = false
 end sub
 
 ' The LibraryScreen base for Movies / TV Shows / a
@@ -587,10 +674,11 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
-    m.profileStubOpen = false
     m.baseLibrary.kind = kind
     m.baseLibrary.libraryId = libraryId
     m.baseLibrary.pageTitle = title
@@ -623,10 +711,11 @@ sub showMusicBase(startOnPlaylists as boolean)
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
-    m.profileStubOpen = false
     m.baseMusic.startOnPlaylists = startOnPlaylists
     m.baseMusic.themeData = m.theme
     activateNode(m.baseMusic)
@@ -658,10 +747,11 @@ sub showListeningBase(kind as string)
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "listening"
     m.onStub = false
-    m.profileStubOpen = false
     m.baseListening.kind = kind
     m.baseListening.guestFlag = m.isGuest
     m.baseListening.themeData = m.theme
@@ -695,15 +785,109 @@ sub showUtilityBase(mode as string)
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false
     if m.baseMusic <> invalid then m.baseMusic.visible = false
     if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "utility"
     m.onStub = false
-    m.profileStubOpen = false
     m.baseUtility.mode = mode
     m.baseUtility.guestFlag = m.isGuest
     m.baseUtility.themeData = m.theme
     activateNode(m.baseUtility)
     m.baseUtility.callFunc("startUtility")
+end sub
+
+' The DownloadsScreen base for the Downloads and Users &
+' Downloads sidebar destinations (clearToRoot, like every
+' sidebar selection). One instance serves both modes;
+' startDownloads reloads it for the mode asked for.
+sub showDownloadsBase(mode as string)
+    if m.baseDownloads = invalid
+        dl = CreateObject("roSGNode", "DownloadsScreen")
+        if dl = invalid
+            showHomeScreen()
+            return
+        end if
+        dl.visible = false
+        m.contentRoot.appendChild(dl)
+        dl.observeField("deviceRevoked", "onScreenRevoked")
+        dl.observeField("navigateRequest", "onNavigateEvent")
+        m.baseDownloads = dl
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "downloads"
+    m.onStub = false
+    m.baseDownloads.mode = mode
+    m.baseDownloads.guestFlag = m.isGuest
+    m.baseDownloads.themeData = m.theme
+    activateNode(m.baseDownloads)
+    m.baseDownloads.callFunc("startDownloads")
+end sub
+
+' The SettingsScreen base for the Player Settings
+' destination (clearToRoot). `category` is "" for the
+' default entry (Playback, or Notifications when a
+' notification route asked for it — the screen reads its
+' openCategory field at start).
+sub showSettingsBase(category as string)
+    if m.baseSettings = invalid
+        st = CreateObject("roSGNode", "SettingsScreen")
+        if st = invalid
+            showHomeScreen()
+            return
+        end if
+        st.visible = false
+        m.contentRoot.appendChild(st)
+        st.observeField("deviceRevoked", "onScreenRevoked")
+        st.observeField("navigateRequest", "onNavigateEvent")
+        st.observeField("settingsChanged", "onSettingsChangedEvent")
+        st.observeField("unpairRequest", "onUnpairRequestEvent")
+        m.baseSettings = st
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "settings"
+    m.onStub = false
+    m.baseSettings.openCategory = category
+    m.baseSettings.guestFlag = m.isGuest
+    m.baseSettings.themeData = m.theme
+    activateNode(m.baseSettings)
+    m.baseSettings.callFunc("startSettings")
+end sub
+
+' The Settings screen's saves land here: the full
+' settings object replaces the shell's copy (the sidebar
+' order/hidden and the theme re-derive from it), exactly
+' as a settings fetch landing does.
+sub onSettingsChangedEvent(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or node <> m.baseSettings then return
+    changed = node.settingsChanged
+    if changed = invalid or type(changed) <> "roAssociativeArray" then return
+    m.shellSettings = changed
+    applyShellTheme()
+    applySidebarModel()
+end sub
+
+sub onUnpairRequestEvent(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or node <> m.baseSettings then return
+    if node.unpairRequest = true then unpairToPairing()
 end sub
 
 ' A MusicDetailScreen pushed over the current screen
@@ -798,44 +982,874 @@ sub pushStubScreen(label as string)
     focusContent()
 end sub
 
-' The profile placeholder borrows the stub screen the
-' way Android's profile sheet borrows the page: a modal
-' over the current screen. Navigation state — the current
-' destination, which screen is underneath — is untouched,
-' and closing it restores the page the user was on.
-sub openProfileStub()
-    ensureStub()
-    if m.stubScreen = invalid then return
-    if not m.profileStubOpen
-        ' the modal borrows the stub over the ACTIVE
-        ' screen (base or stack top); the base stub's own
-        ' label is restored when the base is the stub
-        m.profileReturnOnStub = (m.baseKind = "stub" and m.screenStack.Count() = 0)
-        m.profileReturnLabel = ""
-        if m.profileReturnOnStub then m.profileReturnLabel = m.stubScreen.labelText
-        m.profileStubOpen = true
+' ------------------------------------------------------------ profiles
+' The profile sheet, the "Who's watching?" gate, and the
+' credential steps (docs/pages/profiles.md; the data
+' layer is source/player/profilelogic.brs). The sheet is
+' a modal over the current page like Android's: the
+' destination underneath is untouched, and closing it
+' restores the page the user was on.
+
+function msTextBox(keyboard as object) as dynamic
+    ' Keyboard-family nodes expose their TextEditBox
+    ' through the textEditBox field (PairingScreen's
+    ' keyboardTextBox pattern).
+    if keyboard = invalid then return invalid
+    tbox = keyboard.textEditBox
+    if tbox = invalid then tbox = keyboard.findNode("textEditBox")
+    return tbox
+end function
+
+function msFontFor(size as integer, bold as boolean) as string
+    if size <= 14
+        if bold then return "font:SmallestBoldSystemFont"
+        return "font:SmallestSystemFont"
     end if
-    if m.activeNode <> invalid and m.activeNode <> m.stubScreen then m.activeNode.visible = false
-    m.stubScreen.labelText = m.profileName
-    m.stubScreen.visible = true
+    if size <= 19
+        if bold then return "font:SmallBoldSystemFont"
+        return "font:SmallSystemFont"
+    end if
+    if size <= 26
+        if bold then return "font:MediumBoldSystemFont"
+        return "font:MediumSystemFont"
+    end if
+    if bold then return "font:LargeBoldSystemFont"
+    return "font:LargeSystemFont"
+end function
+
+function msLabel(text as string, x as integer, y as integer, w as integer, size as integer, color as string, bold as boolean, align as string) as object
+    lbl = CreateObject("roSGNode", "Label")
+    lbl.text = text
+    lbl.translation = [x, y]
+    lbl.width = w
+    lbl.height = size + 12
+    lbl.font = msFontFor(size, bold)
+    lbl.color = color
+    lbl.horizAlign = align
+    lbl.vertAlign = "center"
+    lbl.wrap = true
+    lbl.lineSpacing = 2
+    return lbl
+end function
+
+function msRect(x as integer, y as integer, w as integer, h as integer, color as string) as object
+    r = CreateObject("roSGNode", "Rectangle")
+    r.translation = [x, y]
+    r.width = w
+    r.height = h
+    r.color = color
+    return r
+end function
+
+function msInitial(name as string) as string
+    if name = "" then return ""
+    return ucase(left(name, 1))
+end function
+
+' The profile fetches/switch run on their own ApiTasks
+' (the shell's fireShellApi is GET-only): outcomes are
+' read with the http code + raw body, which the switch
+' error mapping needs.
+sub fireProfileTask(tag as string, op as string, path as string, body as string)
+    ' One live task per tag: a re-fire (the gate's retry
+    ' timer above all) stops the previous task first, so
+    ' two same-tag fetches can never race their settles.
+    prev = m.pfTasks[tag]
+    if prev <> invalid
+        prev.control = "stop"
+        if prev.getParent() <> invalid then m.top.removeChild(prev)
+        m.pfTasks.Delete(tag)
+    end if
+    task = CreateObject("roSGNode", "ApiTask")
+    if task = invalid then return
+    m.top.appendChild(task)
+    task.epoch = m.shellEpoch
+    task.tag = tag
+    task.operation = op
+    task.path = path
+    task.body = body
+    task.observeField("state", "onProfileTaskState")
+    m.pfTasks[tag] = task
+    task.callFunc("startTask")
 end sub
 
-sub closeProfileStub()
-    m.profileStubOpen = false
-    if m.stubScreen = invalid then return
-    if m.profileReturnOnStub
-        m.stubScreen.labelText = m.profileReturnLabel
-        m.stubScreen.visible = true
+sub onProfileTaskState(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then return
+    if task.state <> "done" then return
+    tag = task.tag
+    epoch = task.epoch
+    outcome = task.outcome
+    data = task.data
+    code = task.httpCode
+    if m.pfTasks[tag] = task then m.pfTasks.Delete(tag)
+    m.top.removeChild(task)
+    if epoch <> m.shellEpoch then return
+    if tag = "pfGateList" then settleGateList(outcome, data)
+    if tag = "pfSheetList" then settleSheetList(outcome, data)
+    if tag = "pfSwitch" then settleSwitch(outcome, data, code)
+end sub
+
+' ------------------------------------------------------------ the gate
+
+sub beginGate(record as object)
+    m.gateOpen = true
+    m.gateMode = "loading"
+    m.gateProfiles = []
+    m.gateError = ""
+    m.gateRetries = 0
+    m.gateTarget = invalid
+    m.gatePin = ""
+    m.sidebar.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.gateBg.color = m.theme.bg
+    m.gateGroup.visible = true
+    renderGate()
+    fireProfileTask("pfGateList", "get", "/api/devices/me/switch-profiles", "")
+    m.gateGroup.setFocus(true)
+    m.focusTarget = "gate"
+end sub
+
+sub resolveGateSkip()
+    ' WhoIsWatching's skip paths (empty list, final
+    ' failure): the gate never locks anyone out.
+    m.gatePicked = true
+    m.gateOpen = false
+    m.gateGroup.visible = false
+    proceedShell()
+end sub
+
+sub onGateRetryTimer()
+    if not m.gateOpen then return
+    fireProfileTask("pfGateList", "get", "/api/devices/me/switch-profiles", "")
+end sub
+
+sub settleGateList(outcome as string, data as dynamic)
+    if not m.gateOpen then return
+    if outcome = "unauthorized"
+        ' WhoIsWatching: a revoked device at the gate
+        ' takes the skip path (onSkip), never an unpair —
+        ' the gate is a launch convenience, not a lockout.
+        resolveGateSkip()
+        return
+    end if
+    if outcome = "success"
+        profiles = pfParseSwitchProfiles(data)
+        if profiles.count() = 0
+            resolveGateSkip()
+            return
+        end if
+        m.gateProfiles = profiles
+        m.gateMode = "tiles"
+        m.gateIdx = pfPickerTarget(profiles)
+        if m.gateIdx < 0 then m.gateIdx = 0
+        renderGate()
+        return
+    end if
+    if m.gateRetries < 4
+        m.gateRetries = m.gateRetries + 1
+        m.gateRetryTimer.control = "start"
     else
-        m.stubScreen.visible = false
-        if m.activeNode <> invalid then m.activeNode.visible = true
+        resolveGateSkip()
+    end if
+end sub
+
+sub renderGate()
+    m.gateRows.removeChildrenIndex(m.gateRows.getChildCount(), 0)
+    m.gateStops = []
+    m.gateFocusRect = invalid
+    title = msLabel("Who's watching?", 0, 240, 1920, 40, m.theme.text_primary, true, "center")
+    m.gateRows.appendChild(title)
+    if m.gateMode = "loading"
+        sub1 = msLabel("Loading…", 0, 320, 1920, 20, m.theme.text_secondary, false, "center")
+        m.gateRows.appendChild(sub1)
+        return
+    end if
+    if m.gateMode = "pin"
+        renderPinPad(m.gateRows, 660, 330, m.gateTarget, m.gatePin, m.gateError, "gate")
+        paintGateFocus()
+        return
+    end if
+    sub2 = msLabel("Pick your profile", 0, 306, 1920, 20, m.theme.text_secondary, false, "center")
+    m.gateRows.appendChild(sub2)
+    if m.gateError <> ""
+        err = msLabel(m.gateError, 0, 348, 1920, 17, m.theme.danger, false, "center")
+        m.gateRows.appendChild(err)
+    end if
+    profiles = m.gateProfiles
+    tileW = 220
+    gap = 28
+    totalW = profiles.count() * tileW + (profiles.count() - 1) * gap
+    startX = (1920 - totalW) \ 2
+    for i = 0 to profiles.count() - 1
+        p = profiles[i]
+        x = startX + i * (tileW + gap)
+        y = 430
+        bg = m.theme.panel_solid
+        if p.active then bg = thAlpha(m.theme.accent, "38")
+        tile = msRect(x, y, tileW, 250, bg)
+        m.gateRows.appendChild(tile)
+        m.gateStops.Push({ x: x, y: y, w: tileW, h: 250, action: "tile", data: p })
+        av = msRect(x + 70, y + 28, 80, 80, thAlpha(m.theme.accent, "66"))
+        m.gateRows.appendChild(av)
+        ini = msLabel(msInitial(p.name), x + 70, y + 44, 80, 30, m.theme.text_primary, true, "center")
+        m.gateRows.appendChild(ini)
+        nm = msLabel(p.name, x + 10, y + 126, tileW - 20, 22, m.theme.text_primary, true, "center")
+        m.gateRows.appendChild(nm)
+        subText = ""
+        if p.active
+            subText = "Last here"
+        else if p.guest
+            subText = "Watch and listen"
+        end if
+        if p.needs <> "" or p.isAdmin
+            lockText = "Password"
+            if p.needs = "pin" then lockText = "PIN"
+            if subText <> "" then subText = subText + " · "
+            subText = subText + lockText
+        end if
+        if subText <> ""
+            sb = msLabel(subText, x + 10, y + 168, tileW - 20, 15, m.theme.text_secondary, false, "center")
+            m.gateRows.appendChild(sb)
+        end if
+    end for
+    paintGateFocus()
+end sub
+
+sub paintGateFocus()
+    if m.gateFocusRect <> invalid
+        if m.gateFocusRect.getParent() <> invalid then m.gateFocusRect.getParent().removeChild(m.gateFocusRect)
+        m.gateFocusRect = invalid
+    end if
+    if m.gateStops.count() = 0 then return
+    if m.gateIdx >= m.gateStops.count() then m.gateIdx = m.gateStops.count() - 1
+    if m.gateIdx < 0 then m.gateIdx = 0
+    stp = m.gateStops[m.gateIdx]
+    fr = msRect(stp.x - 5, stp.y - 5, stp.w + 10, stp.h + 10, thAlpha(m.theme.accent, "3A"))
+    m.gateRows.appendChild(fr)
+    m.gateFocusRect = fr
+end sub
+
+' The PIN pad, shared by the gate and the sheet's inline
+' credential card (PinPad): slots of max(4, len) dots,
+' the 1-9 / del / 0 / ok grid. Stops go to the caller's
+' list (m.gateStops for "gate", m.sheetStops for
+' "sheet"); coordinates are the caller's space (the
+' gate's rows are scene-space, the sheet's are
+' panel-space, and the caller passes the origin).
+' DIVERGENCE (marked): the pad below serves both PIN
+' contexts. The GATE's pad is Android's own (WhoIs
+' Watching's PinPad). The SHEET's PIN entry on Android
+' is an inline masked text field (ProfileMenuSheet's
+' OutlinedTextField with PasswordVisualTransformation
+' and a NumberPassword keyboard) — the port answers it
+' with this pad instead. The contract is equivalent
+' (digits in, the same switch call out); the form is
+' not Android's. Same family as the password
+' MiniKeyboard divergence in openCred.
+sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string, context as string)
+    heading = "Enter " + profile.name + "'s PIN"
+    hw = 600
+    if context = "sheet" then hw = 828
+    hd = msLabel(heading, x0, y0, hw, 24, m.theme.text_primary, true, "center")
+    rows.appendChild(hd)
+    slots = len(pin)
+    if slots < 4 then slots = 4
+    dots = ""
+    for i = 1 to slots
+        if i <= len(pin)
+            dots = dots + "● "
+        else
+            dots = dots + "○ "
+        end if
+    end for
+    dt = msLabel(hmTrim(dots), x0, y0 + 48, hw, 26, m.theme.text_primary, true, "center")
+    rows.appendChild(dt)
+    ey = y0 + 92
+    if errText <> ""
+        er = msLabel(errText, x0, ey, hw, 16, m.theme.danger, false, "center")
+        rows.appendChild(er)
+    end if
+    keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
+    gridW = 3 * 110 + 2 * 14
+    gx = x0 + (hw - gridW) \ 2
+    gy = ey + 30
+    for i = 0 to keys.count() - 1
+        col = i mod 3
+        rowI = i \ 3
+        kx = gx + col * 124
+        ky = gy + rowI * 84
+        bgRect = msRect(kx, ky, 110, 70, m.theme.panel_solid)
+        rows.appendChild(bgRect)
+        kLabel = keys[i]
+        if kLabel = "del" then kLabel = "Del"
+        if kLabel = "ok" then kLabel = "OK"
+        kl = msLabel(kLabel, kx, ky + 16, 110, 22, m.theme.text_primary, true, "center")
+        rows.appendChild(kl)
+        stopRec = { x: kx, y: ky, w: 110, h: 70, action: "pinkey", data: keys[i] }
+        if context = "gate"
+            m.gateStops.Push(stopRec)
+        else
+            m.sheetStops.Push(stopRec)
+        end if
+    end for
+end sub
+
+function gateKey(key as string) as boolean
+    if m.gateMode = "pin"
+        if key = "back"
+            m.gateMode = "tiles"
+            m.gatePin = ""
+            m.gateError = ""
+            m.gateIdx = pfPickerTarget(m.gateProfiles)
+            if m.gateIdx < 0 then m.gateIdx = 0
+            renderGate()
+            return true
+        end if
+        return pinPadKey(key, "gate")
+    end if
+    if m.gateMode = "tiles"
+        if key = "left"
+            if m.gateIdx > 0
+                m.gateIdx = m.gateIdx - 1
+                paintGateFocus()
+            end if
+            return true
+        end if
+        if key = "right"
+            if m.gateIdx < m.gateStops.count() - 1
+                m.gateIdx = m.gateIdx + 1
+                paintGateFocus()
+            end if
+            return true
+        end if
+        if key = "OK"
+            if m.gateStops.count() > 0 and not m.switchBusy
+                gateChoose(m.gateStops[m.gateIdx].data)
+            end if
+            return true
+        end if
+        ' the gate is modal: nothing else reaches the shell
+        return true
+    end if
+    return true
+end function
+
+' Grid navigation + entry over a rendered PIN pad;
+' `context` selects whose pin/state the keys edit.
+function pinPadKey(key as string, context as string) as boolean
+    idx = 0
+    pin = ""
+    stops = []
+    if context = "gate"
+        idx = m.gateIdx
+        pin = m.gatePin
+        stops = m.gateStops
+    else
+        idx = m.sheetIdx
+        pin = m.sheetPin
+        stops = m.sheetStops
+    end if
+    if key = "left" or key = "right" or key = "up" or key = "down"
+        col = idx mod 3
+        rowI = idx \ 3
+        if key = "left" and col > 0 then col = col - 1
+        if key = "right" and col < 2 then col = col + 1
+        if key = "up" and rowI > 0 then rowI = rowI - 1
+        if key = "down" and rowI < 3 then rowI = rowI + 1
+        idx = rowI * 3 + col
+        if context = "gate"
+            m.gateIdx = idx
+            paintGateFocus()
+        else
+            m.sheetIdx = idx
+            paintSheetFocus()
+        end if
+        return true
+    end if
+    if key = "OK"
+        if idx < 0 or idx >= stops.count() then return true
+        k = stops[idx].data
+        if k = "del"
+            if len(pin) > 0 then pin = left(pin, len(pin) - 1)
+        else if k = "ok"
+            if pin <> "" and not m.switchBusy
+                if context = "gate"
+                    fireSwitch("gate", m.gateTarget, pin, "")
+                else
+                    fireSwitch("sheet", m.sheetCredFor, pin, "")
+                end if
+            end if
+            return true
+        else
+            if len(pin) < 8 then pin = pin + k
+        end if
+        if context = "gate"
+            m.gatePin = pin
+            renderGate()
+        else
+            m.sheetPin = pin
+            renderSheet()
+        end if
+        return true
+    end if
+    return true
+end function
+
+sub gateChoose(p as object)
+    if pfNeedsCredential(p)
+        if pfCredentialKind(p) = "pin"
+            m.gateTarget = p
+            m.gatePin = ""
+            m.gateError = ""
+            m.gateMode = "pin"
+            m.gateIdx = 0
+            renderGate()
+        else
+            openCred("gate", p)
+        end if
+    else
+        fireSwitch("gate", p, "", "")
+    end if
+end sub
+
+' ------------------------------------------------------------ the sheet
+
+sub openProfileSheet()
+    record = vaultLoad()
+    if record = invalid then return
+    m.sheetServerName = record.server_name
+    if m.sheetServerName = "" then m.sheetServerName = "SoulSync"
+    m.sheetLookupId = record.lookup_id
+    m.sheetOpen = true
+    m.sheetProfiles = []
+    m.sheetLoaded = false
+    m.sheetError = ""
+    m.sheetCredFor = invalid
+    m.sheetPin = ""
+    m.sheetIdx = 0
+    m.sheetPanel.color = m.theme.panel_solid
+    m.sheetGroup.visible = true
+    renderSheet()
+    fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
+    m.sheetGroup.setFocus(true)
+end sub
+
+sub closeProfileSheet()
+    m.sheetOpen = false
+    m.sheetCredFor = invalid
+    if m.sheetGroup <> invalid then m.sheetGroup.visible = false
+end sub
+
+sub settleSheetList(outcome as string, data as dynamic)
+    if not m.sheetOpen then return
+    if outcome = "success"
+        m.sheetProfiles = pfParseSwitchProfiles(data)
+    end if
+    ' ANY failed list — a revocation included — just
+    ' leaves the sheet's list empty (the sheet's
+    ' failure -> empty rule); it is not an error the
+    ' sheet surfaces.
+    m.sheetLoaded = true
+    renderSheet()
+end sub
+
+sub renderSheet()
+    m.sheetRows.removeChildrenIndex(m.sheetRows.getChildCount(), 0)
+    m.sheetStops = []
+    m.sheetFocusRect = invalid
+    y = 36
+    ' hero: avatar, name, ACTIVE chip, server · fingerprint
+    av = msRect(36, y, 72, 72, thAlpha(m.theme.accent, "66"))
+    m.sheetRows.appendChild(av)
+    ini = msLabel(msInitial(m.profileName), 36, y + 16, 72, 30, m.theme.text_primary, true, "center")
+    m.sheetRows.appendChild(ini)
+    nm = msLabel(m.profileName, 128, y + 2, 560, 26, m.theme.text_primary, true, "left")
+    m.sheetRows.appendChild(nm)
+    chip = msLabel("ACTIVE", 128, y + 42, 200, 14, m.theme.accent_light, true, "left")
+    m.sheetRows.appendChild(chip)
+    meta = msLabel(m.sheetServerName + " · " + plFormatFingerprint(left(m.sheetLookupId, 12)), 500, y + 8, 364, 15, m.theme.text_secondary, false, "right")
+    m.sheetRows.appendChild(meta)
+    y = y + 104
+    if m.sheetCredFor <> invalid
+        renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError, "sheet")
+        backY = y + 92 + 30 + 4 * 84 + 16
+        bgRect = msRect(36, backY, 828, 54, m.theme.panel_solid)
+        m.sheetRows.appendChild(bgRect)
+        bl = msLabel("Back", 36, backY + 10, 828, 17, m.theme.text_primary, true, "center")
+        m.sheetRows.appendChild(bl)
+        m.sheetStops.Push({ x: 36, y: backY, w: 828, h: 54, action: "credback", data: invalid })
+        paintSheetFocus()
+        return
+    end if
+    if not m.sheetLoaded
+        ld = msLabel("Loading…", 36, y, 828, 18, m.theme.text_secondary, false, "left")
+        m.sheetRows.appendChild(ld)
+        return
+    end if
+    others = pfOthers(m.sheetProfiles, m.profileId)
+    if others.count() > 0
+        sec = msLabel("SWITCH PROFILE", 36, y, 828, 14, m.theme.text_secondary, true, "left")
+        m.sheetRows.appendChild(sec)
+        y = y + 34
+        for each p in others
+            bgRect = msRect(36, y, 828, 64, m.theme.panel_solid)
+            m.sheetRows.appendChild(bgRect)
+            m.sheetStops.Push({ x: 36, y: y, w: 828, h: 64, action: "switch", data: p })
+            av2 = msRect(54, y + 12, 40, 40, thAlpha(m.theme.accent, "66"))
+            m.sheetRows.appendChild(av2)
+            ini2 = msLabel(msInitial(p.name), 54, y + 18, 40, 20, m.theme.text_primary, true, "center")
+            m.sheetRows.appendChild(ini2)
+            nm2 = msLabel(p.name, 112, y + 16, 560, 20, m.theme.text_primary, true, "left")
+            m.sheetRows.appendChild(nm2)
+            if p.needs <> "" or p.isAdmin
+                lockText = "Password"
+                if p.needs = "pin" then lockText = "PIN"
+                lk = msLabel(lockText, 664, y + 20, 180, 15, m.theme.text_secondary, false, "right")
+                m.sheetRows.appendChild(lk)
+            end if
+            y = y + 76
+        end for
+    else if m.sheetProfiles.count() <= 1
+        only = msLabel("Signed in as the only profile available on this device.", 36, y, 828, 16, m.theme.text_secondary, false, "left")
+        m.sheetRows.appendChild(only)
+        y = y + 40
+    end if
+    if m.sheetError <> ""
+        er = msLabel(m.sheetError, 36, y, 828, 16, m.theme.danger, false, "left")
+        m.sheetRows.appendChild(er)
+        y = y + 36
+    end if
+    y = y + 12
+    acts = [
+        { label: "Customize Home", action: "customize" },
+        { label: "Player Settings", action: "settings" }
+    ]
+    for each a in acts
+        bgRect = msRect(36, y, 828, 56, m.theme.panel_solid)
+        m.sheetRows.appendChild(bgRect)
+        m.sheetStops.Push({ x: 36, y: y, w: 828, h: 56, action: a.action, data: invalid })
+        al = msLabel(a.label, 56, y + 12, 700, 18, m.theme.text_primary, true, "left")
+        m.sheetRows.appendChild(al)
+        y = y + 68
+    end for
+    paintSheetFocus()
+end sub
+
+sub paintSheetFocus()
+    if m.sheetFocusRect <> invalid
+        if m.sheetFocusRect.getParent() <> invalid then m.sheetFocusRect.getParent().removeChild(m.sheetFocusRect)
+        m.sheetFocusRect = invalid
+    end if
+    if m.sheetStops.count() = 0 then return
+    if m.sheetIdx >= m.sheetStops.count() then m.sheetIdx = m.sheetStops.count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    stp = m.sheetStops[m.sheetIdx]
+    fr = msRect(stp.x - 5, stp.y - 5, stp.w + 10, stp.h + 10, thAlpha(m.theme.accent, "3A"))
+    m.sheetRows.appendChild(fr)
+    m.sheetFocusRect = fr
+end sub
+
+function sheetKey(key as string) as boolean
+    if key = "back"
+        if m.sheetCredFor <> invalid
+            m.sheetCredFor = invalid
+            m.sheetPin = ""
+            m.sheetError = ""
+            m.sheetIdx = 0
+            renderSheet()
+            return true
+        end if
+        closeProfileSheet()
+        restoreFocusAfterSheet()
+        return true
+    end if
+    if m.sheetCredFor <> invalid
+        if key = "down" and m.sheetIdx >= 9 and m.sheetIdx <= 11
+            ' the pad's bottom row steps down to Back
+            m.sheetIdx = 12
+            paintSheetFocus()
+            return true
+        end if
+        if m.sheetIdx = 12
+            if key = "up"
+                m.sheetIdx = 8
+                paintSheetFocus()
+            else if key = "OK"
+                m.sheetCredFor = invalid
+                m.sheetPin = ""
+                m.sheetError = ""
+                m.sheetIdx = 0
+                renderSheet()
+            end if
+            return true
+        end if
+        return pinPadKey(key, "sheet")
+    end if
+    if key = "up"
+        if m.sheetIdx > 0
+            m.sheetIdx = m.sheetIdx - 1
+            paintSheetFocus()
+        end if
+        return true
+    end if
+    if key = "down"
+        if m.sheetIdx < m.sheetStops.count() - 1
+            m.sheetIdx = m.sheetIdx + 1
+            paintSheetFocus()
+        end if
+        return true
+    end if
+    if key = "OK"
+        if m.sheetStops.count() > 0 and not m.switchBusy
+            activateSheetStop(m.sheetStops[m.sheetIdx])
+        end if
+        return true
+    end if
+    return true
+end function
+
+sub restoreFocusAfterSheet()
+    if m.focusTarget = "sidebar"
+        focusSidebar()
+    else
+        focusContent()
+    end if
+end sub
+
+sub activateSheetStop(stp as object)
+    a = stp.action
+    if a = "switch"
+        p = stp.data
+        if pfNeedsCredential(p)
+            if pfCredentialKind(p) = "pin"
+                m.sheetCredFor = p
+                m.sheetPin = ""
+                m.sheetError = ""
+                m.sheetIdx = 0
+                renderSheet()
+            else
+                openCred("sheet", p)
+            end if
+        else
+            fireSwitch("sheet", p, "", "")
+        end if
+    else if a = "customize"
+        closeProfileSheet()
+        m.currentDest = { dest: "Home", id: "", mediaType: "" }
+        ensureHome()
+        if m.homeScreen <> invalid then m.homeScreen.openEditorInitially = true
+        showHomeScreen()
+        applySidebarModel()
+        focusContent()
+    else if a = "settings"
+        closeProfileSheet()
+        m.currentDest = { dest: "Settings", id: "", mediaType: "" }
+        showSettingsBase("")
+        applySidebarModel()
+        focusContent()
+    end if
+end sub
+
+' ------------------------------------------------------------ credential overlay
+' DIVERGENCE (marked): Android's password step is a text
+' field inside the gate / sheet; the port uses Roku's
+' MiniKeyboard overlay (PairingScreen's established
+' text-entry surface) — the credential contract is
+' Android's, the widget is Roku's.
+
+sub openCred(context as string, p as object)
+    m.credOpen = true
+    m.credContext = context
+    m.credProfile = p
+    m.credHeading.text = p.name + "'s password"
+    m.credErrorLabel.text = ""
+    if m.credBox <> invalid then m.credBox.text = ""
+    m.credPanel.color = m.theme.panel_solid
+    m.credGroup.visible = true
+    styleCredButtons()
+    m.credKeyboard.setFocus(true)
+end sub
+
+sub closeCred()
+    m.credOpen = false
+    m.credProfile = invalid
+    if m.credGroup <> invalid then m.credGroup.visible = false
+end sub
+
+sub onCredFocusChanged()
+    styleCredButtons()
+end sub
+
+sub styleCredButtons()
+    if m.credSubmitBtn.hasFocus()
+        m.credSubmitBg.color = m.theme.accent_light
+    else
+        m.credSubmitBg.color = m.theme.accent
+    end if
+    if m.credCancelBtn.hasFocus()
+        m.credCancelBg.color = "0x2A2A2AFF"
+        m.credCancelLabel.color = "0xF4F5F7FF"
+    else
+        m.credCancelBg.color = "0x1E1E2EFF"
+        m.credCancelLabel.color = "0xB3B3B3FF"
+    end if
+end sub
+
+sub refocusCredContext()
+    if m.credContext = "gate"
+        m.gateGroup.setFocus(true)
+    else
+        m.sheetGroup.setFocus(true)
+    end if
+end sub
+
+function credKey(key as string) as boolean
+    if key = "back"
+        closeCred()
+        refocusCredContext()
+        return true
+    end if
+    if key = "OK"
+        if m.credSubmitBtn.hasFocus()
+            submitCred()
+            return true
+        end if
+        if m.credCancelBtn.hasFocus()
+            closeCred()
+            refocusCredContext()
+            return true
+        end if
+        return false
+    end if
+    return false
+end function
+
+sub submitCred()
+    if m.switchBusy then return
+    pw = ""
+    if m.credBox <> invalid then pw = m.credBox.text
+    if pw = "" then return
+    fireSwitch(m.credContext, m.credProfile, "", pw)
+end sub
+
+' ------------------------------------------------------------ the switch itself
+
+sub fireSwitch(context as string, p as object, pin as string, password as string)
+    if p = invalid then return
+    m.switchBusy = true
+    m.switchContext = context
+    m.switchProfile = p
+    fireProfileTask("pfSwitch", "post", "/api/devices/me/switch-profile", pfSwitchBody(p.id, pin, password))
+end sub
+
+sub settleSwitch(outcome as string, data as dynamic, code as integer)
+    m.switchBusy = false
+    ctx = m.switchContext
+    target = m.switchProfile
+    if outcome = "unauthorized"
+        if ctx = "gate"
+            ' the gate's sign-in revocation is also an
+            ' onSkip (WhoIsWatching.signIn), not an unpair
+            resolveGateSkip()
+        else if m.credOpen
+            m.credErrorLabel.text = "Device session revoked."
+        else
+            m.sheetError = "Device session revoked."
+            renderSheet()
+        end if
+        return
+    end if
+    prof = invalid
+    if outcome = "success" and target <> invalid
+        prof = pfParseSwitchResult(data, target.id)
+    end if
+    if prof <> invalid
+        applyProfile(prof, ctx)
+        return
+    end if
+    ' failure: the gate's credential steps show their
+    ' fixed texts; everything else shows the server's
+    ' message (pfSwitchError).
+    if ctx = "gate"
+        usedCred = target <> invalid and pfNeedsCredential(target)
+        if usedCred and pfCredentialKind(target) = "pin"
+            m.gateError = "That PIN didn't work"
+            m.gatePin = ""
+            renderGate()
+        else if usedCred
+            if m.credOpen then m.credErrorLabel.text = "That password didn't work"
+        else
+            m.gateError = pfSwitchError(data, code)
+            renderGate()
+        end if
+    else
+        msg = pfSwitchError(data, code)
+        if m.credOpen
+            m.credErrorLabel.text = msg
+        else
+            m.sheetError = msg
+            if m.sheetCredFor <> invalid then m.sheetPin = ""
+            renderSheet()
+        end if
+    end if
+end sub
+
+' PlayerShell.applyProfile: the record is rewritten and
+' saved; only an id CHANGE resets the shell's profile
+' scope (the epoch reset). A same-id pick changes
+' nothing else — the credential was still verified.
+sub applyProfile(prof as object, ctx as string)
+    record = vaultLoad()
+    if record = invalid
+        unpairToPairing()
+        return
+    end if
+    changed = prof.idStr <> record.profile_id
+    record.profile_id = prof.idStr
+    record.profile_name = prof.name
+    vaultSave(record)
+    m.profileName = prof.name
+    m.profileId = prof.idStr
+    if m.credOpen then closeCred()
+    if ctx = "gate"
+        m.gatePicked = true
+        m.gateOpen = false
+        m.gateGroup.visible = false
+        ' an id-changing gate pick is the same epoch
+        ' reset (a re-pair can reach the gate with Home
+        ' already started; startHome would no-op over
+        ' the old profile's Home)
+        if changed and m.homeScreen <> invalid then m.homeScreen.callFunc("reloadHome")
+        proceedShell()
+        return
+    end if
+    closeProfileSheet()
+    if changed
+        refreshShell()
+        ' PlayerShell.applyProfile on an id change also
+        ' forgets the Home warm cache and lands Home at
+        ' its root (profileEpoch + clearToRoot): the
+        ' shell-side reset above re-derives the shell,
+        ' and Home itself reloads from scratch — nothing
+        ' of the previous profile's Home survives.
+        if m.homeScreen <> invalid then m.homeScreen.callFunc("reloadHome")
+        focusContent()
+    else
+        applySidebarModel()
+        restoreFocusAfterSheet()
     end if
 end sub
 
 sub focusContent()
     m.sidebar.callFunc("collapseSidebar")
-    if m.profileStubOpen and m.stubScreen <> invalid
-        m.stubScreen.setFocus(true)
+    if m.credOpen
+        m.credKeyboard.setFocus(true)
+    else if m.gateOpen
+        m.gateGroup.setFocus(true)
+    else if m.sheetOpen
+        m.sheetGroup.setFocus(true)
     else
         node = activeScreenNode()
         if node <> invalid then node.setFocus(true)
@@ -862,7 +1876,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -914,10 +1928,22 @@ sub unpairToPairing()
         m.contentRoot.removeChild(m.baseUtility)
         m.baseUtility = invalid
     end if
+    if m.baseDownloads <> invalid
+        m.contentRoot.removeChild(m.baseDownloads)
+        m.baseDownloads = invalid
+    end if
+    if m.baseSettings <> invalid
+        m.contentRoot.removeChild(m.baseSettings)
+        m.baseSettings = invalid
+    end if
     m.baseKind = "home"
     m.activeNode = invalid
     m.onStub = false
-    m.profileStubOpen = false
+    m.gateOpen = false
+    m.gatePicked = false
+    m.gateGroup.visible = false
+    closeProfileSheet()
+    closeCred()
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     resetShellState()
     m.sidebar.visible = false
@@ -942,9 +1968,7 @@ sub onDestinationSelected()
         ' current destination (and the sidebar's selection)
         ' stays where it was, and Back from it returns to
         ' the page the user was on.
-        ' TODO(milestone: profile sheet): the real sheet.
-        openProfileStub()
-        focusContent()
+        openProfileSheet()
         return
     end if
     if dest = "Home"
@@ -989,6 +2013,15 @@ sub onDestinationSelected()
     else if dest = "YourRatings"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showUtilityBase("ratings")
+    else if dest = "Downloads"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showDownloadsBase("devices")
+    else if dest = "AdminUsers"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showDownloadsBase("admin")
+    else if dest = "Settings"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showSettingsBase("")
     else if dest = "Library"
         m.currentDest = { dest: dest, id: sel.id, mediaType: sel.mediaType }
         kind = "movie"
@@ -1082,6 +2115,35 @@ sub onNavigateEvent(event as object)
         modes = { Guide: "guide", Calendar: "calendar", Watchlist: "watchlist", WatchingNow: "watching", Notifications: "notifications", YourRatings: "ratings" }
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showUtilityBase(modes[dest])
+        applySidebarModel()
+        focusContent()
+    else if dest = "Settings"
+        ' the notifications gear / a notification-settings
+        ' route: the Settings base, on the Notifications
+        ' category when the route asked for it
+        section = ""
+        if req.DoesExist("section") then section = req.section
+        m.currentDest = { dest: "Settings", id: "", mediaType: "" }
+        showSettingsBase(section)
+        applySidebarModel()
+        focusContent()
+    else if dest = "Downloads"
+        m.currentDest = { dest: "Downloads", id: "", mediaType: "" }
+        showDownloadsBase("devices")
+        applySidebarModel()
+        focusContent()
+    else if dest = "AdminUsers"
+        m.currentDest = { dest: "AdminUsers", id: "", mediaType: "" }
+        showDownloadsBase("admin")
+        applySidebarModel()
+        focusContent()
+    else if dest = "CustomizeHome"
+        ' Settings' Customize button: Home with the layout
+        ' editor open (PlayerSettingsScreen's onCustomizeHome)
+        m.currentDest = { dest: "Home", id: "", mediaType: "" }
+        ensureHome()
+        if m.homeScreen <> invalid then m.homeScreen.openEditorInitially = true
+        showHomeScreen()
         applySidebarModel()
         focusContent()
     else if dest = "Home"
@@ -1265,6 +2327,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.focusTarget = "pairing" then return false
     if m.exitOpen then return onExitKey(key)
+    if m.credOpen then return credKey(key)
+    if m.gateOpen then return gateKey(key)
+    if m.sheetOpen then return sheetKey(key)
     ' Focus shuttle between the sidebar and the page: the
     ' page returns left-at-row-start unhandled, the sidebar
     ' returns right unhandled, and the scene moves focus
@@ -1279,16 +2344,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if key = "back"
-        if m.profileStubOpen
-            ' Back dismisses the profile placeholder like
-            ' Android's modal sheet: back to the page
-            ' underneath, the current destination untouched,
-            ' focus back where it was.
-            wasSidebar = m.focusTarget = "sidebar"
-            closeProfileStub()
-            if wasSidebar then focusSidebar() else focusContent()
-            return true
-        end if
         if m.focusTarget = "sidebar"
             ' Pressing Back while on the TV sidebar prompts
             ' to verify exiting the app (PlayerShell's

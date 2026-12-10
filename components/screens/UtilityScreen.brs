@@ -708,6 +708,7 @@ sub emitRoute(route as dynamic)
     end if
     if route.destination = "PersonDetail" and route.name <> "" then req.seedTitle = route.name
     if route.destination = "SearchQuery" then req.query = route.query
+    if route.opensNotifySettings then req.section = "notifications"
     m.top.navigateRequest = req
 end sub
 

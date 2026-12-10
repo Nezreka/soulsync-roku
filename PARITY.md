@@ -80,15 +80,58 @@ rejected — it resets the whole profile. Full mechanism in
 - [ ] Sidebar customization (reorder / hide destinations, from Player
       Settings)
 - [ ] D-pad spatial focus everywhere; no dead focus traps
-- [ ] Player Settings screen (paired server, profile, sign out / unpair) —
+- [x] Player Settings screen (paired server, profile, sign out / unpair) —
       all six sections incl. the accent + canvas theme pickers
-      (how-it-works §2.4)
+      (how-it-works §2.4) — Dec 10, 2026: SettingsScreen (TV
+      rail + six categories; the full PlayerSettings parse and
+      whole-object save in settingslogic.brs; device prefs in
+      deviceprefs.brs — registry-backed, surviving unpair like
+      Android's separate prefs files; commercials editing,
+      the issue queue, notification prefs with changes-only
+      saves, and the social card all wired). Studies:
+      docs/pages/player-settings.md. The Equalizer row renders
+      with its state but is not focusable — its sheet belongs
+      to the audio player milestone.
 - [x] Notifications (bell in the Home HUD + sidebar footer, unread badge)
       — badge shipped with the sidebar; the full feed screen
       shipped Dec 10, 2026 with the utility pages (UtilityScreen
       mode "notifications": New/Earlier sections, mark read,
       remove, NotificationRoutes tap-through)
-- [ ] Downloads (sidebar footer) / Users & Downloads (admin variant)
+- [x] Downloads (sidebar footer) / Users & Downloads (admin variant)
+      — Dec 10, 2026: DownloadsScreen. The TV face is the
+      remote-device manager (TvDeviceDownloads): the profile's
+      phones/tablets with their grouped downloads, smart
+      rules, waiting wishes and remove/cancel wishes, plus
+      the Send-to-a-phone sheet (DownloadSheet send mode) as
+      a modal; the admin mode is AdminUsersScreen with its
+      My Downloads tab. Data layer: downloadlogic.brs.
+      Study: docs/pages/downloads.md. (Dec 10, 2026 hostile-
+      review fix pass: as first built, the My Downloads tab
+      routed OUT of the admin builder — the tab chips
+      vanished on it and the tab was not returnable from.
+      Both tabs now render inside the admin builder, as
+      Android's AdminUsersScreen hosts DownloadsScreen
+      under its own tab row. The same pass rebuilt the
+      plan parse on the real OfflinePlan schema, the sheet
+      flow, and the device-card text to the Android code.)
+- [x] Profile sheet + "Who's watching?" launch gate — Dec 10,
+      2026: the sheet is a MainScene overlay (hero, switch
+      list with inline PIN pad / password overlay, Customize
+      Home, Player Settings); the gate stands in for the
+      shell until a pick/skip, with WhoIsWatching's retry
+      and never-lock-out rules. Data layer: profilelogic.brs.
+      Study: docs/pages/profiles.md. DIVERGENCE (marked):
+      the password step uses Roku's MiniKeyboard overlay
+      instead of an inline field, the SHEET's PIN step uses
+      the on-screen pad where Android uses that same inline
+      masked field (the gate's pad is Android's own), and
+      the gate has no backdrop crossfade (no second backdrop
+      source). (Dec 10, 2026 hostile-review fix pass: as
+      first built, a profile switch reset the shell but
+      left Home showing the previous profile's content;
+      applyProfile now calls HomeScreen.reloadHome() on an
+      id change, matching applyProfile's cache-forget +
+      profileEpoch + Home clearToRoot.)
 
 ## Home
 
@@ -207,7 +250,8 @@ rejected — it resets the whole profile. Full mechanism in
       the profile settings) — the breaks are scheduled from
       the server config (GET /api/player/commercials/config?guide=1)
       exactly as Android's scheduler places them; editing the
-      config itself lives in the Player Settings milestone
+      config itself shipped with the Player Settings screen
+      (Dec 10, 2026, SettingsScreen's Live TV category)
       (No Reminders item: they do not exist in the Android app — Boulder
       confirmed Dec 10, 2026. Removed from scope.)
 
@@ -240,10 +284,17 @@ rejected — it resets the whole profile. Full mechanism in
 
 - [ ] Offline downloads — Android TV app has them; Roku registry/storage
       limits may not allow a real equivalent. Verdict owed to Boulder.
+      (Dec 10, 2026 note: the Downloads DESTINATION on TV turned
+      out to be the remote-device manager, which needs no local
+      store and is built — see Shell. This item is about actual
+      on-device offline playback, which stays open.)
 - [ ] Casting *from* the app (Android CastManager) — Roku has no equivalent
       sender role. Verdict owed to Boulder.
-- [ ] Downloads / Users & Downloads scope — the TV app does expose these
-      destinations (now listed under Shell); the paired device token is
-      playback-only by design, so which of their endpoints the token may
-      actually call is a server-enforcement question still open
-      (how-it-works §7 item 12). Verdict owed before building them.
+- [x] Downloads / Users & Downloads scope — built Dec 10, 2026 as
+      Android's TV face defines them: a REMOTE manager for the
+      profile's phones/tablets plus the admin overview; nothing
+      downloads onto the Roku itself, so no local-store verdict is
+      needed. The paired device token is playback-only by design,
+      so which of their endpoints the token may actually call
+      remains a server-enforcement question (how-it-works §7
+      item 12) — the client follows Android's endpoints as-is.

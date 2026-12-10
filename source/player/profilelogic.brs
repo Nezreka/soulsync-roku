@@ -1,0 +1,200 @@
+' profilelogic.brs — the profile data behind the shell's
+' profile sheet and the "Who's watching?" launch gate:
+' the switch-profiles list (a hand-rolled parse on
+' Android), the switch request/result, and the gate
+' decision. Pure data only.
+'
+' TRANSLATION (method rule, Dec 10, 2026): a function-by-
+' function translation of the Android sources at Android
+' main dece11dcae117ae8aa5eea50adb793068583615a (0.8.4):
+'   - core/connect DeviceProfileClient.kt:
+'     fetchSwitchProfiles (the manual JsonObject walk),
+'     switchProfile (the hand-built body, the success ==
+'     "true" string check, the message -> error ->
+'     fallback error read), DeviceProfileInfo.
+'   - feature/pairing ProfileGate.kt: ProfileGate
+'     .shouldShow (pickedThisLaunch + the auto-sign-in
+'     compare), PickerFocus.target.
+'   - app/player PlayerShell.kt: WhoIsWatching /
+'     ProfileMenuSheet's choice rules (a credential step
+'     when needs != null or the profile is an admin).
+'
+' Study: docs/pages/profiles.md.
+
+' DeviceProfileInfo: {id (Int), idStr, name, avatarColor,
+' avatarUrl, isAdmin, needs ("" = none), active, guest}.
+' The switch-profiles parse NEVER reads is_admin (the
+' field stays its false default — kept, faithfully).
+
+' fetchSwitchProfiles' id read: the primitive's CONTENT
+' through toIntOrNull — an Int/Long or an integer-text
+' string only. A fractional number (whose content reads
+' "2.5", or "2.0") does NOT parse and the element is
+' skipped; hmIntOrInvalid would truncate it instead.
+function pfIdOrInvalid(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = type(v)
+    if t = "Integer" or t = "LongInteger" then return int(v)
+    if t = "String" or t = "roString"
+        if hmIsIntText(v) then return int(val(v))
+    end if
+    return invalid
+end function
+
+function pfParseOneProfile(v as dynamic) as object
+    ' -> the profile AA, or invalid when the element lacks
+    ' an Int-parseable id or a string name (Android skips
+    ' the element).
+    if type(v) <> "roAssociativeArray" then return invalid
+    idv = pfIdOrInvalid(v.id)
+    if idv = invalid then return invalid
+    nameEl = v.name
+    if nameEl = invalid then return invalid
+    nt = type(nameEl)
+    if nt = "roAssociativeArray" or nt = "roArray" then return invalid
+    out = {
+        id: int(idv), idStr: iplIntStr(int(idv)), name: hmPrimStr(nameEl),
+        avatarColor: "", avatarUrl: "", isAdmin: false,
+        needs: "", active: false, guest: false
+    }
+    ac = v.avatar_color
+    if ac <> invalid and type(ac) <> "roAssociativeArray" and type(ac) <> "roArray"
+        out.avatarColor = hmPrimStr(ac)
+    end if
+    au = v.avatar_url
+    if au <> invalid and type(au) <> "roAssociativeArray" and type(au) <> "roArray"
+        out.avatarUrl = hmPrimStr(au)
+    end if
+    nd = v.needs
+    if nd <> invalid and type(nd) <> "roAssociativeArray" and type(nd) <> "roArray"
+        out.needs = hmPrimStr(nd)
+    end if
+    out.active = hmBoolStrict(v.active)
+    out.guest = hmBoolStrict(v.guest)
+    return out
+end function
+
+' fetchSwitchProfiles' success read: a missing or
+' non-array "profiles" is an EMPTY list, not an error.
+function pfParseSwitchProfiles(data as dynamic) as object
+    out = []
+    if type(data) <> "roAssociativeArray" then return out
+    if type(data.profiles) <> "roArray" then return out
+    for each el in data.profiles
+        p = pfParseOneProfile(el)
+        if p <> invalid then out.Push(p)
+    end for
+    return out
+end function
+
+' WhoIsWatching's and the sheet's choice rule: a PIN /
+' password profile, or an admin, goes through the
+' credential step; everyone else signs in at once.
+function pfNeedsCredential(p as object) as boolean
+    return p.needs <> "" or p.isAdmin
+end function
+
+' Which credential the step asks for: the password entry
+' for needs == "password", the PIN pad otherwise (admins
+' included).
+function pfCredentialKind(p as object) as string
+    if p.needs = "password" then return "password"
+    return "pin"
+end function
+
+' PickerFocus.target: the active profile's index, else
+' the first tile; -1 for an empty list.
+function pfPickerTarget(profiles as object) as integer
+    if profiles.count() = 0 then return -1
+    for i = 0 to profiles.count() - 1
+        if profiles[i].active then return i
+    end for
+    return 0
+end function
+
+' ProfileGate.shouldShow, Roku-shaped: the shell passes
+' its process-lifetime picked flag, the device pref's
+' auto-sign-in id for this server ("" = none), and the
+' paired record's profile id. Android compares the pref
+' (null when unset) against the record id — an unset pref
+' never equals it, so the gate shows.
+function pfGateShouldShow(pickedThisLaunch as boolean, autoSignInId as string, currentProfileId as string) as boolean
+    if pickedThisLaunch then return false
+    return autoSignInId <> currentProfileId
+end function
+
+' switchProfile's hand-built body: profile_id always;
+' pin / password only when non-blank.
+function pfSwitchBody(profileId as integer, pin as string, password as string) as string
+    out = "{""profile_id"":" + iplIntStr(profileId)
+    if hmTrim(pin) <> ""
+        out = out + ",""pin"":" + vxEscapeJsonString(pin)
+    end if
+    if hmTrim(password) <> ""
+        out = out + ",""password"":" + vxEscapeJsonString(password)
+    end if
+    return out + "}"
+end function
+
+' switchProfile's success read: success must be the
+' STRING "true"; the profile comes from the body's
+' profile object (id falls back to the requested one,
+' name to ""), active = true. Returns the profile AA, or
+' invalid when the body does not carry success.
+function pfParseSwitchResult(data as dynamic, requestedId as integer) as object
+    if type(data) <> "roAssociativeArray" then return invalid
+    if hmPrimStr(data.success) <> "true" then return invalid
+    out = {
+        id: requestedId, idStr: iplIntStr(requestedId), name: "",
+        avatarColor: "", avatarUrl: "", isAdmin: false,
+        needs: "", active: true, guest: false
+    }
+    p = data.profile
+    if type(p) = "roAssociativeArray"
+        idv = pfIdOrInvalid(p.id)
+        if idv <> invalid
+            out.id = int(idv)
+            out.idStr = iplIntStr(int(idv))
+        end if
+        out.name = hmPrimStr(p.name)
+        out.avatarColor = hmStrOrNull(p.avatar_color)
+        out.avatarUrl = hmStrOrNull(p.avatar_url)
+        out.guest = hmBoolStrict(p.guest)
+    end if
+    return out
+end function
+
+' switchProfile's failure read: the body's message, else
+' its error, else "Could not switch profile (HTTP n)".
+function pfSwitchError(data as dynamic, code as integer) as string
+    if type(data) = "roAssociativeArray"
+        msg = hmStrOrNull(data.message)
+        if msg <> "" then return msg
+        errText = hmStrOrNull(data.error)
+        if errText <> "" then return errText
+    end if
+    return "Could not switch profile (HTTP " + iplIntStr(code) + ")"
+end function
+
+' The other profiles for the sheet's SWITCH PROFILE
+' section: everyone but the PAIRED RECORD's profile
+' (PlayerShell filters id != record.profileId, a string
+' compare) — NOT everyone but the list's active flag;
+' the two can disagree.
+function pfOthers(profiles as object, currentProfileId as string) as object
+    out = []
+    for each p in profiles
+        if p.idStr <> currentProfileId then out.Push(p)
+    end for
+    return out
+end function
+
+' The active profile in a switch-profiles list (the
+' sheet's hero / the shell's isGuest source when the /me
+' read has not landed).
+function pfActive(profiles as object) as object
+    for each p in profiles
+        if p.active then return p
+    end for
+    return invalid
+end function

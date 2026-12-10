@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- DownloadsScreen: the Downloads destinations — the
+     remote-device downloads manager (the TV face of
+     Android's DownloadsScreen) and the admin Users &
+     Downloads overview (AdminUsersScreen), whose My
+     Downloads tab is the same device manager. One
+     component, two modes; the Send-to-a-phone sheet
+     (DownloadSheet) renders as a modal inside it.
+     Translation of Android's OfflineDownloadsScreen.kt
+     (TvDeviceDownloads / RemoteDeviceCard),
+     DownloadSheet.kt and AdminUsersScreen.kt at Android
+     main dece11d (0.8.4). Study: docs/pages/downloads.md. -->
+<component name="DownloadsScreen" extends="Group">
+  <interface>
+    <field id="mode" type="string" value="devices" />
+    <field id="themeData" type="assocarray" alwaysNotify="true" onChange="onThemeData" />
+    <field id="guestFlag" type="boolean" value="false" />
+    <field id="deviceRevoked" type="boolean" value="false" alwaysNotify="true" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startDownloads" />
+  </interface>
+  <children>
+    <Rectangle id="canvas" width="1620" height="1080" color="0x000000FF" />
+    <Rectangle id="wash" width="1620" height="1080" color="0x00000000" />
+    <Label id="titleLabel" translation="[93,24]" width="1100" height="34" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" text="" />
+    <Label id="metaLabel" translation="[93,58]" width="1428" height="24" font="font:SmallBoldSystemFont" color="0xFFFFFF8F" text="" />
+    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
+      <Group id="rowsGroup" translation="[93,0]" />
+    </Group>
+    <Group id="loadingGroup" visible="false">
+      <Label id="loadingLabel" translation="[93,170]" width="1200" height="40" font="font:MediumSystemFont" color="0xFFFFFF8F" text="Loading…" />
+    </Group>
+    <Group id="modalGroup" visible="false">
+      <Rectangle id="modalScrim" width="1620" height="1080" color="0x000000B3" />
+      <Rectangle id="modalPanel" translation="[280,70]" width="1060" height="940" color="0x14181FFF" />
+      <Group id="modalClip" translation="[280,70]" clippingRect="[0,0,1060,940]">
+        <Group id="modalRows" />
+      </Group>
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="DownloadsScreen.brs" />
+</component>

@@ -44,6 +44,49 @@
              horizAlign="center" vertAlign="center" color="0xFFFFFFFF"
              font="font:MediumBoldSystemFont" text="Exit App" />
     </Group>
+    <!-- the profile sheet (ProfileMenuSheet): a modal over
+         the current page; its rows are built by MainScene.brs
+         into sheetRows. -->
+    <Group id="profileSheet" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000B2" />
+      <Rectangle id="sheetPanel" translation="[510,120]" width="900" height="840" color="0x14181FFF" />
+      <Group id="sheetRows" translation="[510,120]" />
+    </Group>
+    <!-- the "Who's watching?" launch gate (WhoIsWatching):
+         stands in for the whole shell until a profile is
+         picked or the gate resolves itself; its tiles / PIN
+         pad are built by MainScene.brs into gateRows. -->
+    <Group id="profileGate" visible="false">
+      <Rectangle id="gateBg" width="1920" height="1080" color="0x07070AFF" />
+      <Group id="gateRows" />
+    </Group>
+    <!-- the password entry overlay for credential-gated
+         profiles (PasswordEntry): Roku's MiniKeyboard
+         chrome, the port's established text-entry surface
+         (PairingScreen's pattern). -->
+    <Group id="credOverlay" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000B2" />
+      <Rectangle id="credPanel" translation="[460,180]" width="1000" height="700" color="0x14181FFF" />
+      <Label id="credHeading" translation="[500,216]" width="920" height="40"
+             horizAlign="center" vertAlign="center" color="0xFFFFFFFF"
+             font="font:MediumBoldSystemFont" text="" />
+      <Label id="credError" translation="[500,262]" width="920" height="30"
+             horizAlign="center" vertAlign="center" color="0xEF4444FF"
+             font="font:SmallSystemFont" text="" />
+      <MiniKeyboard id="credKeyboard" translation="[690,320]" showTextEditBox="true" />
+      <Group id="credCancelBtn" translation="[560,768]">
+        <Rectangle id="credCancelBg" width="320" height="76" color="0x1E1E2EFF" />
+        <Label id="credCancelLabel" text="Cancel" width="320" height="76"
+               horizAlign="center" vertAlign="center" color="0xB3B3B3FF"
+               font="font:MediumBoldSystemFont" />
+      </Group>
+      <Group id="credSubmitBtn" translation="[1040,768]">
+        <Rectangle id="credSubmitBg" width="320" height="76" color="0x1DB954FF" />
+        <Label id="credSubmitLabel" text="Switch" width="320" height="76"
+               horizAlign="center" vertAlign="center" color="0xFFFFFFFF"
+               font="font:MediumBoldSystemFont" />
+      </Group>
+    </Group>
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
 </component>
