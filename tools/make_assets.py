@@ -145,6 +145,10 @@ MASKS = (
     # detail pages: posters, episode stills, square art
     (336, 504, 24), (552, 310, 22), (520, 292, 24), (360, 360, 24), (280, 420, 22),
     (400, 225, 20), (176, 176, 16), (96, 96, 12),
+    # the profile gate (ProfilePicker): pad key disc (68 dp), tile avatar
+    # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
+    # disc (164 dp) — full circles, radius = half the side
+    (136, 136, 68), (276, 276, 138), (292, 292, 146), (300, 300, 150), (328, 328, 164),
 )
 
 
@@ -204,6 +208,21 @@ def gradients():
     # eased scrim (smoothstep), for text over art
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], False, out("images", "ui", "grad_v_ease.png"))
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], True, out("images", "ui", "grad_h_ease.png"))
+    # ProfilePicker's focused-tile glow: a radial falloff, white alpha
+    # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
+    # peak is node opacity on roku, so the png carries the pure ramp)
+    radial(out("images", "ui", "grad_radial.png"))
+
+
+def radial(path, n=512):
+    im = Image.new("RGBA", (n, n), (255, 255, 255, 0))
+    px = im.load()
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            px[x, y] = (255, 255, 255, 0 if d >= 1 else round(255 * (1 - d)))
+    im.save(path, optimize=True)
 
 
 if __name__ == "__main__":

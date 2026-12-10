@@ -132,9 +132,17 @@ sub init()
     m.gatePicked = false
     m.gateMode = "loading"
     m.gateProfiles = []
-    m.gateStops = []
     m.gateIdx = 0
-    m.gateFocusRect = invalid
+    m.gateTiles = []
+    m.gateTileParts = []
+    m.gateRowGroup = invalid
+    m.gateRowShift = 0
+    m.gatePinKeys = []
+    m.gatePinParts = []
+    m.gatePinIdx = 0
+    m.gatePinPill = invalid
+    m.gatePinPillParts = invalid
+    m.gatePinOnPill = false
     m.gateError = ""
     m.gateRetries = 0
     m.gateTarget = invalid
@@ -1450,13 +1458,34 @@ sub beginGate(record as object)
     m.gateRetries = 0
     m.gateTarget = invalid
     m.gatePin = ""
+    m.gatePinIdx = 0
+    m.gatePinOnPill = false
+    m.gateRowShift = 0
     m.sidebar.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.gateBg.color = m.theme.bg
+    ' The gate's tiles draw the profiles' real artwork:
+    ' publish the art access now (refreshShellState does
+    ' it again when the shell proceeds — the gate stands
+    ' in front of the shell, so it cannot wait for it).
+    base = record.last_working_base_url
+    while right(base, 1) = "/"
+        base = left(base, len(base) - 1)
+    end while
+    m.baseUrl = base
+    rkPublishArtAccess(base, record.device_token)
     m.gateGroup.visible = true
     renderGate()
     fireProfileTask("pfGateList", "get", "/api/devices/me/switch-profiles", "")
-    m.gateGroup.setFocus(true)
+    ' No setFocus here: the loading state has nothing
+    ' focusable, and a focus call inside init() (the
+    ' paired-launch path runs beginGate from init) does
+    ' not survive the scene's first display on a real
+    ' Roku — the old gate parked focus on this plain
+    ' group and the remote went dead. The tiles take
+    ' REAL focus when they render (settleGateList ->
+    ' renderGate -> focusGateTile), the way every
+    ' working surface in this port does it.
     m.focusTarget = "gate"
 end sub
 
@@ -1504,103 +1533,492 @@ sub settleGateList(outcome as string, data as dynamic)
     end if
 end sub
 
+' ------------------------------------------------------------ gate rendering
+' The gate's tiles and PIN keys are REAL focusable nodes
+' (a Group per tile / key, focusedChild observed), the
+' PairingScreen pattern: focus is set on the actual tile
+' once the list has landed and the scene is on screen —
+' never on a plain container, never during init — and
+' left / right move that focus from node to node. (The
+' first build faked all of it: a hand-indexed stop list,
+' a focus rectangle painted at 0x3A alpha, and a
+' setFocus on the gate's plain group inside init(); on
+' a real Roku the remote did nothing at all.)
+'
+' DIVERGENCE (marked): Android animates these focus
+' changes (220 ms tweens for the tile scale, ring and
+' glow; a staggered rise-and-fade as the tiles enter).
+' SceneGraph gets the same end states, snapped — no
+' motion anywhere in this port yet (the sidebar's
+' standing note). The backdrop is likewise still the
+' flat gateBg: Android's PickerBackdrop (the library's
+' family-rated backdrops, blurred and crossfading) is
+' not ported.
+
 sub renderGate()
     m.gateRows.removeChildrenIndex(m.gateRows.getChildCount(), 0)
-    m.gateStops = []
-    m.gateFocusRect = invalid
-    title = msLabel("Who's watching?", 0, 240, 1920, 40, m.theme.text_primary, true, "center")
+    m.gateTiles = []
+    m.gateTileParts = []
+    m.gateRowGroup = invalid
+    m.gatePinKeys = []
+    m.gatePinParts = []
+    m.gatePinPill = invalid
+    m.gatePinPillParts = invalid
+    title = uiLabel("Who's watching?", 0, 210, 1920, 96, 40, "extrabold", "0xFFFFFFFF", "center")
     m.gateRows.appendChild(title)
     if m.gateMode = "loading"
-        sub1 = msLabel("Loading…", 0, 320, 1920, 20, m.theme.text_secondary, false, "center")
+        sub1 = uiLabel("Loading…", 0, 322, 1920, 36, 15, "regular", "0xFFFFFF8C", "center")
         m.gateRows.appendChild(sub1)
         return
     end if
     if m.gateMode = "pin"
-        renderPinPad(m.gateRows, 660, 330, m.gateTarget, m.gatePin, m.gateError, "gate")
-        paintGateFocus()
+        renderGatePinPad()
+        if m.gatePinOnPill
+            focusGatePinPill()
+        else
+            focusGatePinKey(m.gatePinIdx)
+        end if
         return
     end if
-    sub2 = msLabel("Pick your profile", 0, 306, 1920, 20, m.theme.text_secondary, false, "center")
+    sub2 = uiLabel("Pick your profile", 0, 322, 1920, 36, 15, "regular", "0xFFFFFF8C", "center")
     m.gateRows.appendChild(sub2)
+    profiles = m.gateProfiles
+    rowGroup = uiGroup(m.gateRowShift, 420)
+    m.gateRowGroup = rowGroup
+    for i = 0 to profiles.count() - 1
+        rowGroup.appendChild(buildGateTile(profiles[i], i))
+    end for
+    m.gateRows.appendChild(rowGroup)
     if m.gateError <> ""
-        err = msLabel(m.gateError, 0, 348, 1920, 17, m.theme.danger, false, "center")
+        err = uiLabel(m.gateError, 0, 896, 1920, 34, 14, "regular", "0xFFFCA5A5FF", "center")
         m.gateRows.appendChild(err)
     end if
-    profiles = m.gateProfiles
-    tileW = 220
-    gap = 28
-    totalW = profiles.count() * tileW + (profiles.count() - 1) * gap
-    startX = (1920 - totalW) \ 2
-    for i = 0 to profiles.count() - 1
-        p = profiles[i]
-        x = startX + i * (tileW + gap)
-        y = 430
-        bg = m.theme.panel_solid
-        if p.active then bg = thAlpha(m.theme.accent, "38")
-        tile = msRect(x, y, tileW, 250, bg)
-        m.gateRows.appendChild(tile)
-        m.gateStops.Push({ x: x, y: y, w: tileW, h: 250, action: "tile", data: p })
-        av = msRect(x + 70, y + 28, 80, 80, thAlpha(m.theme.accent, "66"))
-        m.gateRows.appendChild(av)
-        ini = msLabel(msInitial(p.name), x + 70, y + 44, 80, 30, m.theme.text_primary, true, "center")
-        m.gateRows.appendChild(ini)
-        nm = msLabel(p.name, x + 10, y + 126, tileW - 20, 22, m.theme.text_primary, true, "center")
-        m.gateRows.appendChild(nm)
-        subText = ""
-        if p.active
-            subText = "Last here"
-        else if p.guest
-            subText = "Watch and listen"
-        end if
-        if p.needs <> "" or p.isAdmin
-            lockText = "Password"
-            if p.needs = "pin" then lockText = "PIN"
-            if subText <> "" then subText = subText + " · "
-            subText = subText + lockText
-        end if
-        if subText <> ""
-            sb = msLabel(subText, x + 10, y + 168, tileW - 20, 15, m.theme.text_secondary, false, "center")
-            m.gateRows.appendChild(sb)
+    focusGateTile(m.gateIdx)
+end sub
+
+' A filled circle: a MaskGroup clipping a plain rect to
+' the generated disc mask for its size (the gate's
+' circles in tools/make_assets.py's MASKS).
+function msDisc(x as integer, y as integer, size as integer, color as string) as object
+    g = CreateObject("roSGNode", "MaskGroup")
+    g.maskUri = "pkg:/images/ui/mask_" + size.toStr() + "x" + size.toStr() + "_r" + (size \ 2).toStr() + ".png"
+    g.maskSize = [size, size]
+    g.translation = [x, y]
+    g.appendChild(msRect(0, 0, size, size, color))
+    return g
+end function
+
+' ProfileAvatarCircle: the accent disc with the
+' profile's initial (extrabold, black) under the real
+' artwork, clipped round. A guest with no artwork of
+' its own gets the person figure instead (ProfileTile's
+' guest branch); the PIN pad's avatar is always the
+' circle (PinPad calls ProfileAvatarCircle directly),
+' so the guest-disc choice is the caller's.
+' DIVERGENCE (marked): Android's guest disc is a
+' vertical gradient (3A4152 -> 1C212C) with a 1 dp
+' white-14 border; SceneGraph gets the flat mid-tone.
+function buildGateAvatar(p as object, x as integer, y as integer, size as integer, fontSp as float, guestDisc as boolean) as object
+    g = uiGroup(x, y)
+    if guestDisc
+        g.appendChild(msDisc(0, 0, size, "0x2B3242FF"))
+        iconSize = size \ 2
+        g.appendChild(uiIcon("person", (size - iconSize) \ 2, (size - iconSize) \ 2, iconSize, "0xFFFFFFBF"))
+        return g
+    end if
+    g.appendChild(msDisc(0, 0, size, m.theme.accent))
+    iniText = msInitial(p.name)
+    if iniText = "" then iniText = "S"
+    g.appendChild(uiLabel(iniText, 0, 0, size, size, fontSp, "extrabold", "0x000000FF", "center"))
+    art = uiArt(pfGateAvatarUrl(m.baseUrl, p), 0, 0, size, size, size \ 2, "")
+    g.appendChild(art.group)
+    return g
+end function
+
+' One ProfileTile: a 190 dp column — the 164 dp avatar
+' stack (glow, ring, the 138 dp circle), the name at
+' 17 sp with the lock beside it, then the guest /
+' last-here caption. The tile group itself is the
+' focusable node.
+' DIVERGENCE (marked): Android's focus ring is a sweep
+' gradient (AccentLight -> White -> Accent ->
+' AccentLight) around the circle; SceneGraph gets a
+' flat AccentLight disc rim of the same 4 dp width.
+function buildGateTile(p as object, i as integer) as object
+    tile = uiGroup(i * 448, 0)
+    tile.scaleRotateCenter = [190, 227]
+    glow = CreateObject("roSGNode", "Poster")
+    glow.uri = "pkg:/images/ui/grad_radial.png"
+    glow.translation = [26, 0]
+    glow.width = 328
+    glow.height = 328
+    glow.loadDisplayMode = "scaleToFill"
+    uiTint(glow, m.theme.accent_light)
+    glow.opacity = 0.0
+    tile.appendChild(glow)
+    ring = msDisc(44, 18, 292, m.theme.accent_light)
+    ring.opacity = 0.0
+    tile.appendChild(ring)
+    guestDisc = p.guest and p.avatarUrl = ""
+    tile.appendChild(buildGateAvatar(p, 52, 26, 276, 50, guestDisc))
+    hasLock = p.needs <> "" or p.isAdmin
+    nameW = uiTextWidth(p.name, 17, "bold")
+    if nameW > 336 then nameW = 336
+    totalW = nameW
+    if hasLock then totalW = totalW + 40
+    nameX = (380 - totalW) \ 2
+    nameLbl = uiLabel(p.name, nameX, 356, nameW + 12, 41, 17, "semibold", "0xFFFFFFFF", "center")
+    tile.appendChild(nameLbl)
+    if hasLock
+        tile.appendChild(uiIcon("lock", nameX + nameW + 12, 362, 28, "0xFFFFFF8C"))
+    end if
+    if p.guest
+        tile.appendChild(uiLabel("Watch and listen", 0, 425, 380, 29, 12, "regular", "0xFFFFFF80", "center"))
+    else if p.active
+        tile.appendChild(uiLabel("Last here", 0, 425, 380, 29, 12, "semibold", thAlpha(m.theme.accent_light, "D9"), "center"))
+    end if
+    tile.observeField("focusedChild", "onGateTileFocus")
+    m.gateTiles.Push(tile)
+    m.gateTileParts.Push({ group: tile, glow: glow, ring: ring, nameLbl: nameLbl })
+    return tile
+end function
+
+sub focusGateTile(idx as integer)
+    if m.gateTiles.count() = 0 then return
+    if idx < 0 then idx = 0
+    if idx > m.gateTiles.count() - 1 then idx = m.gateTiles.count() - 1
+    m.gateIdx = idx
+    m.gateRowShift = pfGateRowShift(idx, m.gateTiles.count(), m.gateRowShift)
+    if m.gateRowGroup <> invalid then m.gateRowGroup.translation = [m.gateRowShift, 420]
+    m.gateTiles[idx].setFocus(true)
+    styleGateTiles()
+end sub
+
+sub onGateTileFocus()
+    ' Focus landed on (or moved between) tiles without
+    ' focusGateTile driving — the credential overlay
+    ' handing focus back above all: sync the tracked
+    ' index, the row shift and the styles to the node
+    ' that actually holds it.
+    for i = 0 to m.gateTiles.count() - 1
+        if m.gateTiles[i].hasFocus()
+            m.gateIdx = i
+            m.gateRowShift = pfGateRowShift(i, m.gateTiles.count(), m.gateRowShift)
+            if m.gateRowGroup <> invalid then m.gateRowGroup.translation = [m.gateRowShift, 420]
+            styleGateTiles()
+            return
         end if
     end for
-    paintGateFocus()
 end sub
 
-sub paintGateFocus()
-    if m.gateFocusRect <> invalid
-        if m.gateFocusRect.getParent() <> invalid then m.gateFocusRect.getParent().removeChild(m.gateFocusRect)
-        m.gateFocusRect = invalid
+' ProfileTile's focus states, as end values: the
+' focused tile at full strength, scaled 1.12, ring and
+' glow up, name bold; every other tile dimmed to 0.62.
+sub styleGateTiles()
+    for i = 0 to m.gateTileParts.count() - 1
+        parts = m.gateTileParts[i]
+        if i = m.gateIdx
+            parts.group.opacity = 1.0
+            parts.group.scale = [1.12, 1.12]
+            parts.glow.opacity = 0.55
+            parts.ring.opacity = 1.0
+            parts.nameLbl.font = uiFont(17, "bold")
+        else
+            parts.group.opacity = 0.62
+            parts.group.scale = [1.0, 1.0]
+            parts.glow.opacity = 0.0
+            parts.ring.opacity = 0.0
+            parts.nameLbl.font = uiFont(17, "semibold")
+        end if
+    end for
+end sub
+
+' ------------------------------------------------------------ the gate's PIN pad
+' WhoIsWatching's PinPad, the wide layout: the profile
+' column (the 150 dp avatar, the heading, the slots,
+' the error, the other-profiles pill) beside the pad.
+' Every key is a real focusable node (a 68 dp circle),
+' and so is the pill. The sheet keeps its own
+' stops-based pad below (renderPinPad) — migrating it
+' to real focus is a follow-up, not this pass.
+
+sub renderGatePinPad()
+    p = m.gateTarget
+    if p = invalid then return
+    ' the profile column: x 360, width 516, centered
+    m.gateRows.appendChild(buildGateAvatar(p, 468, 215, 300, 54, false))
+    hd = uiLabel("Enter " + p.name + "'s PIN", 360, 545, 516, 53, 22, "bold", "0xFFFFFFFF", "center")
+    m.gateRows.appendChild(hd)
+    slots = len(m.gatePin)
+    if slots < 4 then slots = 4
+    ' the slot row must stay inside the 516 px profile
+    ' column: past 4 digits the boxes and gaps shrink
+    ' proportionally (an 8-digit PIN at full size ran
+    ' 1060 px wide and slid under the pad's left column)
+    boxW = 108
+    gapW = 28
+    slotW = slots * boxW + (slots - 1) * gapW
+    if slotW > 516
+        boxW = (108 * 516) \ slotW
+        gapW = (28 * 516) \ slotW
+        slotW = slots * boxW + (slots - 1) * gapW
     end if
-    if m.gateStops.count() = 0 then return
-    if m.gateIdx >= m.gateStops.count() then m.gateIdx = m.gateStops.count() - 1
-    if m.gateIdx < 0 then m.gateIdx = 0
-    stp = m.gateStops[m.gateIdx]
-    fr = msRect(stp.x - 5, stp.y - 5, stp.w + 10, stp.h + 10, thAlpha(m.theme.accent, "3A"))
-    m.gateRows.appendChild(fr)
-    m.gateFocusRect = fr
+    slotR = 28
+    if boxW < 56 then slotR = boxW \ 2
+    sx = 360 + (516 - slotW) \ 2
+    for j = 0 to slots - 1
+        kx = sx + j * (boxW + gapW)
+        border = "0xFFFFFF2E"
+        if m.gateError <> ""
+            border = "0xFFFCA5A5FF"
+        else if j = len(m.gatePin)
+            border = "0xFFFFFFCC"
+        end if
+        m.gateRows.appendChild(uiRound(kx, 628, boxW, 124, slotR, "0xFFFFFF12"))
+        m.gateRows.appendChild(uiRing(kx, 628, boxW, 124, slotR, 3, border))
+        if j < len(m.gatePin)
+            m.gateRows.appendChild(uiRound(kx + (boxW - 32) \ 2, 674, 32, 32, 16, "0xFFFFFFFF"))
+        end if
+    end for
+    if m.gateError <> ""
+        er = uiLabel(m.gateError, 360, 768, 516, 34, 14, "regular", "0xFFFCA5A5FF", "center")
+        m.gateRows.appendChild(er)
+    end if
+    ' the other-profiles pill (PinPad's back affordance)
+    pillText = "‹  Other profiles"
+    pillW = uiTextWidth(pillText, 14, "semibold") + 56
+    pillX = 360 + (516 - pillW) \ 2
+    pill = uiGroup(pillX, 826)
+    pillBg = uiRound(0, 0, pillW, 56, 28, "0xFFFFFF0D")
+    pill.appendChild(pillBg)
+    pillLbl = uiLabel(pillText, 0, 0, pillW, 56, 14, "semibold", "0xFFFFFF99", "center")
+    pill.appendChild(pillLbl)
+    pill.observeField("focusedChild", "onGatePinFocus")
+    m.gateRows.appendChild(pill)
+    m.gatePinPill = pill
+    m.gatePinPillParts = { group: pill, bg: pillBg, lbl: pillLbl }
+    ' the pad: 68 dp keys on a 164 px pitch from (1096, 226)
+    keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
+    for i = 0 to keys.count() - 1
+        col = i mod 3
+        rowI = i \ 3
+        m.gateRows.appendChild(buildGatePinKey(keys[i], 1096 + col * 164, 226 + rowI * 164))
+    end for
 end sub
 
-' The PIN pad, shared by the gate and the sheet's inline
-' credential card (PinPad): slots of max(4, len) dots,
-' the 1-9 / del / 0 / ok grid. Stops go to the caller's
-' list (m.gateStops for "gate", m.sheetStops for
-' "sheet"); coordinates are the caller's space (the
-' gate's rows are scene-space, the sheet's are
-' panel-space, and the caller passes the origin).
-' DIVERGENCE (marked): the pad below serves both PIN
-' contexts. The GATE's pad is Android's own (WhoIs
-' Watching's PinPad). The SHEET's PIN entry on Android
+function buildGatePinKey(k as string, x as integer, y as integer) as object
+    g = uiGroup(x, y)
+    g.scaleRotateCenter = [68, 68]
+    fill = msDisc(0, 0, 136, "0xFFFFFF17")
+    g.appendChild(fill)
+    ring = uiRing(0, 0, 136, 136, 68, 2, "0xFFFFFF1F")
+    g.appendChild(ring)
+    lbl = invalid
+    icon = invalid
+    if k = "del"
+        icon = uiIcon("backspace", 48, 48, 40, "0xFFFFFFFF")
+        g.appendChild(icon)
+    else if k = "ok"
+        lbl = uiLabel("OK", 0, 0, 136, 136, 16, "bold", "0xFFFFFFFF", "center")
+        g.appendChild(lbl)
+    else
+        lbl = uiLabel(k, 0, 0, 136, 136, 24, "semibold", "0xFFFFFFFF", "center")
+        g.appendChild(lbl)
+    end if
+    g.observeField("focusedChild", "onGatePinFocus")
+    m.gatePinKeys.Push(g)
+    m.gatePinParts.Push({ group: g, fillRect: fill.getChild(0), ring: ring, lbl: lbl, icon: icon, kind: k })
+    return g
+end function
+
+sub focusGatePinKey(idx as integer)
+    if m.gatePinKeys.count() = 0 then return
+    if idx < 0 then idx = 0
+    if idx > m.gatePinKeys.count() - 1 then idx = m.gatePinKeys.count() - 1
+    m.gatePinIdx = idx
+    m.gatePinOnPill = false
+    m.gatePinKeys[idx].setFocus(true)
+    styleGatePinKeys()
+end sub
+
+sub focusGatePinPill()
+    if m.gatePinPill = invalid then return
+    m.gatePinOnPill = true
+    m.gatePinPill.setFocus(true)
+    styleGatePinKeys()
+end sub
+
+sub onGatePinFocus()
+    for i = 0 to m.gatePinKeys.count() - 1
+        if m.gatePinKeys[i].hasFocus()
+            m.gatePinIdx = i
+            m.gatePinOnPill = false
+            styleGatePinKeys()
+            return
+        end if
+    end for
+    if m.gatePinPill <> invalid and m.gatePinPill.hasFocus()
+        m.gatePinOnPill = true
+        styleGatePinKeys()
+    end if
+end sub
+
+' PadKey's states: focused is a white circle with ink
+' content, scaled 1.08 and no border; at rest ok sits
+' in accent at 0.7 and the rest in white at 0.09, all
+' with the white-12 border the focused state drops.
+' The pill follows the port's pill rule (white fill,
+' ink text) when focused.
+sub styleGatePinKeys()
+    for i = 0 to m.gatePinParts.count() - 1
+        parts = m.gatePinParts[i]
+        focused = (i = m.gatePinIdx) and not m.gatePinOnPill
+        content = "0xFFFFFFFF"
+        if focused
+            parts.fillRect.color = "0xFFFFFFFF"
+            parts.ring.visible = false
+            parts.group.scale = [1.08, 1.08]
+            content = m.theme.ink
+        else
+            if parts.kind = "ok"
+                parts.fillRect.color = thAlpha(m.theme.accent, "B3")
+            else
+                parts.fillRect.color = "0xFFFFFF17"
+            end if
+            parts.ring.visible = true
+            parts.group.scale = [1.0, 1.0]
+        end if
+        if parts.lbl <> invalid then parts.lbl.color = content
+        if parts.icon <> invalid then uiTint(parts.icon, content)
+    end for
+    if m.gatePinPillParts <> invalid
+        pp = m.gatePinPillParts
+        if m.gatePinOnPill
+            uiTint(pp.bg, "0xFFFFFFFF")
+            pp.lbl.color = m.theme.ink
+        else
+            uiTint(pp.bg, "0xFFFFFF0D")
+            pp.lbl.color = "0xFFFFFF99"
+        end if
+    end if
+end sub
+
+function gatePinKey(key as string) as boolean
+    if m.gatePinOnPill
+        if key = "OK"
+            gatePinBackToTiles()
+        else if key = "right" or key = "up" or key = "down"
+            focusGatePinKey(m.gatePinIdx)
+        end if
+        return true
+    end if
+    idx = m.gatePinIdx
+    ' trust the node that actually holds focus over the
+    ' tracked index (PairingScreen's OK rule)
+    for i = 0 to m.gatePinKeys.count() - 1
+        if m.gatePinKeys[i].hasFocus()
+            idx = i
+            exit for
+        end if
+    end for
+    col = idx mod 3
+    rowI = idx \ 3
+    if key = "left"
+        if col > 0
+            focusGatePinKey(idx - 1)
+        else
+            focusGatePinPill()
+        end if
+        return true
+    end if
+    if key = "right"
+        if col < 2 then focusGatePinKey(idx + 1)
+        return true
+    end if
+    if key = "up"
+        if rowI > 0 then focusGatePinKey(idx - 3)
+        return true
+    end if
+    if key = "down"
+        if rowI < 3 then focusGatePinKey(idx + 3)
+        return true
+    end if
+    if key = "OK"
+        keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
+        k = keys[idx]
+        pin = m.gatePin
+        if k = "del"
+            if len(pin) > 0 then pin = left(pin, len(pin) - 1)
+        else if k = "ok"
+            if pin <> "" and not m.switchBusy
+                fireSwitch("gate", m.gateTarget, pin, "")
+            end if
+            return true
+        else
+            if len(pin) < 8 then pin = pin + k
+            ' Android's onDigit clears the error as typing
+            ' resumes (onDelete does not)
+            m.gateError = ""
+        end if
+        m.gatePin = pin
+        m.gatePinIdx = idx
+        renderGate()
+        return true
+    end if
+    return true
+end function
+
+sub gatePinBackToTiles()
+    m.gateMode = "tiles"
+    m.gatePin = ""
+    m.gateError = ""
+    m.gateIdx = pfPickerTarget(m.gateProfiles)
+    if m.gateTarget <> invalid
+        for i = 0 to m.gateProfiles.count() - 1
+            if m.gateProfiles[i].idStr = m.gateTarget.idStr
+                m.gateIdx = i
+                exit for
+            end if
+        end for
+    end if
+    renderGate()
+end sub
+
+' Hand focus back to the gate's live control after an
+' overlay closes over it: the focused tile in tiles
+' mode, the focused key (or pill) in pin mode; the
+' loading state has nothing to give it to.
+sub refocusGate()
+    if not m.gateOpen then return
+    if m.gateMode = "tiles"
+        focusGateTile(m.gateIdx)
+    else if m.gateMode = "pin"
+        if m.gatePinOnPill
+            focusGatePinPill()
+        else
+            focusGatePinKey(m.gatePinIdx)
+        end if
+    end if
+end sub
+
+' The SHEET's PIN pad (the stops-based builder the
+' gate also used until its real-focus rebuild above):
+' slots of max(4, len) dots, the 1-9 / del / 0 / ok
+' grid, stops into m.sheetStops in panel space.
+' DIVERGENCE (marked): the SHEET's PIN entry on Android
 ' is an inline masked text field (ProfileMenuSheet's
 ' OutlinedTextField with PasswordVisualTransformation
 ' and a NumberPassword keyboard) — the port answers it
 ' with this pad instead. The contract is equivalent
 ' (digits in, the same switch call out); the form is
 ' not Android's. Same family as the password
-' MiniKeyboard divergence in openCred.
-sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string, context as string)
+' MiniKeyboard divergence in openCred. The sheet still
+' navigates this pad by hand (sheetKey / pinPadKey /
+' paintSheetFocus); moving it to real focus like the
+' gate's is a follow-up.
+sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string)
     heading = "Enter " + profile.name + "'s PIN"
-    hw = 600
-    if context = "sheet" then hw = 828
+    hw = 828
     hd = msLabel(heading, x0, y0, hw, 24, m.theme.text_primary, true, "center")
     rows.appendChild(hd)
     slots = len(pin)
@@ -1636,46 +2054,40 @@ sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object
         if kLabel = "ok" then kLabel = "OK"
         kl = msLabel(kLabel, kx, ky + 16, 110, 22, m.theme.text_primary, true, "center")
         rows.appendChild(kl)
-        stopRec = { x: kx, y: ky, w: 110, h: 70, action: "pinkey", data: keys[i] }
-        if context = "gate"
-            m.gateStops.Push(stopRec)
-        else
-            m.sheetStops.Push(stopRec)
-        end if
+        m.sheetStops.Push({ x: kx, y: ky, w: 110, h: 70, action: "pinkey", data: keys[i] })
     end for
 end sub
 
 function gateKey(key as string) as boolean
     if m.gateMode = "pin"
         if key = "back"
-            m.gateMode = "tiles"
-            m.gatePin = ""
-            m.gateError = ""
-            m.gateIdx = pfPickerTarget(m.gateProfiles)
-            if m.gateIdx < 0 then m.gateIdx = 0
-            renderGate()
+            gatePinBackToTiles()
             return true
         end if
-        return pinPadKey(key, "gate")
+        return gatePinKey(key)
     end if
     if m.gateMode = "tiles"
         if key = "left"
-            if m.gateIdx > 0
-                m.gateIdx = m.gateIdx - 1
-                paintGateFocus()
-            end if
+            if m.gateIdx > 0 then focusGateTile(m.gateIdx - 1)
             return true
         end if
         if key = "right"
-            if m.gateIdx < m.gateStops.count() - 1
-                m.gateIdx = m.gateIdx + 1
-                paintGateFocus()
-            end if
+            if m.gateIdx < m.gateTiles.count() - 1 then focusGateTile(m.gateIdx + 1)
             return true
         end if
         if key = "OK"
-            if m.gateStops.count() > 0 and not m.switchBusy
-                gateChoose(m.gateStops[m.gateIdx].data)
+            if not m.switchBusy and m.gateProfiles.count() > 0
+                idx = m.gateIdx
+                ' the focused tile decides (PairingScreen's
+                ' OK rule); the tracked index is the
+                ' fallback if focus sits nowhere
+                for i = 0 to m.gateTiles.count() - 1
+                    if m.gateTiles[i].hasFocus()
+                        idx = i
+                        exit for
+                    end if
+                end for
+                gateChoose(m.gateProfiles[idx])
             end if
             return true
         end if
@@ -1685,21 +2097,13 @@ function gateKey(key as string) as boolean
     return true
 end function
 
-' Grid navigation + entry over a rendered PIN pad;
-' `context` selects whose pin/state the keys edit.
-function pinPadKey(key as string, context as string) as boolean
-    idx = 0
-    pin = ""
-    stops = []
-    if context = "gate"
-        idx = m.gateIdx
-        pin = m.gatePin
-        stops = m.gateStops
-    else
-        idx = m.sheetIdx
-        pin = m.sheetPin
-        stops = m.sheetStops
-    end if
+' Grid navigation + entry over the SHEET's rendered
+' PIN pad (its stops-based builder above; the gate's
+' pad is gatePinKey now).
+function pinPadKey(key as string) as boolean
+    idx = m.sheetIdx
+    pin = m.sheetPin
+    stops = m.sheetStops
     if key = "left" or key = "right" or key = "up" or key = "down"
         col = idx mod 3
         rowI = idx \ 3
@@ -1708,13 +2112,8 @@ function pinPadKey(key as string, context as string) as boolean
         if key = "up" and rowI > 0 then rowI = rowI - 1
         if key = "down" and rowI < 3 then rowI = rowI + 1
         idx = rowI * 3 + col
-        if context = "gate"
-            m.gateIdx = idx
-            paintGateFocus()
-        else
-            m.sheetIdx = idx
-            paintSheetFocus()
-        end if
+        m.sheetIdx = idx
+        paintSheetFocus()
         return true
     end if
     if key = "OK"
@@ -1724,23 +2123,14 @@ function pinPadKey(key as string, context as string) as boolean
             if len(pin) > 0 then pin = left(pin, len(pin) - 1)
         else if k = "ok"
             if pin <> "" and not m.switchBusy
-                if context = "gate"
-                    fireSwitch("gate", m.gateTarget, pin, "")
-                else
-                    fireSwitch("sheet", m.sheetCredFor, pin, "")
-                end if
+                fireSwitch("sheet", m.sheetCredFor, pin, "")
             end if
             return true
         else
             if len(pin) < 8 then pin = pin + k
         end if
-        if context = "gate"
-            m.gatePin = pin
-            renderGate()
-        else
-            m.sheetPin = pin
-            renderSheet()
-        end if
+        m.sheetPin = pin
+        renderSheet()
         return true
     end if
     return true
@@ -1753,7 +2143,8 @@ sub gateChoose(p as object)
             m.gatePin = ""
             m.gateError = ""
             m.gateMode = "pin"
-            m.gateIdx = 0
+            m.gatePinIdx = 0
+            m.gatePinOnPill = false
             renderGate()
         else
             openCred("gate", p)
@@ -1822,7 +2213,7 @@ sub renderSheet()
     m.sheetRows.appendChild(meta)
     y = y + 104
     if m.sheetCredFor <> invalid
-        renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError, "sheet")
+        renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError)
         backY = y + 92 + 30 + 4 * 84 + 16
         bgRect = msRect(36, backY, 828, 54, m.theme.panel_solid)
         m.sheetRows.appendChild(bgRect)
@@ -1934,7 +2325,7 @@ function sheetKey(key as string) as boolean
             end if
             return true
         end if
-        return pinPadKey(key, "sheet")
+        return pinPadKey(key)
     end if
     if key = "up"
         if m.sheetIdx > 0
@@ -2048,7 +2439,7 @@ end sub
 
 sub refocusCredContext()
     if m.credContext = "gate"
-        m.gateGroup.setFocus(true)
+        refocusGate()
     else
         m.sheetGroup.setFocus(true)
     end if
@@ -2196,7 +2587,7 @@ sub focusContent()
     if m.credOpen
         m.credKeyboard.setFocus(true)
     else if m.gateOpen
-        m.gateGroup.setFocus(true)
+        refocusGate()
     else if m.sheetOpen
         m.sheetGroup.setFocus(true)
     else

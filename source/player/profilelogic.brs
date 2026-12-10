@@ -18,6 +18,10 @@
 '   - app/player PlayerShell.kt: WhoIsWatching /
 '     ProfileMenuSheet's choice rules (a credential step
 '     when needs != null or the profile is an admin).
+'   - app/player ProfilePicker.kt: the gate row's
+'     LazyRow geometry (190 dp columns, 34 dp spacing)
+'     and the tile artwork chain (resolve, else the
+'     generated profile avatar).
 '
 ' Study: docs/pages/profiles.md.
 
@@ -197,4 +201,49 @@ function pfActive(profiles as object) as object
         if p.active then return p
     end for
     return invalid
+end function
+
+' ------------------------------------------------------------ gate row geometry
+' ProfilePicker's LazyRow on the TV face: tile columns
+' 190 dp wide, spacedBy 34 dp — 380 px columns on a
+' 448 px pitch across the 1920 frame. The row is one
+' group translated by the shift pfGateRowShift returns:
+' centered when the whole row fits (Android's picker
+' column is centered and a short row reads centered),
+' otherwise the least shift from the current one that
+' leaves the focused tile fully on screen — the lazy
+' row's scroll-into-view — clamped so the row's own
+' ends never pass the frame's.
+
+function pfGateRowTotal(count as integer) as integer
+    if count <= 0 then return 0
+    return count * 380 + (count - 1) * 68
+end function
+
+function pfGateRowShift(focusIdx as integer, count as integer, shift as integer) as integer
+    total = pfGateRowTotal(count)
+    if total <= 1920 then return (1920 - total) \ 2
+    if focusIdx < 0 then focusIdx = 0
+    if focusIdx > count - 1 then focusIdx = count - 1
+    tileLeft = shift + focusIdx * 448
+    if tileLeft < 0
+        shift = -(focusIdx * 448)
+    else if tileLeft + 380 > 1920
+        shift = 1920 - (focusIdx * 448 + 380)
+    end if
+    minShift = 1920 - total
+    if shift < minShift then shift = minShift
+    if shift > 0 then shift = 0
+    return shift
+end function
+
+' A gate tile's artwork address (WhoIsWatching's
+' ProfileAvatarCircle read): the profile's own avatar_url
+' resolved against the server, else the server's
+' generated avatar for the profile (PlayerArtwork
+' .profileAvatar) — the chain applyAvatar runs for the
+' shell's own avatar.
+function pfGateAvatarUrl(baseUrl as string, p as object) as string
+    if p.avatarUrl <> "" then return hmResolveArtwork(baseUrl, p.avatarUrl)
+    return baseUrl + "/api/profiles/" + p.idStr + "/avatar"
 end function

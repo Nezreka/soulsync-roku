@@ -2,8 +2,9 @@
 ' profile milestone's pure logic
 ' (source/player/profilelogic.brs): the hand-rolled
 ' switch-profiles parse (skip rules, is_admin never read),
-' the gate decision, the picker target, and the switch
-' body / result / error reads.
+' the gate decision, the picker target, the switch
+' body / result / error reads, and the gate's row
+' geometry + tile artwork chain (ProfilePicker).
 '
 ' Run from the harness directory:
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
@@ -50,7 +51,13 @@ function tpStr(v as dynamic) as string
         return "false"
     end if
     if t = "LongInteger" then return vxLongToStr(v)
-    if t = "Integer" then return iplIntStr(v)
+    if t = "Integer"
+        ' iplIntStr is an IP-label helper and returns ""
+        ' for negatives; the row-shift assertions are
+        ' mostly negative shifts, so format the sign here
+        if v < 0 then return "-" + iplIntStr(-v)
+        return iplIntStr(v)
+    end if
     if t = "Float" or t = "Double" then return Str(v).Trim()
     return t
 end function
@@ -139,6 +146,39 @@ sub main()
     tpEq("error error", pfSwitchError(ParseJSON("{""error"":""nope""}"), 403), "nope")
     tpEq("error fallback", pfSwitchError(ParseJSON("{}"), 500), "Could not switch profile (HTTP 500)")
     tpEq("error invalid", pfSwitchError(invalid, 401), "Could not switch profile (HTTP 401)")
+
+    ' ---------------- gate row geometry (ProfilePicker's LazyRow)
+    tpEq("row total 0", pfGateRowTotal(0), 0)
+    tpEq("row total 1", pfGateRowTotal(1), 380)
+    tpEq("row total 2", pfGateRowTotal(2), 828)
+    tpEq("row total 8", pfGateRowTotal(8), 3516)
+    ' a row that fits is centered, whatever the focus / shift
+    tpEq("row shift fits centered", pfGateRowShift(0, 2, 0), 546)
+    tpEq("row shift fits centered any focus", pfGateRowShift(1, 2, -300), 546)
+    tpEq("row shift 4 centered", pfGateRowShift(3, 4, 0), 98)
+    ' 5 tiles overflow (total 2172, min shift -252)
+    tpEq("row shift 5 focus first", pfGateRowShift(0, 5, 0), 0)
+    tpEq("row shift 5 focus mid keeps", pfGateRowShift(3, 5, 0), 0)
+    tpEq("row shift 5 focus last pulls", pfGateRowShift(4, 5, 0), -252)
+    tpEq("row shift 5 focus last stays", pfGateRowShift(4, 5, -252), -252)
+    tpEq("row shift 5 back to first", pfGateRowShift(0, 5, -252), 0)
+    tpEq("row shift 5 mid from pulled stays", pfGateRowShift(3, 5, -252), -252)
+    ' 8 tiles (total 3516, min shift -1596): the device case
+    tpEq("row shift 8 focus last pulls", pfGateRowShift(7, 8, 0), -1596)
+    tpEq("row shift 8 focus last stays", pfGateRowShift(7, 8, -1596), -1596)
+    tpEq("row shift 8 focus first resets", pfGateRowShift(0, 8, -1596), 0)
+    tpEq("row shift clamps focus high", pfGateRowShift(99, 8, 0), -1596)
+    tpEq("row shift clamps focus low", pfGateRowShift(-3, 8, -1596), 0)
+    tpEq("row shift never positive", pfGateRowShift(0, 8, 400), 0)
+    tpEq("row shift never past end", pfGateRowShift(7, 8, -4000), -1596)
+
+    ' ---------------- gate tile artwork chain
+    profGen = { avatarUrl: "", idStr: "7" }
+    tpEq("avatar generated", pfGateAvatarUrl("http://srv:8008", profGen), "http://srv:8008/api/profiles/7/avatar")
+    profRel = { avatarUrl: "/api/profiles/3/custom.png", idStr: "3" }
+    tpEq("avatar server path", pfGateAvatarUrl("http://srv:8008", profRel), "http://srv:8008/api/profiles/3/custom.png")
+    profAbs = { avatarUrl: "https://cdn.example.com/a.png", idStr: "3" }
+    tpEq("avatar absolute passes", pfGateAvatarUrl("http://srv:8008", profAbs), "https://cdn.example.com/a.png")
 
     st = tpState()
     print "RESULT passed="; st.passed; " failed="; st.failed
