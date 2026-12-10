@@ -116,6 +116,34 @@ sub resetListenState()
         end for
         m.taskNodes = []
     end if
+    ' a build in flight belongs to the previous visit too
+    ' (see rebuildRows): stop it, or its completion would
+    ' draw stale data over this one
+    if m.buildTask <> invalid
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+    end if
+    m.buildTask = invalid
+    m.buildDirty = false
+    m.buildingGen = 0
+    m.derivedGen = 0
+    m.builtGen = 0
+    m.buildHadBooks = false
+    m.pendingOvData = invalid
+    m.pendingBooksData = invalid
+    m.pendingShowsRaw = invalid
+    ' the build task's derived outputs (the row builders
+    ' draw from these; they start empty, as the page does)
+    m.ytByChannel = []
+    m.ytCategories = { quick: [], sitDown: [], long: [] }
+    m.ytShelves = {}
+    m.podLatest = []
+    m.podByKey = {}
+    m.podNewCount = {}
+    m.bookListening = []
+    m.bookSeries = []
+    m.bookRecent = []
+    m.bookSorted = []
     m.kind = "youtube"
     m.loaded = false
     m.loading = false
@@ -336,11 +364,12 @@ end sub
 sub onYtResult(tag as string, outcome as string, data as dynamic)
     if tag = "overview"
         if outcome = "success" and data <> invalid
-            parsedOv = lnParseYtOverview(data)
-            ' a malformed list fails the whole decode on
-            ' Android (an Error): the page keeps what it
-            ' holds, like the swallowed Error below
-            if parsedOv <> invalid then m.ov = parsedOv
+            ' the parse runs on the build task (see
+            ' rebuildRows): the raw body waits in
+            ' pendingOvData and the derived generation
+            ' bump marks every yt derivation stale
+            m.pendingOvData = data
+            m.derivedGen = m.derivedGen + 1
         end if
         ' a load Error is SWALLOWED on Android (the Error
         ' branch is Unit): the page shows whatever it holds,
@@ -364,6 +393,9 @@ sub onYtResult(tag as string, outcome as string, data as dynamic)
                     if r.on then rows.Push(r)
                 end for
                 m.pageRows = rows
+                ' the shelves are cut per layout row: a
+                ' replaced layout re-derives them
+                m.derivedGen = m.derivedGen + 1
             end if
         end if
         if m.loaded and m.tab = "foryou" then rebuildRows()
@@ -401,6 +433,8 @@ sub onPodResult(tag as string, outcome as string, data as dynamic)
     if tag = "watched"
         if outcome = "success" and data <> invalid
             m.playedSet = lnParseWatchedSet(data)
+            ' the NEW counts read the played set
+            m.derivedGen = m.derivedGen + 1
         end if
         if m.loaded then rebuildRows()
         return
@@ -417,7 +451,9 @@ sub startFeeds()
     ' server caches feeds). Results land in m.feedResults
     ' and are published ONCE, in subs order, when every
     ' feed has settled — Android's awaitAll + single
-    ' assignment of `shows`.
+    ' assignment of `shows` (here: a single hand-off of
+    ' the raw bodies to the build task, which parses them
+    ' and assigns m.shows when it lands).
     m.feedQueue = hmTake(m.subs, 24)
     m.feedOrder = m.feedQueue
     m.feedInFlight = 0
@@ -448,22 +484,25 @@ sub onFeedResult(tag as string, outcome as string, data as dynamic)
     if m.feedSubs.DoesExist(idStr)
         s = m.feedSubs[idStr]
         if outcome = "success" and data <> invalid
-            show = lnParsePodcastShow(data)
-            ' a show whose feed fails (or whose envelope
-            ' carries no show) is simply absent from the
-            ' shelves; its grid card still draws
-            if show <> invalid then m.feedResults[idStr] = { sub: s, show: show }
+            ' the feed's parse runs on the build task
+            ' (see rebuildRows): the raw body is what
+            ' lands here — a show whose feed fails (or
+            ' whose envelope carries no show) is simply
+            ' absent from the shelves; its grid card
+            ' still draws
+            m.feedResults[idStr] = { sub: s, data: data }
         end if
     end if
     m.feedInFlight = m.feedInFlight - 1
     if m.feedInFlight < 0 then m.feedInFlight = 0
     m.feedsPending = m.feedsPending - 1
     if m.feedsPending <= 0
-        shows = []
+        raw = []
         for each s in m.feedOrder
-            if m.feedResults.DoesExist(s.idStr) then shows.Push(m.feedResults[s.idStr])
+            if m.feedResults.DoesExist(s.idStr) then raw.Push(m.feedResults[s.idStr])
         end for
-        m.shows = shows
+        m.pendingShowsRaw = raw
+        m.derivedGen = m.derivedGen + 1
         if m.loaded then rebuildRows()
     else
         pumpFeeds()
@@ -474,12 +513,13 @@ end sub
 
 sub onBookResult(tag as string, outcome as string, data as dynamic)
     if tag = "books"
-        parsedBooks = invalid
-        if outcome = "success" and data <> invalid then parsedBooks = lnParseBooks(data)
-        if parsedBooks <> invalid
-            m.books = parsedBooks
-            m.booksLoaded = true
-            m.booksFailed = false
+        if outcome = "success" and data <> invalid
+            ' the parse runs on the build task (see
+            ' rebuildRows): booksLoaded / booksFailed are
+            ' settled from its verdict in onBuildDone (or
+            ' buildInline), not here
+            m.pendingBooksData = data
+            m.derivedGen = m.derivedGen + 1
         else
             if m.books.Count() = 0 then m.booksFailed = true
         end if
@@ -490,6 +530,8 @@ sub onBookResult(tag as string, outcome as string, data as dynamic)
     if tag = "listening"
         if outcome = "success" and data <> invalid
             m.continueAll = hmParseContinueItems(data)
+            ' the listening derivation reads the rows
+            m.derivedGen = m.derivedGen + 1
         end if
         if m.loaded then rebuildRows()
         return
@@ -1167,7 +1209,197 @@ sub rebuildAll()
     rebuildRows()
 end sub
 
+' rebuildRows is the request entry: the parses and
+' derivations behind the rows run on a ListeningBuildTask,
+' not this thread — a whole feed archive / channel /
+' library walked on the render thread is the same
+' watchdog kill Home and Library took (Dec 11 2026).
+' The screen snapshots its raw inputs, the task returns
+' the derived structures, and drawRows (the old
+' rebuildRows body) builds nodes from them. A rebuild
+' whose inputs have not changed since the last build
+' (m.derivedGen = m.builtGen — a tab switch, a theme
+' change, a watched landing the derivations don't read)
+' draws at once; requests that land while a build runs
+' coalesce into one follow-up build.
 sub rebuildRows()
+    if not m.loaded
+        drawRows()
+        return
+    end if
+    if m.buildTask <> invalid
+        m.buildDirty = true
+        return
+    end if
+    if m.builtGen = m.derivedGen
+        drawRows()
+        return
+    end if
+    startBuild()
+end sub
+
+sub startBuild()
+    task = CreateObject("roSGNode", "ListeningBuildTask")
+    if task = invalid
+        ' No task, no page: run the same derivations
+        ' inline rather than sit on the loading state.
+        buildInline()
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onBuildDone")
+    task.mode = m.kind
+    if m.kind = "youtube"
+        task.ovData = m.pendingOvData
+        task.ovIn = m.ov
+        task.pageRows = m.pageRows
+        task.nowMsText = vxLongToStr(m.nowMs)
+    else if m.kind = "podcasts"
+        task.showsRaw = m.pendingShowsRaw
+        task.showsIn = m.shows
+        task.playedSet = m.playedSet
+        task.nowSec = int(CreateObject("roDateTime").AsSeconds())
+    else
+        task.booksData = m.pendingBooksData
+        task.booksIn = m.books
+        task.continueAll = m.continueAll
+        task.bookSort = m.bookSort
+        m.buildHadBooks = (m.pendingBooksData <> invalid)
+    end if
+    m.pendingOvData = invalid
+    m.pendingBooksData = invalid
+    m.pendingShowsRaw = invalid
+    m.buildTask = task
+    m.buildingGen = m.derivedGen
+    m.buildDirty = false
+    task.control = "RUN"
+end sub
+
+sub onBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    ' A revocation that landed mid-build (Home's
+    ' onBuildDone guards the same way): draw nothing.
+    if m.revoked then return
+    if m.kind = "youtube"
+        if task.ovOut <> invalid then m.ov = task.ovOut
+        m.ytByChannel = task.ytByChannel
+        m.ytCategories = task.ytCategories
+        m.ytShelves = task.ytShelves
+    else if m.kind = "podcasts"
+        m.shows = task.showsOut
+        m.podLatest = task.podLatest
+        m.podByKey = task.podByKey
+        m.podNewCount = task.podNewCount
+    else
+        if m.buildHadBooks
+            m.buildHadBooks = false
+            if task.booksOut <> invalid
+                m.books = task.booksOut
+                m.booksLoaded = true
+                m.booksFailed = false
+            else if m.books.Count() = 0
+                m.booksFailed = true
+            end if
+        end if
+        m.bookListening = task.bookListening
+        m.bookSeries = task.bookSeries
+        m.bookRecent = task.bookRecent
+        m.bookSorted = task.bookSorted
+    end if
+    m.builtGen = m.buildingGen
+    m.buildDirty = false
+    ' rebuildAll, not just drawRows: the tabs (YouTube)
+    ' and the header meta (Audiobooks) read state the
+    ' build may have just applied. Its rebuildRows draws
+    ' at once when the generations agree, and starts the
+    ' follow-up build when a landing mid-build moved
+    ' them apart (the coalesced dirty request).
+    rebuildAll()
+end sub
+
+' The pre-task derivations, kept as the no-task
+' fallback: the same ln* calls the task makes, on this
+' thread, then the same settle + redraw.
+sub buildInline()
+    if m.kind = "youtube"
+        if m.pendingOvData <> invalid
+            parsedOv = lnParseYtOverview(m.pendingOvData)
+            m.pendingOvData = invalid
+            if parsedOv <> invalid then m.ov = parsedOv
+        end if
+        if m.ov <> invalid
+            m.ytByChannel = lnYtByChannel(m.ov.channels, m.ov.videos)
+            m.ytCategories = lnYtCategories(m.ov.videos)
+            shelves = {}
+            for each rowAA in m.pageRows
+                rid = rowAA.id
+                if rid <> "downloaded" and rid <> "latest" and rid <> "channels" and rid <> "by-channel"
+                    shelf = lnPageShelfYoutube(rid, m.ov.videos, m.nowMs)
+                    if shelf <> invalid then shelves[rid] = shelf
+                end if
+            end for
+            m.ytShelves = shelves
+        end if
+    else if m.kind = "podcasts"
+        if m.pendingShowsRaw <> invalid
+            shows = []
+            for each entry in m.pendingShowsRaw
+                show = lnParsePodcastShow(entry.data)
+                if show <> invalid then shows.Push({ sub: entry.sub, show: show })
+            end for
+            m.pendingShowsRaw = invalid
+            m.shows = shows
+        end if
+        m.podLatest = lnLatestEpisodes(m.shows, 24)
+        m.podByKey = lnEpisodeByKey(m.shows)
+        newCount = {}
+        emptySet = {}
+        nowSec = CreateObject("roDateTime").AsSeconds() * 1&
+        for each pair in m.shows
+            cnt = 0
+            for each ep in pair.show.episodes
+                if lnEpisodeState(ep, m.playedSet, emptySet, nowSec) = "NEW" then cnt = cnt + 1
+            end for
+            newCount[pair.sub.idStr] = cnt
+        end for
+        m.podNewCount = newCount
+    else
+        if m.pendingBooksData <> invalid
+            parsedBooks = lnParseBooks(m.pendingBooksData)
+            m.pendingBooksData = invalid
+            if parsedBooks <> invalid
+                m.books = parsedBooks
+                m.booksLoaded = true
+                m.booksFailed = false
+            else if m.books.Count() = 0
+                m.booksFailed = true
+            end if
+        end if
+        m.bookListening = lnBookListening(m.books, m.continueAll)
+        m.bookSeries = lnBookSeries(m.books)
+        m.bookRecent = lnRecentlyAddedBooks(m.books)
+        m.bookSorted = lnSortBooks(m.books, m.bookSort)
+    end if
+    m.builtGen = m.derivedGen
+    rebuildAll()
+end sub
+
+' The draw half of the old rebuildRows: rebuilds the
+' row nodes from the derived structures (m.ov /
+' m.podLatest / m.bookSeries / ...), all of which the
+' build task — or the inline fallback — has applied.
+sub drawRows()
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
     end while
@@ -1398,7 +1630,7 @@ sub buildYtForYouRows()
             end for
             addRailRow("Followed Channels (" + iplIntStr(ov.channels.Count()) + ")", "", "All", "tab:channels", "", items, 112, false)
         else if rid = "by-channel"
-            for each entry in lnYtByChannel(ov.channels, ov.videos)
+            for each entry in m.ytByChannel
                 items = []
                 for each v in hmTake(entry.videos, 12)
                     items.Push(ytVideoItem(v, entry.channel.title))
@@ -1412,7 +1644,8 @@ sub buildYtForYouRows()
             ' draws NOTHING, exactly as on Android: the
             ' default list's first row is "continue", and
             ' no Continue Watching rail appears on this page.
-            shelf = lnPageShelfYoutube(rid, ov.videos, m.nowMs)
+            shelf = invalid
+            if m.ytShelves.DoesExist(rid) then shelf = m.ytShelves[rid]
             if shelf <> invalid and shelf.items.Count() > 0
                 items = []
                 for each v in shelf.items
@@ -1466,7 +1699,7 @@ end sub
 
 sub buildYtCategoriesRows()
     ov = m.ov
-    buckets = lnYtCategories(ov.videos)
+    buckets = m.ytCategories
     anyRail = false
     if buckets.quick.Count() > 0
         anyRail = true
@@ -1544,11 +1777,11 @@ sub buildPodRows()
         return
     end if
     nowSec = CreateObject("roDateTime").AsSeconds() * 1&
-    latest = lnLatestEpisodes(m.shows, 24)
+    latest = m.podLatest
     ' episodeKey -> {sub, episode} over all loaded shows
     ' (lnEpisodeByKey: Android's .toMap(), so a later
     ' duplicate key overwrites the earlier episode)
-    byKey = lnEpisodeByKey(m.shows)
+    byKey = m.podByKey
     inProgress = podInProgress()
     progByKey = {}
     for each r in inProgress
@@ -1664,15 +1897,7 @@ sub buildPodRows()
     ' hub (Android's own call — an in-progress episode
     ' published this week still counts as new here; the
     ' detail page passes the real set).
-    newCount = {}
-    emptySet = {}
-    for each pair in m.shows
-        cnt = 0
-        for each ep in pair.show.episodes
-            if lnEpisodeState(ep, m.playedSet, emptySet, nowSec) = "NEW" then cnt = cnt + 1
-        end for
-        newCount[pair.sub.idStr] = cnt
-    end for
+    newCount = m.podNewCount
     addTextRow("Your shows", true)
     cols = (1428 + 18) \ (158 + 18)
     if cols < 1 then cols = 1
@@ -1706,13 +1931,13 @@ sub buildBookRows()
         end if
         return
     end if
-    listening = lnBookListening(m.books, m.continueAll)
+    listening = m.bookListening
     listenByAsin = {}
     for each l in listening
         listenByAsin[l.book.asin] = l
     end for
-    series = lnBookSeries(m.books)
-    recentAll = lnRecentlyAddedBooks(m.books)
+    series = m.bookSeries
+    recentAll = m.bookRecent
     recent = hmTake(recentAll, 18)
     heroListening = invalid
     if listening.Count() > 0 then heroListening = listening[0]
@@ -1828,7 +2053,7 @@ sub buildBookRows()
     cols = (1428 + 18) \ (158 + 18)
     if cols < 1 then cols = 1
     gridW = (1428 - 18 * (cols - 1)) \ cols
-    sorted = lnSortBooks(m.books, m.bookSort)
+    sorted = m.bookSorted
     gitems = []
     for each b in sorted
         gitems.Push({
@@ -2063,6 +2288,8 @@ sub onRowOK(row as object)
     if row.kind = "sortchips"
         if row.focusIdx >= 0 and row.focusIdx < row.items.Count()
             m.bookSort = row.items[row.focusIdx].data.key
+            ' the sorted grid is a build-task derivation
+            m.derivedGen = m.derivedGen + 1
             rebuildRows()
         end if
         return

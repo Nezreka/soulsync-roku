@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  ListeningBuildTask — the listening screens' heavy
+  derivations, off the render thread, selected by `mode`:
+
+    "youtube"     (hub) parse the YouTube overview
+                  (lnParseYtOverview) and derive the
+                  by-channel groups, the category buckets
+                  and the layout shelves the For You rows
+                  draw from.
+    "podcasts"    (hub) parse the settled feed bodies
+                  (lnParsePodcastShow per feed) and derive
+                  the latest-episodes list, the episode
+                  key map and the per-show NEW counts.
+    "audiobooks"  (hub) parse the library (lnParseBooks)
+                  and derive the listening / series /
+                  recently-added / sorted book lists.
+    "ytchannel"   (detail) parse the channel page
+                  (lnParseYtChannelPage), build the
+                  effective videos (watched/wanted
+                  overrides applied), the year seasons
+                  (lnYtSeasons), the next video and the
+                  all-watched flag.
+    "poddetail"   (detail) parse the show
+                  (lnParsePodcastShow) and compute the
+                  hero aggregates ONCE: episode keys,
+                  unplayed count, all-played, the next
+                  episode and its progress row.
+    "bookresolve" (detail) parse the audiobook library
+                  (lnParseBooks) for the id-only push's
+                  asin resolution.
+
+  Why: every one of these is pure logic over a whole
+  feed archive / channel / library, and on a large
+  library it outlasts the render thread's watchdog —
+  the same kill Home and Library took (EXIT_SYSTEM_KILL,
+  Dec 11 2026). A Task thread has no such budget; the
+  screens show their loading state until `done` flips.
+
+  Inputs are snapshots of the calling screen's state at
+  request time; a raw body field (ovData / showsRaw /
+  booksData / pageData / showData) left invalid means
+  "reuse the already-parsed input" (an aggregates-only
+  rebuild). Outputs mirror the state the screens used to
+  compute inline; every output is written before `done`.
+  nowMs rides as text (vxLongToStr): the interface field
+  vocabulary has no longinteger, and epoch milliseconds
+  do not fit an integer field.
+-->
+<component name="ListeningBuildTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="mode" type="string" value="" />
+    <field id="ovData" type="assocarray" />
+    <field id="ovIn" type="assocarray" />
+    <field id="pageRows" type="array" />
+    <field id="nowMsText" type="string" value="" />
+    <field id="showsRaw" type="array" />
+    <field id="showsIn" type="array" />
+    <field id="playedSet" type="assocarray" />
+    <field id="nowSec" type="integer" value="0" />
+    <field id="booksData" type="assocarray" />
+    <field id="booksIn" type="array" />
+    <field id="continueAll" type="array" />
+    <field id="bookSort" type="string" value="" />
+    <field id="pageData" type="assocarray" />
+    <field id="videosIn" type="array" />
+    <field id="watchedIds" type="assocarray" />
+    <field id="watchedOverrides" type="assocarray" />
+    <field id="wantedOverrides" type="assocarray" />
+    <field id="unwatchedOnly" type="assocarray" />
+    <field id="showData" type="assocarray" />
+    <field id="showIn" type="assocarray" />
+    <field id="progressMap" type="assocarray" />
+    <!-- outputs -->
+    <field id="ovOut" type="assocarray" />
+    <field id="ytByChannel" type="array" />
+    <field id="ytCategories" type="assocarray" />
+    <field id="ytShelves" type="assocarray" />
+    <field id="showsOut" type="array" />
+    <field id="podLatest" type="array" />
+    <field id="podByKey" type="assocarray" />
+    <field id="podNewCount" type="assocarray" />
+    <field id="booksOut" type="array" />
+    <field id="bookListening" type="array" />
+    <field id="bookSeries" type="array" />
+    <field id="bookRecent" type="array" />
+    <field id="bookSorted" type="array" />
+    <field id="channelOut" type="assocarray" />
+    <field id="videosOut" type="array" />
+    <field id="intIdOfOut" type="assocarray" />
+    <field id="effVideos" type="array" />
+    <field id="seasons" type="array" />
+    <field id="nextVideo" type="assocarray" />
+    <field id="allWatched" type="boolean" value="false" />
+    <field id="showOut" type="assocarray" />
+    <field id="podKeys" type="array" />
+    <field id="podUnplayed" type="integer" value="0" />
+    <field id="podAllPlayed" type="boolean" value="false" />
+    <field id="podNextEp" type="assocarray" />
+    <field id="podNextPos" type="assocarray" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/ListeningBuildTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

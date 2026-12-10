@@ -99,6 +99,37 @@ sub onClockTimer()
 end sub
 
 sub resetDetailState()
+    ' a ListeningBuildTask in flight belongs to the
+    ' previous detail visit (see requestDetailBuild):
+    ' stop it, or its completion would draw stale data
+    ' over this one
+    if m.buildTask <> invalid
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+    end if
+    m.buildTask = invalid
+    m.buildMode = ""
+    m.buildFollow = ""
+    m.buildDirty = false
+    m.buildDirtyMode = ""
+    m.buildDirtyFollow = ""
+    m.buildHadPage = false
+    m.buildHadShow = false
+    m.pendingPageData = invalid
+    m.pendingShowData = invalid
+    m.pendingResolveData = invalid
+    ' the ytchannel derived caches (the build task's
+    ' outputs): while ytDerivedReady the yt* helpers
+    ' read them; while not, they compute fresh, the
+    ' pre-task way
+    m.effVideos = []
+    m.ytNext = invalid
+    m.ytAllW = false
+    m.ytDerivedReady = false
+    ' the podcast hero aggregates, computed once by the
+    ' build task (invalid = not computed: the pod*
+    ' helpers then compute fresh, as they always did)
+    m.podAgg = invalid
     m.loaded = false
     m.failed = false
     m.revoked = false
@@ -317,9 +348,13 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
         if outcome = "success" and data <> invalid
             m.watchedIds = lnParseWatchedSet(data)
             if m.channelLoaded
-                refreshYtSeasons()
-                buildHero()
-                rebuildRows()
+                refreshYtSeasons("redraw")
+            else if m.buildTask <> invalid and m.buildMode = "ytchannel"
+                ' landed while the channel build is in
+                ' flight: it snapshotted the old watched
+                ' ids, so coalesce a follow-up build that
+                ' re-derives with these
+                requestDetailBuild("ytchannel", "redraw")
             end if
         end if
         return
@@ -352,24 +387,17 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
         return
     end if
     if tag = "booksresolve"
-        ' The id-only push's resolution: find the book in
-        ' the library, then run the normal loads. An
-        ' unresolvable asin leaves a stub book; the about
-        ' fetch may still carry the real one (adopted in
-        ' the "about" result below).
-        parsedBooks = invalid
-        if outcome = "success" and data <> invalid then parsedBooks = lnParseBooks(data)
-        if parsedBooks <> invalid
-            for each b in parsedBooks
-                if b.asin = m.top.itemId then m.book = b
-            end for
-        end if
-        if m.book = invalid
-            m.book = { asin: m.top.itemId, title: "Audiobook", author: "", narrator: "", seriesTitle: "", runtimeMinutes: -1, coverUrl: "", seriesSequence: "", importedAt: "" }
+        ' The id-only push's resolution: the whole-
+        ' library parse runs on the build task (see
+        ' requestDetailBuild); finishBookResolve finds
+        ' the book in its output, or stubs it, and runs
+        ' the normal loads.
+        if outcome = "success" and data <> invalid
+            m.pendingResolveData = data
+            requestDetailBuild("bookresolve", "resolve")
         else
-            m.bookResolved = true
+            finishBookResolve(invalid)
         end if
-        fireBookLoads()
         return
     end if
     if tag = "show"
@@ -379,7 +407,21 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
     if tag = "podwatched"
         if outcome = "success" and data <> invalid
             m.playedSet = lnParseWatchedSet(data)
-            if m.loaded then rebuildRows()
+            if m.buildTask <> invalid and m.buildMode = "poddetail"
+                ' a build is deriving from the old set:
+                ' coalesce a follow-up that re-snapshots
+                ' it (the hero aggregates read this set)
+                requestDetailBuild("poddetail", "herorows")
+            else if m.loaded
+                ' the hero aggregates read the played
+                ' set: recompute them on the build task,
+                ' rows redraw when it lands
+                if m.show <> invalid
+                    refreshPodAgg("rows")
+                else
+                    rebuildRows()
+                end if
+            end if
         end if
         return
     end if
@@ -389,7 +431,18 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
             if m.kind = "podcast"
                 m.progressRows = lnRowsForType(rows, "podcast_episode")
                 m.progressMap = lnProgressMap(m.progressRows)
-                if m.loaded then rebuildRows()
+                if m.buildTask <> invalid and m.buildMode = "poddetail"
+                    ' same in-flight treatment as
+                    ' podwatched above (the next-episode
+                    ' aggregates read this map)
+                    requestDetailBuild("poddetail", "herorows")
+                else if m.loaded
+                    if m.show <> invalid
+                        refreshPodAgg("rows")
+                    else
+                        rebuildRows()
+                    end if
+                end if
             else if m.kind = "audiobook"
                 ' fetchListening's firstOrNull: the FIRST
                 ' matching row only, its durationSeconds
@@ -702,9 +755,10 @@ end function
 sub buildTabsRow(y as integer)
     m.tabs = []
     m.tabNodes = []
-    if m.seasons.Count() = 0 then return
+    seasons = ytSeasonsNow()
+    if seasons.Count() = 0 then return
     m.tabs.Push({ label: "Show", season: -9999 })
-    for each s in m.seasons
+    for each s in seasons
         m.tabs.Push({ label: s.title, season: s.seasonNumber })
     end for
     m.tabIdx = 0
@@ -909,32 +963,207 @@ function detailRowStops(row as object) as integer
     return row.items.Count()
 end function
 
-' ------------------------------------------------------------ ytchannel: state
+' ------------------------------------------------------------ build task
+' The page's heavy derivations — the channel page's
+' parse + effective videos + seasons, the podcast
+' show's parse + hero aggregates, the audiobook
+' id-resolve's whole-library parse — run on a
+' ListeningBuildTask, not this thread (the Home /
+' Library pattern): the screen snapshots its inputs,
+' and the completion applies the finished structures
+' and performs the follow-up draw the caller would
+' have done synchronously. Requests that land while
+' a build runs coalesce into one follow-up build
+' carrying the strongest follow-up.
 
-sub onChannelResult(outcome as string, data as dynamic)
-    ' TvYoutubeChannelDetail: a Success fills channel +
-    ' videos; an Error is swallowed (Unit) — the page then
-    ' draws with the fallback title and no videos. Either
-    ' way loading stops.
-    if outcome = "success" and data <> invalid
-        page = lnParseYtChannelPage(data)
-        ' a malformed item fails the whole decode (invalid)
-        ' — the same swallowed Error as any other failure
-        if page <> invalid
-            m.channel = page.channel
-            m.videos = page.videos
-            m.intIdOf = {}
-            for i = 0 to m.videos.Count() - 1
-                m.intIdOf[m.videos[i].id] = i + 1
-            end for
+function followRank(f as string) as integer
+    if f = "channel" then return 5
+    if f = "show" then return 4
+    if f = "resolve" then return 4
+    if f = "herorows" then return 3
+    if f = "redraw" then return 2
+    if f = "rows" then return 1
+    return 0
+end function
+
+sub requestDetailBuild(mode as string, follow as string)
+    ' A "channel" follow means finishChannelLoad —
+    ' the season tab + focus re-init. Once a channel
+    ' load has completed, a "channel" request that
+    ' survived coalescing is really just a redraw:
+    ' re-running the load tail would yank the tab
+    ' and focus back to the open state.
+    if follow = "channel" and m.channelLoaded then follow = "redraw"
+    if m.buildTask <> invalid
+        m.buildDirty = true
+        ' mode and follow are stored as a pair, from
+        ' the winning request: keeping the latest
+        ' mode beside the strongest follow could pair
+        ' one request's mode with another's follow-up
+        if followRank(follow) >= followRank(m.buildDirtyFollow)
+            m.buildDirtyMode = mode
+            m.buildDirtyFollow = follow
         end if
+        return
     end if
+    startDetailBuild(mode, follow)
+end sub
+
+sub startDetailBuild(mode as string, follow as string)
+    ' Any outstanding build means the derived caches
+    ' are stale from this moment: the follow-up build
+    ' onDetailBuildDone starts (below) bypasses the
+    ' refresh entries (refreshYtSeasons / refreshPodAgg)
+    ' that normally invalidate first, so invalidate
+    ' here, per mode. The yt* / pod* helpers then
+    ' compute fresh for any draw that lands while
+    ' this build runs, and the apply functions mark
+    ' the caches current again when it lands.
+    if mode = "ytchannel"
+        m.ytDerivedReady = false
+    else if mode = "poddetail"
+        m.podAgg = invalid
+    end if
+    m.buildHadPage = (m.pendingPageData <> invalid)
+    m.buildHadShow = (m.pendingShowData <> invalid)
+    task = CreateObject("roSGNode", "ListeningBuildTask")
+    if task = invalid
+        ' No task, no page: run the same derivation
+        ' inline rather than sit on the loading state.
+        buildDetailInline(mode, follow)
+        return
+    end if
+    m.top.appendChild(task)
+    task.observeField("done", "onDetailBuildDone")
+    task.mode = mode
+    if mode = "ytchannel"
+        task.pageData = m.pendingPageData
+        task.videosIn = m.videos
+        task.watchedIds = m.watchedIds
+        task.watchedOverrides = m.watchedOverrides
+        task.wantedOverrides = m.wantedOverrides
+        task.unwatchedOnly = m.unwatchedOnly
+        m.pendingPageData = invalid
+    else if mode = "poddetail"
+        task.showData = m.pendingShowData
+        task.showIn = m.show
+        task.playedSet = m.playedSet
+        task.progressMap = m.progressMap
+        m.pendingShowData = invalid
+    else if mode = "bookresolve"
+        task.booksData = m.pendingResolveData
+        m.pendingResolveData = invalid
+    end if
+    m.buildTask = task
+    m.buildMode = mode
+    m.buildFollow = follow
+    m.buildDirty = false
+    m.buildDirtyMode = ""
+    m.buildDirtyFollow = ""
+    task.control = "RUN"
+end sub
+
+sub onDetailBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking
+        ' it): drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    mode = m.buildMode
+    follow = m.buildFollow
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    m.buildMode = ""
+    m.buildFollow = ""
+    ' A revocation that landed mid-build (Home's
+    ' onBuildDone guards the same way): draw nothing.
+    if m.revoked then return
+    if mode = "ytchannel"
+        applyYtBuild(task)
+        if follow = "channel"
+            finishChannelLoad()
+        else
+            buildHero()
+            rebuildRows()
+        end if
+    else if mode = "poddetail"
+        if task.showOut <> invalid then m.show = task.showOut
+        if m.show = invalid
+            ' no show (a first load whose parse failed):
+            ' the retry state, exactly as onShowResult
+            ' drew it
+            m.failed = true
+            m.loaded = true
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            buildPodcastHero()
+            rebuildRows()
+        else
+            applyPodAgg(task)
+            if follow = "show"
+                m.failed = false
+                m.loaded = true
+                m.loadingGroup.visible = false
+                m.rowsClip.visible = true
+                buildHero()
+                rebuildRows()
+            else if follow = "herorows"
+                buildHero()
+                rebuildRows()
+            else
+                rebuildRows()
+            end if
+        end if
+    else if mode = "bookresolve"
+        finishBookResolve(task.booksOut)
+    end if
+    if m.buildDirty
+        dMode = m.buildDirtyMode
+        dFollow = m.buildDirtyFollow
+        m.buildDirty = false
+        m.buildDirtyMode = ""
+        m.buildDirtyFollow = ""
+        if dMode <> "" then requestDetailBuild(dMode, dFollow)
+    end if
+end sub
+
+sub applyYtBuild(task as object)
+    if m.buildHadPage
+        m.buildHadPage = false
+        m.channel = task.channelOut
+        m.videos = task.videosOut
+        m.intIdOf = task.intIdOfOut
+    end if
+    m.effVideos = task.effVideos
+    m.seasons = task.seasons
+    m.ytNext = task.nextVideo
+    m.ytAllW = task.allWatched
+    m.ytDerivedReady = true
+end sub
+
+sub applyPodAgg(task as object)
+    m.podAgg = {
+        keys: task.podKeys, unplayedCount: task.podUnplayed,
+        allPlayed: task.podAllPlayed, nextEp: task.podNextEp, nextPos: task.podNextPos
+    }
+end sub
+
+' The channel load's tail (onChannelResult's, once the
+' build has applied the page + seasons): the initial
+' season tab, the first draw, the open-focus rule.
+sub finishChannelLoad()
     m.channelLoaded = true
     m.loaded = true
     m.loadingGroup.visible = false
     m.rowsClip.visible = true
-    ' the initial season tab: focusVideoId's year, computed
-    ' from its video's publishedAt (Android's focusYear)
+    ' the initial season tab: focusVideoId's year,
+    ' computed from its video's publishedAt (Android's
+    ' focusYear)
     if m.top.focusVideoId <> ""
         for each v in m.videos
             if v.id = m.top.focusVideoId
@@ -944,15 +1173,14 @@ sub onChannelResult(outcome as string, data as dynamic)
         end for
         m.focusStripOnOpen = true
     end if
-    refreshYtSeasons()
     if m.seasonTab <> invalid
         s = currentSeason()
         if s <> invalid then initFocusedEpisode(s)
     end if
     buildHero()
     rebuildRows()
-    ' Android's FocusOnOpen lands on Play, or on the Mark
-    ' watched button when there is no next video
+    ' Android's FocusOnOpen lands on Play, or on the
+    ' Mark watched button when there is no next video
     if not m.heroFocusInit
         m.heroFocusInit = true
         m.focusZone = "actions"
@@ -966,6 +1194,149 @@ sub onChannelResult(outcome as string, data as dynamic)
     end if
 end sub
 
+' The id-only push's resolution tail: find the book in
+' the parsed library, then run the normal loads. An
+' unresolvable asin leaves a stub book; the about
+' fetch may still carry the real one (adopted in the
+' "about" result).
+sub finishBookResolve(parsedBooks as dynamic)
+    if parsedBooks <> invalid
+        for each b in parsedBooks
+            if b.asin = m.top.itemId then m.book = b
+        end for
+    end if
+    if m.book = invalid
+        m.book = { asin: m.top.itemId, title: "Audiobook", author: "", narrator: "", seriesTitle: "", runtimeMinutes: -1, coverUrl: "", seriesSequence: "", importedAt: "" }
+    else
+        m.bookResolved = true
+    end if
+    fireBookLoads()
+end sub
+
+' refreshPodAgg is the podcast aggregates' request
+' entry (see requestDetailBuild): follow names the
+' redraw the caller would have done synchronously —
+' "show" (the show load's tail), "herorows" (hero +
+' rows), "rows". The cached aggregates are dropped
+' first, so a draw that lands mid-build computes
+' fresh from the current sets instead of reading
+' stale counts.
+sub refreshPodAgg(follow as string)
+    m.podAgg = invalid
+    requestDetailBuild("poddetail", follow)
+end sub
+
+' The pre-task derivations, kept as the no-task
+' fallback: the same ln* calls the task makes, on
+' this thread, then the same follow-up draws.
+sub buildDetailInline(mode as string, follow as string)
+    if mode = "ytchannel"
+        if m.pendingPageData <> invalid
+            page = lnParseYtChannelPage(m.pendingPageData)
+            m.pendingPageData = invalid
+            if page <> invalid
+                m.channel = page.channel
+                m.videos = page.videos
+                m.intIdOf = {}
+                for i = 0 to m.videos.Count() - 1
+                    m.intIdOf[m.videos[i].id] = i + 1
+                end for
+            else
+                m.channel = invalid
+                m.videos = []
+                m.intIdOf = {}
+            end if
+        end if
+        eff = ytEffectiveVideosCalc()
+        shown = eff
+        if m.unwatchedOnly <> invalid
+            shown = []
+            for each v in eff
+                if m.unwatchedOnly.DoesExist(v.id) then shown.Push(v)
+            end for
+        end if
+        m.effVideos = eff
+        m.seasons = lnYtSeasons(shown, m.intIdOf)
+        m.ytNext = lnNextYtVideo(eff)
+        m.ytAllW = false
+        if m.videos.Count() > 0
+            m.ytAllW = true
+            for each v in eff
+                if not v.watchedEff then m.ytAllW = false
+            end for
+        end if
+        m.ytDerivedReady = true
+        if follow = "channel"
+            finishChannelLoad()
+        else
+            buildHero()
+            rebuildRows()
+        end if
+    else if mode = "poddetail"
+        if m.pendingShowData <> invalid
+            parsed = lnParsePodcastShow(m.pendingShowData)
+            m.pendingShowData = invalid
+            if parsed <> invalid then m.show = parsed
+        end if
+        if m.show = invalid
+            m.failed = true
+            m.loaded = true
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            buildPodcastHero()
+            rebuildRows()
+        else
+            ' the aggregates stay uncomputed: the pod*
+            ' helpers compute fresh from the current
+            ' sets, as they always did
+            m.podAgg = invalid
+            if follow = "show"
+                m.failed = false
+                m.loaded = true
+                m.loadingGroup.visible = false
+                m.rowsClip.visible = true
+                buildHero()
+                rebuildRows()
+            else if follow = "herorows"
+                buildHero()
+                rebuildRows()
+            else
+                rebuildRows()
+            end if
+        end if
+    else if mode = "bookresolve"
+        parsedBooks = lnParseBooks(m.pendingResolveData)
+        m.pendingResolveData = invalid
+        finishBookResolve(parsedBooks)
+    end if
+end sub
+
+' ------------------------------------------------------------ ytchannel: state
+
+sub onChannelResult(outcome as string, data as dynamic)
+    ' TvYoutubeChannelDetail: a Success fills channel +
+    ' videos; an Error is swallowed (Unit) — the page then
+    ' draws with the fallback title and no videos. Either
+    ' way loading stops (finishChannelLoad, once the
+    ' build lands or, on failure, at once).
+    if outcome = "success" and data <> invalid
+        ' the parse + seasons derivation runs on the
+        ' build task; its completion runs the load tail
+        m.pendingPageData = data
+        requestDetailBuild("ytchannel", "channel")
+        return
+    end if
+    m.channel = invalid
+    m.videos = []
+    m.intIdOf = {}
+    m.effVideos = []
+    m.seasons = []
+    m.ytNext = invalid
+    m.ytAllW = false
+    m.ytDerivedReady = true
+    finishChannelLoad()
+end sub
+
 function ytTitle() as string
     if m.channel <> invalid then return m.channel.title
     return m.top.channelTitle
@@ -973,8 +1344,17 @@ end function
 
 ' the screen's effective videos: shallow copies carrying
 ' watchedEff / wantedEff (the parsed originals are never
-' mutated — lnYtSeasons reads the Eff fields)
+' mutated — lnYtSeasons reads the Eff fields). The build
+' task computes them (its lbEffectiveVideos mirrors this
+' code); while its output is current the helpers below
+' read the cache, and while a build is outstanding they
+' compute fresh through ytEffectiveVideosCalc.
 function ytEffectiveVideos() as object
+    if m.ytDerivedReady then return m.effVideos
+    return ytEffectiveVideosCalc()
+end function
+
+function ytEffectiveVideosCalc() as object
     out = []
     for each v in m.videos
         c = {}
@@ -998,19 +1378,20 @@ function ytEffectiveVideos() as object
     return out
 end function
 
-sub refreshYtSeasons()
-    eff = ytEffectiveVideos()
-    shown = eff
-    if m.unwatchedOnly <> invalid
-        shown = []
-        for each v in eff
-            if m.unwatchedOnly.DoesExist(v.id) then shown.Push(v)
-        end for
-    end if
-    m.seasons = lnYtSeasons(shown, m.intIdOf)
+' refreshYtSeasons is the request entry: the effective
+' videos + seasons derivation runs on the build task
+' (see requestDetailBuild). follow names the redraw
+' the caller would have done synchronously ("redraw" =
+' buildHero + rebuildRows). The derived cache is
+' marked stale first, so a draw that lands mid-build
+' computes fresh instead of reading it.
+sub refreshYtSeasons(follow as string)
+    m.ytDerivedReady = false
+    requestDetailBuild("ytchannel", follow)
 end sub
 
 function ytAllWatched() as boolean
+    if m.ytDerivedReady then return m.ytAllW
     if m.videos.Count() = 0 then return false
     for each v in ytEffectiveVideos()
         if not v.watchedEff then return false
@@ -1019,12 +1400,37 @@ function ytAllWatched() as boolean
 end function
 
 function ytNextVideo() as object
+    if m.ytDerivedReady then return m.ytNext
     return lnNextYtVideo(ytEffectiveVideos())
+end function
+
+' the seasons, dual-path like the helpers above:
+' the build task's output while it is current, and
+' a fresh computation while a build is outstanding
+' — otherwise a mid-build draw would mix the
+' previous build's seasons with fresh effective
+' videos. The fresh path is runYtChannel's
+' derivation verbatim over screen-side state: the
+' effective videos (ytEffectiveVideosCalc mirrors
+' the task's lbEffectiveVideos), the unwatchedOnly
+' filter, and lnYtSeasons over m.intIdOf, the map
+' for the same m.videos list the task snapshots.
+function ytSeasonsNow() as object
+    if m.ytDerivedReady then return m.seasons
+    eff = ytEffectiveVideos()
+    shown = eff
+    if m.unwatchedOnly <> invalid
+        shown = []
+        for each v in eff
+            if m.unwatchedOnly.DoesExist(v.id) then shown.Push(v)
+        end for
+    end if
+    return lnYtSeasons(shown, m.intIdOf)
 end function
 
 function currentSeason() as object
     if m.seasonTab = invalid then return invalid
-    for each s in m.seasons
+    for each s in ytSeasonsNow()
         if s.seasonNumber = m.seasonTab then return s
     end for
     return invalid
@@ -1124,7 +1530,7 @@ sub buildYtHero()
     rkArt(m.backdropPoster, backdrop)
     buildTabsRow(30)
     top = 40
-    if m.seasons.Count() > 0 then top = 100
+    if ytSeasonsNow().Count() > 0 then top = 100
     if m.seasonTab = invalid
         buildYtChannelHero(title, top)
     else
@@ -1149,10 +1555,11 @@ sub buildYtChannelHero(title as string, top as integer)
     addHeroLabel(173, top + 8, 1200, 44, "font:LargeBoldSystemFont", m.theme.text_primary, title)
     parts = []
     if hmTrim(handle) <> "" then parts.Push(handle)
-    if m.seasons.Count() = 1
+    seasonCount = ytSeasonsNow().Count()
+    if seasonCount = 1
         parts.Push("1 Year")
     else
-        parts.Push(iplIntStr(m.seasons.Count()) + " Years")
+        parts.Push(iplIntStr(seasonCount) + " Years")
     end if
     if m.videos.Count() = 1
         parts.Push("1 video")
@@ -1290,10 +1697,11 @@ end function
 
 sub buildYtRows()
     if m.seasonTab = invalid
-        if m.seasons.Count() > 0
+        seasons = ytSeasonsNow()
+        if seasons.Count() > 0
             heading = "1 Year"
-            if m.seasons.Count() <> 1 then heading = iplIntStr(m.seasons.Count()) + " Years"
-            addRailRow(heading, "", m.seasons, 177, "season")
+            if seasons.Count() <> 1 then heading = iplIntStr(seasons.Count()) + " Years"
+            addRailRow(heading, "", seasons, 177, "season")
         end if
     else
         s = currentSeason()
@@ -1546,9 +1954,7 @@ sub onYtAction(id as string)
             else
                 m.unwatchedOnly = invalid
             end if
-            refreshYtSeasons()
-            buildHero()
-            rebuildRows()
+            refreshYtSeasons("redraw")
         else if id = "about"
             if m.channel <> invalid and m.channel.DoesExist("description")
                 openTextPanel(ytTitle(), m.channel.handle, m.channel.description)
@@ -1581,9 +1987,7 @@ sub onYtAction(id as string)
         end for
         m.watchedOverrides[v.id] = not w
         postWatched("youtube", v.id, not w, invalid)
-        refreshYtSeasons()
-        buildHero()
-        rebuildRows()
+        refreshYtSeasons("redraw")
     else if id = "markyear"
         s = currentSeason()
         if s = invalid then return
@@ -1642,7 +2046,10 @@ sub onYtRequestResult(tag as string, outcome as string, response as string, http
     wa = lnYtWantedAfter(result.kind)
     if wa <> ""
         m.wantedOverrides[vid] = wa
-        refreshYtSeasons()
+        ' the seasons carry the new wanted state: the
+        ' build's follow-up does this handler's redraw
+        refreshYtSeasons("redraw")
+        return
     end if
     if m.loaded
         buildHero()
@@ -1656,10 +2063,13 @@ sub onShowResult(outcome as string, data as dynamic)
     ' PodcastDetailScreen: a Success fills the show (and
     ' Android's session cache — Roku has no hub cache to
     ' write back to); an Error with no show is the retry
-    ' state, keyed on the show effect's attempt
+    ' state, keyed on the show effect's attempt. The
+    ' parse + hero aggregates run on the build task;
+    ' its "show" follow-up runs the tails below.
     if outcome = "success" and data <> invalid
-        parsed = lnParsePodcastShow(data)
-        if parsed <> invalid then m.show = parsed
+        m.pendingShowData = data
+        refreshPodAgg("show")
+        return
     end if
     if m.show = invalid
         m.failed = true
@@ -1683,7 +2093,14 @@ function podEpisodes() as object
     return m.show.episodes
 end function
 
+' The hero aggregates (keys / counts / next episode)
+' are computed once per input change by the build
+' task (its runPodDetail mirrors these walks); while
+' its output is cached the helpers read it, and while
+' a build is outstanding (m.podAgg = invalid) they
+' compute fresh, the pre-task way.
 function podKeys() as object
+    if m.podAgg <> invalid then return m.podAgg.keys
     out = []
     for each ep in podEpisodes()
         out.Push(lnEpisodeKey(ep))
@@ -1692,6 +2109,7 @@ function podKeys() as object
 end function
 
 function podAllPlayed() as boolean
+    if m.podAgg <> invalid then return m.podAgg.allPlayed
     keys = podKeys()
     if keys.Count() = 0 then return false
     for each k in keys
@@ -1701,6 +2119,7 @@ function podAllPlayed() as boolean
 end function
 
 function podUnplayedCount() as integer
+    if m.podAgg <> invalid then return m.podAgg.unplayedCount
     n = 0
     for each k in podKeys()
         if not m.playedSet.DoesExist(k) then n = n + 1
@@ -1713,6 +2132,7 @@ end function
 ' the first unplayed with an enclosure, else the first
 ' with an enclosure, else invalid
 function podNextEp() as object
+    if m.podAgg <> invalid then return m.podAgg.nextEp
     eps = podEpisodes()
     for each ep in eps
         row = invalid
@@ -1730,6 +2150,7 @@ function podNextEp() as object
 end function
 
 function podNextPos() as object
+    if m.podAgg <> invalid then return m.podAgg.nextPos
     eps = podEpisodes()
     for each ep in eps
         k = lnEpisodeKey(ep)
@@ -2085,8 +2506,7 @@ sub onPodcastAction(id as string)
             end for
         end if
         postWatched("podcast_episode", m.sub.idStr, nxt, keys)
-        buildHero()
-        rebuildRows()
+        refreshPodAgg("herorows")
         return
     end if
     if id = "about"
@@ -2111,8 +2531,7 @@ sub onEpisodeRowOK(row as object)
             m.playedSet.Delete(k)
         end if
         postWatched("podcast_episode", k, nxt, invalid)
-        buildHero()
-        rebuildRows()
+        refreshPodAgg("herorows")
         return
     end if
     ' the row body plays only with an enclosure
@@ -2486,9 +2905,7 @@ sub onAskConfirm()
     end if
     m.ask = invalid
     closeOverlay()
-    refreshYtSeasons()
-    buildHero()
-    rebuildRows()
+    refreshYtSeasons("redraw")
 end sub
 
 sub buildChapterPanel()
