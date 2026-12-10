@@ -9,12 +9,14 @@
 '   never logged; it does not even enter this component — the
 '   caller passes the code_hash from pairingcode.brs.
 ' - Lookups never burn a code.
-' - Every unknown / expired / offline / verification failure
-'   collapses into outcome "unreachable" with the single honest
-'   user message "Couldn't reach that server with this code."
-'   (DESIGN-CONNECT v0 section 3: no existence oracle). The
-'   verifier's typed reason is kept in the internal failureReason
-'   field for diagnostics only; it is never user-facing.
+' - Failures say what actually failed, with the PairingMessages
+'   copy (pairingmessages.brs): the relay can't tell an unknown
+'   code from an expired one or an offline server (DESIGN-CONNECT
+'   v0 section 3: no existence oracle), so those share
+'   pmUnknownCode(); the phone's internet, the relay, and a bad
+'   answer each get their own message. The verifier's typed
+'   reason is kept in the internal failureReason field for
+'   diagnostics only; it is never user-facing.
 ' - The ephemeral private key is zeroed after the lookup, success
 '   or failure (Android zeroes it in a finally block).
 '
@@ -46,37 +48,22 @@ function rtTrimTrailingSlash(url as string) as string
 end function
 
 sub rtSetUnreachable()
-    m.top.outcome = "unreachable"
-    m.top.userMessage = "Couldn't reach that server with this code."
+    rtSetUnreachableMsg(pmFallback(), "other")
 end sub
 
-' Safe coercions for wire JSON. ParseJSON hands back whatever
-' types the sender used; a mistyped field (retry_after_seconds as
-' a string, a numeric sealed_answer, ...) must degrade to a
-' default or "" here, never throw inside the task thread.
-function rtIsIntString(s as string) as boolean
-    if len(s) = 0 then return false
-    startAt = 1
-    if left(s, 1) = "-" then startAt = 2
-    if startAt > len(s) then return false
-    for i = startAt to len(s)
-        c = mid(s, i, 1)
-        if c < "0" or c > "9" then return false
-    end for
-    return true
-end function
+sub rtSetUnreachableMsg(message as string, reason as string)
+    m.top.outcome = "unreachable"
+    m.top.userMessage = message
+    m.top.failureReason = reason
+end sub
 
-function rtCoerceLong(v as dynamic, def as longinteger) as longinteger
-    if v = invalid then return def
-    t = type(v)
-    if t = "Integer" or t = "LongInteger" then return v
-    if t = "Float" or t = "Double" then return int(v)
-    if t = "String" or t = "roString"
-        if rtIsIntString(v) then return val(v)
-    end if
-    return def
-end function
-
+' Safe coercion for wire JSON. ParseJSON hands back whatever
+' types the sender used; a mistyped STRING field degrades to ""
+' here, never a throw inside the task thread. (Numeric DTO
+' fields are NOT coerced: the error envelope's
+' retry_after_seconds is type-checked strictly in rtMapError,
+' where a mistype makes the whole envelope undecodable,
+' matching the kotlinx decode.)
 function rtCoerceString(v as dynamic) as string
     if v = invalid then return ""
     t = type(v)
@@ -146,8 +133,10 @@ sub rtRunLookup(baseUrl as string)
     result = rtHttp("POST", baseUrl + "/v1/lookup", body)
 
     if result = invalid
+        ' Transport failure: the device couldn't reach the relay
+        ' at all (Android's IOException catch).
         rtZeroPriv(keyPair)
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmNoInternet(), "no_internet")
         return
     end if
 
@@ -157,22 +146,42 @@ sub rtRunLookup(baseUrl as string)
         return
     end if
 
+    ' A 2xx whose body doesn't decode, or carries no sealed
+    ' answer, is the relay's failure, not the code's
+    ' (RendezvousClient relayError()).
     parsed = ParseJSON(result.body)
     if parsed = invalid or type(parsed) <> "roAssociativeArray"
         rtZeroPriv(keyPair)
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
+    ' LookupResponseBody DTO parity: sealed_answer and sealed are
+    ' both String? in the Kotlin data class, so a present, non-null,
+    ' non-string value fails the decode of the WHOLE body there ->
+    ' relayError here. When both fields decode, sealed_answer wins
+    ' whenever it is present — even as "" (it decodes to zero bytes
+    ' and the verifier answers badAnswer) — and sealed is used only
+    ' when sealed_answer is absent/null: parsed.sealedAnswer ?:
+    ' parsed.sealed, with both absent/null landing on relayError.
     sealedEncoded = ""
-    if parsed.DoesExist("sealed_answer")
+    haveSealed = false
+    sealedBadType = false
+    for each fieldName in ["sealed_answer", "sealed"]
+        if parsed.DoesExist(fieldName) and parsed[fieldName] <> invalid
+            ft = type(parsed[fieldName])
+            if ft <> "String" and ft <> "roString" then sealedBadType = true
+        end if
+    end for
+    if parsed.DoesExist("sealed_answer") and parsed.sealed_answer <> invalid
         sealedEncoded = rtCoerceString(parsed.sealed_answer)
-    end if
-    if sealedEncoded = "" and parsed.DoesExist("sealed")
+        haveSealed = true
+    else if parsed.DoesExist("sealed") and parsed.sealed <> invalid
         sealedEncoded = rtCoerceString(parsed.sealed)
+        haveSealed = true
     end if
-    if sealedEncoded = ""
+    if sealedBadType or not haveSealed
         rtZeroPriv(keyPair)
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
     m.top.sealedAnswer = sealedEncoded
@@ -180,7 +189,7 @@ sub rtRunLookup(baseUrl as string)
     sealedBytes = verifyDecodeSealedBytes(sealedEncoded)
     if sealedBytes = invalid
         rtZeroPriv(keyPair)
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmForBadAnswer(""), "bad_answer")
         return
     end if
 
@@ -189,9 +198,10 @@ sub rtRunLookup(baseUrl as string)
     ' Android finally block (which runs after verifyAndUnseal).
     rtZeroPriv(keyPair)
     if not answer.ok
-        ' Collapsed on purpose (no existence oracle); the typed
-        ' reason stays internal.
-        rtSetUnreachable()
+        ' The message is forBadAnswer's (a no-addresses answer
+        ' gets its own copy); the verifier's typed reason stays
+        ' internal.
+        rtSetUnreachableMsg(pmForBadAnswer(answer.reason), "bad_answer")
         m.top.failureReason = answer.reason
         return
     end if
@@ -203,43 +213,61 @@ end sub
 
 ' Error-envelope mapping, RendezvousClient.mapErrorResponse parity:
 ' rate_limited and version_mismatch get their own outcomes;
-' everything else (including unknown_or_expired_code) collapses.
+' unknown_or_expired_code gets pmUnknownCode(); an envelope that
+' doesn't decode, and any other code, is the relay's error.
 sub rtMapError(bodyStr as string)
     parsed = ParseJSON(bodyStr)
     if parsed = invalid or type(parsed) <> "roAssociativeArray" or not parsed.DoesExist("error")
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
     errObj = parsed.error
     if type(errObj) <> "roAssociativeArray"
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
     ' ConnectError DTO parity: message is a required String in the
     ' Kotlin data class, so an envelope whose error lacks a string
-    ' message fails to decode there and collapses to Unreachable —
+    ' message fails to decode there and lands on relayError() —
     ' including for rate_limited. Match that here before looking
     ' at the code at all.
     if not errObj.DoesExist("message")
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
     msgType = type(errObj.message)
     if msgType <> "String" and msgType <> "roString"
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
+    end if
+    ' ConnectError DTO parity: retry_after_seconds is a Long? —
+    ' kotlinx decodes the whole envelope before the code is ever
+    ' looked at, so a present, non-null value that is not a JSON
+    ' integer (a string, a float, ...) makes the envelope
+    ' undecodable -> relayError, whatever the code says. Absent
+    ' or null keeps the Kotlin default (?: 60).
+    retryAfter = 60&
+    if errObj.DoesExist("retry_after_seconds") and errObj.retry_after_seconds <> invalid
+        rtType = type(errObj.retry_after_seconds)
+        if rtType = "Integer" or rtType = "LongInteger"
+            retryAfter = errObj.retry_after_seconds
+        else
+            rtSetUnreachableMsg(pmRelayError(), "relay_error")
+            return
+        end if
     end if
     code = rtCoerceString(errObj.code)
     if code = "rate_limited"
-        retry = rtCoerceLong(errObj.retry_after_seconds, 60)
-        m.top.retryAfterSeconds = int(retry)
+        m.top.retryAfterSeconds = int(retryAfter)
         m.top.outcome = "rate_limited"
-        m.top.userMessage = "Couldn't reach that server with this code."
+        m.top.userMessage = pmFallback()
     else if code = "version_mismatch"
         m.top.outcome = "version_mismatch"
         m.top.userMessage = "Please update the SoulSync app to pair with this server."
+    else if code = "unknown_or_expired_code"
+        rtSetUnreachableMsg(pmUnknownCode(), "unknown_code")
     else
-        rtSetUnreachable()
+        rtSetUnreachableMsg(pmRelayError(), "relay_error")
     end if
 end sub
 
@@ -271,6 +299,7 @@ function rtHttp(method as string, url as string, body as string) as object
     while span.TotalMilliseconds() < 10000
         msg = wait(250, port)
         if msg <> invalid and type(msg) = "roUrlEvent"
+            if msg.GetResponseCode() < 0 then return invalid
             return { code: msg.GetResponseCode(), body: msg.GetString() }
         end if
     end while

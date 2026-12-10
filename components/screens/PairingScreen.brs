@@ -9,12 +9,28 @@
 ' lives behind exactly one function in this file, so a changed
 ' interface is a one-place rewire:
 '   parsePairingCode()      - pcParse() (source/connect/pairingcode.brs)
+'   startLocalScan()        - LocalTask operation "hello" over the
+'                             /24 hosts from lfHomeHosts()
+'                             (source/connect/localfind.brs), run
+'                             once as the screen opens, exactly
+'                             like PairingViewModel's init lookup
+'   startLocalLookup()      - LocalTask operation "lookup": the
+'                             found local server is asked FIRST on
+'                             submit; any outcome short of verified
+'                             falls back to the relay lookup
 '   startLookup()           - RendezvousTask (components/tasks/)
+'   applyPairingLink()      - plParse() (source/connect/
+'                             pairinglink.brs): a soulsync://pair
+'                             link fills the code in and submits,
+'                             keeping the link's fingerprint as an
+'                             extra check on the answer
 '   startAdmit()            - AdmitTask operations "probe" (per
 '                             candidate), then ONE "redeem", then
 '                             "profiles", chained by this screen
 '   startPick()             - AdmitTask operation "pick"
 '   persistPairedRecord()   - vaultSave() (source/connect/vault.brs)
+' Failure copy is PairingMessages' (source/connect/
+' pairingmessages.brs), mapped at the same points Android maps it.
 '
 ' Real task interfaces (RendezvousTask.xml / AdmitTask.xml):
 '   RendezvousTask: in  codeHash (string, SHA-256 hex of the code —
@@ -31,8 +47,9 @@
 '                       addresses[], server_name?)
 '   AdmitTask:      in  operation ("probe" | "redeem" | "profiles"
 '                       | "pick"), baseUrl (ONE candidate address —
-'                       this screen probes answer.addresses in
-'                       LAN-then-WAN order and redeems exactly once,
+'                       this screen probes answer.addresses LAN
+'                       group first, then the away-ordered rest
+'                       (iplAwayOrder), and redeems exactly once,
 '                       against the first candidate that probes
 '                       alive), certFingerprint, code (raw code,
 '                       redeem only), deviceName, token (unprofiled
@@ -41,11 +58,22 @@
 '                   out outcome ("alive" | "dead" for probe;
 '                       "success" | "expired" |
 '                       "invalid_credentials" | "failed"), message,
-'                       probeAlive, deviceToken, deviceId,
+'                       httpStatus (the redeem failure copy's
+'                       input), probeAlive, deviceToken, deviceId,
 '                       pickSeconds, profiles (AA[]: id, name,
 '                       needs, avatar_color, avatar_url),
 '                       pickedProfileId, pickedProfileName,
 '                       pinningMode
+'   LocalTask:      in  operation ("hello" | "lookup"), host
+'                       (hello), baseUrl + codeHash (lookup — the
+'                       raw code never enters the task; the
+'                       selector is derived inside)
+'                   out outcome ("found" | "not_found" for hello;
+'                       "verified" | "unreachable" | "rate_limited"
+'                       for lookup), userMessage, failureReason,
+'                       retryAfterSeconds, foundBaseUrl,
+'                       fingerprint, lookupId, answer (the same
+'                       verified-answer AA RendezvousTask returns)
 ' Tasks are started with control = "RUN" and report through "outcome".
 ' If a task component does not exist yet, creation fails and the flow
 ' falls back to the same unreachable error Android shows, never a dead end.
@@ -62,6 +90,7 @@ sub init()
     m.codeKeyboard = m.top.findNode("codeKeyboard")
     m.codeBox = keyboardTextBox(m.codeKeyboard)
     m.codeError = m.top.findNode("codeError")
+    m.localFoundLabel = m.top.findNode("localFoundLabel")
     m.continueBtn = m.top.findNode("continueBtn")
     m.continueBtnBg = m.top.findNode("continueBtnBg")
     m.continueBtnLabel = m.top.findNode("continueBtnLabel")
@@ -116,6 +145,20 @@ sub init()
     m.selectedProfile = invalid
     m.credOpen = false
 
+    ' Local pairing (PairingViewModel's localServer + link state):
+    ' a SoulSync found on this network, looked for once as the
+    ' screen opens; and the fingerprint a pairing link named, which
+    ' the lookup's answer must also match.
+    m.localServer = invalid     ' { base_url, fingerprint, lookup_id }
+    m.linkFingerprint = ""
+    m.linkFingerprintSet = false
+    m.fromLink = false          ' this code entry was filled by a pairing link
+    m.scanHosts = []
+    m.scanFound = {}            ' host -> LocalServer AA
+    m.scanNext = 0
+    m.scanInFlight = 0
+    m.scanDone = true
+
     if m.codeBox <> invalid
         m.codeBox.hintText = "XXXX-XXXX-XXXX-XXXX"
         m.codeBox.maxTextLength = 19
@@ -137,6 +180,7 @@ sub init()
     end if
 
     showState("code")
+    startLocalScan()
 end sub
 
 ' ---------------------------------------------------------------- helpers
@@ -160,8 +204,29 @@ sub setError(label as object, message as dynamic)
     end if
 end sub
 
+sub refreshLocalFoundLabel()
+    ' PairingScreen.kt's CodeEntry: when a SoulSync was found on
+    ' this network, a line under the code field says so (the code
+    ' will be looked up there first, no internet needed).
+    ' The label follows the STEP's localServer, not the
+    ' ViewModel's: startFromLink replaces the step with a fresh
+    ' CodeEntry whose localServer is null, so a link-filled entry
+    ' shows no label — while submit still looks the code up on
+    ' the found server first (m.localServer drives that, and it
+    ' is untouched by the link flow).
+    if m.localFoundLabel = invalid then return
+    if m.localServer <> invalid and not m.fromLink
+        m.localFoundLabel.text = "Found SoulSync on this network · " + m.localServer.fingerprint
+        m.localFoundLabel.visible = true
+    else
+        m.localFoundLabel.visible = false
+        m.localFoundLabel.text = ""
+    end if
+end sub
+
 sub showState(state as string)
     m.state = state
+    if state = "code" then refreshLocalFoundLabel()
     m.codeGroup.visible = (state = "code")
     m.fingerprintGroup.visible = (state = "fingerprint")
     m.profileGroup.visible = (state = "profiles")
@@ -308,6 +373,12 @@ sub onCodeTextChanged()
         m.reformatting = false
         return
     end if
+    ' PairingViewModel.onCodeChanged: typing over the code drops
+    ' any fingerprint a pairing link supplied (the link's code is
+    ' filled in programmatically under the reformatting guard, so
+    ' this only fires for real edits).
+    m.linkFingerprint = ""
+    m.linkFingerprintSet = false
     raw = normalizeCodeText(m.codeBox.text)
     if len(raw) > 16 then raw = left(raw, 16)
     m.codeRaw = raw
@@ -360,6 +431,14 @@ function parsePairingCode(raw as string) as boolean
 end function
 
 sub submitCode()
+    ' A typed submit drops any link fingerprint first
+    ' (PairingViewModel.submitCode(keepLinkFingerprint = false)).
+    m.linkFingerprint = ""
+    m.linkFingerprintSet = false
+    submitParsedCode()
+end sub
+
+sub submitParsedCode()
     if m.busy then return
     if not parsePairingCode(m.codeRaw)
         setError(m.codeError, "Enter the 16-character pairing code shown in SoulSync Settings.")
@@ -367,7 +446,221 @@ sub submitCode()
     end if
     setError(m.codeError, invalid)
     setBusy(true)
-    startLookup(m.codeHash)
+    ' On the home network: ask the found server directly (same
+    ' sealed answer, same verification); anything short of a
+    ' verified answer falls back to connect.ssync.net, so nothing
+    ' that worked before stops (PairingViewModel.submitCode).
+    if m.localServer <> invalid
+        startLocalLookup()
+    else
+        startLookup(m.codeHash)
+    end if
+end sub
+
+' ----------------------------------------------------- local server scan
+' PairingViewModel.init: as the screen opens, look once for a
+' SoulSync on this network. Android's find() probes every host on
+' the device's private /24s concurrently (48-permit semaphore)
+' and keeps the responders in host order, distinct by lookup_id;
+' the ViewModel keeps the first.
+'
+' DIVERGENCE: Roku has no background thread pool on the render
+' thread, so the scan runs as a window of 24 concurrent LocalTask
+' hello probes fed from the same host list; the result is the
+' same (responders in host order, first kept), only the
+' concurrency mechanism differs. The scan result lands whenever
+' it lands: like Android, submit uses the found server only once
+' the scan has COMPLETED (m.localServer is set at the end, never
+' mid-scan).
+
+function ownIpAddresses() as object
+    out = []
+    di = CreateObject("roDeviceInfo")
+    if di = invalid then return out
+    addrs = di.GetIPAddrs()
+    if addrs = invalid then return out
+    for each iface in addrs
+        v = addrs[iface]
+        if type(v) = "String" or type(v) = "roString" then out.Push(v)
+    end for
+    return out
+end function
+
+sub startLocalScan()
+    m.scanHosts = lfHomeHosts(ownIpAddresses())
+    m.scanFound = {}
+    m.scanNext = 0
+    m.scanInFlight = 0
+    m.scanDone = false
+    if m.scanHosts.count() = 0
+        finishLocalScan()
+        return
+    end if
+    pumpLocalScan()
+end sub
+
+sub pumpLocalScan()
+    while m.scanInFlight < 24 and m.scanNext < m.scanHosts.count()
+        host = m.scanHosts[m.scanNext]
+        m.scanNext = m.scanNext + 1
+        task = CreateObject("roSGNode", "LocalTask")
+        if task = invalid
+            ' Creation failed: count the host as probed-and-dead
+            ' and keep the scan moving.
+            if m.scanNext >= m.scanHosts.count() and m.scanInFlight = 0
+                finishLocalScan()
+            end if
+        else
+            m.scanInFlight = m.scanInFlight + 1
+            m.top.appendChild(task)
+            task.observeField("outcome", "onHelloOutcomeField")
+            task.operation = "hello"
+            task.host = host
+            task.control = "RUN"
+        end if
+    end while
+end sub
+
+sub onHelloOutcomeField(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then return
+    host = task.host
+    if task.outcome = "found"
+        m.scanFound[host] = { base_url: task.foundBaseUrl, fingerprint: task.fingerprint, lookup_id: task.lookupId }
+    end if
+    m.top.removeChild(task)
+    m.scanInFlight = m.scanInFlight - 1
+    if m.scanNext < m.scanHosts.count()
+        pumpLocalScan()
+    else if m.scanInFlight = 0
+        finishLocalScan()
+    end if
+end sub
+
+sub finishLocalScan()
+    m.scanDone = true
+    ' First responder in host order (Android's distinct-by
+    ' lookup_id + firstOrNull keeps exactly this one).
+    for each host in m.scanHosts
+        if m.scanFound.DoesExist(host)
+            m.localServer = m.scanFound[host]
+            exit for
+        end if
+    end for
+    if m.state = "code" then refreshLocalFoundLabel()
+end sub
+
+' --------------------------------------------------------- local lookup
+
+sub startLocalLookup()
+    ' LocalTask operation "lookup" owns the local POST + HPKE open
+    ' + Ed25519 verify against the found server. It takes the
+    ' code_hash (for the verifier's info binding) — the raw code
+    ' never enters the task; the selector is derived inside it.
+    task = CreateObject("roSGNode", "LocalTask")
+    if task = invalid
+        ' No local task: straight to the relay, the same fallback
+        ' any unverified local outcome gets.
+        startLookup(m.codeHash)
+        return
+    end if
+    m.localLookupTask = task
+    m.top.appendChild(task)
+    task.observeField("outcome", "onLocalLookupOutcomeField")
+    task.operation = "lookup"
+    task.baseUrl = m.localServer.base_url
+    task.codeHash = m.codeHash
+    task.control = "RUN"
+end sub
+
+sub onLocalLookupOutcomeField(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.localLookupTask
+    if task = invalid then return
+    outcome = task.outcome
+    if outcome = "verified" and task.answer <> invalid
+        m.answer = task.answer
+    end if
+    m.top.removeChild(task)
+    if m.localLookupTask = task then m.localLookupTask = invalid
+    if outcome = "verified" and m.answer <> invalid
+        onLookupOutcome("verified", 0, "")
+    else
+        ' Anything short of a verified answer — unreachable,
+        ' rate-limited, unknown selector — falls back to the
+        ' relay lookup, and the RELAY's outcome is what the user
+        ' sees (PairingViewModel.submitCode).
+        startLookup(m.codeHash)
+    end if
+end sub
+
+' ------------------------------------------------------- pairing links
+
+' A soulsync://pair link delivered to the channel (MainScene's
+' deep-link routing — the Roku analogue of Android's ACTION_VIEW
+' intent into MainActivity.takeLink). Returns true when the text
+' was a pairing link (or tried to be); MainScene ignores anything
+' else. DIVERGENCE: Android TV receives the link by intent; a
+' Roku channel receives launch arguments — the parse and the
+' screen behavior after it are the same code path either way.
+function applyPairingLink(raw as string) as boolean
+    if not plIsPairingLink(raw) then return false
+    parsed = plParse(raw)
+    if parsed.ok
+        startFromLink(parsed)
+    else
+        showLinkProblem(parsed.message)
+    end if
+    return true
+end function
+
+sub startFromLink(parsed as object)
+    ' PairingViewModel.startFromLink: fill the code in and look it
+    ' up, keeping the link's fingerprint — the user still confirms
+    ' the fingerprint, as with a typed code, and the answer must
+    ' match the link's on top of that. Android builds a FRESH
+    ' CodeEntry step for it (localServer display null), which is
+    ' what m.fromLink records for refreshLocalFoundLabel.
+    ' DIVERGENCE: Android cancels any in-flight lookup when a link
+    ' arrives; Roku tasks can't be cancelled mid-flight, so a link
+    ' that arrives while a lookup is running is dropped and the
+    ' in-flight pairing continues. (At channel launch — the normal
+    ' delivery — nothing is in flight.)
+    if m.busy then return
+    m.fromLink = true
+    m.linkFingerprint = parsed.fingerprint
+    m.linkFingerprintSet = (parsed.fingerprint <> "")
+    m.codeRaw = parsed.code
+    if m.codeBox <> invalid
+        m.reformatting = true
+        m.codeBox.text = groupCode(parsed.code)
+        m.reformatting = false
+    end if
+    setError(m.codeError, invalid)
+    showState("code")
+    submitParsedCode()
+end sub
+
+sub showLinkProblem(message as string)
+    ' PairingViewModel.showLinkProblem: a link that couldn't be
+    ' read says so over the normal code boxes (a fresh CodeEntry
+    ' carrying the message; the found local server stays — that
+    ' CodeEntry passes localServer explicitly, so the "found"
+    ' label shows again: fromLink clears here).
+    m.fromLink = false
+    m.linkFingerprint = ""
+    m.linkFingerprintSet = false
+    m.codeRaw = ""
+    m.codeHash = ""
+    if m.codeBox <> invalid
+        m.reformatting = true
+        m.codeBox.text = ""
+        m.reformatting = false
+    end if
+    showState("code")
+    setError(m.codeError, message)
 end sub
 
 ' ------------------------------------------------------- rendezvous lookup
@@ -409,14 +702,28 @@ sub onLookupOutcomeField(event as object)
 end sub
 
 sub onLookupOutcome(outcome as string, retryAfterSeconds as integer, userMessage as string)
-    ' Outcome mapping, RendezvousTask -> screen states:
-    '   verified         -> fingerprint state
+    ' Outcome mapping, LookupOutcome -> screen states (shared by
+    ' the relay lookup and a verified local lookup):
+    '   verified         -> fingerprint state, after the pairing
+    '                       link's fingerprint check below
     '   rate_limited     -> code state, "too many attempts" error
     '   version_mismatch -> code state, update-the-app error
-    '   unreachable (and anything else) -> code state, collapsed
-    '                       "couldn't reach" error (no existence oracle)
+    '   unreachable (and anything else) -> code state, with the
+    '                       task's PairingMessages copy (unknown
+    '                       code / relay error / no internet / bad
+    '                       answer — the relay still can't tell an
+    '                       unknown code from an expired one)
     setBusy(false)
     if outcome = "verified" and m.answer = invalid then outcome = "unreachable"
+    if outcome = "verified" and m.linkFingerprintSet
+        ' The link named a server; the answer must be that server.
+        answerFp = ""
+        if m.answer.DoesExist("fingerprint") and m.answer.fingerprint <> invalid then answerFp = m.answer.fingerprint
+        if answerFp <> m.linkFingerprint
+            resetToCodeEntry("The server that answered isn't the one in the QR code, so pairing stopped. Make a new code in SoulSync and try again.")
+            return
+        end if
+    end if
     if outcome = "verified"
         ' -> ConfirmFingerprint
         name = ""
@@ -440,7 +747,7 @@ sub onLookupOutcome(outcome as string, retryAfterSeconds as integer, userMessage
         setError(m.codeError, userMessage)
         m.codeKeyboard.setFocus(true)
     else
-        if userMessage = "" then userMessage = "Couldn't reach that server with this code."
+        if userMessage = "" then userMessage = pmFallback()
         setError(m.codeError, userMessage)
         m.codeKeyboard.setFocus(true)
     end if
@@ -515,13 +822,15 @@ sub startAdmit()
     ' Android's confirmFingerprintAndRedeem (PairingViewModel) +
     ' CandidateAddressRacer.selectBestBaseUrl: classify the
     ' verified answer's candidates (iplClassifyCandidate =
-    ' CandidateAddress.classifyUrl), probe the LAN group first and
-    ' then the WAN/Custom group with GET /api/devices/me (alive =
-    ' 2xx or 401, 2.5s per probe), take the first alive candidate,
-    ' and redeem the code EXACTLY ONCE against it. The code is
-    ' single-use: redeeming per candidate, as this screen used to,
-    ' burned the code on the first dead-or-alive candidate and
-    ' made every later candidate fail.
+    ' CandidateAddress.classifyUrl), probe the LAN group first,
+    ' then the rest in awayOrder (iplAwayOrder: direct public
+    ' first, then tailscale, then tunnels/custom) with
+    ' GET /api/devices/me (alive = 2xx or 401, 2.5s per probe),
+    ' take the first alive candidate, and redeem the code
+    ' EXACTLY ONCE against it. The code is single-use: redeeming
+    ' per candidate, as this screen used to, burned the code on
+    ' the first dead-or-alive candidate and made every later
+    ' candidate fail.
     '
     ' Deliberate difference from Android, timing only: the racer
     ' probes a group in PARALLEL and returns the first success in
@@ -546,7 +855,7 @@ sub startAdmit()
     for each u in lan
         ordered.Push(u)
     end for
-    for each u in rest
+    for each u in iplAwayOrder(rest)
         ordered.Push(u)
     end for
     m.admitProbeList = ordered
@@ -556,9 +865,11 @@ end sub
 
 sub startProbeCandidate()
     if m.admitProbeList = invalid or m.admitProbeIndex >= m.admitProbeList.count()
-        ' No candidate probed alive: collapsed to the same
-        ' unreachable outcome Android shows.
-        onAdmitOutcome("unreachable", "")
+        ' No candidate probed alive: the relay found the server
+        ' but none of its addresses answered — Android stays on
+        ' ConfirmFingerprint with PairingMessages.CANT_CONNECT
+        ' (#2328), it does not go back to code entry.
+        onAdmitOutcome("cantConnect", "")
         return
     end if
     task = CreateObject("roSGNode", "AdmitTask")
@@ -580,6 +891,18 @@ sub startProbeCandidate()
     task.control = "RUN"
 end sub
 
+function trimTrailingSlashes(url as string) as string
+    ' CandidateAddressRacer.raceGroup probes candidate.url
+    ' .trimEnd('/') and returns the TRIMMED base; that trimmed
+    ' value is what Android works with from there and persists
+    ' as lastWorkingBaseUrl.
+    out = url
+    while right(out, 1) = "/"
+        out = left(out, len(out) - 1)
+    end while
+    return out
+end function
+
 sub onProbeOutcomeField(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
@@ -590,7 +913,7 @@ sub onProbeOutcomeField(event as object)
     m.top.removeChild(task)
     if m.probeTask = task then m.probeTask = invalid
     if alive
-        m.baseUrl = url
+        m.baseUrl = trimTrailingSlashes(url)
         startRedeem()
     else
         m.admitProbeIndex = m.admitProbeIndex + 1
@@ -603,7 +926,7 @@ sub startRedeem()
     ' against the candidate that probed alive, never per candidate.
     task = CreateObject("roSGNode", "AdmitTask")
     if task = invalid
-        onAdmitOutcome("unreachable", "")
+        redeemFailed(-1)
         return
     end if
     m.redeemTask = task
@@ -626,21 +949,32 @@ sub onRedeemOutcomeField(event as object)
     if task = invalid then return
     outcome = task.outcome
     token = task.deviceToken
+    status = task.httpStatus
     m.top.removeChild(task)
     if m.redeemTask = task then m.redeemTask = invalid
     if outcome = "success"
         m.unprofiledToken = token
         startProfiles()
     else
-        ' PairingViewModel parity: at the redeem stage EVERY
-        ' non-Success outcome — including the task's "expired"
-        ' (a 401 here means the code was refused) and
-        ' "invalid_credentials" — collapses to CodeEntry with the
-        ' unreachable message. The expired-session copy is only
-        ' for UnprofiledTokenExpired at the profiles/pick stages,
+        ' PairingViewModel parity: a failed redeem goes back to
+        ' CodeEntry with PairingMessages.forRedeemStatus — the
+        ' AdmitResult.Failed HTTP status (404 the code was used,
+        ' 429 too many tries, 0 the server never answered), or -1
+        ' for the non-Failed results ("expired" from a 401/409
+        ' here, "invalid_credentials" from a 403), which read as
+        ' the fallback. The expired-session copy is only for
+        ' UnprofiledTokenExpired at the profiles/pick stages,
         ' where a token exists that can actually expire.
-        onAdmitOutcome("unreachable", "")
+        if outcome = "failed"
+            redeemFailed(status)
+        else
+            redeemFailed(-1)
+        end if
     end if
+end sub
+
+sub redeemFailed(status as integer)
+    resetToCodeEntry(pmForRedeemStatus(status))
 end sub
 
 sub startProfiles()
@@ -695,15 +1029,21 @@ sub onAdmitOutcome(outcome as string, message as string)
         showState("profiles")
     else if outcome = "expired"
         resetToCodeEntryExpired()
+    else if outcome = "cantConnect"
+        ' The server was found but no address answered: Android
+        ' stays on ConfirmFingerprint with CANT_CONNECT.
+        setBusy(false)
+        showState("fingerprint")
+        setError(m.fpError, pmCantConnect())
     else if outcome = "profilesFailed" or outcome = "invalidCredentials" or outcome = "failed"
         ' Android stays on ConfirmFingerprint with this message.
         setBusy(false)
         showState("fingerprint")
         setError(m.fpError, "Could not load profiles from your SoulSync server.")
     else
-        ' redeem failure / no reachable address: back to CodeEntry with
-        ' the collapsed unreachable message, exactly like Android.
-        resetToCodeEntry("Couldn't reach that server with this code.")
+        ' Anything else: back to CodeEntry with the fallback
+        ' message (PairingMessages.FALLBACK).
+        resetToCodeEntry(pmFallback())
     end if
 end sub
 
@@ -909,7 +1249,7 @@ sub startPick(profile as object, pin as string, password as string)
     setBusy(true)
     task = CreateObject("roSGNode", "AdmitTask")
     if task = invalid
-        onPickOutcome("failed", "Couldn't reach that server with this code.", invalid)
+        onPickOutcome("failed", pmFallback(), invalid)
         return
     end if
     m.pickTask = task
@@ -1023,7 +1363,7 @@ sub onPickOutcome(outcome as string, message as string, record as dynamic)
         ' Failed: Android surfaces the server's message on ProfilePick
         ' (inside the credential dialog when it is open).
         setBusy(false)
-        if message = "" then message = "Couldn't reach that server with this code."
+        if message = "" then message = pmFallback()
         if m.credOpen
             setError(m.credError, message)
             m.credKeyboard.setFocus(true)

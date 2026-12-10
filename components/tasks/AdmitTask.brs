@@ -32,6 +32,10 @@
 '   409 with "device_pick_expired" in the body -> "expired";
 '   403 -> "invalid_credentials"; anything else / transport
 '   failure -> "failed" with a message.
+' The HTTP status rides along in the httpStatus output field
+' (0 when the server never answered), AdmitResult.Failed.status
+' parity: the pairing screen feeds it to
+' PairingMessages.forRedeemStatus for the redeem failure copy.
 '
 ' ---------------------------------------------------------------------------
 ' CERTIFICATE PINNING — what Roku can and cannot do (read this).
@@ -95,32 +99,11 @@ sub runTask()
     end if
 end sub
 
-' Safe coercions for wire JSON: a mistyped field (device_id as a
-' string, pick_seconds as a float, a numeric token) must degrade
-' to a default or "", never throw inside the task thread.
-function atIsIntString(s as string) as boolean
-    if len(s) = 0 then return false
-    startAt = 1
-    if left(s, 1) = "-" then startAt = 2
-    if startAt > len(s) then return false
-    for i = startAt to len(s)
-        c = mid(s, i, 1)
-        if c < "0" or c > "9" then return false
-    end for
-    return true
-end function
-
-function atCoerceLong(v as dynamic, def as longinteger) as longinteger
-    if v = invalid then return def
-    t = type(v)
-    if t = "Integer" or t = "LongInteger" then return v
-    if t = "Float" or t = "Double" then return int(v)
-    if t = "String" or t = "roString"
-        if atIsIntString(v) then return val(v)
-    end if
-    return def
-end function
-
+' Safe coercion for wire JSON: a mistyped STRING field degrades
+' to "" here, never a throw inside the task thread. (The redeem
+' body's numeric fields are NOT coerced: device_id /
+' pick_seconds are type-checked strictly in atRedeem, where a
+' mistype is a malformed body, matching the kotlinx decode.)
 function atCoerceString(v as dynamic) as string
     if v = invalid then return ""
     t = type(v)
@@ -155,6 +138,18 @@ sub atProbe()
     m.top.message = ""
 end sub
 
+' A 2xx redeem body that doesn't decode: on Android the parser
+' throws inside executeAdmitCall's success branch and the outer
+' catch turns it into AdmitResult.Failed with the DEFAULT status
+' 0 ("the server never answered"), which forRedeemStatus reads
+' as LOST_SERVER. Report status 0 here, not the 200 the server
+' actually sent.
+sub atMalformedRedeem()
+    m.top.outcome = "failed"
+    m.top.message = "Malformed redeem response"
+    m.top.httpStatus = 0
+end sub
+
 function atBase() as string
     out = m.top.baseUrl
     while right(out, 1) = "/"
@@ -169,8 +164,7 @@ sub atRedeem()
     if result = invalid then return
     parsed = ParseJSON(result)
     if parsed = invalid or type(parsed) <> "roAssociativeArray"
-        m.top.outcome = "failed"
-        m.top.message = "Malformed redeem response"
+        atMalformedRedeem()
         return
     end if
     ' The token must be a JSON string (RedeemCodeResponse.token is
@@ -179,15 +173,37 @@ sub atRedeem()
     tokenStr = ""
     if parsed.DoesExist("token") then tokenStr = atCoerceString(parsed.token)
     if tokenStr = ""
-        m.top.outcome = "failed"
-        m.top.message = "Malformed redeem response"
+        atMalformedRedeem()
         return
     end if
     m.top.deviceToken = tokenStr
+    ' RedeemCodeResponse DTO strictness: device_id and
+    ' pick_seconds are Kotlin Longs, so a present value that is
+    ' not a JSON integer (a numeric string, a float) fails the
+    ' kotlinx decode there and lands in executeAdmitCall's catch
+    ' as AdmitResult.Failed with the default status 0 — the
+    ' malformed-redeem path here. Absent keeps the declared
+    ' defaults (0 / 900).
     m.top.deviceId = 0
-    if parsed.DoesExist("device_id") then m.top.deviceId = int(atCoerceLong(parsed.device_id, 0))
+    if parsed.DoesExist("device_id")
+        idType = type(parsed.device_id)
+        if idType = "Integer" or idType = "LongInteger"
+            m.top.deviceId = int(parsed.device_id)
+        else
+            atMalformedRedeem()
+            return
+        end if
+    end if
     m.top.pickSeconds = 900
-    if parsed.DoesExist("pick_seconds") then m.top.pickSeconds = int(atCoerceLong(parsed.pick_seconds, 900))
+    if parsed.DoesExist("pick_seconds")
+        psType = type(parsed.pick_seconds)
+        if psType = "Integer" or psType = "LongInteger"
+            m.top.pickSeconds = int(parsed.pick_seconds)
+        else
+            atMalformedRedeem()
+            return
+        end if
+    end if
     m.top.outcome = "success"
     m.top.message = ""
 end sub
@@ -300,8 +316,10 @@ function atExecute(method as string, url as string, body as string, token as str
     if result = invalid
         m.top.outcome = "failed"
         m.top.message = "Network error during Admit flow"
+        m.top.httpStatus = 0
         return invalid
     end if
+    m.top.httpStatus = result.code
     if result.code >= 200 and result.code < 300
         return result.body
     else if result.code = 401

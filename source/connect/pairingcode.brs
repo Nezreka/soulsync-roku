@@ -12,9 +12,19 @@
 '
 ' pcParse returns an AA instead of throwing (BrightScript has no
 ' exceptions):
-'   success: { ok: true, code: <normalized>, code_hash: <hex> }
+'   success: { ok: true, code: <normalized>, code_hash: <hex>,
+'              local_selector: <hex> }
 '   failure: { ok: false, reason: "bad_length" | "bad_character",
 '              message: <the Android exception message> }
+'
+' local_selector is PairingCode.localSelector: the code's name on
+' the home network (SoulSync core/connect/rendezvous.py
+' local_selector). It reveals neither the code nor its hash:
+'   localSelector = first 32 hex of
+'     SHA-256("soulsync-connect-local-selector-v1\n" + code_hash)
+' where code_hash is itself the lowercase hex SHA-256 of the code,
+' fed to the outer hash as ASCII text (Kotlin hashes the String's
+' UTF-8 bytes, hex characters included).
 
 function pcAlphabet() as string
     return "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -68,5 +78,12 @@ function pcParse(input as string) as object
         end if
     end for
 
-    return { ok: true, code: cleaned, code_hash: cxSha256HexOfAscii(cleaned) }
+    codeHash = cxSha256HexOfAscii(cleaned)
+    return { ok: true, code: cleaned, code_hash: codeHash, local_selector: pcLocalSelector(codeHash) }
+end function
+
+' PairingCode.localSelector, from the code_hash (see header).
+function pcLocalSelector(codeHash as string) as string
+    digestHex = cxSha256HexOfAscii("soulsync-connect-local-selector-v1" + chr(10) + codeHash)
+    return left(digestHex, 32)
 end function

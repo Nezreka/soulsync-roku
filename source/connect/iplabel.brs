@@ -345,6 +345,87 @@ function iplClassifyCandidate(url as string) as string
     return "custom"
 end function
 
+' ---------------------------------------------------------------
+' Tailnet detection + away ordering — CandidateAddress
+' .isTailnetUrl and CandidateAddressRacer.awayOrder
+' (CandidateAddressRacer.kt), used by the pairing candidate probe
+' (PairingScreen.startAdmit): away from home the direct public
+' address is tried first, then tailscale, then the rest (a tunnel
+' — its own address last, it carries everything through someone
+' else's network).
+
+' CandidateAddress.isTailnetUrl: the server on tailscale — a
+' connect name (or raw ip) in 100.64.0.0/10 or fd7a:115c:a1e0::/48,
+' or a MagicDNS name (*.ts.net). Kotlin's order: the .ts.net
+' suffix first; then the IP from the first label's IpLabelCodec
+' decode, falling back to a raw IP literal only when the label
+' does not decode.
+function iplIsTailnetUrl(url as string) as boolean
+    host = iplHostOfUrl(url)
+    if host = "" then return false
+    if right(host, len(".ts.net")) = ".ts.net" then return true
+
+    firstLabel = host
+    dotPos = instr(1, host, ".")
+    if dotPos > 0 then firstLabel = left(host, dotPos - 1)
+    decoded = iplDecodeLabel(firstLabel)
+    bytes = invalid
+    isIpv6 = false
+    if decoded <> invalid
+        bytes = decoded.bytes
+        isIpv6 = decoded.is_ipv6
+    else
+        parsed = iplParseStrictIp(host)
+        if parsed = invalid then return false
+        bytes = parsed.bytes
+        isIpv6 = parsed.is_ipv6
+    end if
+
+    if isIpv6
+        if bytes.Count() <> 16 then return false
+        ' fd7a:115c:a1e0::/48
+        return bytes.GetEntry(0) = 253 and bytes.GetEntry(1) = 122 and bytes.GetEntry(2) = 17 and bytes.GetEntry(3) = 92 and bytes.GetEntry(4) = 161 and bytes.GetEntry(5) = 224
+    end if
+    if bytes.Count() <> 4 then return false
+    ' 100.64.0.0/10
+    b1 = bytes.GetEntry(1)
+    return bytes.GetEntry(0) = 100 and b1 >= 64 and b1 <= 127
+end function
+
+' awayOrder's sort key, the Kotlin `when` in its order: tailnet
+' first-check (1), then WAN scope (0), else (2). A tailnet URL
+' that also classifies WAN still gets 1.
+function iplAwayKey(url as string) as integer
+    if iplIsTailnetUrl(url) then return 1
+    if iplClassifyCandidate(url) = "wan" then return 0
+    return 2
+end function
+
+' awayOrder: a STABLE sort of the non-LAN candidate URLs by
+' iplAwayKey (Kotlin's sortedBy is stable, so equal keys keep
+' their answer order — the insertion sort here is stable too).
+function iplAwayOrder(urls as object) as object
+    out = []
+    keys = []
+    for each u in urls
+        out.Push(u)
+        keys.Push(iplAwayKey(u))
+    end for
+    for i = 1 to out.Count() - 1
+        j = i
+        while j > 0 and keys[j - 1] > keys[j]
+            tmpU = out[j - 1]
+            out[j - 1] = out[j]
+            out[j] = tmpU
+            tmpK = keys[j - 1]
+            keys[j - 1] = keys[j]
+            keys[j] = tmpK
+            j = j - 1
+        end while
+    end for
+    return out
+end function
+
 ' IpLabelCodec.parseHostname. Returns
 '   { ip, ip_label, dns_id, staging, bytes, is_ipv6 }
 ' or invalid. Mirrors the Kotlin order: trim, drop one trailing dot,

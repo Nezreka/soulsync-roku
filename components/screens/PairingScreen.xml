@@ -21,6 +21,7 @@
   <interface>
     <field id="paired" type="boolean" value="false" />
     <field id="noticeBanner" type="string" value="" onChange="onNoticeBannerChanged" />
+    <function name="applyPairingLink" />
   </interface>
   <children>
     <Rectangle width="1920" height="1080" color="0x07070AFF" />
@@ -49,9 +50,12 @@
              translation="[516,462]" width="888" height="36"
              color="0x9AA0AAFF" font="font:SmallSystemFont" />
       <MiniKeyboard id="codeKeyboard" translation="[690,506]" showTextEditBox="true" />
-      <Label id="codeError" translation="[516,856]" width="888" height="42"
-             color="0xEF4444FF" font="font:MediumSystemFont" visible="false" />
-      <Group id="continueBtn" translation="[516,912]">
+      <Label id="localFoundLabel" translation="[516,852]" width="888" height="28"
+             horizAlign="center" color="0x1ED760FF" font="font:SmallSystemFont"
+             visible="false" />
+      <Label id="codeError" translation="[516,884]" width="888" height="58" wrap="true"
+             color="0xEF4444FF" font="font:SmallSystemFont" visible="false" />
+      <Group id="continueBtn" translation="[516,950]">
         <Rectangle id="continueBtnBg" width="888" height="80" color="0x1A1A24FF" />
         <Label id="continueBtnLabel" text="Continue" width="888" height="80"
                horizAlign="center" vertAlign="center"
@@ -80,16 +84,16 @@
       <Label id="fpValue" translation="[596,574]" width="728" height="104"
              horizAlign="center" vertAlign="center"
              color="0x1ED760FF" font="font:LargeBoldSystemFont" />
-      <Label id="fpError" translation="[516,694]" width="888" height="42"
-             horizAlign="center" color="0xEF4444FF" font="font:MediumSystemFont"
+      <Label id="fpError" translation="[516,690]" width="888" height="108" wrap="true"
+             horizAlign="center" color="0xEF4444FF" font="font:SmallSystemFont"
              visible="false" />
-      <Group id="doesntBtn" translation="[516,756]">
+      <Group id="doesntBtn" translation="[516,812]">
         <Rectangle id="doesntBtnBg" width="428" height="80" color="0x14141CFF" />
         <Label id="doesntBtnLabel" text="Doesn't match" width="428" height="80"
                horizAlign="center" vertAlign="center"
                color="0xB3B3B3FF" font="font:MediumBoldSystemFont" />
       </Group>
-      <Group id="matchesBtn" translation="[976,756]">
+      <Group id="matchesBtn" translation="[976,812]">
         <Rectangle id="matchesBtnBg" width="428" height="80" color="0x1DB954FF" />
         <Label id="matchesBtnLabel" text="Matches" width="428" height="80"
                horizAlign="center" vertAlign="center"

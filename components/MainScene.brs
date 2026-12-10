@@ -127,6 +127,48 @@ sub onHomePlay()
 end sub
 
 sub handleDeepLink(args as dynamic)
+    ' A pairing link delivered with the launch — the Roku
+    ' analogue of Android MainActivity.takeLink, which takes a
+    ' soulsync://pair ACTION_VIEW intent. The link rides the
+    ' standard deep-link slot (contentId) or a "pair" launch
+    ' parameter (an ECP launch can carry either).
+    raw = ""
+    if type(args) = "roAssociativeArray"
+        if args.DoesExist("pair") and (type(args.pair) = "String" or type(args.pair) = "roString")
+            raw = args.pair
+        end if
+        if raw = "" and args.DoesExist("contentId") and (type(args.contentId) = "String" or type(args.contentId) = "roString")
+            raw = args.contentId
+        end if
+    end if
+    if raw <> "" and plIsPairingLink(raw)
+        if isPaired()
+            ' Already paired: Android decides (PairingLinkDecision)
+            ' and asks — open the player / pair again for the same
+            ' server, switch / cancel for another
+            ' (PairingLinkPromptDialog); a link that doesn't parse
+            ' gets the problem dialog.
+            ' DIVERGENCE: this shell has no prompt dialog yet, so
+            ' the decision is computed and logged but not acted
+            ' on; the current pairing stays, which is the
+            ' dialog's dismiss outcome. Nothing is paired over.
+            ' TODO(milestone: shell prompts): surface the prompt.
+            parsed = plParse(raw)
+            if not parsed.ok
+                print "SoulSync: pairing link problem: "; parsed.message
+            else
+                record = vaultLoad()
+                pairedFp = ""
+                if record <> invalid then pairedFp = record.lookup_id
+                print "SoulSync: pairing link decision "; plDecide(parsed.fingerprint, pairedFp); " (shell prompt not built; keeping current pairing)"
+            end if
+            return
+        end if
+        ' Not paired (SoulSyncRoot's linkToPair path): the pairing
+        ' screen parses the link and takes it from there.
+        m.pairingScreen.callFunc("applyPairingLink", raw)
+        return
+    end if
     ' TODO(milestone: deeplink): route contentId/mediaType like the Android
     ' TV app's deep-link scroll-to handling.
     print "SoulSync: deep link "; args

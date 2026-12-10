@@ -45,17 +45,27 @@ rejected — it resets the whole profile. Full mechanism in
 
 ## Pairing (SoulSync Connect)
 
-- [ ] Pairing code entry (16-character code, on-screen keyboard)
-- [ ] `code_hash` = SHA-256 of the code, `POST /v1/lookup` to the rendezvous
-- [ ] HPKE open (RFC 9180 Base, X25519 + HKDF-SHA256 + ChaCha20-Poly1305)
+- [x] Pairing code entry (16-character code, on-screen keyboard)
+- [x] `code_hash` = SHA-256 of the code, `POST /v1/lookup` to the rendezvous
+- [x] HPKE open (RFC 9180 Base, X25519 + HKDF-SHA256 + ChaCha20-Poly1305)
       passing `spec/conformance-vectors.json`
-- [ ] Ed25519 signature verify on the inner envelope; lookup_id recompute
+- [x] Ed25519 signature verify on the inner envelope; lookup_id recompute
       and constant-time compare; code_hash compare
-- [ ] 12-character fingerprint verify screen
-- [ ] Profile picker after direct connection
-- [ ] Paired server stored in registry (addresses, cert fingerprint,
-      playback-only device token); LAN-first candidate racing, WAN failover
-- [ ] Certificate pinning on all direct server calls
+- [x] 12-character fingerprint verify screen
+- [x] Profile picker after direct connection
+- [x] Paired server stored in registry (addresses, cert fingerprint,
+      playback-only device token); LAN-first candidate probing, WAN
+      failover, away ordering (direct, tailnet, tunnel) as on Android
+- [x] Local-network pairing: subnet hello scan + local lookup tried
+      first, relay fallback; the code is redeemed exactly once, on the
+      probed winner, whichever path found the server
+- [x] Pairing links (`soulsync://pair?d=…`) parsed and honored; on Roku
+      they arrive as launch arguments (no camera), same code path after
+      delivery
+- [x] PairingMessages error copy at Android's failure points
+- [ ] Certificate pinning on all direct server calls — NOT POSSIBLE as
+      on Android: roUrlTransfer offers CA-bundle + peer/host verification
+      only, no leaf pinning; the gap is documented in AdmitTask/ApiTask
 
 ## Shell
 

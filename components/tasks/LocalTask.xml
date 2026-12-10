@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="LocalTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="operation" type="string" value="hello" />
+    <field id="host" type="string" value="" />
+    <field id="baseUrl" type="string" value="" />
+    <field id="codeHash" type="string" value="" />
+    <!-- outputs -->
+    <field id="outcome" type="string" value="" />
+    <field id="userMessage" type="string" value="" />
+    <field id="failureReason" type="string" value="" />
+    <field id="retryAfterSeconds" type="integer" value="0" />
+    <field id="foundBaseUrl" type="string" value="" />
+    <field id="fingerprint" type="string" value="" />
+    <field id="lookupId" type="string" value="" />
+    <field id="answer" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/LocalTask.brs" />
+</component>

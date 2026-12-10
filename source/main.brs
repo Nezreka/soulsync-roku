@@ -9,7 +9,11 @@ sub Main(args as dynamic)
     scene = screen.CreateScene("MainScene")
     screen.show()
 
-    if args <> invalid and args.contentId <> invalid
+    ' Deep-link delivery: the standard contentId slot, or a
+    ' "pair" launch parameter carrying a soulsync://pair link
+    ' (MainScene.handleDeepLink routes it, MainActivity.takeLink's
+    ' analogue).
+    if args <> invalid and (args.contentId <> invalid or args.pair <> invalid)
         scene.callFunc("handleDeepLink", args)
     end if
 
