@@ -1,8 +1,14 @@
 ' test_tail.brs — desktop-harness tests for the tail
-' milestone 1's pure logic: the person page rules
-' (source/player/videologic.brs vp*), the search rules
-' (source/player/searchlogic.brs se*), and the share
-' detail rules (source/player/sharelogic.brs sh*).
+' milestones' pure logic: milestone 1's person page
+' rules (source/player/videologic.brs vp*), the search
+' rules (source/player/searchlogic.brs se*), and the
+' share detail rules (source/player/sharelogic.brs
+' sh*); milestone 2's video playlist rules (vl*),
+' collection resolution, the watch party rules
+' (source/player/partylogic.brs wp*), the guide's
+' Make-a-Channel rules (utilitylogic.brs utMake*) and
+' the unowned title rules (source/player/
+' unownedlogic.brs uo*).
 '
 ' Run from the harness directory:
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
@@ -22,6 +28,8 @@
 '            ~/workspace/soulsync-roku/source/player/utilitylogic.brs \
 '            ~/workspace/soulsync-roku/source/player/searchlogic.brs \
 '            ~/workspace/soulsync-roku/source/player/sharelogic.brs \
+'            ~/workspace/soulsync-roku/source/player/partylogic.brs \
+'            ~/workspace/soulsync-roku/source/player/unownedlogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_tail.brs
 ' All files share one scope; this file's main() is the entry point.
 
@@ -493,12 +501,436 @@ sub testShare()
     ttEq("social invalid", shParseSocialEnabled(invalid), false)
 end sub
 
+' ------------------------------------------------------------ tail 2: video playlists
+
+sub testVideoPlaylists()
+    lists = vlParsePlaylists({ playlists: [
+        { id: 7, name: "Mix", item_count: 3, total_duration_s: 3661.0 },
+        { id: 8, name: "Short" }
+    ] })
+    ttEq("vl list count", lists.Count(), 2)
+    ttEq("vl summary idstr", lists[0].idStr, "7")
+    ttEq("vl summary item count", lists[0].itemCount, 3)
+    ttEq("vl summary missing count", lists[1].itemCount, 0)
+    ttEq("vl count 0", vlCountLabel(0), "0 videos")
+    ttEq("vl count 1", vlCountLabel(1), "1 video")
+    ttEq("vl count 5", vlCountLabel(5), "5 videos")
+    ttEq("vl summary line full", vlSummaryLine(lists[0]), "3 videos · 1:01:01")
+    ttEq("vl summary line bare", vlSummaryLine(lists[1]), "0 videos")
+    ttEq("vl summary line short dur", vlSummaryLine({ itemCount: 1, totalDurationS: 125.0 }), "1 video · 2:05")
+    detail = vlParsePlaylistDetail({ playlist: { id: 7, name: "Mix", items: [
+        { id: 11, item_type: "movie", item_id: "5", title: "Film", subtitle: "2001", duration_s: 3600.0 },
+        { item_type: "episode", item_id: "9", title: "Ep", subtitle: "S2 E3", parent_id: "4" },
+        { item_type: "show", item_id: "3", title: "NoEntryId" }
+    ] } })
+    ttEq("vl detail name", detail.name, "Mix")
+    ttEq("vl detail item count", detail.itemCount, 3)
+    ttEq("vl entry movie title", vlEntryTitle(detail.items[0]), "Film")
+    ttEq("vl entry movie sub", vlEntrySubtitle(detail.items[0]), "Movie · 2001")
+    ttEq("vl entry ep sub", vlEntrySubtitle(detail.items[1]), "Episode · S2 E3")
+    ttCheck("vl entry noid hasId", detail.items[2].hasId = false)
+    ttCheck("vl entry id hasId", detail.items[0].hasId)
+    p0 = vlEntryPlayable(detail.items[0], "https://srv")
+    ttEq("vl playable movie type", p0.itemType, "movie")
+    ttEq("vl playable movie id", p0.itemId, "5")
+    ttEq("vl playable movie dur", p0.durationMs, 3600000&)
+    p1 = vlEntryPlayable(detail.items[1], "https://srv")
+    ttEq("vl playable ep parent", p1.parentId, "4")
+    req = vlPlayRequest(detail.items, 1, "https://srv")
+    ttEq("vl play first", req.itemId, "9")
+    ttEq("vl play queue", req.queue.Count(), 1)
+    req0 = vlPlayRequest(detail.items, 0, "https://srv")
+    ttEq("vl play from head first", req0.itemId, "5")
+    ttEq("vl play from head queue", req0.queue.Count(), 2)
+    ttEq("vl play intent", req0.startIntent, "watch")
+    sh = vlShuffled([1, 2, 3, 4, 5])
+    ttEq("vl shuffle count", sh.Count(), 5)
+    seenSum = 0
+    for each v in sh
+        seenSum = seenSum + v
+    end for
+    ttEq("vl shuffle is permutation", seenSum, 15)
+    ttEq("vl create body", vlCreateBody("My Mix"), "{""name"":""My Mix"",""description"":"""",""items"":[]}")
+    ttEq("vl collection films 1", vdCollectionCountLabel({ mediaType: "movie" }, 1), "1 film")
+    ttEq("vl collection films 7", vdCollectionCountLabel({ mediaType: "movie" }, 7), "7 films")
+    ttEq("vl collection shows 1", vdCollectionCountLabel({ mediaType: "show" }, 1), "1 show")
+    cat = { movies: [{ id: 5, idStr: "5", title: "Film", year: 2001, rating: 7.5 }], shows: [] }
+    col = { mediaType: "movie", members: [5, 9, 5] }
+    members = vdCollectionMembers(cat, col, "https://srv")
+    ttEq("vl collection members", members.Count(), 2)
+    ttEq("vl collection member title", members[0].title, "Film")
+    ttEq("vl collection member sub", members[0].subtitle, "2001 · ★ 7.5")
+    ttEq("vl collection member poster", members[0].poster, "https://srv/api/video/poster/movie/5?w=342")
+end sub
+
+' ------------------------------------------------------------ tail 2: watch party
+
+function ttPartyBase() as object
+    return {
+        id: "p1", title: "Film Night", status: "lobby",
+        itemType: "movie", itemId: "5", isHost: false, isMember: true,
+        meProfileId: "", memberCount: 3, readyCount: 0,
+        controlMode: "host", canControl: false, majorityReady: false, lobbyMusic: true, hasLobbyTrack: false,
+        lobbyTrack: invalid, hasScheduledFor: false, scheduledFor: 0.0,
+        hasPeeBreak: false, peeProfileId: "", peeCooldownRemaining: 0,
+        livePosition: 0.0, hostName: "", hostProfile: invalid,
+        meta: { title: "Film", subtitle: "", artwork: "", backdrop: "", href: "", parentId: "", parentTitle: "", hasStartAt: false, startAt: 0.0 },
+        members: [], messages: []
+    }
+end function
+
+sub testPartyRules()
+    cat = { movies: [
+        { id: 1, idStr: "1", title: "Alpha", year: 2001, hasPoster: true, hasBackdrop: false },
+        { id: 2, idStr: "2", title: "beta", year: 0, hasPoster: false, hasBackdrop: false }
+    ], shows: [
+        { id: 3, idStr: "3", title: "Gamma Show", hasPoster: true, hasBackdrop: false }
+    ] }
+    cands = wpPartyCandidates(cat, "", "https://srv")
+    ttEq("wp cand count", cands.Count(), 3)
+    ttEq("wp cand movie sub", cands[0].subtitle, "2001")
+    ttEq("wp cand no year sub", cands[1].subtitle, "")
+    ttEq("wp cand show sub", cands[2].subtitle, "Show")
+    ttEq("wp cand query", wpPartyCandidates(cat, "alp", "https://srv").Count(), 1)
+    ttEq("wp when now", wpWhenLabel(false, 0), "Now")
+    ttEq("wp when 30", wpWhenLabel(true, 30), "In 30 min")
+    ttEq("wp when 60", wpWhenLabel(true, 60), "In 1 hour")
+    ttEq("wp when 120", wpWhenLabel(true, 120), "In 2 hours")
+    ttEq("wp when 150", wpWhenLabel(true, 150), "In 2 h 30 min")
+    ttEq("wp countdown none", wpCountdown(false, 0.0, 1000000.0), "Scheduled")
+    ttEq("wp countdown past", wpCountdown(true, 999000.0, 1000000.0), "Starting now")
+    ttEq("wp countdown 30", wpCountdown(true, 1001800.0, 1000000.0), "Starts in 30 min")
+    ttEq("wp countdown hour", wpCountdown(true, 1003600.0, 1000000.0), "Starts in 1 h 0 min")
+    ttEq("wp control host", wpControlLabel("host"), "Host controls")
+    ttEq("wp control everyone", wpControlLabel("everyone"), "Anyone controls")
+    ttEq("wp create now", wpCreateLabel(false, false), "Open the lobby")
+    ttEq("wp create sched", wpCreateLabel(true, false), "Schedule it")
+    ttEq("wp create opening", wpCreateLabel(false, true), "Opening…")
+    ttEq("wp note now", wpCreateNote(false), "Opens a waiting room now. Anyone in the house can join it from Watching Now.")
+    ttEq("wp note sched", wpCreateNote(true), "Everyone who can watch this gets an invite.")
+    ttEq("wp from here", wpFromHereLabel(754.0), "Where you left off (12:34)")
+    ttEq("wp start point", wpStartPoint(true, 754.0, false), 754.0)
+    ttEq("wp start point finished", wpStartPoint(true, 90.0, true), -1.0)
+    ttEq("wp start point early", wpStartPoint(true, 29.0, false), -1.0)
+    ttEq("wp start point edge", wpStartPoint(true, 30.0, false), 30.0)
+    ttEq("wp start point none", wpStartPoint(false, 754.0, false), -1.0)
+    base = ttPartyBase()
+    ttCheck("wp canstart guest", not wpCanStart(base))
+    hostP = ttPartyBase()
+    hostP.isHost = true
+    ttCheck("wp canstart host", wpCanStart(hostP))
+    ctlP = ttPartyBase()
+    ctlP.canControl = true
+    ttCheck("wp canstart control", wpCanStart(ctlP))
+    majP = ttPartyBase()
+    majP.readyCount = 2
+    ttCheck("wp canstart majority", wpCanStart(majP))
+    soloP = ttPartyBase()
+    soloP.memberCount = 1
+    soloP.readyCount = 1
+    ttCheck("wp canstart solo", not wpCanStart(soloP))
+    ttCheck("wp islobby", wpIsLobby("scheduled"))
+    ttCheck("wp islive", wpIsLive("paused"))
+    ttEq("wp primary start", wpPrimary(base, true, false, false), "start")
+    ttEq("wp primary ready", wpPrimary(base, false, false, false), "ready")
+    ttEq("wp primary unready", wpPrimary(base, false, true, false), "unready")
+    sched2 = ttPartyBase()
+    sched2.status = "scheduled"
+    sched2.hasScheduledFor = true
+    sched2.scheduledFor = 1001800.0
+    ttEq("wp primary wait", wpPrimary(sched2, true, false, false), "wait_scheduled")
+    ttEq("wp primary sched ready", wpPrimary(sched2, false, false, false), "ready")
+    live = ttPartyBase()
+    live.status = "playing"
+    ttEq("wp primary join", wpPrimary(live, false, false, false), "join")
+    ttEq("wp primary break", wpPrimary(live, false, false, true), "back_from_break")
+    ended = ttPartyBase()
+    ended.status = "ended"
+    ttEq("wp primary close", wpPrimary(ended, false, false, false), "close")
+    ttEq("wp label start point", wpPrimaryLabel("start", true, 754.0, invalid, 0.0), "Start for everyone at 12:34")
+    ttEq("wp label start", wpPrimaryLabel("start", false, 0.0, invalid, 0.0), "Start for everyone")
+    ttEq("wp label ready", wpPrimaryLabel("ready", false, 0.0, invalid, 0.0), "I'm ready")
+    ttEq("wp label join", wpPrimaryLabel("join", false, 0.0, live, 0.0), "Join at 0:00")
+    ttEq("wp label back", wpPrimaryLabel("back_from_break", false, 0.0, invalid, 0.0), "I'm back, resume")
+    ttEq("wp label wait", wpPrimaryLabel("wait_scheduled", false, 0.0, sched2, 1000000.0), "Starts in 30 min")
+    ttEq("wp headline playing", wpRoomHeadline(live, 1000.0, ""), "Playing now at 0:00")
+    paused = ttPartyBase()
+    paused.status = "paused"
+    ttEq("wp headline paused", wpRoomHeadline(paused, 1000.0, ""), "Paused at 0:00")
+    ttEq("wp headline break", wpRoomHeadline(paused, 1000.0, "Sam"), "Sam is on a break")
+    ttEq("wp headline ended", wpRoomHeadline(ended, 1000.0, ""), "This party has ended")
+    soloLobby = ttPartyBase()
+    soloLobby.memberCount = 1
+    ttEq("wp headline solo", wpRoomHeadline(soloLobby, 1000.0, ""), "Waiting for others to join")
+    readyLobby = ttPartyBase()
+    readyLobby.readyCount = 2
+    ttEq("wp headline ready count", wpRoomHeadline(readyLobby, 1000.0, ""), "2 of 3 ready")
+    allReady = ttPartyBase()
+    allReady.readyCount = 3
+    ttEq("wp headline all ready", wpRoomHeadline(allReady, 1000.0, ""), "Everyone's ready")
+    ttEq("wp hint canstart", wpRoomHint(base, true), "Start whenever you like. Everyone here jumps in together.")
+    ttEq("wp hint canstart solo", wpRoomHint(soloLobby, true), "Start now, or wait for people to join from Watching Now.")
+    ttEq("wp hint waiting", wpRoomHint(base, false), "It starts when the host does, or once most of the room is ready.")
+    ttEq("wp hint paused", wpRoomHint(paused, false), "Anyone can pause. Resuming counts everyone down from 5.")
+    ttEq("wp hint playing", wpRoomHint(live, false), "")
+    ttEq("wp member state ready", wpMemberState(true, "watching", false, false), "Ready")
+    ttEq("wp member state host", wpMemberState(false, "", true, false), "Host · Not ready yet")
+    ttEq("wp member state break", wpMemberState(false, "", false, true), "On a break")
+    ttEq("wp member state coming", wpMemberState(false, "rsvp", false, false), "Coming")
+    ttEq("wp member name you", wpMemberName("Sam", true), "Sam (you)")
+    ttEq("wp member name blank", wpMemberName("", false), "Someone")
+    ttEq("wp break label", wpBreakLabel(0, false), "Take a 5-min break")
+    ttEq("wp break label cool", wpBreakLabel(42, false), "Break again in 1 min")
+    ttEq("wp break label active", wpBreakLabel(0, true), "Break in progress")
+    ttCheck("wp break enabled", wpBreakEnabled(0, false))
+    ttCheck("wp break disabled cool", not wpBreakEnabled(5, false))
+    pb = wpPauseButton(live, "", false)
+    ttEq("wp pause label", pb.label, "Pause for everyone")
+    ttCheck("wp pause enabled", pb.enabled)
+    hostPaused = ttPartyBase()
+    hostPaused.status = "paused"
+    hostPaused.isHost = true
+    pb2 = wpPauseButton(hostPaused, "", false)
+    ttEq("wp pause resume label", pb2.label, "Resume for everyone")
+    ttCheck("wp pause resume enabled", pb2.enabled)
+    pb3 = wpPauseButton(paused, "Sam", false)
+    ttEq("wp pause break label", pb3.label, "Waiting for Sam")
+    ttCheck("wp pause break disabled", not pb3.enabled)
+    pb4 = wpPauseButton(paused, "", false)
+    ttEq("wp pause host label", pb4.label, "The host resumes")
+    ttCheck("wp asks first host", not wpStartAsksFirst(true, "lobby", false))
+    ttCheck("wp asks first guest", wpStartAsksFirst(false, "lobby", false))
+    ttCheck("wp asks first sched", wpStartAsksFirst(true, "lobby", true))
+    ' the reaction limiter: five in the window pass, the
+    ' sixth starts the cooldown
+    lim = { times: [], coolUntil: 0& }
+    okCount = 0
+    for i = 1 to 5
+        res = wpReactionTry(lim, 1000&)
+        lim = res.state
+        if res.ok then okCount = okCount + 1
+    end for
+    ttEq("wp limiter five pass", okCount, 5)
+    res6 = wpReactionTry(lim, 1000&)
+    ttCheck("wp limiter sixth blocked", not res6.ok)
+    ttEq("wp limiter cooluntil", res6.state.coolUntil, 3800&)
+    res7 = wpReactionTry(res6.state, 5000&)
+    ttCheck("wp limiter window slides", res7.ok)
+end sub
+
+sub testPartyParseBodies()
+    body = {
+        party: {
+            id: "p1", title: "Film Night", status: "lobby",
+            item_type: "movie", item_id: "5", control_mode: "everyone",
+            is_host: true, is_member: true, host_profile_id: 3,
+            host_profile: { profile_id: 3, name: "Sam" },
+            member_count: 1, ready_count: 1,
+            live_position: 12.5,
+            meta: { title: "Film", subtitle: "2001", artwork: "/a.jpg", start_at: 754.0 },
+            members: [{ profile_id: 3, profile: { profile_id: 3, name: "Sam" }, ready: true, is_host: true, you: true, status: "watching" }],
+            messages: [{ id: 9, kind: "chat", body: "hi", profile: { profile_id: 3, name: "Sam" } }],
+            pee_break: { profile_id: 3, profile: { profile_id: 3, name: "Sam" } }
+        }
+    }
+    p = wpParsePartyEnvelope(body)
+    ttCheck("wp parse ok", p <> invalid)
+    ttEq("wp parse title", p.title, "Film Night")
+    ttEq("wp parse item id", p.itemId, "5")
+    ttCheck("wp parse is host", p.isHost)
+    ttEq("wp parse ready count", p.readyCount, 1)
+    ttEq("wp parse host name", p.hostProfile.name, "Sam")
+    ttEq("wp parse meta start", p.meta.startAt, 754.0)
+    ttCheck("wp parse meta has start", p.meta.hasStartAt)
+    ttEq("wp parse live pos", p.livePosition, 12.5)
+    ttCheck("wp parse pee", p.hasPeeBreak)
+    ttEq("wp parse pee name", wpBreakName(p), "Sam")
+    ttEq("wp parse member you", p.members[0].you, true)
+    ttEq("wp parse chat name", wpChatLines(p)[0].name, "Sam")
+    ttCheck("wp parse envelope empty", wpParsePartyEnvelope({}) = invalid)
+    seed = wpSeed("movie", "5", "Film", "", "", "", false, 0, true, 754.0)
+    ttEq("wp create body", wpCreateBody("Party", seed, false, 0&, "host", true, true), "{""title"":""Party"",""item_type"":""movie"",""item_id"":""5"",""meta"":{""title"":""Film"",""subtitle"":null,""artwork"":null,""backdrop"":null,""href"":null,""parent_id"":null,""parent_title"":null,""start_at"":754.0},""control_mode"":""host"",""lobby_music"":true,""start_at"":754.0}")
+    ttEq("wp create body no fromhere", wpCreateBody("Party", seed, false, 0&, "host", true, false), "{""title"":""Party"",""item_type"":""movie"",""item_id"":""5"",""meta"":{""title"":""Film"",""subtitle"":null,""artwork"":null,""backdrop"":null,""href"":null,""parent_id"":null,""parent_title"":null,""start_at"":754.0},""control_mode"":""host"",""lobby_music"":true}")
+    showSeed = wpSeed("episode", "9", "Show", "S1 E1", "", "", true, 4, false, 0.0)
+    ttEq("wp create body show", wpCreateBody("Party", showSeed, true, 1700000000&, "everyone", false, true), "{""title"":""Party"",""item_type"":""episode"",""item_id"":""9"",""meta"":{""title"":""Show"",""subtitle"":""S1 E1"",""artwork"":null,""backdrop"":null,""href"":null,""parent_id"":null,""parent_title"":null,""start_at"":null},""show_id"":4,""scheduled_for"":1700000000,""control_mode"":""everyone"",""lobby_music"":false}")
+    ttEq("wp join body ready", wpJoinBody(true, false, true), "{""ready"":false,""rsvp"":true}")
+    ttEq("wp join body bare", wpJoinBody(false, false, false), "{""rsvp"":false}")
+    ttEq("wp state start", wpStateBody("start", true, 754.0, false), "{""action"":""start"",""position"":754.0}")
+    ttEq("wp state start frac", wpStateBody("start", true, 12.5, false), "{""action"":""start"",""position"":12.5}")
+    ttEq("wp num whole", wpNumText(754.0), "754.0")
+    ttEq("wp num frac", wpNumText(12.5), "12.5")
+    ttEq("wp num zero", wpNumText(0.0), "0.0")
+    ttEq("wp state pause", wpStateBody("pause", false, 0.0, false), "{""action"":""pause""}")
+    ttEq("wp state shuffle", wpStateBody("", false, 0.0, true), "{""shuffle_lobby_music"":true}")
+    ttEq("wp chat body", wpChatBody("chat", "hi"), "{""kind"":""chat"",""body"":""hi""}")
+    ttEq("wp party path", wpPartyPath("a b"), "/api/player/parties/a+b")
+    playable = wpPartyPlayable(p, "https://srv")
+    ttEq("wp playable subtitle", playable.subtitle, "Watch Party · Sam")
+    ttEq("wp playable resume", playable.resumeMs, 12500&)
+    ttEq("wp playable party", playable.partyId, "p1")
+    ttCheck("wp playable video", playable.isVideo)
+end sub
+
+' ------------------------------------------------------------ tail 2: make-a-channel
+
+sub testMakeChannel()
+    cat = { movies: [
+        { genres: ["Rock", "Pop"] }, { genres: ["Rock"] }
+    ], shows: [
+        { genres: ["Jazz", "Rock"] }
+    ], youtube: [
+        { channelTitle: "Chan A" }, { channelTitle: "" }, { channelTitle: "Chan B" }, { channelTitle: "Chan A" }
+    ] }
+    genres = utMakeChannelGenres(cat)
+    ttEq("mk genres order", genres[0], "Rock")
+    ttEq("mk genres tie stable", genres[1], "Pop")
+    ttEq("mk genres third", genres[2], "Jazz")
+    yt = utMakeChannelYoutubeChannels(cat)
+    ttEq("mk yt count", yt.Count(), 2)
+    ttEq("mk yt first", yt[0], "Chan A")
+    ttEq("mk validate name", utMakeChannelValidate("  ", ["movies"]), "Give the channel a name.")
+    ttEq("mk validate kinds", utMakeChannelValidate("X", []), "Pick Movies, TV, YouTube, or any combination.")
+    ttEq("mk validate ok", utMakeChannelValidate("X", ["movies"]), "")
+    spec = utMakeChannelSpec("My Mix", ["movies", "tv"], ["Rock"], [1990], ["Chan A"], true, "in_order")
+    ttEq("mk body", utMakeChannelBody(spec), "{""scope"":""mine"",""spec"":{""name"":""My Mix"",""kinds"":[""movies"",""tv""],""genres"":[""Rock""],""decades"":[1990],""studios"":[],""networks"":[],""youtube_channels"":[""Chan A""],""collection"":null,""min_score"":null,""kids"":true,""added_days"":null,""show"":null,""people"":[],""order"":""in_order""}}")
+    ' the order chip's cycle: shuffle <-> in_order, the
+    ' only two values the server's lineup accepts
+    ttEq("mk order next shuffle", utMakeChannelOrderNext("shuffle"), "in_order")
+    ttEq("mk order next in order", utMakeChannelOrderNext("in_order"), "shuffle")
+    ttEq("mk order round trip", utMakeChannelOrderNext(utMakeChannelOrderNext("shuffle")), "shuffle")
+    ttEq("mk order label shuffle", utMakeChannelOrderLabel("shuffle"), "Order: Shuffled")
+    ttEq("mk order label in order", utMakeChannelOrderLabel("in_order"), "Order: In Order")
+    created = utParseCreatedChannel({ channel: { id: "c1", scope: "mine" } }, spec)
+    ttEq("mk created id", created.id, "c1")
+    ttEq("mk created spec fallback", created.spec.name, "My Mix")
+    ttCheck("mk created no channel", utParseCreatedChannel({}, spec) = invalid)
+    ttEq("mk toggle add", utToggleString(["a"], "b").Count(), 2)
+    ttEq("mk toggle remove", utToggleString(["a", "b"], "a")[0], "b")
+    ttEq("mk toggle int", utToggleInt([1990], 2000).Count(), 2)
+end sub
+
+' ------------------------------------------------------------ tail 2: unowned title
+
+sub testUnowned()
+    t = uoParseTmdbTitle({
+        kind: "movie", tmdb_id: 5, title: "Film", year: "2001",
+        runtime_minutes: 125, overview: "Words.", tagline: "Tag.",
+        vote_average: 7.5, content_rating: "PG-13",
+        poster_url: "/p.jpg", backdrop_url: "/b.jpg",
+        genres: ["Action", "Drama", "Sci-Fi", "Extra"],
+        cast: [{ name: "Ann", tmdb_id: 11 }, { name: "Bob" }],
+        seasons: []
+    })
+    ttEq("uo title", t.title, "Film")
+    ttEq("uo meta movie", uoMetaLine(t), "2001  ·  2h 5m  ·  Action, Drama, Sci-Fi")
+    ttEq("uo cast line", uoCastLine(t.cast), "Ann, Bob")
+    ttEq("uo backdrop", uoBackdrop(t, "https://srv"), "https://image.tmdb.org/t/p/w342/b.jpg")
+    showT = uoParseTmdbTitle({
+        kind: "show", tmdb_id: 6, title: "Show", year: "2020",
+        network: "HBO", genres: [],
+        seasons: [{ season_number: 0, episode_total: 2 }, { season_number: 1, episode_total: 8 }, { season_number: 2, episode_total: 8 }]
+    })
+    ttEq("uo meta show", uoMetaLine(showT), "2020  ·  2 Seasons  ·  HBO")
+    ttEq("uo season specials", uoShelfSeasonTitle(showT.seasons[0]), "Specials")
+    ttEq("uo season title", uoSeasonDetailTitle(2), "Season 2")
+    modes = uoParseModes({ modes: { movie: "download", show: "ask", youtube: "none" } })
+    ttEq("uo mode movie", uoModeFor(modes, "movie"), "download")
+    ttEq("uo mode show", uoModeFor(modes, "show"), "ask")
+    ttEq("uo mode episode is movie", uoModeFor(modes, "episode"), "download")
+    ttEq("uo mode unloaded", uoModeFor(invalid, "movie"), "ask")
+    errModes = uoErrorModes()
+    ttEq("uo error modes movie", uoModeFor(errModes, "movie"), "ask")
+    ttEq("uo error modes yt", errModes.youtube, "none")
+    ttEq("uo label unloaded", uoLabel(invalid, false, invalid, "movie"), "Request movie")
+    ttEq("uo label off", uoLabel(invalid, false, { movie: "none", show: "ask", youtube: "none" }, "movie"), "Can't request")
+    ttEq("uo label download", uoLabel(invalid, false, modes, "movie"), "Get movie")
+    ttEq("uo label ask show", uoLabel(invalid, false, modes, "show"), "Request show")
+    ttEq("uo label busy", uoLabel(invalid, true, modes, "movie"), "Requesting…")
+    ttEq("uo label got", uoLabel(uoResult("got", false, ""), false, modes, "movie"), "Added to wishlist")
+    ttEq("uo label asked", uoLabel(uoResult("asked", false, ""), false, modes, "movie"), "Requested")
+    ttEq("uo label already", uoLabel(uoResult("asked", true, ""), false, modes, "movie"), "Already requested")
+    ttEq("uo label otw", uoLabel(uoResult("on_the_way", false, ""), false, modes, "movie"), "On the way")
+    ttEq("uo label owned", uoLabel(uoResult("owned", false, ""), false, modes, "movie"), "In your library")
+    ttEq("uo label error", uoLabel(uoResult("error", false, "Nope, sorry"), false, modes, "movie"), "Nope, sorry")
+    ttEq("uo ep word get", uoEpisodeWord(invalid, "download"), "Get episode")
+    ttEq("uo ep word ask", uoEpisodeWord(invalid, "ask"), "Request episode")
+    ttEq("uo ep word asked", uoEpisodeWord(uoResult("asked", false, ""), "download"), "Requested")
+    ttEq("uo result got", uoParseRequestResult({ success: true, got: true }, 200).kind, "got")
+    ttEq("uo result asked", uoParseRequestResult({ success: true, already: true }, 200).kind, "asked")
+    ttEq("uo result otw", uoParseRequestResult({ on_the_way: true }, 200).kind, "on_the_way")
+    ttEq("uo result owned", uoParseRequestResult({ success: false, error: "Already in the library!" }, 400).kind, "owned")
+    ttEq("uo result err msg", uoParseRequestResult({ error: "nope" }, 500).message, "nope")
+    ttEq("uo result err http", uoParseRequestResult({}, 500).message, "Could not request title (HTTP 500)")
+    ttEq("uo body whole", uoRequestBody("movie", 5, "Title", true, "2001", true, "/p.jpg", false, 0, false, 0, true), "{""kind"":""movie"",""tmdb_id"":5,""title"":""Title"",""year"":""2001"",""poster_url"":""/p.jpg"",""season"":null,""episode"":null,""get"":true}")
+    ttEq("uo body episode", uoRequestBody("episode", 5, "Show", false, "", false, "", true, 2, true, 3, false), "{""kind"":""episode"",""tmdb_id"":5,""title"":""Show"",""year"":null,""poster_url"":null,""season"":2,""episode"":3,""get"":false}")
+    dest = uoExtraDestination({ hasLibraryId: true, libraryId: 7, kind: "show", tmdbId: 9, title: "X", hasPoster: false, poster: "" }, "https://srv")
+    ttEq("uo dest owned show", dest.destination, "ShowDetail")
+    ttEq("uo dest owned id", dest.id, "7")
+    dest2 = uoExtraDestination({ hasLibraryId: false, libraryId: 0, kind: "movie", tmdbId: 9, title: "X", hasPoster: true, poster: "/p" }, "https://srv")
+    ttEq("uo dest unowned", dest2.destination, "UnownedTitle")
+    ttEq("uo dest unowned poster", dest2.poster, "https://srv/p")
+    merged = uoSimilarMerged({ recommendations: [{ tmdbId: 1 }, { tmdbId: 2 }], similar: [{ tmdbId: 2 }, { tmdbId: 3 }] })
+    ttEq("uo similar merged", merged.Count(), 3)
+    sd = uoParseTmdbSeasonDetail({ season_number: 1, episodes: [{ episode_number: 1, title: "Pilot", runtime_minutes: 42 }] })
+    ttEq("uo season detail eps", sd.episodes.Count(), 1)
+    ttEq("uo season detail runtime", sd.episodes[0].runtimeMinutes, 42)
+    ttEq("uo season detail ep id", sd.episodes[0].id, 10001)
+    ' the owned redirect: the REDIRECT's kind picks the
+    ' destination, not the kind that was asked for
+    redirShow = uoParseTmdbTitle({
+        kind: "movie", tmdb_id: 8, title: "Asked Movie",
+        redirect: { id: 7, kind: "show", source: "library" }
+    })
+    ttEq("uo redirect dest show", uoRedirectDestination(redirShow), "ShowDetail")
+    redirMovie = uoParseTmdbTitle({
+        kind: "show", tmdb_id: 9, title: "Asked Show",
+        redirect: { id: 3, kind: "movie", source: "library" }
+    })
+    ttEq("uo redirect dest movie", uoRedirectDestination(redirMovie), "MovieDetail")
+    ttEq("uo redirect dest none", uoRedirectDestination(t), "")
+    ttEq("uo redirect dest invalid", uoRedirectDestination(invalid), "")
+end sub
+
+' ------------------------------------------------------------ tail 2 fix pass: row ids + poll guard
+
+sub testRowIdsPoll()
+    ' every restorable row family carries unique,
+    ' position-keyed ids (focus restore matches by id,
+    ' so a repeated id lands focus on the wrong row)
+    ttEq("vl playlist row id", vlPlaylistRowId(3), "playlist-3")
+    ttEq("vl item row id", vlItemRowId(3), "item-3")
+    ttEq("wp tile row id", wpTileRowId(2), "tiles-2")
+    ttEq("wp reaction row id 0", wpReactionRowId(0), "reactions-0")
+    ttEq("wp reaction row id 1", wpReactionRowId(1), "reactions-1")
+    seenIds = {}
+    dup = false
+    for i = 0 to 11
+        for each rid in [vlPlaylistRowId(i), vlItemRowId(i), wpTileRowId(i)]
+            if seenIds.DoesExist(rid) then dup = true
+            seenIds[rid] = true
+        end for
+    end for
+    ttCheck("row ids unique", not dup)
+    ttCheck("reaction halves differ", wpReactionRowId(0) <> wpReactionRowId(1))
+    ' the poll guard: only a strictly newer answer absorbs
+    ttCheck("poll first accepts", wpAcceptPoll(0, 1))
+    ttCheck("poll newer accepts", wpAcceptPoll(3, 4))
+    ttCheck("poll same drops", not wpAcceptPoll(3, 3))
+    ttCheck("poll older drops", not wpAcceptPoll(3, 2))
+end sub
+
 sub main()
     testPersonParse()
     testPersonRules()
     testSearch()
     testLinks()
     testShare()
+    testVideoPlaylists()
+    testPartyRules()
+    testPartyParseBodies()
+    testMakeChannel()
+    testUnowned()
+    testRowIdsPoll()
     st = ttState()
     print "TAIL TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub

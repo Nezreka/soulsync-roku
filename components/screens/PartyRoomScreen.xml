@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- PartyRoomScreen: the watch party room (TvPartyRoom.kt
+     at dece11d): heading + state card + the button rows on
+     the left, who's here + chat on the right, reactions
+     under the buttons. The confirm sheets and the Say
+     something prompt are overlays in this screen. -->
+<component name="PartyRoomScreen" extends="Group">
+  <interface>
+    <!-- the party's id -->
+    <field id="partyId" type="string" value="" />
+    <!-- this device's remembered start point for the
+         party (PartyStartPoints, owned by the shell);
+         -1 when there is none -->
+    <field id="startAtSec" type="double" value="-1" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on a call that maps
+         to it: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- launch this party's video: the shell pops the room
+         and hands the playable to the player -->
+    <field id="launchRequest" type="assocarray" alwaysNotify="true" />
+    <field id="closeRequest" type="string" alwaysNotify="true" />
+    <!-- the shell forgets this party's start point -->
+    <field id="forgetStartPoint" type="string" alwaysNotify="true" />
+    <function name="startRoom" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+    </Group>
+    <!-- DIVERGENCE (bubbles): Android floats animated
+         emoji bubbles up the room's sides; the port shows
+         the latest reaction as this transient label -->
+    <Group id="bubbleGroup" visible="false" translation="[117,880]">
+      <Label id="bubbleLabel" width="600" height="64" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="bubbleName" translation="[0,64]" width="600" height="30" color="0xFFFFFFC9" font="font:SmallBoldSystemFont" text="" />
+    </Group>
+    <Group id="confirmGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000B8" />
+      <Rectangle translation="[460,340]" width="700" height="330" color="0x14141CFF" />
+      <Label id="confirmTitle" translation="[500,376]" width="620" height="44" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+      <Label id="confirmBody" translation="[500,432]" width="620" height="120" color="0xFFFFFFC9" font="font:MediumSystemFont" text="" />
+      <Group id="confirmOkBtn" translation="[500,580]">
+        <Rectangle id="confirmOkBg" width="220" height="56" color="0xFFFFFFFF" />
+        <Label id="confirmOkLabel" width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="" />
+      </Group>
+      <Group id="confirmCancelBtn" translation="[740,580]">
+        <Rectangle id="confirmCancelBg" width="220" height="56" color="0xFFFFFF1F" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
+      </Group>
+    </Group>
+    <Group id="kbGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000D9" />
+      <Label translation="[490,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Say something to the room" />
+      <MiniKeyboard id="kb" translation="[490,240]" showTextEditBox="true" />
+      <Group id="kbDoneBtn" translation="[560,760]">
+        <Rectangle width="220" height="56" color="0xFFFFFFFF" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Send" />
+      </Group>
+      <Group id="kbCancelBtn" translation="[840,760]">
+        <Rectangle width="220" height="56" color="0xFFFFFF1F" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
+      </Group>
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="PartyRoomScreen.brs" />
+</component>

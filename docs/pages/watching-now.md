@@ -443,3 +443,6 @@ horizontal strip of 276dp cards ("With …", "Resume", "🍿 Party").
 - **Party room and party create** (`TvPartyRoom`,
   `TvPartyStartScreen`): separate surfaces launched from here,
   needing their own studies before they are built.
+  (Landed in tail milestone 2: see docs/pages/watch-party.md —
+  PartyStartScreen + PartyRoomScreen, pushed by the shell from
+  this page's WatchPartyCreate / WatchPartyRoom routes.)

@@ -170,18 +170,31 @@ rejected — it resets the whole profile. Full mechanism in
       destination resolves the same way in the shell)
 - [ ] Person detail (cast & crew) — cast cards emit the
       PersonDetail navigation; the shell stub-routes it for now
-- [ ] Collections: shelves on Home + the collection detail page
-      (shelves done with Home; the detail page stub-routes)
-- [ ] UnownedTitle + Request (titles the server doesn't own, with the
-      request flow)
+- [x] Collections: shelves on Home + the collection detail page
+      — Dec 10, 2026: CollectionScreen (the member grid
+      resolved against the catalog, the film/show count
+      pill, member taps to the owned detail). Study:
+      docs/pages/collection-detail.md
+- [x] UnownedTitle + Request (titles the server doesn't own, with the
+      request flow) — Dec 10, 2026: UnownedScreen (hero,
+      the TitleRequester labels/words, seasons + episode
+      requests, cast + More Like This rails, the owned
+      redirect replacing the screen). The trailer action
+      is not built (no trailer playback in the port).
+      Study: docs/pages/unowned-title.md
 - [ ] Reviews/ratings on detail pages
 - [ ] Watchlist add/remove
 - [x] Watching Now — Dec 10, 2026: UtilityScreen mode
       "watching" (Playing now / Watch parties / Finish
       together, 8s poll, join + resume hand-offs; the party
-      room and party create surfaces are still their own
-      deferred studies)
-- [ ] Video playlists
+      room and party create surfaces landed with tail
+      milestone 2, below)
+- [x] Video playlists — Dec 10, 2026: VideoPlaylistsScreen
+      (the sidebar base: list + create + detail with play
+      all / shuffle / per-item remove, playback through
+      the player queue contract). The AddToVideoPlaylist
+      sheet is not ported (the detail pages have no More
+      menu). Study: docs/pages/video-playlists.md
 - [x] Video playback: HLS + direct, seek, resume, progress sync to server
       — Dec 10, 2026: the player milestone. PlayerScreen (one
       Video node for both faces, as Android's one coordinator)
@@ -264,9 +277,12 @@ rejected — it resets the whole profile. Full mechanism in
       — Dec 10, 2026: UtilityScreen mode "guide"; the seeded
       math is pinned by harness vectors computed independently
       of the port. Not yet shipped: the channel-viewer
-      avatars / presence pins, the guide search box, and
-      Make-a-Channel (routes to the shell stub — Android's
-      create dialog needs a text-entry surface)
+      avatars / presence pins and the guide search box.
+      Make-a-Channel landed Dec 10, 2026 as a guide-mode
+      form in UtilityScreen (name via the MiniKeyboard
+      pattern, kind / genre / decade / YouTube-channel
+      toggles, POST /api/player/guide/channels). Study:
+      docs/pages/make-channel.md
 - [x] Favorites — the star toggles on the guide rows
       (PUT /api/player/guide/favorites, local apply first)
 - [x] Guide commercials (the retro commercial breaks feature —
@@ -296,7 +312,16 @@ rejected — it resets the whole profile. Full mechanism in
       merge, filter chips, TV cards, the item modal with
       Request/Get per the request-mode gating; the TMDB
       clear-logo overlay is not fetched)
-- [ ] Watch Party (its own destination — distinct from Watching Now)
+- [x] Watch Party (its own destination — distinct from Watching Now)
+      — Dec 10, 2026: PartyStartScreen (picker + episode
+      resolution + the choices form) and PartyRoomScreen
+      (2s poll, join-on-open, readiness, start confirms,
+      reactions with the rate limiter, chat, pee breaks,
+      leave / end; playback launches through the player
+      with the party hand). Lobby music shows its line
+      and controls but plays no audio under the room (the
+      port's player is a pushed screen, not a background
+      coordinator). Study: docs/pages/watch-party.md
 - [x] Watching Now (its own destination — distinct from Watch Party)
       — see Movies & TV above
 - [x] Standalone Playlists destination (sidebar LISTEN section)

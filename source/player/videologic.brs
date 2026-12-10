@@ -3239,3 +3239,283 @@ function vpParseFollowResult(data as dynamic, requested as boolean) as boolean
     end if
     return requested
 end function
+
+' ------------------------------------------------------------ video playlists (VideoPlaylistsScreen.kt)
+'
+' TRANSLATION: VideoPlaylistsScreen.kt (VideoPlaylistsScreen,
+' entryToPlayable) and PlayerModels.kt:3041-3111
+' (VideoPlaylistEntry / VideoPlaylistSummary /
+' VideoPlaylistDetail + envelopes), PlayerApiClient.kt:
+' 2511-2575, at the same base commit as the header. Study:
+' docs/pages/video-playlists.md. The AddToVideoPlaylistSheet
+' half of that file is NOT ported: it hangs off detail-page
+' More menus, which the port's detail pages do not have.
+
+function vlParsePlaylistSummary(raw as dynamic) as object
+    ' VideoPlaylistSummary {id, name required; description "",
+    ' item_count 0, total_duration_s 0.0, cover_artwork null,
+    ' updated_at 0.0}. A bad field fails the element's decode,
+    ' as in kotlinx.
+    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    idF = lnIntField(raw, "id")
+    nameF = lnStrField(raw, "name")
+    descF = lnStrField(raw, "description")
+    cntF = lnIntField(raw, "item_count")
+    durF = lnDoubleField(raw, "total_duration_s")
+    coverF = lnStrField(raw, "cover_artwork")
+    updF = lnDoubleField(raw, "updated_at")
+    if not idF.present or not nameF.present then return invalid
+    if not descF.ok or not cntF.ok or not durF.ok or not coverF.ok or not updF.ok then return invalid
+    out = {
+        id: idF.value, idStr: iplIntStr(idF.value), name: nameF.value,
+        description: "", itemCount: 0, totalDurationS: 0.0,
+        hasCover: false, coverArtwork: "", updatedAt: 0.0
+    }
+    if descF.present then out.description = descF.value
+    if cntF.present then out.itemCount = cntF.value
+    if durF.present then out.totalDurationS = durF.value
+    if coverF.present
+        out.hasCover = true
+        out.coverArtwork = coverF.value
+    end if
+    if updF.present then out.updatedAt = updF.value
+    return out
+end function
+
+function vlParsePlaylists(data as dynamic) as object
+    ' The list envelope {success, playlists}: returns the
+    ' summaries, or invalid when the body fails its decode
+    ' (one bad element fails the whole list in kotlinx).
+    out = []
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("playlists") then return out
+    arr = data.playlists
+    if arr = invalid or type(arr) <> "roArray" then return invalid
+    for each raw in arr
+        s = vlParsePlaylistSummary(raw)
+        if s = invalid then return invalid
+        out.Push(s)
+    end for
+    return out
+end function
+
+function vlParsePlaylistEntry(raw as dynamic) as object
+    ' VideoPlaylistEntry {id null, position null, item_type,
+    ' item_id required; title "", subtitle "", artwork null,
+    ' duration_s 0.0, parent_id null}.
+    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    idF = lnIntField(raw, "id")
+    posF = lnIntField(raw, "position")
+    typeF = lnStrField(raw, "item_type")
+    itemF = lnStrField(raw, "item_id")
+    titleF = lnStrField(raw, "title")
+    subF = lnStrField(raw, "subtitle")
+    artF = lnStrField(raw, "artwork")
+    durF = lnDoubleField(raw, "duration_s")
+    parF = lnStrField(raw, "parent_id")
+    if not idF.ok or not posF.ok or not durF.ok then return invalid
+    if not typeF.present or not itemF.present then return invalid
+    if not titleF.ok or not subF.ok or not artF.ok or not parF.ok then return invalid
+    out = {
+        hasId: idF.present, id: idF.value,
+        hasPosition: posF.present, position: posF.value,
+        itemType: typeF.value, itemId: itemF.value,
+        title: "", subtitle: "",
+        hasArtwork: artF.present, artwork: "",
+        durationS: 0.0, hasParent: parF.present, parentId: ""
+    }
+    if titleF.present then out.title = titleF.value
+    if subF.present then out.subtitle = subF.value
+    if artF.present then out.artwork = artF.value
+    if durF.present then out.durationS = durF.value
+    if parF.present then out.parentId = parF.value
+    return out
+end function
+
+function vlParsePlaylistDetail(data as dynamic) as object
+    ' The detail envelope {success, playlist}: the summary
+    ' fields plus items. Returns invalid on a failed decode.
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("playlist") then return invalid
+    raw = data.playlist
+    base = vlParsePlaylistSummary(raw)
+    if base = invalid then return invalid
+    base.items = []
+    base.itemCount = 0
+    if type(raw) = "roAssociativeArray" and raw.DoesExist("items") and raw.items <> invalid
+        if type(raw.items) <> "roArray" then return invalid
+        for each eraw in raw.items
+            e = vlParsePlaylistEntry(eraw)
+            if e = invalid then return invalid
+            base.items.Push(e)
+        end for
+        base.itemCount = base.items.Count()
+    end if
+    return base
+end function
+
+function vlPlaylistRowId(idx as integer) as string
+    ' The playlist list's rows, told apart by position
+    ' for focus restore.
+    return "playlist-" + iplIntStr(idx)
+end function
+
+function vlItemRowId(idx as integer) as string
+    ' The playlist detail's item rows, told apart by
+    ' position for focus restore: after a removal the
+    ' focus lands where the removed row was (the item
+    ' that slid into its place), clamped to the list.
+    return "item-" + iplIntStr(idx)
+end function
+
+function vlCountLabel(n as integer) as string
+    ' "<N> video" / "<N> videos" (the list row and the detail
+    ' header both read the summary/detail count this way).
+    if n = 1 then return "1 video"
+    return iplIntStr(n) + " videos"
+end function
+
+function vlSummaryLine(s as object) as string
+    ' The list row's second line: the count, plus the total
+    ' duration as a clock when it is positive
+    ' (WatchingNowText.clock over total_duration_s).
+    line = vlCountLabel(s.itemCount)
+    if s.totalDurationS > 0 then line = line + " · " + utWatchClock(s.totalDurationS)
+    return line
+end function
+
+function vlEntryTitle(e as object) as string
+    ' entryToPlayable / the item row: a blank title reads
+    ' "Untitled".
+    if hmTrim(e.title) = "" then return "Untitled"
+    return e.title
+end function
+
+function vlEntrySubtitle(e as object) as string
+    ' The item row's subtitle: the capitalized item type,
+    ' plus " · " + the entry subtitle when non-blank.
+    t = e.itemType
+    cap = t
+    if len(t) > 0 then cap = ucase(left(t, 1)) + mid(t, 2)
+    if hmTrim(e.subtitle) <> "" then return cap + " · " + e.subtitle
+    return cap
+end function
+
+function vlEntryPlayable(e as object, base as string) as object
+    ' entryToPlayable: the ActivePlayable the coordinator
+    ' receives; streamUrl = api.streamUrl(type, id) and the
+    ' duration clamps at 0. In the port's playRequest shape.
+    durMs = int(e.durationS * 1000.0)
+    if durMs < 0 then durMs = 0
+    out = {
+        itemType: e.itemType, itemId: e.itemId,
+        title: vlEntryTitle(e), subtitle: e.subtitle,
+        artwork: "", streamUrl: hmStreamUrl(base, e.itemType, e.itemId),
+        resumeMs: 0&, durationMs: durMs * 1&,
+        parentId: "", partyId: "", part: "",
+        startIntent: "watch", isVideo: true
+    }
+    if e.hasArtwork then out.artwork = hmResolveArtwork(base, e.artwork)
+    if e.hasParent then out.parentId = e.parentId
+    return out
+end function
+
+function vlPlayRequest(entries as object, startIdx as integer, base as string) as object
+    ' coordinator.playVideo(first, rest): the shell's
+    ' playRequest AA — the first playable at top level, the
+    ' rest under "queue".
+    if entries = invalid or startIdx < 0 or startIdx >= entries.Count() then return invalid
+    first = vlEntryPlayable(entries[startIdx], base)
+    rest = []
+    for i = startIdx + 1 to entries.Count() - 1
+        rest.Push(vlEntryPlayable(entries[i], base))
+    end for
+    first.queue = rest
+    return first
+end function
+
+function vlShuffled(entries as object) as object
+    ' items.shuffled() for the Shuffle button: a Fisher-Yates
+    ' over a copy, seeded from the clock (Kotlin's shuffled()
+    ' uses Random.Default — the ORDER is not contractual,
+    ' only that it is a permutation).
+    out = []
+    for each e in entries
+        out.Push(e)
+    end for
+    n = out.Count()
+    if n < 2 then return out
+    now = CreateObject("roDateTime")
+    seed = now.asSeconds() * 1000& + now.getMilliseconds()
+    for i = n - 1 to 1 step -1
+        seed = (seed * 1103515245& + 12345&) mod 2147483648&
+        j = int(seed mod (i + 1))
+        tmp = out[i]
+        out[i] = out[j]
+        out[j] = tmp
+    end for
+    return out
+end function
+
+function vlCreateBody(name as string) as string
+    ' createVideoPlaylist's body: {name, description: "",
+    ' items: []} (the client's Json serializes the request
+    ' object as built — the trimmed name rides verbatim).
+    return "{""name"":" + vxEscapeJsonString(name) + ",""description"":"""",""items"":[]}"
+end function
+
+' ------------------------------------------------------------ collection detail (CollectionDetailScreen)
+'
+' TRANSLATION: VideoBrowseScreens.kt:1076
+' (CollectionDetailScreen) at the same base commit. Study:
+' docs/pages/collection-detail.md. Android receives the whole
+' StudioCollection through the destination; the port routes
+' an id and re-fetches, so resolution runs over the port's
+' hmParseCollections + hmDecodeCatalog shapes.
+
+function vdCollectionCountLabel(collection as object, resolvedCount as integer) as string
+    ' The header pill: "<N> film(s)" for movies, "<N> show(s)"
+    ' otherwise — the RESOLVED member count, not the raw
+    ' member list's.
+    if collection.mediaType = "movie"
+        if resolvedCount = 1 then return "1 film"
+        return iplIntStr(resolvedCount) + " films"
+    end if
+    if resolvedCount = 1 then return "1 show"
+    return iplIntStr(resolvedCount) + " shows"
+end function
+
+function vdCollectionMembers(catalog as object, collection as object, base as string) as object
+    ' Resolve the collection's members against the catalog:
+    ' movies for a movie collection, shows otherwise; member
+    ' order preserved, ids missing from the catalog dropped.
+    ' Each result: {id, idStr, title, subtitle, poster} with
+    ' the ?w=342 poster endpoint and the year / rating
+    ' subtitle the grid card shows.
+    out = []
+    if catalog = invalid or collection = invalid then return out
+    pool = catalog.shows
+    isMovie = collection.mediaType = "movie"
+    if isMovie then pool = catalog.movies
+    byId = {}
+    for each item in pool
+        byId[hmIdStr(item.id)] = item
+    end for
+    for each mid in collection.members
+        key = hmIdStr(mid)
+        for __onceC = 0 to 0
+        if not byId.DoesExist(key) then exit for
+        item = byId[key]
+        subt = ""
+        if item.year > 0 then subt = iplIntStr(item.year)
+        if item.rating > 0
+            star = "★ " + hmFormatRating1(item.rating)
+            if subt <> "" then subt = subt + " · " + star else subt = star
+        end if
+        poster = ""
+        if isMovie then poster = hmMoviePosterW(base, item.id, 342) else poster = hmShowPosterW(base, item.id, 342)
+        out.Push({ id: item.id, idStr: item.idStr, title: item.title, subtitle: subt, poster: poster })
+        end for
+    end for
+    return out
+end function

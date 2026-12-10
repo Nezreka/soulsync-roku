@@ -4703,3 +4703,245 @@ function utCalRequestBody(kind as string, tmdbId as integer, title as string, ye
     if getFlag then body = body + ",""get"":true" else body = body + ",""get"":false"
     return body + "}"
 end function
+
+' ------------------------------------------------------------ make-a-channel (MakeGuideChannelDialog)
+'
+' TRANSLATION: GuideScreen.kt's MakeGuideChannelDialog
+' (the available-genres / available-youtube-channels
+' computations and the create call's shape) and
+' PlayerApiClient.createSavedGuideChannel, at the same
+' base commit as this file's header. Study:
+' docs/pages/guide.md §7.4 + docs/pages/make-channel.md.
+' The form itself lives in UtilityScreen's guide mode.
+
+function utMakeChannelGenres(catalog as object) as object
+    ' availableGenres: every genre of every movie, then
+    ' every show, counted; count-descending (stable —
+    ' first-seen order breaks ties, as Kotlin's
+    ' groupingBy + sortedByDescending keeps it); take 18.
+    counts = {}
+    order = []
+    if catalog <> invalid
+        for each mv in catalog.movies
+            for each g in mv.genres
+                if counts.DoesExist(g)
+                    counts[g] = counts[g] + 1
+                else
+                    counts[g] = 1
+                    order.Push(g)
+                end if
+            end for
+        end for
+        for each sh in catalog.shows
+            for each g in sh.genres
+                if counts.DoesExist(g)
+                    counts[g] = counts[g] + 1
+                else
+                    counts[g] = 1
+                    order.Push(g)
+                end if
+            end for
+        end for
+    end if
+    ' stable insertion sort by count, descending
+    for i = 1 to order.Count() - 1
+        j = i
+        while j > 0 and counts[order[j - 1]] < counts[order[j]]
+            tmp = order[j - 1]
+            order[j - 1] = order[j]
+            order[j] = tmp
+            j = j - 1
+        end while
+    end for
+    out = []
+    for each g in order
+        if out.Count() >= 18 then exit for
+        out.Push(g)
+    end for
+    return out
+end function
+
+function utMakeChannelYoutubeChannels(catalog as object) as object
+    ' availableYoutubeChannels: the catalog's YouTube
+    ' channel titles (blank titles dropped — mapNotNull +
+    ' isNotBlank), counted, count-descending stable,
+    ' take 20.
+    counts = {}
+    order = []
+    if catalog <> invalid
+        for each v in catalog.youtube
+            t = v.channelTitle
+            if hmTrim(t) <> ""
+                if counts.DoesExist(t)
+                    counts[t] = counts[t] + 1
+                else
+                    counts[t] = 1
+                    order.Push(t)
+                end if
+            end if
+        end for
+    end if
+    for i = 1 to order.Count() - 1
+        j = i
+        while j > 0 and counts[order[j - 1]] < counts[order[j]]
+            tmp = order[j - 1]
+            order[j - 1] = order[j]
+            order[j] = tmp
+            j = j - 1
+        end while
+    end for
+    out = []
+    for each t in order
+        if out.Count() >= 20 then exit for
+        out.Push(t)
+    end for
+    return out
+end function
+
+function utMakeChannelDecades() as object
+    ' The dialog's fixed decade list.
+    return [1960, 1970, 1980, 1990, 2000, 2010, 2020]
+end function
+
+function utMakeChannelValidate(name as string, kinds as object) as string
+    ' The dialog's submit validation, in its order; ""
+    ' when the form may submit.
+    if hmTrim(name) = "" then return "Give the channel a name."
+    if kinds = invalid or kinds.Count() = 0 then return "Pick Movies, TV, YouTube, or any combination."
+    return ""
+end function
+
+function utMakeChannelOrderNext(order as string) as string
+    ' The dialog's order chip toggle: shuffle <-> in_order
+    ' (the chip's clickable in GuideScreen.kt; the
+    ' server's lineup ORDERS are exactly these two).
+    if order = "shuffle" then return "in_order"
+    return "shuffle"
+end function
+
+function utMakeChannelOrderLabel(order as string) as string
+    ' The order chip's words: "Order: Shuffled" when
+    ' shuffled, "Order: In Order" otherwise.
+    if order = "shuffle" then return "Order: Shuffled"
+    return "Order: In Order"
+end function
+
+function utMakeChannelSpec(name as string, kinds as object, genres as object, decades as object, ytChannels as object, kids as boolean, order as string) as object
+    ' The GuideChannelSpec the dialog builds, in
+    ' utParseGuideSpec's output shape (so a created channel
+    ' can join the saved list directly): the name rides
+    ' trimmed; studios/networks/people stay empty;
+    ' collection/min_score/added_days/show stay unset.
+    return {
+        name: hmTrim(name), kinds: kinds, genres: genres,
+        decades: decades, studios: [], networks: [],
+        youtubeChannels: ytChannels,
+        hasCollection: false, collection: "",
+        hasMinScore: false, minScore: 0.0,
+        kids: kids, hasAddedDays: false, addedDays: 0,
+        hasShow: false, show: 0, people: [],
+        order: order
+    }
+end function
+
+function utStringListJson(items as object) as string
+    out = "["
+    first = true
+    for each s in items
+        if not first then out = out + ","
+        first = false
+        out = out + vxEscapeJsonString(s)
+    end for
+    return out + "]"
+end function
+
+function utIntListJson(items as object) as string
+    out = "["
+    first = true
+    for each n in items
+        if not first then out = out + ","
+        first = false
+        out = out + iplIntStr(n)
+    end for
+    return out + "]"
+end function
+
+function utMakeChannelBody(spec as object) as string
+    ' createSavedGuideChannel's body: {"scope": "mine",
+    ' "spec": {...}} with the spec serialized by the
+    ' client's Json (encodeDefaults — every field rides, in
+    ' GuideChannelSpec's declaration order: name, kinds,
+    ' genres, decades, studios, networks, youtube_channels,
+    ' collection, min_score, kids, added_days, show,
+    ' people, order).
+    body = "{""scope"":""mine"",""spec"":{"
+    body = body + """name"":" + vxEscapeJsonString(spec.name)
+    body = body + ",""kinds"":" + utStringListJson(spec.kinds)
+    body = body + ",""genres"":" + utStringListJson(spec.genres)
+    body = body + ",""decades"":" + utIntListJson(spec.decades)
+    body = body + ",""studios"":[]"
+    body = body + ",""networks"":[]"
+    body = body + ",""youtube_channels"":" + utStringListJson(spec.youtubeChannels)
+    body = body + ",""collection"":null"
+    body = body + ",""min_score"":null"
+    if spec.kids then body = body + ",""kids"":true" else body = body + ",""kids"":false"
+    body = body + ",""added_days"":null"
+    body = body + ",""show"":null"
+    body = body + ",""people"":[]"
+    body = body + ",""order"":" + vxEscapeJsonString(spec.order)
+    return body + "}}"
+end function
+
+' the kind / genre / decade / channel toggles: a value
+' in the list comes out, a value outside goes on the
+' end (the dialog's toggleInList)
+function utToggleString(list as object, value as string) as object
+    out = []
+    found = false
+    for each v in list
+        if v = value
+            found = true
+        else
+            out.Push(v)
+        end if
+    end for
+    if not found then out.Push(value)
+    return out
+end function
+
+function utToggleInt(list as object, value as integer) as object
+    out = []
+    found = false
+    for each v in list
+        if v = value
+            found = true
+        else
+            out.Push(v)
+        end if
+    end for
+    if not found then out.Push(value)
+    return out
+end function
+
+function utParseCreatedChannel(data as dynamic, sentSpec as object) as object
+    ' createSavedGuideChannel's answer parse: root.channel
+    ' must be an object (else the call errors); id reads
+    ' its primitive content ("" when absent); scope falls
+    ' back to the sent scope ("mine"); a present spec must
+    ' decode (utParseGuideSpec), an absent one falls back
+    ' to the spec that was sent.
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("channel") then return invalid
+    ch = data.channel
+    if ch = invalid or type(ch) <> "roAssociativeArray" then return invalid
+    id = hmPrimStr(ch.id)
+    scope = "mine"
+    scopeF = lnStrField(ch, "scope")
+    if scopeF.present then scope = scopeF.value
+    spec = sentSpec
+    if ch.DoesExist("spec") and ch.spec <> invalid
+        spec = utParseGuideSpec(ch.spec)
+        if spec = invalid then return invalid
+    end if
+    return { id: id, scope: scope, spec: spec }
+end function

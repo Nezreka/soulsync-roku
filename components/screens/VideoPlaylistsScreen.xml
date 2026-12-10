@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- VideoPlaylistsScreen: the video playlists base
+     (VideoPlaylistsScreen.kt at dece11d): the list and the
+     detail are two states of this one screen. The create
+     name entry is the MiniKeyboard overlay (the port's
+     text-entry pattern, as in SearchScreen). -->
+<component name="VideoPlaylistsScreen" extends="Group">
+  <interface>
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startVideoPlaylists" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+    </Group>
+    <Group id="kbGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000D9" />
+      <Label translation="[490,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Name the playlist" />
+      <MiniKeyboard id="kb" translation="[490,240]" showTextEditBox="true" />
+      <Group id="kbDoneBtn" translation="[560,760]">
+        <Rectangle id="kbDoneBg" width="220" height="56" color="0xFFFFFFFF" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
+      </Group>
+      <Group id="kbCancelBtn" translation="[840,760]">
+        <Rectangle id="kbCancelBg" width="220" height="56" color="0xFFFFFF1F" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
+      </Group>
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="VideoPlaylistsScreen.brs" />
+</component>

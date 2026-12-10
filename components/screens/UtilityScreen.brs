@@ -31,17 +31,14 @@
 ' avatar strip on this page yet. The guide search box
 ' is not built either: the filter chips and the
 ' Earlier / Later window shift are, the query stays "".
-' Make-a-Channel routes to the shell stub: Android's
-' create dialog (name entry + kind toggles + POST
-' /api/player/guide/channels) needs a text-entry
-' surface this component doesn't have yet.
+' Make-a-Channel is built in this component (the form
+' under renderGuide; docs/pages/make-channel.md).
 ' DIVERGENCE: calendar cards don't fetch the TMDB
 ' clear-logo overlay (GET /api/player/logos) — the
 ' cards carry artwork, title and status only.
 ' DIVERGENCE: notifications' Settings gear lands on
 ' the shell's Settings stub (Player Settings is a
-' later milestone), as do the party room / party
-' create surfaces and ShareDetail.
+' later milestone).
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
@@ -53,6 +50,10 @@ sub init()
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
+    m.mkKbGroup = m.top.findNode("mkKbGroup")
+    m.mkKb = m.top.findNode("mkKb")
+    m.mkKbDoneBtn = m.top.findNode("mkKbDoneBtn")
+    m.mkKbCancelBtn = m.top.findNode("mkKbCancelBtn")
     m.clockLabel = m.top.findNode("clockLabel")
     m.theme = thDefaultTheme()
     m.visitGen = 0
@@ -166,6 +167,13 @@ sub resetUtilityState()
     m.guideRaw = []
     m.guideShiftPending = false
     m.pendingTune = invalid
+    ' Make-a-Channel form state (docs/pages/make-channel.md)
+    m.makeForm = invalid
+    m.makeKbOpen = false
+    m.makeSaving = false
+    m.makeSentSpec = invalid
+    m.lastHttpCode = 0
+    m.lastResponseBody = ""
     ' calendar state
     m.cal = invalid
     m.calEntries = []
@@ -305,6 +313,8 @@ sub onApiOutcomeField(event as object)
     outcome = task.outcome
     data = task.data
     epoch = task.epoch
+    m.lastHttpCode = task.httpCode
+    m.lastResponseBody = task.response
     m.top.removeChild(task)
     if m.taskNodes <> invalid
         kept = []
@@ -342,6 +352,31 @@ sub finishLoad()
 end sub
 
 sub onApiResult(tag as string, outcome as string, data as dynamic)
+    if tag = "gmake"
+        ' Make-a-Channel's create call: Android's dialog
+        ' just stops saving on ANY failure (a 401 here
+        ' does NOT unpair — the generic path below is
+        ' deliberately bypassed for this tag)
+        m.makeSaving = false
+        if outcome = "success"
+            created = utParseCreatedChannel(data, m.makeSentSpec)
+            if created <> invalid
+                g = guideStore()
+                g.saved.Push(created)
+                m.makeForm = invalid
+                buildGuideChannels()
+                return
+            end if
+        end if
+        if m.makeForm <> invalid
+            msg = seHttpErrorText(m.lastHttpCode, m.lastResponseBody)
+            if msg = "" then msg = "Couldn't create the channel."
+            m.makeForm.error = msg
+            rebuildLines()
+        end if
+        settle(tag)
+        return
+    end if
     if outcome = "unauthorized"
         if not m.revoked
             m.revoked = true
@@ -608,6 +643,34 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
+    if m.makeKbOpen
+        ' the Make-a-Channel keyboard owns keys while open
+        ' (the Search screen's contract): back cancels,
+        ' OK on Done / Cancel acts, everything else is
+        ' swallowed and native focus walks
+        if key = "back"
+            closeMakeKeyboard(false)
+            return true
+        end if
+        if key = "OK"
+            if m.mkKbDoneBtn.hasFocus()
+                closeMakeKeyboard(true)
+                return true
+            end if
+            if m.mkKbCancelBtn.hasFocus()
+                closeMakeKeyboard(false)
+                return true
+            end if
+        end if
+        return true
+    end if
+    if m.makeForm <> invalid and key = "back"
+        ' Back leaves the Make-a-Channel form, like
+        ' dismissing Android's dialog
+        m.makeForm = invalid
+        rebuildLines()
+        return true
+    end if
     if m.modal <> invalid
         if key = "up"
             if m.modal.idx > 0 then m.modal.idx = m.modal.idx - 1
@@ -855,6 +918,149 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
     settle(tag)
 end sub
 
+' ------------------------------------------------------------ Make-a-Channel form
+' (docs/pages/make-channel.md; Android's
+' CreateChannelDialog as a full guide-mode form)
+
+sub openMakeForm()
+    g = guideStore()
+    catalog = g.catalog
+    m.makeForm = {
+        name: "", kinds: ["movies", "tv"], genres: [], decades: [], yt: [],
+        kids: false, order: "shuffle", error: "",
+        genreOptions: utMakeChannelGenres(catalog),
+        ytOptions: utMakeChannelYoutubeChannels(catalog)
+    }
+    m.makeSaving = false
+    rebuildLines()
+end sub
+
+sub usAddMakeError(text as string)
+    g = CreateObject("roSGNode", "Group")
+    g.translation = [93, m.yCursor + 4]
+    lbl = usMkLabel(text, "font:MediumSystemFont", "0xFFFBBF24", 1434, 30)
+    g.appendChild(lbl)
+    m.rowsGroup.appendChild(g)
+    usPushLine([], 38)
+end sub
+
+sub mkChipLines(chips as object, perLine as integer)
+    i = 0
+    while i < chips.Count()
+        slice = []
+        for j = 0 to perLine - 1
+            if i + j < chips.Count() then slice.Push(chips[i + j])
+        end for
+        usAddChips(slice)
+        i = i + perLine
+    end while
+end sub
+
+function mkInList(list as object, value as dynamic) as boolean
+    for each v in list
+        if v = value then return true
+    end for
+    return false
+end function
+
+sub renderMakeForm()
+    f = m.makeForm
+    usAddText("Make a channel", true)
+    nameLabel = "Name: " + f.name
+    if f.name = "" then nameLabel = "Name: Channel name"
+    usAddChips([{ label: nameLabel, selected: false, action: "mkname", data: "" }])
+    kindChips = []
+    for each k in [{ key: "movies", label: "Movies" }, { key: "tv", label: "TV" }, { key: "youtube", label: "YouTube" }]
+        kindChips.Push({ label: k.label, selected: mkInList(f.kinds, k.key), action: "mkkind", data: k.key })
+    end for
+    usAddChips(kindChips)
+    if f.genreOptions.Count() > 0
+        usAddSection("Genres")
+        genreChips = []
+        for each gn in f.genreOptions
+            genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
+        end for
+        mkChipLines(genreChips, 4)
+    end if
+    usAddSection("Decades")
+    decadeChips = []
+    for each d in utMakeChannelDecades()
+        decadeChips.Push({ label: iplIntStr(d), selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
+    end for
+    mkChipLines(decadeChips, 7)
+    if mkInList(f.kinds, "youtube") and f.ytOptions.Count() > 0
+        usAddSection("YouTube channels")
+        ytChips = []
+        for each cn in f.ytOptions
+            ytChips.Push({ label: cn, selected: mkInList(f.yt, cn), action: "mkyt", data: cn })
+        end for
+        mkChipLines(ytChips, 3)
+    end if
+    kidsLabel = "Kids Only"
+    if f.kids then kidsLabel = "✓ Kids Only"
+    usAddChips([
+        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" },
+        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" }
+    ])
+    if f.error <> "" then usAddMakeError(f.error)
+    createLabel = "Make Channel"
+    if m.makeSaving then createLabel = "Saving…"
+    usAddChips([
+        { label: createLabel, selected: false, action: "mkcreate", data: "" },
+        { label: "Cancel", selected: false, action: "mkcancel", data: "" }
+    ])
+end sub
+
+sub doMakeCreate()
+    if m.makeForm = invalid or m.makeSaving then return
+    f = m.makeForm
+    err = utMakeChannelValidate(f.name, f.kinds)
+    if err <> ""
+        f.error = err
+        rebuildLines()
+        return
+    end if
+    spec = utMakeChannelSpec(f.name, f.kinds, f.genres, f.decades, f.yt, f.kids, f.order)
+    m.makeSentSpec = spec
+    m.makeSaving = true
+    f.error = ""
+    fireApi("gmake", "post", "/api/player/guide/channels", utMakeChannelBody(spec))
+    rebuildLines()
+end sub
+
+function mkTextBox() as dynamic
+    if m.mkKb = invalid then return invalid
+    tbox = m.mkKb.textEditBox
+    if tbox = invalid then tbox = m.mkKb.findNode("textEditBox")
+    return tbox
+end function
+
+sub openMakeKeyboard()
+    if m.makeForm = invalid then return
+    m.makeKbOpen = true
+    m.makeKbSnapshot = m.makeForm.name
+    m.mkKbGroup.visible = true
+    tbox = mkTextBox()
+    if tbox <> invalid
+        tbox.text = m.makeForm.name
+        tbox.hintText = "Channel name"
+    end if
+    if m.mkKb <> invalid then m.mkKb.setFocus(true)
+end sub
+
+sub closeMakeKeyboard(commit as boolean)
+    if commit
+        tbox = mkTextBox()
+        if tbox <> invalid then m.makeForm.name = tbox.text
+    else
+        m.makeForm.name = m.makeKbSnapshot
+    end if
+    m.makeKbOpen = false
+    m.mkKbGroup.visible = false
+    m.top.setFocus(true)
+    rebuildLines()
+end sub
+
 sub refetchGuideWindow()
     ' GuideScreen's LaunchedEffect(windowStartSec):
     ' when the browse window moves, premieres and
@@ -898,6 +1104,10 @@ sub buildGuideChannels()
 end sub
 
 sub renderGuide()
+    if m.makeForm <> invalid
+        renderMakeForm()
+        return
+    end if
     chips = []
     for each f in [{ key: "all", label: "All" }, { key: "favorites", label: "Favorites" }, { key: "video", label: "Video" }, { key: "music", label: "Music" }, { key: "kids", label: "Kids" }]
         chips.Push({ label: f.label, selected: m.guideFilter = f.key, action: "gfilter", data: f.key })
@@ -969,10 +1179,32 @@ sub activateGuideStop(stp as object)
             refetchGuideWindow()
         end if
     else if a = "gmake"
-        ' DIVERGENCE: Android's create dialog (name +
-        ' kind toggles) needs a text-entry surface; the
-        ' shell stub stands in this milestone.
-        m.top.navigateRequest = { destination: "MakeChannel" }
+        openMakeForm()
+    else if a = "mkname"
+        openMakeKeyboard()
+    else if a = "mkkind"
+        m.makeForm.kinds = utToggleString(m.makeForm.kinds, stp.data)
+        rebuildLines()
+    else if a = "mkgenre"
+        m.makeForm.genres = utToggleString(m.makeForm.genres, stp.data)
+        rebuildLines()
+    else if a = "mkdecade"
+        m.makeForm.decades = utToggleInt(m.makeForm.decades, val(stp.data))
+        rebuildLines()
+    else if a = "mkyt"
+        m.makeForm.yt = utToggleString(m.makeForm.yt, stp.data)
+        rebuildLines()
+    else if a = "mkkids"
+        m.makeForm.kids = not m.makeForm.kids
+        rebuildLines()
+    else if a = "mkorder"
+        m.makeForm.order = utMakeChannelOrderNext(m.makeForm.order)
+        rebuildLines()
+    else if a = "mkcreate"
+        doMakeCreate()
+    else if a = "mkcancel"
+        m.makeForm = invalid
+        rebuildLines()
     else if a = "gstar"
         ch = stp.data
         g = guideStore()

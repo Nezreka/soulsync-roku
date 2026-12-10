@@ -101,6 +101,11 @@ sub init()
     m.baseUtility = invalid
     m.baseDownloads = invalid
     m.baseSettings = invalid
+    m.baseVideoPlaylists = invalid
+    ' PartyStartPoints (WatchPartyText.kt): this
+    ' device's remembered start point per party, held by
+    ' the shell the way Android's object holds it
+    m.partyStartPoints = {}
     m.screenStack = []
     m.playerScreen = invalid
     m.baseKind = "home"
@@ -307,6 +312,10 @@ function refreshShell() as boolean
         m.contentRoot.removeChild(m.baseSearch)
         m.baseSearch = invalid
     end if
+    if m.baseVideoPlaylists <> invalid
+        m.contentRoot.removeChild(m.baseVideoPlaylists)
+        m.baseVideoPlaylists = invalid
+    end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -336,6 +345,7 @@ sub applyShellTheme()
     if m.baseDownloads <> invalid then m.baseDownloads.themeData = m.theme
     if m.baseSettings <> invalid then m.baseSettings.themeData = m.theme
     if m.baseSearch <> invalid then m.baseSearch.themeData = m.theme
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -596,6 +606,7 @@ function activeScreenNode() as object
     if m.baseKind = "downloads" and m.baseDownloads <> invalid then return m.baseDownloads
     if m.baseKind = "settings" and m.baseSettings <> invalid then return m.baseSettings
     if m.baseKind = "search" and m.baseSearch <> invalid then return m.baseSearch
+    if m.baseKind = "videoplaylists" and m.baseVideoPlaylists <> invalid then return m.baseVideoPlaylists
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -643,6 +654,7 @@ sub showHomeScreen()
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -666,6 +678,7 @@ sub showStub(label as string)
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -698,6 +711,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -736,6 +750,7 @@ sub showMusicBase(startOnPlaylists as boolean)
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
@@ -773,6 +788,7 @@ sub showListeningBase(kind as string)
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "listening"
     m.onStub = false
@@ -812,6 +828,7 @@ sub showUtilityBase(mode as string)
     if m.baseDownloads <> invalid then m.baseDownloads.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "utility"
     m.onStub = false
@@ -847,6 +864,7 @@ sub showDownloadsBase(mode as string)
     if m.baseUtility <> invalid then m.baseUtility.visible = false
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "downloads"
     m.onStub = false
@@ -1051,6 +1069,192 @@ sub onShareCloseRequest(event as object)
     end if
 end sub
 
+' The Video Playlists base (VideoPlaylistsScreen): one
+' instance reused across visits, holding its list /
+' detail view between them, the way Android's shell
+' keeps the destination alive.
+sub showVideoPlaylistsBase()
+    if m.baseVideoPlaylists = invalid
+        scr = CreateObject("roSGNode", "VideoPlaylistsScreen")
+        if scr = invalid
+            showHomeScreen()
+            return
+        end if
+        scr.visible = false
+        m.contentRoot.appendChild(scr)
+        scr.observeField("deviceRevoked", "onScreenRevoked")
+        scr.observeField("playRequest", "onPlayEvent")
+        m.baseVideoPlaylists = scr
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "videoplaylists"
+    m.onStub = false
+    m.baseVideoPlaylists.themeData = m.theme
+    activateNode(m.baseVideoPlaylists)
+    m.baseVideoPlaylists.callFunc("startVideoPlaylists")
+end sub
+
+' CollectionDetail (LibraryScreen.kt's collection
+' rails): the collection's member grid, pushed over the
+' current screen.
+sub pushCollection(req as object)
+    scr = CreateObject("roSGNode", "CollectionScreen")
+    if scr = invalid then return
+    scr.visible = false
+    idStr = ""
+    if req.DoesExist("id") then idStr = req.id
+    scr.collectionId = idStr
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("navigateRequest", "onNavigateEvent")
+    pushScreen(scr, "collection")
+    scr.callFunc("startCollection")
+    focusContent()
+end sub
+
+' WatchPartyCreate (TvPartyStart.kt): the party start
+' screen, pushed over the current screen. A seed rides
+' in the request when the caller has one (Watching
+' Now's rows emit without one today).
+sub pushPartyStart(req as object)
+    scr = CreateObject("roSGNode", "PartyStartScreen")
+    if scr = invalid then return
+    scr.visible = false
+    if req.DoesExist("seedType")
+        scr.hasSeed = true
+        scr.seedType = req.seedType
+        if req.DoesExist("seedId") then scr.seedId = req.seedId
+        if req.DoesExist("seedTitle") then scr.seedTitle = req.seedTitle
+        if req.DoesExist("seedSubtitle") then scr.seedSubtitle = req.seedSubtitle
+        if req.DoesExist("seedArtwork") then scr.seedArtwork = req.seedArtwork
+        if req.DoesExist("seedBackdrop") then scr.seedBackdrop = req.seedBackdrop
+        if req.DoesExist("seedShowId") then scr.seedShowId = req.seedShowId
+        if req.DoesExist("seedStartAt") then scr.seedStartAt = req.seedStartAt
+    end if
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("createdParty", "onPartyCreated")
+    scr.observeField("closeRequest", "onPartyCloseRequest")
+    pushScreen(scr, "partystart")
+    scr.callFunc("startPartyStart")
+    focusContent()
+end sub
+
+' A party was created: remember its start point
+' (PartyStartPoints.remember — a positive point is
+' kept, anything else clears), pop the start screen,
+' and open the room (Android's onCreated).
+sub onPartyCreated(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    data = node.createdParty
+    if data = invalid or type(data) <> "roAssociativeArray" then return
+    pid = ""
+    if data.DoesExist("id") then pid = data.id
+    if pid = "" then return
+    if data.DoesExist("hasPoint") and data.hasPoint = true and data.DoesExist("pointSec") and data.pointSec > 0
+        m.partyStartPoints[pid] = data.pointSec
+    else
+        m.partyStartPoints.Delete(pid)
+    end if
+    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        popScreen()
+    end if
+    pushPartyRoom(pid)
+end sub
+
+' WatchPartyRoom (TvPartyRoom.kt): the party room,
+' pushed over the current screen, with this device's
+' remembered start point for the party.
+sub pushPartyRoom(idStr as string)
+    scr = CreateObject("roSGNode", "PartyRoomScreen")
+    if scr = invalid then return
+    scr.visible = false
+    scr.partyId = idStr
+    if m.partyStartPoints.DoesExist(idStr) then scr.startAtSec = m.partyStartPoints[idStr]
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("launchRequest", "onRoomLaunch")
+    scr.observeField("closeRequest", "onPartyCloseRequest")
+    scr.observeField("forgetStartPoint", "onPartyForget")
+    pushScreen(scr, "partyroom")
+    scr.callFunc("startRoom")
+    focusContent()
+end sub
+
+' The room wants its video: Android plays and dismisses
+' the room together — pop the room, then the normal
+' player push.
+sub onRoomLaunch(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    if not isLiveScreen(node) then return
+    req = node.launchRequest
+    if req = invalid then return
+    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        popScreen()
+    end if
+    pushPlayer(req)
+end sub
+
+' A party screen asked to close (the start screen's
+' Cancel, the room's Leave / End / Close): pop it when
+' it is the stack top (the onShareCloseRequest pattern).
+sub onPartyCloseRequest(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        popScreen()
+    end if
+end sub
+
+' The room forgot a start point (PartyStartPoints
+' .forget: a non-lobby absorb, a successful start, the
+' party's end).
+sub onPartyForget(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid then return
+    pid = node.forgetStartPoint
+    if pid <> "" then m.partyStartPoints.Delete(pid)
+end sub
+
+' UnownedTitle (UnownedTitleScreen.kt): a TMDB title
+' that is not in the library, pushed over the current
+' screen with the handed-over kind / id / title /
+' poster.
+sub pushUnowned(req as object)
+    scr = CreateObject("roSGNode", "UnownedScreen")
+    if scr = invalid then return
+    scr.visible = false
+    if req.DoesExist("kind") then scr.kind = req.kind
+    if req.DoesExist("id") then scr.tmdbId = req.id
+    if req.DoesExist("title") then scr.title = req.title
+    if req.DoesExist("poster") then scr.poster = req.poster
+    scr.themeData = m.theme
+    m.contentRoot.appendChild(scr)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("navigateRequest", "onNavigateEvent")
+    pushScreen(scr, "unowned")
+    scr.callFunc("startUnowned")
+    focusContent()
+end sub
+
 ' The Search base (SearchScreen): one instance reused
 ' across visits, holding the SearchSession (query +
 ' filter) between them, the way Android's shell does.
@@ -1088,8 +1292,9 @@ sub showSearchBase(handedQuery = "" as string)
     m.baseSearch.callFunc("startSearch", handedQuery)
 end sub
 
-' A fresh StubScreen pushed for a destination whose
-' screen is a later milestone (Person, Collection, ...).
+' A fresh StubScreen pushed for a destination with no
+' screen of its own (every named destination is built;
+' this is the fallback for an unknown one).
 sub pushStubScreen(label as string)
     stub = CreateObject("roSGNode", "StubScreen")
     if stub = invalid then return
@@ -1995,7 +2200,7 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.baseSearch or node = m.stubScreen then return true
+    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.baseSearch or node = m.baseVideoPlaylists or node = m.stubScreen then return true
     for each entry in m.screenStack
         if entry.node = node then return true
     end for
@@ -2059,6 +2264,10 @@ sub unpairToPairing()
         m.contentRoot.removeChild(m.baseSearch)
         m.baseSearch = invalid
     end if
+    if m.baseVideoPlaylists <> invalid
+        m.contentRoot.removeChild(m.baseVideoPlaylists)
+        m.baseVideoPlaylists = invalid
+    end if
     m.baseKind = "home"
     m.activeNode = invalid
     m.onStub = false
@@ -2112,6 +2321,9 @@ sub onDestinationSelected()
     else if dest = "Playlists"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showMusicBase(true)
+    else if dest = "VideoPlaylists"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showVideoPlaylistsBase()
     else if dest = "YouTube"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showListeningBase("youtube")
@@ -2201,6 +2413,14 @@ sub onNavigateEvent(event as object)
     if req.DoesExist("destination") then dest = req.destination
     idStr = ""
     if req.DoesExist("id") then idStr = req.id
+    if req.DoesExist("replaceCurrent") and req.replaceCurrent = true
+        ' the emitter asked to be replaced (UnownedTitle's
+        ' owned redirect: Android's onReplace): pop it
+        ' before the destination pushes
+        if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+            popScreen()
+        end if
+    end if
     if dest = "MovieDetail"
         pushDetail("movie", idStr, -1, 0, 0)
     else if dest = "ShowDetail"
@@ -2332,6 +2552,19 @@ sub onNavigateEvent(event as object)
         showListeningBase("audiobooks")
         applySidebarModel()
         focusContent()
+    else if dest = "VideoPlaylists"
+        m.currentDest = { dest: "VideoPlaylists", id: "", mediaType: "" }
+        showVideoPlaylistsBase()
+        applySidebarModel()
+        focusContent()
+    else if dest = "CollectionDetail"
+        pushCollection(req)
+    else if dest = "WatchPartyCreate"
+        pushPartyStart(req)
+    else if dest = "WatchPartyRoom"
+        pushPartyRoom(idStr)
+    else if dest = "UnownedTitle"
+        pushUnowned(req)
     else if dest <> ""
         pushStubScreen(dest)
     end if

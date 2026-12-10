@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- UnownedScreen: a TMDB title that is not in the
+     library (UnownedTitleScreen.kt at dece11d): hero,
+     the request action, seasons + episodes for shows,
+     cast and More Like This rails. -->
+<component name="UnownedScreen" extends="Group">
+  <interface>
+    <!-- "movie" or "show" -->
+    <field id="kind" type="string" value="movie" />
+    <!-- the TMDB id, as a string -->
+    <field id="tmdbId" type="string" value="" />
+    <!-- the title as handed over (the error line and the
+         pre-load heading use it) -->
+    <field id="title" type="string" value="" />
+    <!-- a resolved poster address handed over, if any -->
+    <field id="poster" type="string" value="" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startUnowned" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+    </Group>
+    <Group id="panelGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000D9" />
+      <Rectangle translation="[260,180]" width="1100" height="640" color="0x14141CFF" />
+      <Label id="panelTitle" translation="[310,216]" width="1000" height="48" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="panelTagline" translation="[310,272]" width="1000" height="34" color="0xFFFFFF9E" font="font:MediumSystemFont" text="" />
+      <Label id="panelBody" translation="[310,322]" width="1000" height="440" color="0xFFFFFFE0" font="font:MediumSystemFont" text="" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="UnownedScreen.brs" />
+</component>

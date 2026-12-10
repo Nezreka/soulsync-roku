@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- CollectionScreen: a studio collection's page
+     (CollectionDetailScreen in VideoBrowseScreens.kt at
+     dece11d): header (name, count pill, summary) and the
+     resolved members as a poster grid. Static chrome only;
+     the .brs builds the rows. -->
+<component name="CollectionScreen" extends="Group">
+  <interface>
+    <!-- the collection's id, as text -->
+    <field id="collectionId" type="string" value="" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <function name="startCollection" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+      <Group id="rowsGroup" />
+    </Group>
+    <Group id="loadingGroup">
+      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="CollectionScreen.brs" />
+</component>

@@ -53,6 +53,21 @@
       <Rectangle id="modalCard" translation="[360,240]" width="900" height="600" color="0x14141CFF" />
       <Group id="modalContent" translation="[360,240]" />
     </Group>
+    <!-- the Make-a-Channel name keyboard (the Search
+         screen's MiniKeyboard pattern) -->
+    <Group id="mkKbGroup" visible="false">
+      <Rectangle width="1620" height="1080" color="0x000000D9" />
+      <Label translation="[490,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Name the channel" />
+      <MiniKeyboard id="mkKb" translation="[490,240]" showTextEditBox="true" />
+      <Group id="mkKbDoneBtn" translation="[560,760]">
+        <Rectangle width="220" height="56" color="0xFFFFFFFF" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
+      </Group>
+      <Group id="mkKbCancelBtn" translation="[840,760]">
+        <Rectangle width="220" height="56" color="0xFFFFFF1F" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
+      </Group>
+    </Group>
     <Group id="clockGroup" translation="[1330,27]">
       <Rectangle width="242" height="44" color="0x00000057" />
       <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
