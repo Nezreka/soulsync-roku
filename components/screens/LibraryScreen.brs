@@ -99,6 +99,17 @@ sub resetBrowseState()
     m.loading = false
     m.revoked = false
     m.baseUrl = ""
+    ' LibraryBuildTask state (see rebuildData): a build in
+    ' flight belongs to the old page/profile — stop it, or
+    ' its completion would draw stale data over the reset.
+    if m.dataTask <> invalid
+        m.dataTask.control = "STOP"
+        m.top.removeChild(m.dataTask)
+    end if
+    m.dataTask = invalid
+    m.dataDirty = false
+    m.pendingCatalogData = invalid
+    m.dataBuilt = false
     m.catalog = invalid
     m.collections = []
     m.collectionsLanded = false
@@ -208,7 +219,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     end if
     if tag = "catalog"
         if outcome = "success" and data <> invalid
-            m.catalog = hmDecodeCatalog(data)
+            ' The parsed body goes to the build task, which
+            ' decodes it off this thread (the render-thread
+            ' decode was the same watchdog risk as Home's).
+            m.pendingCatalogData = data
             onCatalogLanded()
         else if not m.loaded
             ' the page set is unknowable without the catalog:
@@ -293,18 +307,107 @@ end sub
 sub onCatalogLanded()
     m.loading = false
     m.loaded = true
-    m.loadingGroup.visible = false
-    m.contentGroup.visible = true
-    m.bgGroup.visible = true
+    ' The visibility flips and the logo prefetch ride the
+    ' data build's completion now (onDataDone): the page
+    ' has nothing to show until the task derives its lists.
     rebuildData()
-    prefetchLogos()
 end sub
 
 ' Every derived list for the page, recomputed when the
 ' catalog or the collections land (Android's LaunchedEffect
 ' over rowMovies / studioCollections).
+' rebuildData is the request entry: the derivation runs on
+' a LibraryBuildTask, not this thread — it decodes the whole
+' catalog and walks it half a dozen times, the same work
+' that blew the render-thread watchdog on Home (Dec 11
+' 2026). Requests that land while a build is running
+' coalesce into one follow-up build.
 sub rebuildData()
-    if m.catalog = invalid then return
+    if m.dataTask <> invalid
+        m.dataDirty = true
+        return
+    end if
+    startDataBuild()
+end sub
+
+sub startDataBuild()
+    task = CreateObject("roSGNode", "LibraryBuildTask")
+    if task = invalid
+        ' No task, no page: fall back to the old inline
+        ' derivation rather than sit on the loading state.
+        rebuildDataInline()
+        return
+    end if
+    dt = CreateObject("roDateTime")
+    m.top.appendChild(task)
+    task.observeField("done", "onDataDone")
+    task.base = m.baseUrl
+    task.kind = m.top.kind
+    task.libraryId = m.top.libraryId
+    task.catalogData = m.pendingCatalogData
+    task.catalogIn = m.catalog
+    task.collections = m.collections
+    task.year = dt.GetYear()
+    m.pendingCatalogData = invalid
+    m.dataTask = task
+    m.dataDirty = false
+    task.control = "RUN"
+end sub
+
+sub onDataDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.dataTask
+    if task = invalid then return
+    if task <> m.dataTask
+        ' A superseded build (a reset stopped tracking it):
+        ' drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.dataTask = invalid
+    m.top.removeChild(task)
+    ' A revocation that landed mid-build (Home's onBuildDone
+    ' guards the same way): draw nothing, fire nothing.
+    if m.revoked then return
+    if task.catalogOut <> invalid then m.catalog = task.catalogOut
+    m.pageItems = task.pageItems
+    m.rowItems = task.rowItems
+    m.sortables = task.sortables
+    m.decades = task.decades
+    m.knowsWatch = task.knowsWatch
+    m.shelves = task.shelves
+    m.genreCounts = task.genreCounts
+    m.namedGroups = task.namedGroups
+    ' the header count: "{n} films" / "{n} series"
+    word = "films"
+    if m.top.kind = "show" then word = "series"
+    m.countLabel.text = iplIntStr(task.pageCount) + " " + word
+    tw = len(m.titleLabel.text) * 17 + 133
+    m.countLabel.translation = [tw, 32]
+    firstBuild = not m.dataBuilt
+    m.dataBuilt = true
+    if firstBuild
+        m.loadingGroup.visible = false
+        m.contentGroup.visible = true
+        m.bgGroup.visible = true
+    end if
+    buildContent()
+    if firstBuild then prefetchLogos()
+    if m.dataDirty then rebuildData()
+end sub
+
+' The pre-task derivation, kept as the no-task fallback.
+sub rebuildDataInline()
+    if m.pendingCatalogData <> invalid
+        m.catalog = hmDecodeCatalog(m.pendingCatalogData)
+        m.pendingCatalogData = invalid
+    end if
+    if m.catalog = invalid
+        ' Match the task path: an absent catalog builds the
+        ' empty page rather than sitting on the loading state.
+        m.catalog = { movies: [], shows: [], recentEpisodes: [], youtube: [], kinds: { movies: false, shows: false, youtube: false }, libraries: [], watched: { movie: {}, episode: {}, youtube: {} } }
+    end if
     kind = m.top.kind
     m.pageItems = vdPageItems(m.catalog, kind, m.top.libraryId)
     copies = hmBuildCopies(m.catalog)
@@ -339,7 +442,15 @@ sub rebuildData()
     m.countLabel.text = iplIntStr(m.pageItems.Count()) + " " + word
     tw = len(m.titleLabel.text) * 17 + 133
     m.countLabel.translation = [tw, 32]
+    firstBuild = not m.dataBuilt
+    m.dataBuilt = true
+    if firstBuild
+        m.loadingGroup.visible = false
+        m.contentGroup.visible = true
+        m.bgGroup.visible = true
+    end if
     buildContent()
+    if firstBuild then prefetchLogos()
 end sub
 
 ' The top shelves' logos, batched like Home's prefetch

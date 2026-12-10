@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  LibraryBuildTask — the Library screen's data derivation,
+  off the render thread: decode the video catalog
+  (hmDecodeCatalog), group its title copies (hmBuildCopies)
+  and derive every list the page draws from (page items,
+  title-copy rows, sortables, shelves, genre counts, named
+  groups) — the body of the old rebuildData(), verbatim.
+
+  Why: the same render-thread watchdog that killed Home
+  (EXIT_SYSTEM_KILL, Dec 11 2026) hangs over every screen
+  that builds from the whole catalog on its own thread;
+  LibraryScreen did exactly that. A Task thread has no such
+  budget; the screen keeps its loading state until `done`.
+
+  Inputs: the parsed catalog JSON rides in `catalogData`
+  when the catalog changed (decoded here, once); pass
+  invalid there and `catalogIn` is reused. Outputs mirror
+  the screen state rebuildData() used to compute inline.
+-->
+<component name="LibraryBuildTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="base" type="string" value="" />
+    <field id="kind" type="string" value="" />
+    <field id="libraryId" type="integer" value="0" />
+    <field id="catalogData" type="assocarray" />
+    <field id="catalogIn" type="assocarray" />
+    <field id="collections" type="array" />
+    <field id="year" type="integer" value="0" />
+    <!-- outputs -->
+    <field id="catalogOut" type="assocarray" />
+    <field id="pageItems" type="array" />
+    <field id="rowItems" type="array" />
+    <field id="sortables" type="array" />
+    <field id="decades" type="array" />
+    <field id="knowsWatch" type="boolean" value="false" />
+    <field id="shelves" type="array" />
+    <field id="genreCounts" type="array" />
+    <field id="namedGroups" type="array" />
+    <field id="pageCount" type="integer" value="0" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/LibraryBuildTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

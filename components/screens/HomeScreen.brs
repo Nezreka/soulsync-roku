@@ -147,7 +147,25 @@ sub resetState()
     m.layoutCatalog = { version: 1, rows: [] }
     m.continueItems = []
     m.catalog = { movies: [], shows: [], recentEpisodes: [], youtube: [], kinds: { movies: false, shows: false, youtube: false }, libraries: [], watched: { movie: {}, episode: {}, youtube: {} } }
-    m.copies = { movieMain: {}, showMain: {}, movie4k: {}, show4k: {}, moviesById: {}, showsById: {} }
+    m.copies = { movieMain: {}, showMain: {}, movie4k: {}, show4k: {}, moviesById: {}, showsById: {}, showsByEpisodeId: {}, showsByTitle: {} }
+    ' HomeBuildTask state: the catalog decode / copies /
+    ' shelves build runs on a Task thread (see buildContent).
+    ' pendingCatalogData is a parsed catalog body waiting for
+    ' the task to decode it; it is consumed by the next build.
+    ' A build still in flight belongs to the old profile:
+    ' stop it and drop it, or its completion would draw the
+    ' old profile's shelves over the new one's load.
+    if m.buildTask <> invalid
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+    end if
+    m.buildTask = invalid
+    m.buildDirty = false
+    m.buildPreserve = false
+    m.buildHadData = false
+    m.pendingCatalogData = invalid
+    m.firstDrawDone = false
+    m.openEditorDeferred = false
     m.watchlist = []
     m.albums = []
     m.podcasts = []
@@ -247,9 +265,16 @@ sub beginLoad()
 end sub
 
 function catalogCacheFresh() as boolean
+    ' The cache holds the PARSED catalog body (decoding it is
+    ' the build task's job now), so freshness reads the raw
+    ' movies / shows arrays.
     if m.catalogCache = invalid then return false
     if m.catalogCacheBase <> m.baseUrl then return false
-    if m.catalogCache.movies.Count() = 0 and m.catalogCache.shows.Count() = 0 then return false
+    mv = 0
+    sh = 0
+    if m.catalogCache.DoesExist("movies") and rkType(m.catalogCache.movies) = "roArray" then mv = m.catalogCache.movies.Count()
+    if m.catalogCache.DoesExist("shows") and rkType(m.catalogCache.shows) = "roArray" then sh = m.catalogCache.shows.Count()
+    if mv = 0 and sh = 0 then return false
     now = CreateObject("roDateTime").AsSeconds()
     return (now - m.catalogCacheAt) < 120
 end function
@@ -467,7 +492,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         if catRes <> invalid and catRes.DoesExist("cached") and catRes.cached = true then m.revoked = true
     end if
     if tag = "catalog" and outcome = "success"
-        m.catalogCache = hmDecodeCatalog(data)
+        ' Cache the PARSED body only — decoding it here, on
+        ' the render thread, was half of the double work that
+        ' blew the watchdog on large libraries. The build
+        ' task decodes it once, off-thread.
+        m.catalogCache = data
         m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
         m.catalogCacheBase = m.baseUrl
         m.catalogHash = hmCatalogBodyHash(m.pendingBody)
@@ -500,13 +529,15 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
             m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
             m.catalogCacheBase = m.baseUrl
         else
-            m.catalog = hmDecodeCatalog(data)
-            m.catalogCache = m.catalog
+            ' Changed body: cache the parsed form and hand
+            ' it to the next build, which decodes it on the
+            ' task thread and republishes the libraries
+            ' when it lands.
+            m.catalogCache = data
             m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
             m.catalogCacheBase = m.baseUrl
             m.catalogHash = h
-            m.copies = hmBuildCopies(m.catalog)
-            publishLibraries()
+            m.pendingCatalogData = data
         end if
     else if tag = "layout"
         parsed = hmParseHomeLayoutResponse(data)
@@ -542,12 +573,14 @@ sub finishLoad()
     if res <> invalid and res.outcome = "success" then m.continueItems = hmParseContinueItems(res.data)
     res = m.results["catalog"]
     if res <> invalid and res.outcome = "success"
+        ' No decode here: the parsed body (or the cached
+        ' parsed body on the warm path) goes to the build
+        ' task, which decodes it once on its own thread.
         if res.cached = true and m.catalogCache <> invalid
-            m.catalog = m.catalogCache
+            m.pendingCatalogData = m.catalogCache
         else
-            m.catalog = hmDecodeCatalog(res.data)
+            m.pendingCatalogData = res.data
         end if
-        m.copies = hmBuildCopies(m.catalog)
     end if
     res = m.results["layout"]
     if res <> invalid and res.outcome = "success"
@@ -563,15 +596,15 @@ sub finishLoad()
             m.layoutCatalog = parsed.catalog
         end if
     end if
-    publishLibraries()
+    ' publishLibraries rides the first build's completion
+    ' now (the catalog only exists once the task decodes it).
 
     m.loaded = true
-    m.loadingGroup.visible = false
-    m.pageGroup.visible = true
+    ' The loading state stays up until the first build
+    ' lands and drawContent flips the page visible.
     buildContent(false)
     if secondaryStale() then fireSecondary()
     m.refreshTimer.control = "start"
-    if m.top.openEditorInitially then openEditor()
 end sub
 
 sub onRefreshTimer()
@@ -667,17 +700,108 @@ sub onRebuildTimer()
     if m.loaded and not m.revoked then buildContent(true)
 end sub
 
+' buildContent is the request entry: the shelves build runs
+' on a HomeBuildTask, not this thread — on a large library
+' the decode + copies + shelves work outlasts the render
+' thread's watchdog and the device kills the app (Dec 11
+' 2026). Requests that land while a build is running
+' coalesce into one follow-up build.
 sub buildContent(preserveFocus as boolean)
     if not m.loaded then return
+    if m.buildTask <> invalid
+        m.buildDirty = true
+        if preserveFocus then m.buildPreserve = true
+        return
+    end if
+    startBuild(preserveFocus)
+end sub
+
+sub startBuild(preserveFocus as boolean)
+    task = CreateObject("roSGNode", "HomeBuildTask")
+    if task = invalid
+        ' No task, no screen: fall back to the old inline
+        ' build rather than sit on the loading state.
+        if m.pendingCatalogData <> invalid
+            m.catalog = hmDecodeCatalog(m.pendingCatalogData)
+            m.pendingCatalogData = invalid
+            m.copies = hmBuildCopies(m.catalog)
+            publishLibraries()
+        end if
+        dt = CreateObject("roDateTime")
+        ctx = {
+            base: m.baseUrl, catalog: m.catalog, copies: m.copies,
+            continueItems: m.continueItems, watchlist: m.watchlist,
+            albums: m.albums, podcasts: m.podcasts, books: m.books,
+            collections: m.collections, discover: m.discover,
+            month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth()
+        }
+        m.shelves = hmBuildShelves(m.layout, ctx)
+        m.firstDrawDone = true
+        drawContent(preserveFocus)
+        afterFirstDraw()
+        return
+    end if
     dt = CreateObject("roDateTime")
-    ctx = {
-        base: m.baseUrl, catalog: m.catalog, copies: m.copies,
-        continueItems: m.continueItems, watchlist: m.watchlist,
-        albums: m.albums, podcasts: m.podcasts, books: m.books,
-        collections: m.collections, discover: m.discover,
-        month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth()
-    }
-    m.shelves = hmBuildShelves(m.layout, ctx)
+    m.top.appendChild(task)
+    task.observeField("done", "onBuildDone")
+    task.base = m.baseUrl
+    task.catalogData = m.pendingCatalogData
+    task.catalogIn = m.catalog
+    task.copiesIn = m.copies
+    task.layout = m.layout
+    task.continueItems = m.continueItems
+    task.watchlist = m.watchlist
+    task.albums = m.albums
+    task.podcasts = m.podcasts
+    task.books = m.books
+    task.collections = m.collections
+    task.discover = m.discover
+    task.month0 = dt.GetMonth() - 1
+    task.dayOfMonth = dt.GetDayOfMonth()
+    m.buildHadData = (m.pendingCatalogData <> invalid)
+    m.pendingCatalogData = invalid
+    m.buildTask = task
+    m.buildPreserve = preserveFocus
+    m.buildDirty = false
+    task.control = "RUN"
+end sub
+
+sub onBuildDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.buildTask
+    if task = invalid then return
+    if task <> m.buildTask
+        ' A superseded build (a reset stopped tracking it):
+        ' drop it without applying anything.
+        m.top.removeChild(task)
+        return
+    end if
+    m.buildTask = invalid
+    m.top.removeChild(task)
+    if m.revoked then return
+    if task.catalogOut <> invalid
+        m.catalog = task.catalogOut
+        m.copies = task.copiesOut
+    end if
+    if m.buildHadData
+        m.buildHadData = false
+        publishLibraries()
+    end if
+    m.shelves = task.shelves
+    firstDraw = not m.firstDrawDone
+    m.firstDrawDone = true
+    drawContent(m.buildPreserve)
+    if firstDraw then afterFirstDraw()
+    if m.buildDirty then buildContent(m.buildPreserve)
+end sub
+
+' The draw half of the old buildContent: rebuilds the stage
+' + shelves nodes from m.shelves, restoring the remembered
+' focus anchor when preserveFocus is set.
+sub drawContent(preserveFocus as boolean)
+    m.loadingGroup.visible = false
+    m.pageGroup.visible = true
 
     while m.pageGroup.getChildCount() > 0
         m.pageGroup.removeChildIndex(0)
@@ -1190,6 +1314,14 @@ end sub
 
 function openEditor() as boolean
     if not m.loaded or m.editorOpen then return false
+    if not m.firstDrawDone
+        ' The editor reads the catalog (genres, libraries);
+        ' before the first build lands that is still the
+        ' empty reset state. Defer to the first draw —
+        ' afterFirstDraw() performs the open there.
+        m.openEditorDeferred = true
+        return false
+    end if
     m.editorOpen = true
     args = {
         layout: hmCopyLayout(m.layout),
@@ -1207,7 +1339,19 @@ function openEditor() as boolean
 end function
 
 sub onOpenEditorInitially()
-    if m.top.openEditorInitially and m.loaded and not m.editorOpen then openEditor()
+    if m.top.openEditorInitially and m.loaded and not m.editorOpen and m.firstDrawDone then openEditor()
+end sub
+
+' Runs once, when the first build's draw lands: performs an
+' editor open that was requested while the catalog was
+' still building (deferred), or the shell's initial one.
+sub afterFirstDraw()
+    if m.openEditorDeferred
+        m.openEditorDeferred = false
+        openEditor()
+    else
+        onOpenEditorInitially()
+    end if
 end sub
 
 sub closeEditor()

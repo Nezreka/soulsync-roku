@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  HomeBuildTask — the Home screen's heavy lifting, off the
+  render thread: decode the video catalog (hmDecodeCatalog),
+  group its title copies (hmBuildCopies) and build the shelves
+  (hmBuildShelves), then hand the finished structures back.
+
+  Why: all three are pure logic over the whole catalog, and on
+  a large library they take longer than the render thread's
+  watchdog allows — the device killed the app mid-build
+  (EXIT_SYSTEM_KILL after ~30 s at 100% CPU, Dec 11 2026,
+  Boulder's TV). A Task thread has no such budget; the screen
+  shows its loading state until `done` flips.
+
+  Inputs: the parsed catalog JSON rides in `catalogData` when
+  the catalog changed (the task decodes and groups it, once);
+  pass invalid there and the already-decoded `catalogIn` /
+  `copiesIn` are reused as-is for a shelves-only rebuild. The
+  remaining inputs are the shelf builder's context, mirrored
+  from HomeScreen's state at request time.
+  Outputs: catalogOut / copiesOut (the decoded pair the screen
+  should keep), shelves (the built rows), done.
+-->
+<component name="HomeBuildTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="base" type="string" value="" />
+    <field id="catalogData" type="assocarray" />
+    <field id="catalogIn" type="assocarray" />
+    <field id="copiesIn" type="assocarray" />
+    <field id="layout" type="assocarray" />
+    <field id="continueItems" type="array" />
+    <field id="watchlist" type="array" />
+    <field id="albums" type="array" />
+    <field id="podcasts" type="array" />
+    <field id="books" type="array" />
+    <field id="collections" type="array" />
+    <field id="discover" type="array" />
+    <field id="month0" type="integer" value="0" />
+    <field id="dayOfMonth" type="integer" value="1" />
+    <!-- outputs -->
+    <field id="catalogOut" type="assocarray" />
+    <field id="copiesOut" type="assocarray" />
+    <field id="shelves" type="array" />
+    <field id="done" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/HomeBuildTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+</component>
