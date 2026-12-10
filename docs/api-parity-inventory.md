@@ -40,6 +40,73 @@ request/response fields that matter, and the Roku module that should own each on
 
 ---
 
+## Addendum — corrections, Dec 10, 2026
+
+This inventory was compiled from a **stale alpha checkout** of the Android
+app. A re-audit against current Android main `dece11d` (0.8.4) and SoulSync
+dev `a6468c71` (full audit:
+`~/workspace/soulsync-roku-work/stale-base-audit.md`) found the endpoint
+*set* largely intact but several wire details below wrong, plus whole
+surfaces the alpha didn't have. **Where this addendum and the body
+disagree, the addendum wins.** The body is not rewritten; the corrections
+are:
+
+1. **The 401 rule in Conventions is wrong as stated.** Not every 401 is a
+   `DeviceRevoked`. A 401 becomes `DeviceRevoked` **only when the response
+   body carries a revocation marker** — it contains
+   `"device_token_invalid"` or `"device_pick_expired"`
+   (`CertPinningOkHttp.kt`, contract test "aPlain401IsNotAnUnpairing").
+   A plain 401 is an ordinary `Error`. This replaces the blanket
+   "HTTP 401 → DeviceRevoked / token-expired" bullet above and applies to
+   every row below that says "401 → DeviceRevoked" (including #25).
+   Admit-flow statuses are unchanged (401 → expired, 409 with
+   `device_pick_expired` → expired).
+2. **Home-layout rows #3 / #4 / #5 are stale.**
+   - #3 response is `HomeLayoutResponse{layout, catalog, scope}` — there
+     is **no `shared` field on the wire**; `shared` is derived client-side
+     as `scope != "device"`. The `device` default is no longer
+     `"android-phone"`: the current client sends its **per-install id**
+     (`"android-tv-"` / `"android-phone-"` + 12 hex chars, made once and
+     kept; `"android-phone"` survives only as the legacy key of a
+     one-time migration).
+   - #4 request is `HomeLayoutPutRequest{layout, device, from_device?}` —
+     **no `shared` field**. Shared save: `device: "*"`,
+     `from_device: <own id>`. Per-device save: `device: <own id>`, no
+     `from_device`. The response's cleaned layout replaces the local one;
+     a failed save triggers a refetch-and-revert.
+   - #5: `DELETE` with `?device=<own id>` resets that screen; `DELETE`
+     with **no `device` param resets the whole profile** (it is not
+     rejected).
+   Full mechanism: `docs/how-it-works.md` §3.2.
+3. **Row #1**: `fetchContinue` default limit is now **50**, not 30. There
+   is also a `GET /api/player/continue?item_type=` variant (listening
+   shelf) the alpha didn't have.
+4. **Artwork row #89 is gone.** The second scheme
+   (`/api/video/artwork/…`) has been **removed from the current client** —
+   do not reproduce it; only the `PlayerArtwork.kt` scheme (rows #80–#88)
+   exists. Rows #84/#85: the backdrop default width is now **780**, not
+   1280 (TV requests scale ×1.5 via the large-screen factor).
+5. **New surfaces the alpha inventory missed** (all in the current
+   client; owners as in §1's map):
+   - `GET / PUT / DELETE /api/player/page-layout/{page}` — per-page
+     layouts, same wire shapes as home-layout (how-it-works §3.5).
+   - `POST /api/player/watched` `{item_type, item_id, watched, item_ids?}`
+     and `GET /api/player/watched?item_type=` → `{ids}`.
+   - `GET /api/player/progress?item_type=&item_id=` → per-item
+     `(position, finished)`.
+   - `GET /api/devices/me` also returns **`public_url`** (parsed by
+     `fetchDeviceReach`).
+   - `DeviceProfileInfo` also parses **`guest`** (built-in Guest profile).
+   - Three more client files exist beside `PlayerApiClient.kt`:
+     **`RatingsApiClient`** (ratings/reviews), **`HomeVideosApiClient`**
+     (`/api/player/home…` family), **`OfflineApiClient`** (the offline /
+     downloads engine — it supersedes the alpha's downloads picture in
+     §3.x). `PlayerApiClient.kt` itself grew from 1,174 to ~2,766 lines
+     (~152 URL templates); an exact current endpoint count is not
+     established — treat the body's count as a floor, not a total.
+
+---
+
 ## 1. Proposed Roku module map
 
 Roku has no libraries/modules in the Android sense; ownership below maps to SceneGraph

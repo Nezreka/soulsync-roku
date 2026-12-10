@@ -1,0 +1,146 @@
+' ApiTask — see ApiTask.xml for the contract. One call per task
+' instance; screens fire several in parallel (one node each) the
+' way Android fires async calls inside coroutineScope.
+
+sub init()
+    m.top.functionName = "runTask"
+end sub
+
+sub runTask()
+    op = lcase(m.top.operation)
+    if op <> "get" and op <> "put" and op <> "delete"
+        m.top.outcome = "http_error"
+        m.top.response = "Unknown Api operation: " + m.top.operation
+        return
+    end if
+
+    base = m.top.baseUrl
+    token = m.top.token
+    if base = "" or token = ""
+        record = vaultLoad()
+        if record = invalid
+            m.top.outcome = "unreachable"
+            return
+        end if
+        if base = "" then base = record.last_working_base_url
+        if token = "" then token = record.device_token
+    end if
+    base = apiTrimTrailingSlash(base)
+    if base = ""
+        m.top.outcome = "unreachable"
+        return
+    end if
+
+    path = m.top.path
+    if left(path, 1) <> "/" then path = "/" + path
+    result = apiHttp(op, base + path, m.top.body, token)
+    if result = invalid
+        m.top.outcome = "unreachable"
+        return
+    end if
+    m.top.httpCode = result.code
+    m.top.response = result.body
+    if result.code = 401 and apiIsRevocation(result.body)
+        ' DeviceRevoked: ONLY a 401 whose body carries a revocation
+        ' marker unpairs (CertPinningOkHttp.isRevocation). A plain
+        ' 401 is an ordinary error — the token may be fine and the
+        ' endpoint merely refused.
+        m.top.outcome = "unauthorized"
+    else if result.code >= 200 and result.code < 300
+        m.top.outcome = "success"
+        parsed = ParseJSON(result.body)
+        if parsed <> invalid and type(parsed) = "roAssociativeArray"
+            m.top.data = parsed
+        end if
+    else
+        m.top.outcome = "http_error"
+    end if
+end sub
+
+' CertPinningOkHttp.isRevocation: the server's two unpairing
+' markers, matched as QUOTED JSON string values over the raw
+' body (Kotlin: body.contains("\"device_token_invalid\"")) —
+' a bare mention of the words is not a revocation.
+function apiIsRevocation(body as string) as boolean
+    q = chr(34)
+    if instr(1, body, q + "device_token_invalid" + q) > 0 then return true
+    if instr(1, body, q + "device_pick_expired" + q) > 0 then return true
+    return false
+end function
+
+function apiTrimTrailingSlash(url as string) as string
+    out = url
+    while right(out, 1) = "/"
+        out = left(out, len(out) - 1)
+    end while
+    return out
+end function
+
+' Synchronous transfer on this task's own thread, AdmitTask's
+' shape: 10 s deadline in short wait slices (the Android client's
+' OkHttp default read timeout). Returns {code, body} or invalid
+' on transport failure / timeout. A response code < 0 (DNS,
+' connect, TLS failure inside roUrlTransfer) is a transport
+' failure, not an HTTP result.
+function apiHttp(method as string, url as string, body as string, token as string) as object
+    port = CreateObject("roMessagePort")
+    xfer = CreateObject("roUrlTransfer")
+    xfer.SetMessagePort(port)
+    xfer.SetUrl(url)
+
+    if lcase(left(url, 8)) = "https://"
+        xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        xfer.EnablePeerVerification(true)
+        host = apiHostOf(url)
+        if right(host, len(".connect.ssync.net")) = ".connect.ssync.net" or right(host, len(".staging.connect.ssync.net")) = ".staging.connect.ssync.net"
+            xfer.EnableHostVerification(true)
+            m.top.pinningMode = "ca_chain+hostname"
+        else
+            xfer.EnableHostVerification(false)
+            m.top.pinningMode = "ca_chain_only"
+        end if
+    else
+        m.top.pinningMode = "none_http"
+    end if
+
+    if token <> ""
+        xfer.AddHeader("Authorization", "Bearer " + token)
+    end if
+
+    started = false
+    if method = "put"
+        xfer.SetRequest("PUT")
+        xfer.AddHeader("Content-Type", "application/json; charset=utf-8")
+        started = xfer.AsyncPostFromString(body)
+    else if method = "delete"
+        xfer.SetRequest("DELETE")
+        started = xfer.AsyncGetToString()
+    else
+        xfer.SetRequest("GET")
+        started = xfer.AsyncGetToString()
+    end if
+    if not started then return invalid
+
+    span = CreateObject("roTimespan")
+    while span.TotalMilliseconds() < 10000
+        msg = wait(200, port)
+        if msg <> invalid and type(msg) = "roUrlEvent"
+            if msg.GetResponseCode() < 0 then return invalid
+            return { code: msg.GetResponseCode(), body: msg.GetString() }
+        end if
+    end while
+    return invalid
+end function
+
+function apiHostOf(url as string) as string
+    rest = url
+    schemeEnd = instr(1, rest, "://")
+    if schemeEnd > 0 then rest = mid(rest, schemeEnd + 3)
+    out = ""
+    for i = 1 to len(rest)
+        c = mid(rest, i, 1)
+        if c = ":" or c = "/" then return out
+        out = out + c
+    end for
+    return out
+end function

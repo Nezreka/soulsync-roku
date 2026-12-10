@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  HomeEditor — the Customize Home editor (HomeEditorSheet.kt
+  on current Android main). On Android TV the sheet presents
+  as a right-anchored dialog panel; Roku presents the same
+  content as a full overlay over the Home content area (a
+  presentation adaptation; content, order, copy and behavior
+  are not adapted).
+
+  The editor is pure UI over a draft: labels, hints and the
+  styles each row can take come from the server's layout
+  catalog (passed in by HomeScreen). It emits saveEvent /
+  resetEvent / dismissEvent; the Home screen performs the
+  wire calls and owns save/reset semantics.
+
+  Remote model: every control is a stop in one focus table;
+  left/right moves within a control group, up/down between
+  groups (header, shared switch, billboard switch, genre
+  chips, library chips, then one group per shown row:
+  remove / Up / Down / on-off / style chips). A saved row for
+  a library this profile can't see stays in the draft but is
+  not shown; moves swap past hidden rows (HomeLibraries.move).
+-->
+<component name="HomeEditor" extends="Group">
+  <interface>
+    <field id="saveEvent" type="assocarray" alwaysNotify="true" />
+    <field id="resetEvent" type="boolean" value="false" alwaysNotify="true" />
+    <field id="dismissEvent" type="boolean" value="false" alwaysNotify="true" />
+    <function name="openEditor" />
+  </interface>
+  <children>
+    <Rectangle width="1620" height="1080" color="0x16161EFF" />
+
+    <Label text="Customize Home" translation="[48,36]" width="700" height="56"
+           color="0xF4F5F7FF" font="font:LargeBoldSystemFont" />
+    <Group id="resetBtn" translation="[1230,30]" />
+    <Group id="saveBtn" translation="[1400,30]" />
+
+    <Label text="Shared layout across devices" translation="[48,128]" width="900" height="44"
+           color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
+    <Label text="Use the same rows on every screen of this profile" translation="[48,174]" width="1000" height="36"
+           color="0x9AA0AAFF" font="font:SmallSystemFont" />
+    <Group id="sharedSwitch" translation="[1472,128]" />
+
+    <Label text="Hero Billboard" translation="[48,228]" width="900" height="44"
+           color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
+    <Label text="Auto-rotating spotlight at top of Home" translation="[48,274]" width="900" height="36"
+           color="0x9AA0AAFF" font="font:SmallSystemFont" />
+    <Group id="billboardSwitch" translation="[1472,228]" />
+
+    <Label id="genreLabel" text="Add genre row" translation="[48,326]" width="600" height="34"
+           color="0x9AA0AAFF" font="font:SmallBoldSystemFont" visible="false" />
+    <Group id="chipsGroup" translation="[48,366]" />
+
+    <Label id="libLabel" text="Add library row" translation="[48,434]" width="600" height="34"
+           color="0x9AA0AAFF" font="font:SmallBoldSystemFont" visible="false" />
+    <Group id="libChipsGroup" translation="[48,474]" />
+
+    <Group id="rowsViewport" translation="[0,540]">
+      <Group id="rowsGroup" />
+    </Group>
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/screens/HomeEditor.brs" />
+</component>

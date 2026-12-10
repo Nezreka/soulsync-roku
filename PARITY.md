@@ -18,16 +18,30 @@ must honor (see docs/how-it-works.md). No screen is built from the
 inventory alone, and no behavior is guessed: what the study cannot
 establish from code gets flagged as unknown.
 
+**Port the code, not the doc** (Boulder, Dec 10, 2026): the studies are
+orientation only. Each Roku component is a direct translation of its
+named Android source files at current main, function by function; every
+Roku file header names the Android file(s) it translates and the base
+commit. Where the study and the code disagree, the code wins. Where
+BrightScript cannot do what the Kotlin does, the divergence is marked
+with a comment at the exact site. Before any port work starts, the
+Android checkout's HEAD is verified against the GitHub API head (the
+Dec 10 stale-alpha lesson).
+
 **Home layout device key — settled Dec 10, 2026 from the server contract**
 (core/player/home_layout.py): a layout is per profile, per screen, where
 a screen is a device id the client makes once and keeps (8–64 chars of
-[A-Za-z0-9_-]); "*" is the profile's shared layout, used when the user
-turns on "Sync this Home order with Web & TV". Android fetch/save uses
-the fixed string "android-phone" (its reset default "phone" is actually
-rejected by the server's id rule — an Android-side quirk, not a model to
-copy). Roku generates its own persistent screen id (e.g. "roku-" plus a
-kept random suffix, stored with the pairing record) and uses it for
-fetch, save, and reset. Roku is never labeled a phone.
+[A-Za-z0-9_-]); "*" is the profile's shared layout, used when a screen
+has no layout of its own. Roku generates its own persistent screen id
+("roku-" plus a kept random suffix, stored with the pairing record) and
+uses it for fetch, save, and reset. Roku is never labeled a phone.
+**Corrected Dec 10, 2026:** the current Android app does exactly this
+too — per-install ids ("android-tv-" / "android-phone-" + 12 hex chars,
+commit `fe9e07c`, with a one-time migration off the legacy
+`"android-phone"` key); the alpha's fixed-string behavior this note was
+written against no longer exists, and a no-device reset is *not*
+rejected — it resets the whole profile. Full mechanism in
+`docs/how-it-works.md` §3.2.
 
 ## Pairing (SoulSync Connect)
 
@@ -45,24 +59,55 @@ fetch, save, and reset. Roku is never labeled a phone.
 
 ## Shell
 
-- [ ] Left sidebar navigation (TV layout), focusable, glass/ink theme
+- [ ] Left sidebar navigation (TV layout), focusable, glass/ink theme —
+      destinations, order, and exact labels from the current app
+      ("Live Guide", "Your ratings", "Watching now", "Video playlists",
+      "Player Settings", "Users & Downloads")
+- [ ] Sidebar per-profile order/hidden state — WATCH/LISTEN sections are
+      arranged from the profile's `sidebar_order` / `sidebar_hidden`
+      layered over the server-wide `ServerPrefs` defaults
+      (how-it-works §2.3), not a fixed list
+- [ ] Sidebar customization (reorder / hide destinations, from Player
+      Settings)
 - [ ] D-pad spatial focus everywhere; no dead focus traps
-- [ ] Settings screen (paired server, profile, sign out / unpair)
+- [ ] Player Settings screen (paired server, profile, sign out / unpair) —
+      all six sections incl. the accent + canvas theme pickers
+      (how-it-works §2.4)
+- [ ] Notifications (bell in the Home HUD + sidebar footer, unread badge)
+- [ ] Downloads (sidebar footer) / Users & Downloads (admin variant)
 
 ## Home
 
-- [ ] Hero carousel
-- [ ] Rails (Continue Watching, Recently Added, and the shared layout)
-- [ ] Top 10 ranked badges
-- [ ] Home editor: show/hide + reorder rails, synced with web /player layout
+- [ ] Spotlight stage (focused-card backdrop + ambient color + metadata;
+      **no billboard, no rotation, no hero video** — TV Home is
+      `TvSpotlightHome`, see docs/pages/home.md)
+- [ ] Shelves per the server layout (Continue Watching, Recently Added,
+      per-library rows, collections, live guide, watchlist, …) with the
+      TV shelf set and limits from docs/pages/home.md §3
+- [ ] Sent to You row (pinned first) + Reviewed on Server row (pinned last)
+- [ ] TV focus model: white ring + scale, focus memory / anchor restore
+- [ ] Home editor: right-anchored dialog from the profile sheet —
+      show/hide + reorder rows, catalog-limited style chips, shared
+      toggle, save/reset per how-it-works §3.2
+- [ ] Per-page layouts (Movies / TV / Music / YouTube pages get the same
+      editor + `/api/player/page-layout/{page}` contract, how-it-works
+      §3.5)
 
 ## Movies & TV
 
 - [ ] Library browse (Movies, TV Shows)
+- [ ] Per-library pages (each movie/show library is its own page) +
+      Home Videos library pages
 - [ ] Detail screen: seasons & episodes, extras, notes
+- [ ] EpisodeDetail as its own page (not just a detail-screen section)
 - [ ] Person detail (cast & crew)
+- [ ] Collections: shelves on Home + the collection detail page
+- [ ] UnownedTitle + Request (titles the server doesn't own, with the
+      request flow)
+- [ ] Reviews/ratings on detail pages
 - [ ] Watchlist add/remove
 - [ ] Watching Now
+- [ ] Video playlists
 - [ ] Video playback: HLS + direct, seek, resume, progress sync to server
 
 ## Music
@@ -82,13 +127,24 @@ fetch, save, and reset. Roku is never labeled a phone.
 - [ ] Channel lineup + now-playing schedule (same schedule math as desktop:
       FNV-1a / mulberry32 parity where the Android TV app mirrors it)
 - [ ] Favorites
+- [ ] Guide commercials (the retro commercial breaks feature —
+      `commercials_enabled` / `commercials_era` / `commercials_mode` in
+      the profile settings)
       (No Reminders item: they do not exist in the Android app — Boulder
       confirmed Dec 10, 2026. Removed from scope.)
+
+## Social, shares & ratings
+
+- [ ] Shares: ShareDetail page, share inbox (Sent to You), comments
+- [ ] Your Ratings destination (sidebar; hidden for guest profiles)
+- [ ] Reviews/ratings surfaces on detail pages (also under Movies & TV)
 
 ## More
 
 - [ ] Calendar screen
-- [ ] Watch Party / Watching screen
+- [ ] Watch Party (its own destination — distinct from Watching Now)
+- [ ] Watching Now (its own destination — distinct from Watch Party)
+- [ ] Standalone Playlists destination (sidebar LISTEN section)
 - [ ] Search
 
 ## Known platform questions (investigate, do not cut)
@@ -97,6 +153,8 @@ fetch, save, and reset. Roku is never labeled a phone.
       limits may not allow a real equivalent. Verdict owed to Boulder.
 - [ ] Casting *from* the app (Android CastManager) — Roku has no equivalent
       sender role. Verdict owed to Boulder.
-- [ ] Downloads/Admin screens in the Android app — the paired device token
-      is playback-only by design; check what the TV app actually exposes
-      before porting anything here.
+- [ ] Downloads / Users & Downloads scope — the TV app does expose these
+      destinations (now listed under Shell); the paired device token is
+      playback-only by design, so which of their endpoints the token may
+      actually call is a server-enforcement question still open
+      (how-it-works §7 item 12). Verdict owed before building them.

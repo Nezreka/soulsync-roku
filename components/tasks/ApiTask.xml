@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  ApiTask — one authenticated SoulSync player-API call against the
+  paired server, the SceneGraph Task form of the Android
+  PlayerApiClient's request core (getJson / execute in
+  PlayerApiClient.kt + CertPinningOkHttp's Bearer injection).
+
+  The task reads the pairing itself from the vault
+  (source/connect/vault.brs): base URL = the record's
+  last_working_base_url, Authorization: Bearer <device_token>.
+  baseUrl / token input fields override the vault values when set
+  (the pairing flow's own calls keep using AdmitTask; this task is
+  for the paired player API).
+
+  Outcomes (MusicApiResult parity):
+    "success"     2xx; response holds the raw body, data the
+                  parsed JSON object (invalid when the body is
+                  not a JSON object)
+    "unauthorized" HTTP 401 whose body carries a revocation
+                  marker ("device_token_invalid" or
+                  "device_pick_expired") — MusicApiResult.
+                  DeviceRevoked per CertPinningOkHttp.isRevocation
+                  (Android main dece11d): the token is dead; the
+                  caller unpairs. A plain 401 is an http_error.
+                  Surfaced distinctly, never folded into it.
+    "http_error"  any other non-2xx, or a transport-level failure
+                  with a response code < 0 mapped by the server
+    "unreachable" no vault record, no base URL, or the transfer
+                  never completed inside the 10 s deadline
+
+  Certificate handling is AdmitTask's (see its header for the full
+  F1/F11 account): CA bundle + peer verification always, host
+  verification on Connect hostnames; pinningMode reports what was
+  enforced. The Android leaf-cert pin cannot be enforced through
+  roUrlTransfer; that limitation is platform, not a shortcut.
+-->
+<component name="ApiTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="operation" type="string" value="get" />
+    <field id="path" type="string" value="" />
+    <field id="body" type="string" value="" />
+    <field id="baseUrl" type="string" value="" />
+    <field id="token" type="string" value="" />
+    <field id="tag" type="string" value="" />
+    <!-- outputs -->
+    <field id="outcome" type="string" value="" />
+    <field id="httpCode" type="integer" value="0" />
+    <field id="response" type="string" value="" />
+    <field id="data" type="assocarray" />
+    <field id="pinningMode" type="string" value="" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/ApiTask.brs" />
+</component>

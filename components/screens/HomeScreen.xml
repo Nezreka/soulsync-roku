@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- HomeScreen: the TV player Home (TvSpotlightHome port).
+     Static chrome only: the canvas, the skeleton shown while
+     the primary trio loads (Android's cold-start skeleton, not
+     a spinner), the clock pill, and the editor child. The
+     spotlight stage and shelves are built by HomeScreen.brs
+     into pageGroup. -->
+<component name="HomeScreen" extends="Group">
+  <interface>
+    <!-- set true when the server revoked this device (a 401 with
+         a revocation marker — on the catalog call in the full or
+         revalidation paths, or on Continue Watching in the cached
+         fast path — or no vault record): the shell clears the
+         vault and returns to pairing -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- card activations for the shell: {destination, id,
+         season, episode, highlightTrackId, channelName} -->
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- shell chrome signals (top bar state) -->
+    <field id="hasHero" type="boolean" value="false" />
+    <field id="scrolled" type="boolean" value="false" />
+    <!-- the shell (profile sheet) opens the layout editor by
+         setting this once Home is up -->
+    <field id="openEditorInitially" type="boolean" value="false" onChange="onOpenEditorInitially" />
+    <function name="startHome" />
+    <function name="reloadHome" />
+    <function name="openEditor" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Group id="pageGroup" visible="false" />
+    <Group id="loadingGroup">
+      <Rectangle translation="[48,36]" width="1524" height="390" color="0x14141CFF" />
+      <Rectangle translation="[48,462]" width="210" height="24" color="0x14141CFF" />
+      <Rectangle translation="[48,502]" width="174" height="258" color="0x14141CFF" />
+      <Rectangle translation="[240,502]" width="174" height="258" color="0x14141CFF" />
+      <Rectangle translation="[432,502]" width="174" height="258" color="0x14141CFF" />
+      <Rectangle translation="[48,796]" width="210" height="24" color="0x14141CFF" />
+      <Rectangle translation="[48,836]" width="174" height="258" color="0x14141CFF" />
+      <Rectangle translation="[240,836]" width="174" height="258" color="0x14141CFF" />
+      <Rectangle translation="[432,836]" width="174" height="258" color="0x14141CFF" />
+    </Group>
+    <Group id="clockGroup" translation="[1330,27]">
+      <Rectangle width="242" height="44" color="0x00000057" />
+      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xF4F5F7EB" font="font:MediumSystemFont" text="" />
+    </Group>
+    <HomeEditor id="editor" visible="false" />
+  </children>
+  <script type="text/brightscript" uri="HomeScreen.brs" />
+</component>

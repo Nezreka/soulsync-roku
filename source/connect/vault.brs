@@ -147,3 +147,71 @@ function vaultClear() as boolean
     if sec = invalid then return false
     return vaultDeleteAll(sec)
 end function
+
+' ---------------------------------------------------------------
+' The persistent Home-layout screen id.
+'
+' Translation of PlayerDevicePrefs.layoutDeviceId
+' (PlayerDevicePrefs.kt, Android main dece11d): an install makes
+' its layout device id once and keeps it forever. Android's form
+' is "android-tv-"/"android-phone-" + 12 UUID hex chars; Roku's
+' settled form is "roku-" + 16 hex chars (a Roku decision, kept).
+' The server contract (SoulSync core/player/home_layout.py): "a
+' screen is a device id the player makes once and keeps" — the id
+' keys this screen's private home-layout row (fetch / save /
+' reset all carry it), and it must satisfy the server's rule
+' ^[A-Za-z0-9_-]{8,64}$. Roku's is "roku-" + 16 lowercase hex
+' chars from the Connect crypto entropy pool (hpkeMintFreshSeed
+' — the same gathered-entropy SHA-256 pool the pairing ephemeral
+' keys come from; see hpke.brs for the accepted no-CSPRNG
+' limitation).
+'
+' The id lives under its OWN registry key, deliberately NOT one
+' of the 9 pairing-record keys above: it is this screen's
+' identity, not part of the pairing, so vaultClear() must NOT
+' delete it — unpairing and re-pairing the same server keeps the
+' screen's layout row, exactly like "makes once and keeps" says.
+' ---------------------------------------------------------------
+
+function vaultScreenIdKey() as string
+    return "home_layout_screen_id"
+end function
+
+function vaultIsScreenId(s as string) as boolean
+    if len(s) <> 21 then return false
+    if left(s, 5) <> "roku-" then return false
+    for i = 6 to 21
+        c = mid(s, i, 1)
+        if (c < "0" or c > "9") and (c < "a" or c > "f") then return false
+    end for
+    return true
+end function
+
+' Return the stored screen id, generating and persisting one on
+' first use. The persist is a checked Write + Flush. If the
+' persist fails the generated id is still returned for this
+' session (the next launch will mint another and retry the
+' persist — a forked private layout row is the worst case, and
+' only until a persist lands). Returns "" only when no entropy
+' is available at all; callers must treat "" as "no screen id"
+' and skip layout calls that require one.
+function vaultScreenId() as string
+    sec = vaultSection()
+    if sec <> invalid
+        existing = vaultReadString(sec, vaultScreenIdKey())
+        if vaultIsScreenId(existing) then return existing
+    end if
+    bytes = hpkeMintFreshSeed(0, cxNewByteArray())
+    if bytes = invalid or bytes.Count() < 8 then return ""
+    id = "roku-" + left(cxHexEncode(bytes), 16)
+    if sec <> invalid
+        wrote = sec.Write(vaultScreenIdKey(), id)
+        flushed = sec.Flush()
+        ' Checked, per the header: a failed persist is not fatal
+        ' to this session's id, it just is not durable yet.
+        if not (wrote and flushed)
+            ' fall through and return the session id
+        end if
+    end if
+    return id
+end function
