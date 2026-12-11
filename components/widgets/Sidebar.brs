@@ -74,8 +74,9 @@
 '                until the admin names the server)
 '   weatherLabel: SidebarWeatherLabel's text ("" for none)
 '   weather:     sbParseWeather's AA — the sky's input;
-'                only a changed sky signature rebuilds the
-'                scene (see skySignature), never a landing
+'                only a changed discrete sky kind rebuilds
+'                the scene (see skySignature), never a
+'                landing on its own
 '   railHidden:  the shell's tvSidebarHidden
 '   current:     {dest, id, mediaType} — where the shell is
 ' The derivation (effective order/hidden, the model) runs
@@ -157,6 +158,12 @@ sub init()
     m.skyTimer.repeat = true
     m.skyTimer.observeField("fire", "onSkyTick")
     m.top.appendChild(m.skyTimer)
+    ' the shell can hide the whole sidebar without
+    ' collapsing it (MainScene's unpairToPairing): the
+    ' sky's timer follows the sidebar's own visibility,
+    ' so no hide path leaves the tick running against an
+    ' invisible tree (see onSidebarVisible)
+    m.top.observeField("visible", "onSidebarVisible")
 
     m.expanded = false
     m.railHidden = false
@@ -208,6 +215,9 @@ sub onModelData()
     if input.DoesExist("weatherLabel") then m.weatherLabel = hmPrimStr(input.weatherLabel)
     m.weather = invalid
     if input.DoesExist("weather") and rkType(input.weather) = "roAssociativeArray" then m.weather = input.weather
+    ' a landed snapshot supersedes the tick's cached
+    ' conditions even when it doesn't rebuild the sky
+    m.condStamp = ""
     sig = skySignature()
     if sig <> m.skySig
         m.skySig = sig
@@ -525,6 +535,20 @@ function collapseSidebar() as boolean
     return true
 end function
 
+' the sidebar's own visibility changed: the shell hides
+' it whole on session teardown (unpairToPairing) without
+' a collapse, and shows it again when the shell proceeds.
+' Hidden stops the sky tick whatever the drawer state;
+' shown resumes it only in the state expandSidebar /
+' rebuildSky would have started it in — never on its own.
+sub onSidebarVisible()
+    if not m.top.visible
+        m.skyTimer.control = "stop"
+    else if m.expanded and m.skyActive
+        m.skyTimer.control = "start"
+    end if
+end sub
+
 ' Focus lands where Android puts it: the active place's
 ' row (the model's focusIndex), the profile row never
 ' first.
@@ -729,6 +753,7 @@ sub skyInitState()
     m.skyT = 0.0
     m.cond = invalid
     m.mood = invalid
+    m.condStamp = ""
     m.skyNodes = {}
     m.propNodes = {}
     m.clouds = []
@@ -799,44 +824,22 @@ function skySpriteAt(uri as string, w as integer, h as integer, color as string)
     return { grp: g, poster: p }
 end function
 
-' what makes the scene rebuild: the weather fields the
-' scene reads + the holiday showing (its window rolling
-' over at the location's midnight rebuilds too). Temp is
-' NOT in it — the label carries temp on its own.
+' what makes the scene rebuild: the DISCRETE kind key
+' alone — sky kind, precip class, season, day/night,
+' holiday (skyKindKey: the same key the tick reseeds the
+' pools on; its holiday term rolls over at the window's
+' end, the location's midnight included). Continuous
+' fields (wind, gusts, direction, precip amount, cloud
+' cover) are NOT in it: a fetch that only moves those
+' retunes the standing pools through the tick's fresh
+' conditions, it never destroys and recreates the tree.
+' Temp is not in it either — the label carries temp on
+' its own.
 function skySignature() as string
     if m.weather = invalid then return ""
-    w = m.weather
-    parts = [w.scene]
-    parts.Push(skySigVal(w.weatherCode))
-    parts.Push(skySigVal(w.cloudCover))
-    parts.Push(skySigVal(w.windSpeed))
-    parts.Push(skySigVal(w.windGusts))
-    parts.Push(skySigVal(w.windDirection))
-    parts.Push(skySigVal(w.precipitation))
-    parts.Push(skySigVal(w.sunrise))
-    parts.Push(skySigVal(w.sunset))
-    parts.Push(skySigVal(w.latitude))
-    parts.Push(iplIntStr(w.utcOffsetSeconds))
-    if w.holidaysOn then parts.Push("hol") else parts.Push("nohol")
-    if w.isDayProvided then parts.Push("dayflag") else parts.Push("noclock")
-    h = sbWeatherHoliday(w, CreateObject("roDateTime").AsSeconds())
-    if h <> invalid
-        parts.Push(h.id)
-        if h.isDay then parts.Push("big") else parts.Push("week")
-    end if
-    out = ""
-    for each p in parts
-        out = out + p + "|"
-    end for
-    return out
-end function
-
-function skySigVal(v as dynamic) as string
-    if v = invalid then return "x"
-    t = rkType(v)
-    if t = "String" or t = "roString" then return v
-    if t = "Float" or t = "Double" then return Str(v)
-    return iplIntStr(v)
+    cond = sbSceneConditions(m.weather, CreateObject("roDateTime").AsSeconds())
+    if cond = invalid then return ""
+    return skyKindKey(cond)
 end function
 
 sub rebuildSky()
@@ -850,9 +853,11 @@ sub rebuildSky()
         return
     end if
     Rnd(0)
-    cond = sbSceneConditions(m.weather, CreateObject("roDateTime").AsSeconds())
+    nowSec = CreateObject("roDateTime").AsSeconds()
+    cond = sbSceneConditions(m.weather, nowSec)
     m.cond = cond
     m.mood = skyMood(cond)
+    m.condStamp = skyCondStamp(nowSec)
     buildSkyLayers(cond)
     m.lastKindKey = skyKindKey(cond)
     m.skyActive = true
@@ -1713,6 +1718,13 @@ sub placeDividerProps()
     end if
     y = sbListTop(m.hasProfile) + m.dividerY + sbDividerH() - m.scrollOffset
     m.dividerPropsGroup.translation = [0, y]
+    ' the props hang past the divider, so the group takes
+    ' the list viewport's own clip (in the group's local
+    ' space): without it they painted up to 60 px past
+    ' the viewport, anchored to a divider the clip had
+    ' already scrolled out of view
+    top = sbListTop(m.hasProfile)
+    m.dividerPropsGroup.clippingRect = [0, top - y, sbDrawerX() + sbDrawerW(), sbListBottom() - top]
     m.dividerPropsGroup.visible = y > sbListTop(m.hasProfile) - 60 and y < sbListBottom() + 60
 end sub
 
@@ -1805,14 +1817,45 @@ end sub
 ' Everything here moves or retunes nodes built at seed
 ' time; nothing is created or destroyed on a frame.
 
+' the tick's conditions stamp: the location's absolute
+' minute. sbSceneConditions reads the clock only through
+' the local date + minute (sbLocalDate / sbLocalMinutes),
+' so its result can only change when this stamp does —
+' or when a new snapshot lands (onModelData and
+' rebuildSky manage the stamp for that).
+function skyCondStamp(nowSec as longinteger) as string
+    if m.weather = invalid then return ""
+    off = m.weather.utcOffsetSeconds
+    dayNum = sbFloorDivL(nowSec + off, 86400&)
+    return iplIntStr(int(dayNum)) + ":" + iplIntStr(sbLocalMinutes(off, nowSec))
+end function
+
+' the tick's conditions, cached on the stamp: the full
+' recompute (the holiday calendar walk included) runs
+' once a minute and once per landing, not ~7x a second.
+function skyConditionsNow(nowSec as longinteger) as object
+    stamp = skyCondStamp(nowSec)
+    if m.cond <> invalid and stamp <> "" and m.condStamp = stamp then return m.cond
+    cond = sbSceneConditions(m.weather, nowSec)
+    m.cond = cond
+    m.mood = skyMood(cond)
+    m.condStamp = stamp
+    return cond
+end function
+
 sub onSkyTick()
+    ' any hide path stops the sky's work, not just the
+    ' collapse: if the shell hid the sidebar whole (the
+    ' unpair teardown), park the timer and stand down
+    if not m.top.visible
+        m.skyTimer.control = "stop"
+        return
+    end if
     if not m.skyActive or m.weather = invalid then return
     dt = 0.15
     m.skyT = m.skyT + dt
     t = m.skyT
-    cond = sbSceneConditions(m.weather, CreateObject("roDateTime").AsSeconds())
-    m.cond = cond
-    m.mood = skyMood(cond)
+    cond = skyConditionsNow(CreateObject("roDateTime").AsSeconds())
     key = skyKindKey(cond)
     if key <> m.lastKindKey
         m.lastKindKey = key
@@ -2043,9 +2086,44 @@ sub skyFrameStreams(cond as object, dt as double, t as double, gustSpeed as doub
     end for
 end sub
 
+' the moment's end, caught mid-flight: the front actors
+' no seed pass owns (the bats, the witch, the flock, the
+' glints) hide where they are, instead of freezing in
+' the air until the next rebuild. The seeded pools
+' (drifters, risers, ground fog) need no help here —
+' the kind key's holiday term flips in the same tick
+' and their reseeds stand them down.
+sub skyClearHolidayActors()
+    for each b in m.bats
+        if b.active
+            b.active = false
+            b.poster.visible = false
+        end if
+    end for
+    w = m.witchSt
+    if w <> invalid and w.active
+        w.active = false
+        w.poster.visible = false
+    end if
+    fl = m.flockSt
+    if fl <> invalid and fl.active
+        fl.active = false
+        fl.grp.visible = false
+    end if
+    for each gl in m.glints
+        if gl.active
+            gl.active = false
+            gl.poster.visible = false
+        end if
+    end for
+end sub
+
 sub skyFrameHoliday(cond as object, dt as double, t as double)
     hm = cond.holidayMoment
-    if hm = invalid then return
+    if hm = invalid
+        skyClearHolidayActors()
+        return
+    end if
     night = not cond.isDay
     ' drifters
     for each d in m.drifters

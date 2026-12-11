@@ -816,6 +816,28 @@ function sbIntOrNull(v as dynamic) as dynamic
     return invalid
 end function
 
+' JsonPrimitive.content (SidebarWeather.parse's units
+' read): the primitive's own text, whatever its kind —
+' a string as-is, a boolean as "true" / "false", a
+' number as its digits. invalid for non-primitives
+' (objects, arrays), where the Kotlin's cast fails and
+' the caller's default stands. (A JSON null parses to
+' invalid here and reads as absent; the Kotlin would
+' read JsonNull's content, "null" — a parse-level
+' divergence in the platform, not this helper.)
+function sbPrimitiveContent(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = rkType(v)
+    if t = "String" or t = "roString" then return v
+    if t = "Boolean"
+        if v then return "true"
+        return "false"
+    end if
+    if t = "Integer" or t = "LongInteger" then return iplIntStr(v)
+    if t = "Float" or t = "Double" then return Trim(Str(v))
+    return invalid
+end function
+
 ' SidebarWeather.parse (GET /api/weather): null when
 ' weather is off, not set up, or unreadable — the header
 ' then shows no label and there's no sky. The full snapshot
@@ -874,8 +896,9 @@ function sbParseWeather(data as dynamic) as dynamic
             end if
         end if
     end if
-    if data.DoesExist("units") and (rkType(data.units) = "String" or rkType(data.units) = "roString")
-        out.units = data.units
+    if data.DoesExist("units")
+        uc = sbPrimitiveContent(data.units)
+        if uc <> invalid then out.units = uc
     end if
     wc = sbIntOrNull(cur.weather_code)
     if wc <> invalid then out.weatherCode = int(wc)
@@ -1181,18 +1204,38 @@ end function
 
 ' RAIN_INTENSITY / SNOW_INTENSITY (WeatherScene.kt:82-107):
 ' the open-meteo code's share of a full sky. invalid when
-' the code isn't in the table.
+' the code isn't in the table. Branch chains, not AA
+' literals: sbSceneConditions runs these on the sky's
+' frame tick, and rebuilding the tables per call was
+' pure allocation churn — the values are the Kotlin's,
+' unchanged.
 function sbRainIntensity(code as integer) as dynamic
-    table = { "51": 0.2, "53": 0.3, "55": 0.42, "56": 0.25, "57": 0.42, "61": 0.4, "63": 0.65, "65": 0.95, "66": 0.45, "67": 0.8, "80": 0.45, "81": 0.72, "82": 1.0, "95": 0.75, "96": 0.85, "99": 1.0 }
-    key = iplIntStr(code)
-    if table.DoesExist(key) then return table[key]
+    if code = 51 then return 0.2
+    if code = 53 then return 0.3
+    if code = 55 then return 0.42
+    if code = 56 then return 0.25
+    if code = 57 then return 0.42
+    if code = 61 then return 0.4
+    if code = 63 then return 0.65
+    if code = 65 then return 0.95
+    if code = 66 then return 0.45
+    if code = 67 then return 0.8
+    if code = 80 then return 0.45
+    if code = 81 then return 0.72
+    if code = 82 then return 1.0
+    if code = 95 then return 0.75
+    if code = 96 then return 0.85
+    if code = 99 then return 1.0
     return invalid
 end function
 
 function sbSnowIntensity(code as integer) as dynamic
-    table = { "71": 0.3, "73": 0.58, "75": 0.92, "77": 0.25, "85": 0.5, "86": 0.9 }
-    key = iplIntStr(code)
-    if table.DoesExist(key) then return table[key]
+    if code = 71 then return 0.3
+    if code = 73 then return 0.58
+    if code = 75 then return 0.92
+    if code = 77 then return 0.25
+    if code = 85 then return 0.5
+    if code = 86 then return 0.9
     return invalid
 end function
 
@@ -1326,10 +1369,14 @@ function sbSceneConditions(weather as object, nowSec as longinteger) as dynamic
 
     windMph = 0.0
     if weather.windSpeed <> invalid and weather.windSpeed > 0.0 then windMph = weather.windSpeed
+    ' WeatherScene.kt:213: max(gusts ?: 0, speed ?: 0) —
+    ' no floor of its own (windMph above carries the
+    ' max(0, ...) the Kotlin gives it, gustMph doesn't)
     gustMph = 0.0
     if weather.windGusts <> invalid then gustMph = weather.windGusts
-    if weather.windSpeed <> invalid and weather.windSpeed > gustMph then gustMph = weather.windSpeed
-    if gustMph < 0.0 then gustMph = 0.0
+    spd0 = 0.0
+    if weather.windSpeed <> invalid then spd0 = weather.windSpeed
+    if spd0 > gustMph then gustMph = spd0
 
     coverInt = 0
     if weather.cloudCover <> invalid then coverInt = weather.cloudCover

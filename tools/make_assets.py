@@ -18,6 +18,10 @@ MaterialIconsOutlined-Regular.otf with their .codepoints files
 
 android draws the tv ui at 2 px per dp on a 1920x1080 frame (shield:
 density 320), the same frame roku fhd draws: every size here is dp x 2.
+
+the sky's illustrated props convert from webps vendored in
+tools/sky_sources/ (android's drawable-nodpi holiday art), so
+`--sky` regenerates byte-identical output without an android tree.
 """
 import os, re, sys
 from PIL import Image, ImageDraw, ImageFont
@@ -623,14 +627,21 @@ def sky():
             px[x, y] = (255, 255, 255, round(a * 255))
     rim.save(ui("prop_rim.png"), optimize=True)
     # the illustrated props are android's own art: convert the
-    # nodpi webps pixel-for-pixel
+    # nodpi webps pixel-for-pixel. the sources are vendored
+    # under tools/sky_sources/ so regeneration is reproducible
+    # anywhere; an android tree, when one is at hand, is only
+    # the fallback.
     res = None
-    for cand in (KOTLIN, os.path.join(KOTLIN, "android") if KOTLIN else "",
-                 os.path.expanduser("~/workspace/soulsync-mobile-app/android")):
-        p = os.path.join(cand, "app", "src", "main", "res", "drawable-nodpi") if cand else ""
-        if p and os.path.isfile(os.path.join(p, "holiday_sleigh.webp")):
-            res = p
-            break
+    vendored = os.path.join(ROOT, "tools", "sky_sources")
+    if os.path.isfile(os.path.join(vendored, "holiday_sleigh.webp")):
+        res = vendored
+    else:
+        for cand in (KOTLIN, os.path.join(KOTLIN, "android") if KOTLIN else "",
+                     os.path.expanduser("~/workspace/soulsync-mobile-app/android")):
+            p = os.path.join(cand, "app", "src", "main", "res", "drawable-nodpi") if cand else ""
+            if p and os.path.isfile(os.path.join(p, "holiday_sleigh.webp")):
+                res = p
+                break
     if res:
         for name in ("sleigh", "ornament_red", "ornament_blue", "lantern_1", "lantern_2",
                      "pumpkin_2", "pumpkin_3", "turkey_right", "turkey_left", "tree"):
