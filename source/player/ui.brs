@@ -170,6 +170,12 @@ function uiArt(url as string, x as integer, y as integer, w as integer, h as int
         ' artwork clips as an arc bite. Verified on
         ' Boulder's TV Dec 11 2026 via the gate.
         g.maskSize = [(w * 2) \ 3, (h * 2) \ 3]
+        ' 0.99, not 1.0: at exactly 1.0 the masked group is
+        ' composited directly and Boulder's TV paints the mask's
+        ' bounding square black behind the rounded art; below 1.0
+        ' it renders through a buffer and the corners come out
+        ' clear. Same fix the gate tiles needed (57f4f81, be00842).
+        g.opacity = 0.99
     end if
     g.translation = [x, y]
     if placeholder <> ""
