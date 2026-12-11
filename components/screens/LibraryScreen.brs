@@ -512,10 +512,10 @@ sub updateStage()
         m.stageInfo.removeChildIndex(0)
     end while
     if card = invalid
-        m.stageBackdrop.uri = ""
+        rkArt(m.stageBackdrop, "")
         return
     end if
-    m.stageBackdrop.uri = card.backdropUrl
+    rkArt(m.stageBackdrop, card.backdropUrl)
     entry = invalid
     if card.detailKind <> "" and card.detailId <> 0
         ekey = card.detailKind + ":" + iplIntStr(card.detailId)
@@ -537,7 +537,7 @@ sub updateStage()
         logo.width = 700
         logo.height = 90
         logo.loadDisplayMode = "scaleToFit"
-        logo.uri = logoUrl
+        rkArt(logo, logoUrl)
         m.stageInfo.appendChild(logo)
         y = y + 102
     else
@@ -734,7 +734,7 @@ function buildBrowseTile(card as object) as object
         poster.width = 197
         poster.height = 294
         poster.loadDisplayMode = "scaleToFill"
-        poster.uri = card.posterUrl
+        rkArt(poster, card.posterUrl)
         group.appendChild(poster)
     else
         initial = CreateObject("roSGNode", "Label")
@@ -1009,7 +1009,7 @@ sub buildCollections()
             p.width = 69
             p.height = 102
             p.loadDisplayMode = "scaleToFill"
-            p.uri = u
+            rkArt(p, u)
             g.appendChild(p)
             px = px + 78
         end for

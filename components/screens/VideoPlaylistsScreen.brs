@@ -390,7 +390,7 @@ function buildPlaylistRow(topY as integer, s as object, idx as integer) as objec
             p.width = 128
             p.height = 96
             p.loadDisplayMode = "scaleToFill"
-            p.uri = url
+            rkArt(p, url)
             cell.appendChild(p)
         end if
     end if
@@ -488,7 +488,7 @@ function buildItemRow(topY as integer, e as object, idx as integer) as object
             p.width = 128
             p.height = 72
             p.loadDisplayMode = "scaleToFill"
-            p.uri = url
+            rkArt(p, url)
             cell.appendChild(p)
         end if
     end if

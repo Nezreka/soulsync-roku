@@ -443,7 +443,7 @@ function buildTileRow(topY as integer, slice as object, rowIdx as integer) as ob
                 p.width = 156
                 p.height = 234
                 p.loadDisplayMode = "scaleToFill"
-                p.uri = url
+                rkArt(p, url)
                 cell.appendChild(p)
             end if
         end if
@@ -512,7 +512,7 @@ sub buildChoiceRows()
             p.width = 120
             p.height = 180
             p.loadDisplayMode = "scaleToFill"
-            p.uri = url
+            rkArt(p, url)
             tg.appendChild(p)
         end if
     end if

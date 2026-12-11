@@ -246,7 +246,7 @@ sub buildBackdrop()
         p.width = 1620
         p.height = 1080
         p.loadDisplayMode = "scaleToFill"
-        p.uri = url
+        rkArt(p, url)
         m.bgGroup.appendChild(p)
     end if
     shade = CreateObject("roSGNode", "Rectangle")
@@ -283,7 +283,7 @@ sub buildCard()
         av.width = 56
         av.height = 56
         av.loadDisplayMode = "scaleToFill"
-        av.uri = avatarUrl
+        rkArt(av, avatarUrl)
         g.appendChild(av)
     else if who.person.name <> ""
         ini = shLabel(ucase(left(who.person.name, 1)), cx, y, 56, 56, "font:MediumBoldSystemFont", "0xFFFFFFFF")
@@ -316,7 +316,7 @@ sub buildCard()
         pic.width = 520
         pic.height = 293
         pic.loadDisplayMode = "scaleToFill"
-        pic.uri = artUrl
+        rkArt(pic, artUrl)
         picG.appendChild(pic)
     end if
     if s.hasAt

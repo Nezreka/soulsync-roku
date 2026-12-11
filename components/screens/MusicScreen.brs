@@ -1191,7 +1191,7 @@ function buildSquareCard(item as object, w as integer) as object
     poster.width = w
     poster.height = w
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     badgeNode = invalid
     if item.badge <> ""
@@ -1253,7 +1253,7 @@ function buildStationCardNode(item as object) as object
         glow.height = h
         glow.loadDisplayMode = "scaleToFit"
         glow.opacity = 0.3
-        glow.uri = card.tiles[0]
+        rkArt(glow, card.tiles[0])
         g.appendChild(glow)
     end if
     ' mosaic: 2x2 when 4 tiles, else the first tile
@@ -1264,7 +1264,7 @@ function buildStationCardNode(item as object) as object
             p.height = 65
             p.loadDisplayMode = "scaleToFit"
             p.translation = [18 + (i mod 2) * 67, 21 + (i \ 2) * 67]
-            p.uri = card.tiles[i]
+            rkArt(p, card.tiles[i])
             g.appendChild(p)
         end for
     else if card.tiles.Count() > 0
@@ -1273,7 +1273,7 @@ function buildStationCardNode(item as object) as object
         p.height = 132
         p.loadDisplayMode = "scaleToFit"
         p.translation = [18, 21]
-        p.uri = card.tiles[0]
+        rkArt(p, card.tiles[0])
         g.appendChild(p)
     end if
     badgeBg = CreateObject("roSGNode", "Rectangle")
@@ -1336,7 +1336,7 @@ function buildHeroNode(item as object) as object
         poster.height = h
         poster.loadDisplayMode = "scaleToFit"
         poster.opacity = 0.35
-        poster.uri = art
+        rkArt(poster, art)
         g.appendChild(poster)
     end if
     badgeLab = CreateObject("roSGNode", "Label")
@@ -1406,7 +1406,7 @@ function buildTrackRowNode(item as object) as object
     poster.loadDisplayMode = "scaleToFit"
     art = ""
     if song.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, song.albumId)
-    if art <> "" then poster.uri = art
+    if art <> "" then rkArt(poster, art)
     g.appendChild(poster)
     title = CreateObject("roSGNode", "Label")
     title.translation = [96, 12]
@@ -1474,7 +1474,7 @@ function buildListRowNode(item as object) as object
     poster.height = 84
     poster.translation = [6, 6]
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     title = CreateObject("roSGNode", "Label")
     title.translation = [110, 14]

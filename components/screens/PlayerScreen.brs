@@ -850,7 +850,7 @@ sub showFace()
         m.hudGroup.visible = false
         m.audioTitle.text = item.title
         m.audioSubtitle.text = item.subtitle
-        if item.artwork <> "" then m.audioArt.uri = item.artwork
+        if item.artwork <> "" then rkArt(m.audioArt, item.artwork)
         paintAudioMeta()
         paintAudioQueue()
         paintTransport()

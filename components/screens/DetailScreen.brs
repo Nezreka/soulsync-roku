@@ -413,7 +413,7 @@ sub buildBackdrop()
     bd.width = 1264
     bd.height = 864
     bd.loadDisplayMode = "scaleToFill"
-    bd.uri = url
+    rkArt(bd, url)
     m.bgGroup.appendChild(bd)
     strips = [[356, 150, "FF"], [506, 130, "B0"], [636, 130, "5C"]]
     for each st in strips
@@ -452,7 +452,7 @@ sub buildHero()
         logo.width = 680
         logo.height = logoH
         logo.loadDisplayMode = "scaleToFit"
-        logo.uri = logoUrl
+        rkArt(logo, logoUrl)
         m.heroGroup.appendChild(logo)
         y = y + logoH + 14
     else
@@ -557,7 +557,7 @@ sub buildSeasonHero()
         logo.width = 486
         logo.height = 78
         logo.loadDisplayMode = "scaleToFit"
-        logo.uri = logoUrl
+        rkArt(logo, logoUrl)
         m.heroGroup.appendChild(logo)
         y = y + 90
     else
@@ -849,7 +849,7 @@ function buildSeasonsRow(topY as integer) as object
             p.width = 177
             p.height = 266
             p.loadDisplayMode = "scaleToFill"
-            p.uri = posterUrl
+            rkArt(p, posterUrl)
             cell.appendChild(p)
         end if
         border = buildDetailBorder(177, 266, m.theme.line, 2)
@@ -940,7 +940,7 @@ function buildCastRow(topY as integer) as object
             p.width = 129
             p.height = 129
             p.loadDisplayMode = "scaleToFill"
-            p.uri = photoUrl
+            rkArt(p, photoUrl)
             cell.appendChild(p)
         else
             ini = CreateObject("roSGNode", "Label")
@@ -1045,7 +1045,7 @@ function buildStripRow(topY as integer) as object
                 p.width = 312
                 p.height = 176
                 p.loadDisplayMode = "scaleToFill"
-                p.uri = stillUrl
+                rkArt(p, stillUrl)
                 cell.appendChild(p)
             end if
             state = vdEpisodeState(ep, todayKey)

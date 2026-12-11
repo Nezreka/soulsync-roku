@@ -316,7 +316,7 @@ function unCard(x as integer, art as string, caption as string) as object
     poster.width = 156
     poster.height = 234
     poster.loadDisplayMode = "scaleToZoom"
-    if art <> "" then poster.uri = art
+    if art <> "" then rkArt(poster, art)
     g.appendChild(poster)
     if caption <> ""
         lab = CreateObject("roSGNode", "Label")
@@ -345,7 +345,7 @@ sub buildListRows()
         bp.width = 1000
         bp.height = 300
         bp.loadDisplayMode = "scaleToZoom"
-        bp.uri = backdrop
+        rkArt(bp, backdrop)
         g.appendChild(bp)
     end if
     logo = ""
@@ -356,7 +356,7 @@ sub buildListRows()
         lp.width = 480
         lp.height = 100
         lp.loadDisplayMode = "scaleToFit"
-        lp.uri = hmResolveArtwork(m.baseUrl, logo)
+        rkArt(lp, hmResolveArtwork(m.baseUrl, logo))
         g.appendChild(lp)
     else
         g.appendChild(unLabel(t.title, 117, 236, 1200, 56, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
@@ -568,7 +568,7 @@ function addEpisodeRow(y as integer, ep as object) as integer
         sp.width = 184
         sp.height = 104
         sp.loadDisplayMode = "scaleToZoom"
-        sp.uri = hmResolveArtwork(m.baseUrl, ep.stillUrl)
+        rkArt(sp, hmResolveArtwork(m.baseUrl, ep.stillUrl))
         g.appendChild(sp)
     end if
     g.appendChild(unLabel("E" + iplIntStr(ep.episodeNumber), 330, 10, 90, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))

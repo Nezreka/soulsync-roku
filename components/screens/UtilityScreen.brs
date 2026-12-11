@@ -496,7 +496,7 @@ sub usAddCard(spec as object)
     if spec.DoesExist("artW") then artW = spec.artW
     if spec.DoesExist("art") and spec.art <> ""
         p = CreateObject("roSGNode", "Poster")
-        p.uri = spec.art
+        rkArt(p, spec.art)
         p.width = artW
         p.height = cardH - 16
         p.loadDisplayMode = "scaleToFill"
@@ -1529,7 +1529,7 @@ sub usAddGridRow(items as object)
         art = utWatchlistArt(item, m.baseUrl)
         if art <> ""
             p = CreateObject("roSGNode", "Poster")
-            p.uri = art
+            rkArt(p, art)
             p.width = 198
             p.height = 196
             p.loadDisplayMode = "scaleToFill"

@@ -98,6 +98,14 @@ sub init()
     m.refreshTimer.observeField("fire", "onRefreshTimer")
     m.top.appendChild(m.refreshTimer)
 
+    ' secondary calls land one by one: rebuild once for the batch, not
+    ' once per call (each rebuild is hundreds of nodes)
+    m.rebuildTimer = CreateObject("roSGNode", "Timer")
+    m.rebuildTimer.duration = 0.3
+    m.rebuildTimer.repeat = false
+    m.rebuildTimer.observeField("fire", "onRebuildTimer")
+    m.top.appendChild(m.rebuildTimer)
+
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -330,7 +338,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             m.settings = hmParseSettings(data)
             m.theme = thThemeFor(m.settings)
             applyTheme()
-            if m.loaded then buildContent(true)
+            if m.loaded then scheduleRebuild()
         end if
         return
     end if
@@ -376,7 +384,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             ' can't take goes back): show that, not the draft.
             if parsed.layout.rows.Count() > 0
                 m.layout = parsed.layout
-                if m.loaded then buildContent(true)
+                if m.loaded then scheduleRebuild()
             end if
         else
             ' A failed save — including a 2xx whose body won't
@@ -400,7 +408,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
                 m.layout = parsed.layout
                 m.layoutShared = (parsed.scope <> "device")
                 m.layoutCatalog = parsed.catalog
-                if m.loaded then buildContent(true)
+                if m.loaded then scheduleRebuild()
             end if
         end if
         return
@@ -412,7 +420,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     if tag = "watchlistRefetch"
         if outcome = "success"
             m.watchlist = hmParseWatchlistItems(data)
-            if m.loaded then buildContent(true)
+            if m.loaded then scheduleRebuild()
         end if
         return
     end if
@@ -426,7 +434,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             if tag = "podcasts" then m.podcasts = hmParsePodcasts(data)
             if tag = "audiobooks" then m.books = hmParseBooks(data)
             if tag = "discover" then m.discover = hmParseDiscoverPlaylists(data)
-            if m.loaded then buildContent(true)
+            if m.loaded then scheduleRebuild()
         else if tag = "albumsRecent"
             ' fetchRecentAlbums falls back to the album page
             fireLoadCall("albums")
@@ -438,7 +446,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     if m.refreshPending > 0 and (tag = "continue" or tag = "catalog" or tag = "layout")
         applyTrioResult(tag, outcome, data)
         m.refreshPending = m.refreshPending - 1
-        if m.refreshPending <= 0 and m.loaded and not m.revoked then buildContent(true)
+        if m.refreshPending <= 0 and m.loaded and not m.revoked then scheduleRebuild()
         return
     end if
 
@@ -602,6 +610,15 @@ end sub
 ' card key where possible) is restored — data refreshes land
 ' without yanking the user back to the top.
 
+sub scheduleRebuild()
+    m.rebuildTimer.control = "stop"
+    m.rebuildTimer.control = "start"
+end sub
+
+sub onRebuildTimer()
+    if m.loaded and not m.revoked then buildContent(true)
+end sub
+
 sub buildContent(preserveFocus as boolean)
     if not m.loaded then return
     dt = CreateObject("roDateTime")
@@ -739,7 +756,7 @@ function buildShelf(shelf as object, shelfIdx as integer, topY as integer) as ob
     x = 114
     for each card in shelf.cards
         tile = buildTile(card, tileW, tileH)
-        tile.translation = [x, 6]
+        tile.group.translation = [x, 6]
         rowGroup.appendChild(tile.group)
         tiles.Push(tile)
         x = x + tileW + 21
@@ -765,7 +782,7 @@ function buildTile(card as object, tileW as integer, tileH as integer) as object
         poster.width = tileW
         poster.height = tileH
         poster.loadDisplayMode = "scaleToFill"
-        poster.uri = card.posterUrl
+        rkArt(poster, card.posterUrl)
         group.appendChild(poster)
     else
         initial = CreateObject("roSGNode", "Label")
@@ -912,14 +929,14 @@ sub updateSpotlight()
         m.stageInfo.removeChildIndex(0)
     end while
     if card = invalid
-        m.stageBackdrop.uri = ""
+        rkArt(m.stageBackdrop, "")
         m.stageBackdrop.visible = false
         return
     end if
     art = card.backdropUrl
     if art = "" then art = card.posterUrl
     m.stageBackdrop.visible = art <> ""
-    if art <> "" then m.stageBackdrop.uri = art
+    if art <> "" then rkArt(m.stageBackdrop, art)
 
     ' enrichment: overview/cast from the detail fetch, the logo
     ' from the logos map — both keyed like Android's caches
@@ -966,7 +983,7 @@ sub updateSpotlight()
         logo.width = 780
         logo.height = 99
         logo.loadDisplayMode = "scaleToFit"
-        logo.uri = logoUrl
+        rkArt(logo, logoUrl)
         m.stageInfo.appendChild(logo)
     else
         title = CreateObject("roSGNode", "Label")

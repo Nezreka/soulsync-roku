@@ -275,7 +275,7 @@ sub buildProfileRow()
     poster.loadWidth = 78
     poster.loadHeight = 78
     poster.loadDisplayMode = "scaleToFill"
-    poster.uri = m.avatarUrl
+    rkArt(poster, m.avatarUrl)
     poster.visible = m.avatarUrl <> ""
     g.appendChild(poster)
     name = makeLabel(69, 0, 240, 60, m.profileName, "font:SmallBoldSystemFont", "0xFFFFFFFF")
@@ -425,7 +425,7 @@ sub buildPill()
         poster.loadWidth = 78
         poster.loadHeight = 78
         poster.loadDisplayMode = "scaleToFill"
-        poster.uri = m.avatarUrl
+        rkArt(poster, m.avatarUrl)
         poster.visible = m.avatarUrl <> ""
         m.pillGroup.appendChild(poster)
         y = y + 39 + 21

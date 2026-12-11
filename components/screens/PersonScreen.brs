@@ -390,7 +390,7 @@ function buildHeaderRow(topY as integer) as object
         p.width = 168
         p.height = 168
         p.loadDisplayMode = "scaleToFill"
-        p.uri = photoUrl
+        rkArt(p, photoUrl)
         g.appendChild(p)
     else if name <> ""
         ini = psLabel(ucase(left(name, 1)), 117, 0, 168, 168, "font:LargeBoldSystemFont", m.theme.text_secondary)
@@ -460,7 +460,7 @@ function buildPosterCell(item as object, x as integer, w as integer, h as intege
         p.width = w
         p.height = h
         p.loadDisplayMode = "scaleToFill"
-        p.uri = artUrl
+        rkArt(p, artUrl)
         cell.appendChild(p)
     end if
     if owned
@@ -706,7 +706,7 @@ function buildFilmListRow(topY as integer, c as object) as object
         p.width = 72
         p.height = 108
         p.loadDisplayMode = "scaleToFill"
-        p.uri = art
+        rkArt(p, art)
         cell.appendChild(p)
     end if
     cell.appendChild(psLabel(c.title, 96, 10, 1100, 34, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
@@ -748,7 +748,7 @@ function buildCollabRow(topY as integer, collabs as object) as object
             poster.width = 129
             poster.height = 129
             poster.loadDisplayMode = "scaleToFill"
-            poster.uri = photoUrl
+            rkArt(poster, photoUrl)
             cell.appendChild(poster)
         else
             ini = psLabel(ucase(left(p.name, 1)), 13, 0, 129, 129, "font:LargeBoldSystemFont", m.theme.text_secondary)
@@ -975,7 +975,7 @@ sub renderViewer()
         p.width = 1200
         p.height = 860
         p.loadDisplayMode = "scaleToFit"
-        p.uri = url
+        rkArt(p, url)
         m.viewerGroup.appendChild(p)
     end if
     caption = im.title

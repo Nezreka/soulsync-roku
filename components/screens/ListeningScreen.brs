@@ -869,7 +869,7 @@ function buildSquareCard(item as object, w as integer) as object
     poster.width = w
     poster.height = w
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     if item.fraction > 0.0 and not item.done then addProgressBar(g, 8, w - 12, w - 16, item.fraction)
     if item.done then addWatchedCheck(g, w - 29, 7)
@@ -912,7 +912,7 @@ function buildWideCard(item as object) as object
     poster.width = w
     poster.height = artH
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     if item.fraction > 0.0 then addProgressBar(g, 8, artH - 12, w - 16, item.fraction)
     if item.done then addWatchedCheck(g, w - 29, 7)
@@ -958,7 +958,7 @@ function buildYtListRowNode(item as object) as object
     poster.height = 68
     poster.translation = [10, 10]
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     if item.fraction > 0.0
         track = CreateObject("roSGNode", "Rectangle")
@@ -1035,7 +1035,7 @@ sub addYtHeroRow(v as object)
         poster.height = h
         poster.loadDisplayMode = "scaleToFill"
         poster.opacity = 0.35
-        poster.uri = art
+        rkArt(poster, art)
         g.appendChild(poster)
     end if
     eyebrow = CreateObject("roSGNode", "Label")
@@ -1092,7 +1092,7 @@ sub addListenHeroRow(art as string, eyebrow as string, title as string, lines as
         poster.height = 200
         poster.translation = [0, 6]
         poster.loadDisplayMode = "scaleToFit"
-        poster.uri = art
+        rkArt(poster, art)
         g.appendChild(poster)
     end if
     x = 230

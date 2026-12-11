@@ -366,6 +366,7 @@ sub refreshShellState()
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
+    rkPublishArtAccess(m.baseUrl, record.device_token)
     m.settingsAttempt = 0
     m.profilesTried = false
     fireShellApi("sbSettings", "/api/player/settings")
@@ -2812,3 +2813,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     return false
 end function
+
+' every screen's artwork posters read these (rkArt, nodeutil.brs): the
+' server whose image routes get the device token, and the token
+sub rkPublishArtAccess(base as string, token as string)
+    if not m.global.hasField("rkBase") then m.global.addFields({ rkBase: "", rkToken: "" })
+    m.global.rkToken = token
+    m.global.rkBase = base
+end sub

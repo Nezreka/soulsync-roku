@@ -632,7 +632,7 @@ function ssPosterCell(item as object, x as integer, w as integer, h as integer, 
         p.width = w
         p.height = h
         p.loadDisplayMode = "scaleToFill"
-        p.uri = artUrl
+        rkArt(p, artUrl)
         cell.appendChild(p)
     end if
     if progress >= 0
@@ -1124,7 +1124,7 @@ function ssSongRow(y as integer, s as object) as object
         p.width = 56
         p.height = 56
         p.loadDisplayMode = "scaleToFill"
-        p.uri = art
+        rkArt(p, art)
         g.appendChild(p)
     end if
     g.appendChild(ssLabel(s.title, 190, 6, 1000, 28, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
@@ -1188,7 +1188,7 @@ function buildLinkRows(y as integer) as object
             p.width = 104
             p.height = 104
             p.loadDisplayMode = "scaleToFill"
-            p.uri = art
+            rkArt(p, art)
             g.appendChild(p)
         end if
         g.appendChild(ssLabel(seLinkEyebrow(link), 245, 2, 900, 24, "font:SmallBoldSystemFont", m.theme.accent_light))

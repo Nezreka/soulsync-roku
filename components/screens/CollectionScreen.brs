@@ -307,7 +307,7 @@ function buildGridRow(topY as integer, slice as object) as object
             p.width = 156
             p.height = 234
             p.loadDisplayMode = "scaleToFill"
-            p.uri = item.poster
+            rkArt(p, item.poster)
             cell.appendChild(p)
         end if
         ring = buildBorder(156, 234, "0xFFFFFFFF", 4)

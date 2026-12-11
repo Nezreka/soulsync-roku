@@ -570,7 +570,7 @@ sub addHeroPoster(x as integer, y as integer, w as integer, h as integer, uri as
         poster.width = w
         poster.height = h
         poster.loadDisplayMode = "scaleToFit"
-        poster.uri = uri
+        rkArt(poster, uri)
         m.heroGroup.appendChild(poster)
     end if
 end sub
@@ -889,7 +889,7 @@ function buildDetailSquareCard(item as object, w as integer) as object
     poster.width = w
     poster.height = w
     poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then poster.uri = item.art
+    if item.art <> "" then rkArt(poster, item.art)
     g.appendChild(poster)
     border = buildDetailBorder(w, w, "0xFFFFFFEB", 3)
     g.appendChild(border)
@@ -1022,7 +1022,7 @@ function buildTopTrackRowNode(item as object) as object
     poster.loadDisplayMode = "scaleToFit"
     art = hmResolveArtwork(m.baseUrl, t.imageUrl)
     if art = "" and t.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, t.albumId)
-    if art <> "" then poster.uri = art
+    if art <> "" then rkArt(poster, art)
     g.appendChild(poster)
     title = CreateObject("roSGNode", "Label")
     title.translation = [130, 12]
@@ -1206,7 +1206,7 @@ function buildPlaylistTrackRowNode(item as object) as object
     poster.loadDisplayMode = "scaleToFit"
     art = item.cover
     if art = "" and s.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, s.albumId)
-    if art <> "" then poster.uri = art
+    if art <> "" then rkArt(poster, art)
     g.appendChild(poster)
     title = CreateObject("roSGNode", "Label")
     title.translation = [96, 12]

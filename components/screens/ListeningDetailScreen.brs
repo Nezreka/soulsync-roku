@@ -586,7 +586,7 @@ sub addHeroPoster(x as integer, y as integer, w as integer, h as integer, uri as
         poster.width = w
         poster.height = h
         poster.loadDisplayMode = "scaleToFit"
-        poster.uri = uri
+        rkArt(poster, uri)
         m.heroGroup.appendChild(poster)
     end if
 end sub
@@ -1121,7 +1121,7 @@ sub buildYtHero()
         end for
         if newest <> invalid then backdrop = hmResolveArtwork(m.baseUrl, newest.thumbnail)
     end if
-    m.backdropPoster.uri = backdrop
+    rkArt(m.backdropPoster, backdrop)
     buildTabsRow(30)
     top = 40
     if m.seasons.Count() > 0 then top = 100
@@ -1339,7 +1339,7 @@ function buildSeasonCard(s as object, w as integer) as object
     poster.height = 266
     poster.loadDisplayMode = "scaleToFit"
     uri = ytSeasonPoster(s)
-    if uri <> "" then poster.uri = uri
+    if uri <> "" then rkArt(poster, uri)
     g.appendChild(poster)
     allW = s.episodes.Count() > 0
     for each ep in s.episodes
@@ -1420,7 +1420,7 @@ function buildStripCard(ep as object, w as integer) as object
         poster.height = 155
         poster.loadDisplayMode = "scaleToFit"
         uri = hmResolveArtwork(m.baseUrl, v.thumbnail)
-        if uri <> "" then poster.uri = uri
+        if uri <> "" then rkArt(poster, uri)
         g.appendChild(poster)
     end if
     if ep.watched
@@ -1762,7 +1762,7 @@ sub buildPodcastHero()
         m.actionIdx = 0
         layoutActions(93, 360)
         styleActions()
-        m.backdropPoster.uri = hmResolveArtwork(m.baseUrl, failArt)
+        rkArt(m.backdropPoster, hmResolveArtwork(m.baseUrl, failArt))
         return
     end if
     if subAA = invalid then return
@@ -1776,7 +1776,7 @@ sub buildPodcastHero()
     else
         art = hmResolveArtwork(m.baseUrl, subAA.artworkUrl)
     end if
-    m.backdropPoster.uri = art
+    rkArt(m.backdropPoster, art)
     addHeroPoster(93, 40, 220, 220, art)
     addHeroLabel(345, 44, 400, 22, "font:SmallestBoldSystemFont", m.theme.accent_light, "PODCAST")
     addHeroLabel(345, 70, 1150, 44, "font:LargeBoldSystemFont", m.theme.text_primary, subAA.title)
@@ -1918,7 +1918,7 @@ function buildEpisodeRowNode(ep as object, inProg as object) as object
         poster.height = 76
         poster.translation = [10, 10]
         poster.loadDisplayMode = "scaleToFit"
-        poster.uri = art
+        rkArt(poster, art)
         g.appendChild(poster)
     end if
     if playedNow
@@ -2134,7 +2134,7 @@ sub buildBookHero()
     book = m.book
     if book = invalid then return
     cover = hmResolveArtwork(m.baseUrl, book.coverUrl)
-    m.backdropPoster.uri = cover
+    rkArt(m.backdropPoster, cover)
     addHeroPoster(93, 40, 236, 236, cover)
     eyebrow = lnSeriesLine(book)
     tx = 361
@@ -2273,7 +2273,7 @@ function buildBookCard(item as object, w as integer) as object
     poster.height = w
     poster.loadDisplayMode = "scaleToFit"
     uri = hmResolveArtwork(m.baseUrl, b.coverUrl)
-    if uri <> "" then poster.uri = uri
+    if uri <> "" then rkArt(poster, uri)
     g.appendChild(poster)
     here = (item.kind = "seriesbook" and b.asin = m.book.asin)
     seq = lnSequenceNumber(b.seriesSequence)
