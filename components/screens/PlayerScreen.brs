@@ -228,7 +228,11 @@ sub init()
     m.video.observeField("position", "onVideoPosition")
     m.tickTimer.observeField("fire", "onTick")
     m.hudTimer.observeField("fire", "onHudTimer")
-    m.top.observeField("playRequest", "onPlayRequestField")
+    ' playRequest is observed from startPlayer on, not here: the shell
+    ' sets the field and then calls startPlayer, which begins it; an
+    ' observer from init could fire after that and start the same
+    ' request a second time (two progress asks, the second landing on
+    ' the playable start's pendingStart: beginWith via=invalid crash)
 end sub
 
 sub onThemeData()
@@ -265,6 +269,7 @@ sub startPlayer()
     if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
     req = m.top.playRequest
     if req <> invalid then beginRequest(req)
+    m.top.observeField("playRequest", "onPlayRequestField")
     m.tickTimer.control = "start"
 end sub
 
@@ -414,7 +419,7 @@ sub startItem(item as object, via as string)
         beginWith(item, item.resumeMs, via)
     else
         ' fetch the saved point first; the loading face shows
-        m.pendingStart = { item: item, via: via, seq: m.attempt }
+        m.pendingStart = { kind: "progress", item: item, via: via, seq: m.attempt }
         showLoading(true)
         fireApi("progress", "get", pbProgressPath(item), "", m.attempt)
     end if
@@ -909,6 +914,9 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
     if tag = "progress"
         pend = m.pendingStart
         if pend = invalid or seq <> m.attempt then return
+        ' only the saved-point ask's own pending start: a playable
+        ' re-ask or a choice parks a different shape (no via)
+        if not pend.DoesExist("kind") or pend.kind <> "progress" then return
         m.pendingStart = invalid
         showLoading(false)
         saved = 0&
@@ -1166,6 +1174,8 @@ sub onVideoError()
     end if
     msg = "Playback error"
     if m.video.errorMsg <> invalid and m.video.errorMsg <> "" then msg = m.video.errorMsg
+    ' the node's own words on the debug console (no url: it carries the token)
+    print "[player] video error "; m.video.errorCode; " "; msg
     showCenter(msg)
     if item <> invalid and item.isVideo then showHud(true)
 end sub
