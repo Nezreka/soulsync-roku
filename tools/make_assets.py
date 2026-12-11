@@ -23,7 +23,7 @@ import os, re, sys
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONTS, KOTLIN = sys.argv[1], sys.argv[2]
+FONTS, KOTLIN = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ("", "")
 SS = 4  # supersampling for smooth edges
 
 
@@ -225,9 +225,429 @@ def radial(path, n=512):
     im.save(path, optimize=True)
 
 
+# ---------------------------------------------------------------- sky
+# the sidebar's ambient layer (SidebarSky / WeatherScene /
+# HolidayScene / SidebarHolidayProps): android bakes its sprites
+# at runtime into offscreen bitmaps and blurs them; roku has no
+# runtime baking, so the same sprites are baked here instead.
+# white-alpha sprites are tinted on the box with blendColor,
+# exactly like the icons. sizes are the android canvas units
+# (dp) x 2, the frame the whole port draws at.
+import math, random
+from PIL import ImageFilter
+
+
+def _radial_tile(size, stops):
+    """an RGBA disc: white, alpha by radial stops [(t, a), ...]"""
+    im = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    px = im.load()
+    c = (size - 1) / 2.0
+    for y in range(size):
+        for x in range(size):
+            d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            a = 0.0
+            for (t0, a0), (t1, a1) in zip(stops, stops[1:]):
+                if t0 <= d <= t1:
+                    a = a0 + (a1 - a0) * (0 if t1 == t0 else (d - t0) / (t1 - t0))
+                    break
+            px[x, y] = (255, 255, 255, round(a * 255))
+    return im
+
+
+def _puff_sprite(w, h, puffs, flat, blur, seed):
+    """SceneCanvas.puffSprite: soft radial puffs stamped in an
+    ellipse, then blurred so no single puff shows"""
+    rng = random.Random(seed)
+    tile = _radial_tile(128, [(0, 0.5), (0.55, 0.2), (1, 0.0)])
+    im = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    sy = 1.0 - 0.45 * (1.0 - flat)
+    for _ in range(puffs):
+        a = rng.random() * math.pi * 2.0
+        rr = math.sqrt(rng.random())
+        x = w / 2.0 + math.cos(a) * rr * w * 0.34
+        y = h * 0.55 + math.sin(a) * rr * h * 0.16 * flat - (1.0 - rr) * h * 0.1 * flat
+        r = (h * 0.18 + (h * 0.36 - h * 0.18) * rng.random()) * (1.0 - rr * 0.3)
+        d = max(4, int(r * 2))
+        stamp = tile.resize((d, max(4, int(d * sy))), Image.LANCZOS)
+        im.alpha_composite(stamp, (int(x - d / 2), int(y - d * sy / 2)))
+    return im.filter(ImageFilter.GaussianBlur(blur))
+
+
+def _quad(p0, p1, p2, n=14):
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * p2[0]
+        y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * p2[1]
+        pts.append((x, y))
+    return pts
+
+
+def _vgrad(w, h, stops, rgb=(255, 255, 255)):
+    """vertical alpha ramp [(t, a), ...] as an RGBA strip"""
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(h):
+        t = y / (h - 1)
+        a = stops[-1][1]
+        for (t0, a0), (t1, a1) in zip(stops, stops[1:]):
+            if t0 <= t <= t1:
+                a = a0 + (a1 - a0) * (0 if t1 == t0 else (t - t0) / (t1 - t0))
+                break
+        for x in range(w):
+            px[x, y] = (rgb[0], rgb[1], rgb[2], round(a * 255))
+    return im
+
+
+def _leaf(path, fill, rib):
+    """SceneCanvas.leafSprite: pointed both ends, with a midrib.
+    baked at 4x the 28x16 dp sprite"""
+    S = 4
+    im = Image.new("RGBA", (28 * S, 16 * S), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    pts = _quad((2 * S, 8 * S), (12 * S, -1 * S), (26 * S, 8 * S))
+    pts += _quad((26 * S, 8 * S), (12 * S, 17 * S), (2 * S, 8 * S))
+    dr.polygon(pts, fill=fill + (255,))
+    dr.line([(3 * S, 8 * S), (25 * S, 8 * S)], fill=rib, width=max(2, S // 2))
+    im.save(path, optimize=True)
+
+
+def _bat(path, flap):
+    """HolidayScene.batPath at s = 44 px: scalloped wings, little
+    ears, dark with a warm rim (the rim alpha is baked mid-range;
+    the box fades the whole sprite at the sky's edges)"""
+    s = 44.0
+    lift = flap * s * 0.55
+    W, H, OX, OY = 200, 150, 100.0, 70.0
+
+    def P(x, y):
+        return (OX + x, OY + y)
+
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    fill = (12, 8, 18, 240)
+    rim = (255, 176, 120, 70)
+    for side in (1, -1):
+        pts = [P(0, -s * 0.12)]
+        pts += [P(x, y) for x, y in _quad((0, -s * 0.12), (side * s * 0.5, -lift - s * 0.32), (side * s, -lift))]
+        pts += [P(x, y) for x, y in _quad((side * s, -lift), (side * s * 0.82, -lift * 0.5 + s * 0.18), (side * s * 0.66, -lift * 0.35 + s * 0.12))]
+        pts += [P(x, y) for x, y in _quad((side * s * 0.66, -lift * 0.35 + s * 0.12), (side * s * 0.54, -lift * 0.2 + s * 0.26), (side * s * 0.36, s * 0.14))]
+        pts += [P(x, y) for x, y in _quad((side * s * 0.36, s * 0.14), (side * s * 0.2, s * 0.04), (0, s * 0.2))]
+        dr.polygon(pts, fill=fill, outline=rim)
+    dr.ellipse([P(-s * 0.13, -s * 0.26), P(s * 0.13, s * 0.26)], fill=fill)
+    for side in (1, -1):
+        dr.polygon([P(side * s * 0.1, -s * 0.2), P(side * s * 0.07, -s * 0.4), P(side * s * 0.01, -s * 0.22)], fill=fill)
+    im.save(path, optimize=True)
+
+
+def _witch(path):
+    """HolidayScene.drawWitch's silhouette at s = 44 px, x2"""
+    s = 44.0
+    K = 2.0
+    W, H, OX, OY = 352, 208, 176.0, 158.0
+
+    def P(x, y):
+        return (OX + x * K, OY + y * K)
+
+    def poly(pts, close=True):
+        return [P(x, y) for x, y in pts]
+
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    fill = (12, 8, 18, 240)
+    # broom handle + bristles
+    dr.polygon(poly([(-s * 1.35, -s * 0.02), (s * 0.9, s * 0.08), (s * 0.9, s * 0.18), (-s * 1.35, s * 0.06)]), fill=fill)
+    pts = [P(s * 0.82, s * 0.02), P(s * 1.55, -s * 0.22)]
+    pts += [P(x, y) for x, y in _quad((s * 1.55, -s * 0.22), (s * 1.72, s * 0.14), (s * 1.55, s * 0.5))]
+    pts += [P(s * 0.82, s * 0.24)]
+    dr.polygon(pts, fill=fill)
+    # cloak
+    pts = [P(s * 0.42, s * 0.12)]
+    pts += [P(x, y) for x, y in _quad((s * 0.42, s * 0.12), (s * 0.5, -s * 0.5), (s * 0.02, -s * 0.86))]
+    pts += [P(-s * 0.22, -s * 0.78)]
+    pts += [P(x, y) for x, y in _quad((-s * 0.22, -s * 0.78), (-s * 0.3, -s * 0.3), (-s * 0.36, s * 0.1))]
+    dr.polygon(pts, fill=fill)
+    # cape streaming back
+    pts = [P(s * 0.05, -s * 0.8)]
+    pts += [P(x, y) for x, y in _quad((s * 0.05, -s * 0.8), (s * 0.75, -s * 0.78), (s * 1.15, -s * 0.36))]
+    pts += [P(x, y) for x, y in _quad((s * 1.15, -s * 0.36), (s * 0.7, -s * 0.28), (s * 0.36, -s * 0.12))]
+    dr.polygon(pts, fill=fill)
+    # head, hat brim, bent point, boot
+    dr.ellipse([P(-s * 0.19, -s * 1.15), P(s * 0.15, -s * 0.81)], fill=fill)
+    dr.polygon(poly([(-s * 0.4, -s * 1.08), (s * 0.36, -s * 1.12), (s * 0.3, -s * 1.02), (-s * 0.4, -s * 1.0)]), fill=fill)
+    pts = [P(-s * 0.2, -s * 1.08)]
+    pts += [P(x, y) for x, y in _quad((-s * 0.2, -s * 1.08), (-s * 0.05, -s * 1.55), (s * 0.45, -s * 1.8))]
+    pts += [P(x, y) for x, y in _quad((s * 0.45, -s * 1.8), (s * 0.2, -s * 1.45), (s * 0.2, -s * 1.1))]
+    dr.polygon(pts, fill=fill)
+    dr.polygon(poly([(-s * 0.2, s * 0.08), (-s * 0.62, s * 0.36), (-s * 0.48, s * 0.42), (-s * 0.06, s * 0.18)]), fill=fill)
+    im.save(path, optimize=True)
+
+
+def sky():
+    ui = lambda n: out("images", "ui", n)
+    # soft dot (SceneCanvas.softDot): stars, flakes, embers, glows
+    _radial_tile(64, [(0, 1.0), (0.35, 0.6), (1, 0.0)]).save(ui("sky_dot.png"), optimize=True)
+    # clouds / stratus / fog banks (WeatherScene's sprite sizes, dp x 2)
+    _puff_sprite(720, 300, 22, 1.0, 10, 11).save(ui("sky_puff.png"), optimize=True)
+    _puff_sprite(840, 240, 26, 0.45, 12, 23).save(ui("sky_stratus.png"), optimize=True)
+    _puff_sprite(1040, 220, 30, 0.3, 14, 37).save(ui("sky_fog.png"), optimize=True)
+    # rain streak: transparent tail into a bright head
+    _vgrad(8, 128, [(0, 0.0), (0.7, 0.55), (1, 1.0)]).save(ui("sky_streak.png"), optimize=True)
+    # a reversed vertical ramp (ceiling / washes) and the sky scrim
+    _vgrad(4, 512, [(0, 1.0), (1, 0.0)]).save(ui("sky_grad_vr.png"), optimize=True)
+    _vgrad(4, 512, [(0, 0.0), (0.45, 0.31), (1, 1.0)]).save(ui("sky_scrim.png"), optimize=True)
+    # the star field: 55 dots, thicker toward the top (pow 1.5 x 0.82)
+    rng = random.Random(41)
+    sf = Image.new("RGBA", (528, 904), (255, 255, 255, 0))
+    tile = _radial_tile(32, [(0, 1.0), (0.35, 0.6), (1, 0.0)])
+    for _ in range(55):
+        bright = rng.random() < 0.16
+        r = rng.uniform(1.8, 2.8) if bright else rng.uniform(0.7, 1.4)
+        a = rng.uniform(0.6, 0.95) if bright else rng.uniform(0.3, 0.6)
+        x = rng.uniform(0, 528)
+        y = (rng.random() ** 1.5) * 904 * 0.82
+        d = max(4, int(r * 2 * 2.4))
+        dot = tile.resize((d, d), Image.LANCZOS)
+        alpha = dot.split()[3].point(lambda v: int(v * a))
+        dot.putalpha(alpha)
+        sf.alpha_composite(dot, (int(x - d / 2), int(y - d / 2)))
+    sf.save(ui("sky_starfield.png"), optimize=True)
+    # sun rays: seven faint triangles fanning down from the sun
+    rays = Image.new("RGBA", (1056, 800), (255, 255, 255, 0))
+    dr = ImageDraw.Draw(rays)
+    for i in range(7):
+        ang = math.pi / 2.0 + (i - 3) * 0.2
+        spread = 0.035 + (i % 3) * 0.012
+        L = 780.0
+        dr.polygon([(528, 0),
+                    (528 + math.cos(ang - spread) * L, math.sin(ang - spread) * L),
+                    (528 + math.cos(ang + spread) * L, math.sin(ang + spread) * L)], fill=(255, 255, 255, 120))
+    fade = _vgrad(1056, 800, [(0, 1.0), (1, 0.0)])
+    rays.putalpha(Image.composite(rays.split()[3], Image.new("L", (1056, 800), 0), fade.split()[3]))
+    rays = rays.filter(ImageFilter.GaussianBlur(3))
+    rays.save(ui("sky_rays.png"), optimize=True)
+    # a wind ribbon: a soft horizontal streak, pointed at both ends
+    st = Image.new("RGBA", (480, 48), (255, 255, 255, 0))
+    px = st.load()
+    for y in range(48):
+        for x in range(480):
+            ax = (math.sin(math.pi * x / 479.0) ** 1.5)
+            ay = max(0.0, 1.0 - abs(y - 23.5) / 23.5)
+            px[x, y] = (214, 226, 244, round(255 * ax * ay * ay))
+    st.save(ui("sky_stream.png"), optimize=True)
+    # a new year's glint: a plus of light with a bright heart
+    gl = Image.new("RGBA", (72, 72), (255, 255, 255, 0))
+    dr = ImageDraw.Draw(gl)
+    for (x0, y0, x1, y1) in ((4, 35, 68, 35), (35, 4, 35, 68)):
+        dr.line([(x0, y0), (x1, y1)], fill=(255, 236, 190, 150), width=3)
+    gl = gl.filter(ImageFilter.GaussianBlur(1.2))
+    dr = ImageDraw.Draw(gl)
+    dr.ellipse([30, 30, 42, 42], fill=(255, 236, 190, 230))
+    gl.save(ui("sky_glint.png"), optimize=True)
+    # the harvest moon (HolidayScene.moonSprite): warm face, seas, limb
+    moon = Image.new("RGBA", (224, 224), (0, 0, 0, 0))
+    px = moon.load()
+    cx, cy, r = 112.0, 112.0, 104.0
+    seas = [(-0.28, -0.18, 0.34, 0.20), (0.18, -0.30, 0.22, 0.16), (0.06, 0.12, 0.30, 0.18),
+            (-0.34, 0.30, 0.20, 0.13), (0.36, 0.22, 0.16, 0.12)]
+    for y in range(224):
+        for x in range(224):
+            dx, dy = x - cx, y - cy
+            d = math.hypot(dx, dy)
+            if d > r:
+                continue
+            gx, gy = (x - (cx - r * 0.32)) / r, (y - (cy - r * 0.34)) / r
+            gd = min(1.0, math.hypot(gx, gy))
+            if gd < 0.6:
+                k = gd / 0.6
+                cr = 255 + (250 - 255) * k
+                cg = 238 + (206 - 238) * k
+                cb = 206 + (140 - 206) * k
+            else:
+                k = (gd - 0.6) / 0.4
+                cr = 250 + (230 - 250) * k
+                cg = 206 + (148 - 206) * k
+                cb = 140 + (78 - 140) * k
+            for (sx, sy, ss, sa) in seas:
+                sd = math.hypot(dx - sx * r, dy - sy * r) / (ss * r)
+                if sd < 1.0:
+                    f = sa * (1.0 - sd)
+                    cr = cr * (1 - f) + 160 * f
+                    cg = cg * (1 - f) + 80 * f
+                    cb = cb * (1 - f) + 36 * f
+            limb = max(0.0, (d / r - 0.62) / 0.38) * 0.32
+            cr = cr * (1 - limb) + 110 * limb
+            cg = cg * (1 - limb) + 40 * limb
+            cb = cb * (1 - limb) + 16 * limb
+            px[x, y] = (round(cr), round(cg), round(cb), 255)
+    moon.save(ui("sky_moon_harvest.png"), optimize=True)
+    # christmas's bright star (HolidayScene.drawStar): core + spikes
+    star = Image.new("RGBA", (208, 208), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(star)
+    for (ln, ang, al) in ((88, 0.0, 0.5), (88, math.pi / 2, 0.5), (36, math.pi / 4, 0.3), (36, -math.pi / 4, 0.3)):
+        dx, dy = math.cos(ang) * ln, math.sin(ang) * ln
+        dr.line([(104 - dx, 104 - dy), (104 + dx, 104 + dy)], fill=(255, 240, 200, round(al * 255)), width=4)
+    star = star.filter(ImageFilter.GaussianBlur(1.5))
+    core = _radial_tile(56, [(0, 1.0), (0.4, 0.8), (1, 0.0)])
+    tint = Image.new("RGBA", (56, 56), (255, 240, 200, 255))
+    tint.putalpha(core.split()[3])
+    star.alpha_composite(tint, (76, 76))
+    star.save(ui("sky_star.png"), optimize=True)
+    # halloween silhouettes + a goose (HolidayScene's flock bird)
+    _bat(ui("sky_bat1.png"), 0.8)
+    _bat(ui("sky_bat2.png"), -0.8)
+    _witch(ui("sky_witch.png"))
+    goose = Image.new("RGBA", (76, 40), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(goose)
+    pts = _quad((4, 26), (24, 12), (38, 20)) + _quad((38, 20), (52, 12), (72, 26))
+    dr.line(pts, fill=(238, 224, 206, 107), width=8, joint="curve")
+    goose.save(ui("sky_goose.png"), optimize=True)
+    # a rising paper lantern (HolidayScene's riser): trapezoid,
+    # lit from inside
+    lan = Image.new("RGBA", (56, 72), (0, 0, 0, 0))
+    px = lan.load()
+    for y in range(72):
+        t = y / 71.0
+        if t < 0.7:
+            k = t / 0.7
+            cr, cg, cb = 255, 150 + 64 * k, 80 + 60 * k
+        else:
+            k = (t - 0.7) / 0.3
+            cr, cg, cb = 255, 214 + 26 * k, 140 + 50 * k
+        for x in range(56):
+            if abs(x - 27.5) <= 28 - 10 * (y / 71.0):
+                px[x, y] = (round(cr), round(cg), round(cb), 255)
+    lan.save(ui("sky_lantern_paper.png"), optimize=True)
+    # leaves + petals (WeatherScene.LEAF_COLORS, HolidayScene's
+    # lunar petals), fill to rib
+    _leaf(ui("sky_leaf_a1.png"), (205, 128, 62), (120, 60, 20, 178))
+    _leaf(ui("sky_leaf_a2.png"), (214, 164, 72), (130, 90, 30, 178))
+    _leaf(ui("sky_leaf_a3.png"), (176, 84, 52), (100, 40, 20, 178))
+    _leaf(ui("sky_leaf_sp1.png"), (150, 186, 112), (70, 100, 50, 178))
+    _leaf(ui("sky_leaf_sp2.png"), (232, 196, 206), (150, 110, 120, 153))
+    _leaf(ui("sky_leaf_su1.png"), (126, 164, 98), (60, 90, 45, 178))
+    _leaf(ui("sky_leaf_su2.png"), (156, 178, 104), (80, 100, 50, 178))
+    _leaf(ui("sky_leaf_w1.png"), (150, 128, 104), (90, 70, 50, 178))
+    _leaf(ui("sky_petal1.png"), (246, 190, 204), (200, 120, 140, 89))
+    _leaf(ui("sky_petal2.png"), (255, 222, 230), (210, 150, 160, 76))
+    # furniture props baked from SidebarHolidayProps' canvas art
+    web = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(web)
+    spokes = [a * math.pi / 180.0 for a in (0, 16, 33, 50, 68, 90)]
+
+    def wp(r, a):
+        return (math.cos(a) * r * 4, 240 - math.sin(a) * r * 4)
+
+    for a in spokes:
+        dr.line([(0, 240), wp(60, a)], fill=(255, 255, 255, 66), width=3)
+    for r in (11, 20, 30, 40, 51):
+        # a sagging ring: a quadratic per spoke segment, its
+        # control point pulled in to 0.84r at the mid angle
+        pts = []
+        for i in range(1, len(spokes)):
+            mid = (spokes[i - 1] + spokes[i]) / 2.0
+            seg = _quad(wp(r, spokes[i - 1]), wp(r * 0.84, mid), wp(r, spokes[i]), 8)
+            pts += seg if not pts else seg[1:]
+        dr.line(pts, fill=(255, 255, 255, 66), width=3, joint="curve")
+    web.save(ui("prop_cobweb.png"), optimize=True)
+    # the spider, in its 20x20 space at 5.2 px per unit
+    sp = Image.new("RGBA", (104, 104), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(sp)
+    S = 5.2
+    legs = [((8.6, 9), (4, 6.4), (1.6, 9.6)), ((8.4, 10.2), (3.4, 9.4), (1, 13)),
+            ((8.6, 11.2), (4, 12.6), (2.6, 16.6)), ((9, 12), (6.2, 15.4), (5.8, 19)),
+            ((11.4, 9), (16, 6.4), (18.4, 9.6)), ((11.6, 10.2), (16.6, 9.4), (19, 13)),
+            ((11.4, 11.2), (16, 12.6), (17.4, 16.6)), ((11, 12), (13.8, 15.4), (14.2, 19))]
+    for (a, b, c) in legs:
+        dr.line([(a[0] * S, a[1] * S), (b[0] * S, b[1] * S), (c[0] * S, c[1] * S)],
+                fill=(214, 196, 226, 140), width=5, joint="curve")
+    for (ox, oy, w2, h2) in ((8, 5.8, 4, 3.6), (6.7, 8.3, 6.6, 7.8)):
+        dr.ellipse([ox * S, oy * S, (ox + w2) * S, (oy + h2) * S], fill=(21, 16, 27, 255),
+                   outline=(255, 176, 120, 128), width=4)
+    sp.save(ui("prop_spider.png"), optimize=True)
+    # silk + cord threads (alpha ramps, tinted on the box)
+    _vgrad(4, 96, [(0, 0.08), (1, 0.42)]).save(ui("prop_silk.png"), optimize=True)
+    _vgrad(4, 48, [(0, 0.2), (1, 0.7)]).save(ui("prop_cord.png"), optimize=True)
+    # the garland's wire: three swags across 416 px (baked 2x)
+    gar = Image.new("RGBA", (832, 56), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(gar)
+    pts = []
+    for i in range(3):
+        x0, x1 = i * 832 / 3.0, (i + 1) * 832 / 3.0
+        pts += _quad((x0, 4), ((x0 + x1) / 2, 68), (x1, 4), 20)
+    dr.line(pts, fill=(210, 188, 140, 102), width=4, joint="curve")
+    gar.save(ui("prop_garland.png"), optimize=True)
+    # the snowcap: a 3 dp band with two rows of drifts (baked 2x)
+    cap = Image.new("RGBA", (1056, 32), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(cap)
+    dr.rectangle([0, 20, 1056, 32], fill=(255, 255, 255, 255))
+    x = 26.0
+    while x < 1056 + 16:
+        dr.ellipse([x - 16, 0, x + 16, 32], fill=(255, 255, 255, 255))
+        x += 52
+    x = 82.0
+    while x < 1056 + 24:
+        dr.ellipse([x - 24, -16, x + 24, 32], fill=(255, 255, 255, 255))
+        x += 124
+    cap.save(ui("prop_snowcap.png"), optimize=True)
+    # the carved pumpkin's candle glow (its two-stop radial)
+    candle = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    px = candle.load()
+    for y in range(128):
+        for x in range(128):
+            d = math.hypot(x - 63.5, y - 63.5) / 63.5
+            if d >= 1.0:
+                continue
+            if d < 0.6:
+                k = d / 0.6
+                cr, cg, cb, ca = 255, 196 + (128 - 196) * k, 92 + (30 - 92) * k, 0.90 + (0.35 - 0.90) * k
+            else:
+                k = (d - 0.6) / 0.4
+                cr, cg, cb, ca = 255, 128, 30, 0.35 * (1 - k)
+            px[x, y] = (round(cr), round(cg), round(cb), round(ca * 255))
+    candle.save(ui("prop_candle.png"), optimize=True)
+    # the bottom card's rim light: a horizontal alpha profile
+    rim = Image.new("RGBA", (512, 4), (255, 255, 255, 0))
+    px = rim.load()
+    for x in range(512):
+        t = x / 511.0
+        if t < 0.10:
+            a = 0.0
+        elif t < 0.74:
+            a = (t - 0.10) / 0.64
+        elif t < 0.96:
+            a = 1.0 - 0.56 * (t - 0.74) / 0.22
+        else:
+            a = 0.44 * (1.0 - (t - 0.96) / 0.04)
+        for y in range(4):
+            px[x, y] = (255, 255, 255, round(a * 255))
+    rim.save(ui("prop_rim.png"), optimize=True)
+    # the illustrated props are android's own art: convert the
+    # nodpi webps pixel-for-pixel
+    res = None
+    for cand in (KOTLIN, os.path.join(KOTLIN, "android") if KOTLIN else "",
+                 os.path.expanduser("~/workspace/soulsync-mobile-app/android")):
+        p = os.path.join(cand, "app", "src", "main", "res", "drawable-nodpi") if cand else ""
+        if p and os.path.isfile(os.path.join(p, "holiday_sleigh.webp")):
+            res = p
+            break
+    if res:
+        for name in ("sleigh", "ornament_red", "ornament_blue", "lantern_1", "lantern_2",
+                     "pumpkin_2", "pumpkin_3", "turkey_right", "turkey_left", "tree"):
+            Image.open(os.path.join(res, "holiday_%s.webp" % name)).save(ui("prop_%s.png" % name), optimize=True)
+        print("sky: prop art converted from", res)
+    else:
+        print("sky: WARNING android drawable-nodpi not found; prop art skipped")
+    print("sky assets done")
+
+
 if __name__ == "__main__":
-    fonts()
-    icons()
-    patches()
-    masks()
-    gradients()
+    if len(sys.argv) > 1 and sys.argv[1] == "--sky":
+        sky()
+    else:
+        fonts()
+        icons()
+        patches()
+        masks()
+        gradients()
+        sky()

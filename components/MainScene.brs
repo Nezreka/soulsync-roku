@@ -562,6 +562,7 @@ sub applySidebarModel()
         avatarUrl: m.avatarUrl,
         serverName: m.serverName,
         weatherLabel: m.weatherLabel,
+        weather: m.weather,
         railHidden: m.railHidden,
         current: m.currentDest
     }

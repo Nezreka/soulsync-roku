@@ -113,6 +113,8 @@ sub main()
     tpTestWire()
     print "== weather + holidays =="
     tpTestWeather()
+    print "== scene conditions =="
+    tpTestScene()
     st = tpState()
     print "SIDEBAR TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub
@@ -437,4 +439,147 @@ sub tpTestWeather()
     ' 2026-12-25 was a Friday; Java DayOfWeek FRIDAY = 5
     tpCheck("dow: 2026-12-25 is friday (5)", sbDayOfWeek(sbDayNumber(2026, 12, 25)) = 5)
     tpCheck("dow: epoch day 0 is thursday (4)", sbDayOfWeek(0&) = 4)
+end sub
+
+' ------------------------------------------------------------ scene conditions
+
+function tpNear(a as double, b as double) as boolean
+    return Abs(a - b) < 0.0015
+end function
+
+function tpSceneWeather(cur as object, extra as object) as object
+    body = { scene: "clear", snapshot: { current: cur, utc_offset_seconds: 0 }, holidays: false, location: { country_code: "US" } }
+    if extra <> invalid
+        for each k in extra
+            body[k] = extra[k]
+        end for
+    end if
+    return sbParseWeather(body)
+end function
+
+sub tpTestScene()
+    ' the widened parse: a full snapshot keeps the scene fields
+    full = sbParseWeather({
+        scene: "clear", units: "celsius",
+        snapshot: {
+            current: { temp: 21.4, condition: "Clear", is_day: 1, weather_code: 2, cloud_cover: 50, wind_speed: 20.5, wind_gusts: 40.25, wind_direction: 270, precipitation: 0.4 },
+            daily: [{ sunrise: "2026-06-15T06:00", sunset: "2026-06-15T20:00" }],
+            utc_offset_seconds: 0
+        },
+        holidays: true,
+        location: { country_code: "US", latitude: 42.3 }
+    })
+    tpCheck("scene parse: full snapshot fields", full <> invalid and full.isDay and full.isDayProvided and full.units = "celsius" and full.weatherCode = 2 and full.cloudCover = 50 and tpNear(full.windSpeed, 20.5) and tpNear(full.windGusts, 40.25) and tpNear(full.windDirection, 270.0) and tpNear(full.precipitation, 0.4) and full.sunrise = "2026-06-15T06:00" and full.sunset = "2026-06-15T20:00" and tpNear(full.latitude, 42.3))
+    sparse = sbParseWeather({ scene: "clear", snapshot: { current: { temp: 21.4 } } })
+    tpCheck("scene parse: sparse defaults", sparse <> invalid and sparse.isDay and not sparse.isDayProvided and sparse.units = "fahrenheit" and sparse.weatherCode = invalid and sparse.cloudCover = invalid and sparse.windSpeed = invalid and sparse.sunrise = invalid and sparse.latitude = 0.0)
+    dayBool = sbParseWeather({ scene: "clear", snapshot: { current: { is_day: false } } })
+    tpCheck("scene parse: is_day boolean false", dayBool <> invalid and not dayBool.isDay and dayBool.isDayProvided)
+    dayZero = sbParseWeather({ scene: "clear", snapshot: { current: { is_day: 0 } } })
+    tpCheck("scene parse: is_day int 0", dayZero <> invalid and not dayZero.isDay and dayZero.isDayProvided)
+    dayText = sbParseWeather({ scene: "clear", snapshot: { current: { is_day: "yes" } } })
+    tpCheck("scene parse: is_day text unprovided", dayText <> invalid and dayText.isDay and not dayText.isDayProvided)
+
+    tpCheck("localminutes: noon utc", sbLocalMinutes(0, 1798200000&) = 720)
+    tpCheck("localminutes: utc-8 evening before", sbLocalMinutes(-28800, 1798077600&) = 1080)
+    tpCheck("localminutes: +1h at epoch", sbLocalMinutes(3600, 0&) = 60)
+    tpCheck("localminutes: -1h wraps to 23:00", sbLocalMinutes(-3600, 0&) = 1380)
+
+    tpCheck("parselocal: iso sunrise", sbParseLocalMinutes("2026-10-06T07:14") = 434)
+    tpCheck("parselocal: no time -> invalid", sbParseLocalMinutes("2026-10-06") = invalid)
+    tpCheck("parselocal: empty -> invalid", sbParseLocalMinutes("") = invalid)
+    tpCheck("parselocal: invalid -> invalid", sbParseLocalMinutes(invalid) = invalid)
+    tpCheck("parselocal: one-digit hour -> invalid", sbParseLocalMinutes("2026-10-06T7:14") = invalid)
+
+    noon = 1781524800&
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 0 }, invalid), noon)
+    tpCheck("cond: code 0 clear, cover fallback .04", c.sky = "clear" and c.precip = "none" and tpNear(c.cloudCover, 0.04) and not c.cloudy)
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 1 }, invalid), noon)
+    tpCheck("cond: code 1 cover fallback .18", c.sky = "clear" and tpNear(c.cloudCover, 0.18))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 2, cloud_cover: 50 }, invalid), noon)
+    tpCheck("cond: code 2 partly at 50", c.sky = "partly" and tpNear(c.cloudCover, 0.5) and c.cloudy)
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 2, cloud_cover: 80 }, invalid), noon)
+    tpCheck("cond: code 2 at 80 promotes cloudy", c.sky = "cloudy" and tpNear(c.cloudCover, 0.8))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 3 }, invalid), noon)
+    tpCheck("cond: code 3 overcast, fallback .92", c.sky = "overcast" and tpNear(c.cloudCover, 0.92))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 45 }, invalid), noon)
+    tpCheck("cond: code 45 fog, fallback .7", c.sky = "fog" and tpNear(c.cloudCover, 0.7))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 63 }, invalid), noon)
+    tpCheck("cond: code 63 rain .65, cover floored .8", c.precip = "rain" and tpNear(c.intensity, 0.65) and c.sky = "overcast" and c.cloudCover >= 0.8 and not c.thunder)
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 63, precipitation: 2.0 }, invalid), noon)
+    tpCheck("cond: precipitation sharpens intensity", c.precip = "rain" and tpNear(c.intensity, 0.59))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 75 }, invalid), noon)
+    tpCheck("cond: code 75 snow .92", c.precip = "snow" and tpNear(c.intensity, 0.92))
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 95 }, invalid), noon)
+    tpCheck("cond: code 95 rain .75 + thunder", c.precip = "rain" and tpNear(c.intensity, 0.75) and c.thunder)
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 0, cloud_cover: 70 }, invalid), noon)
+    tpCheck("cond: cover 70 under clear reads cloudy", c.cloudy and c.sky = "clear")
+
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 0, is_day: 0 }, invalid), noon)
+    tpCheck("cond: provided is_day wins over the clock", not c.isDay)
+    sunBody = {
+        scene: "clear",
+        snapshot: { current: { weather_code: 0 }, daily: [{ sunrise: "2026-06-15T06:00", sunset: "2026-06-15T20:00" }], utc_offset_seconds: 0 },
+        holidays: false, location: { country_code: "US" }
+    }
+    sunW = sbParseWeather(sunBody)
+    c = sbSceneConditions(sunW, noon)
+    tpCheck("cond: isDay from sunrise/sunset at noon", c.isDay and tpNear(c.dayPhase, 0.4286) and tpNear(c.twilight, 0.0))
+    c = sbSceneConditions(sunW, 1781505000&)
+    tpCheck("cond: twilight .5 half an hour after sunrise", tpNear(c.twilight, 0.5) and tpNear(c.dayPhase, 0.0357))
+    c = sbSceneConditions(sunW, 1781564400&)
+    tpCheck("cond: night after sunset", not c.isDay)
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 0 }, invalid), 1781499600&)
+    tpCheck("cond: clock fallback 05:00 is night", not c.isDay)
+
+    c = sbSceneConditions(tpSceneWeather({ weather_code: 0, wind_speed: 20, wind_gusts: 40, wind_direction: 270 }, invalid), noon)
+    tpCheck("cond: wind fields + gust ratio", tpNear(c.windMph, 20.0) and tpNear(c.gustMph, 40.0) and tpNear(c.gustRatio, 2.0) and tpNear(c.windStrength, 0.7143) and tpNear(c.windSide, 1.0))
+    tpCheck("windside: no direction -> +1", tpNear(sbWindSide(invalid), 1.0))
+    tpCheck("windside: east wind -> -1", tpNear(sbWindSide(90.0), -1.0))
+    tpCheck("windside: north wind leans .45", tpNear(Abs(sbWindSide(0.0)), 0.45))
+    tpCheck("windstrength: calm under 8mph", tpNear(sbWindStrength(4.0, 6.0), 0.0))
+    tpCheck("season: june northern summer", sbSeasonForMonth(5, false) = "summer")
+    tpCheck("season: june southern winter", sbSeasonForMonth(5, true) = "winter")
+    tpCheck("season: january southern summer", sbSeasonForMonth(0, true) = "summer")
+    env = sbGustEnvelope(0.0)
+    tpCheck("gust envelope: t=0 in range", env > 0.3 and env < 0.45)
+    envOk = true
+    for i = 0 to 40
+        e = sbGustEnvelope(i * 0.7)
+        if e < 0.0 or e > 1.0 then envOk = false
+    end for
+    tpCheck("gust envelope: stays in 0..1", envOk)
+
+    tpCheck("fireworks: dec 31 23:29 -> .35", tpNear(sbFireworksLevel(12, 31, 1409), 0.35))
+    tpCheck("fireworks: dec 31 23:30 -> 1", tpNear(sbFireworksLevel(12, 31, 1410), 1.0))
+    tpCheck("fireworks: jan 1 00:29 -> 1", tpNear(sbFireworksLevel(1, 1, 29), 1.0))
+    tpCheck("fireworks: jan 1 00:30 -> .35", tpNear(sbFireworksLevel(1, 1, 30), 0.35))
+    tpCheck("fireworks: plain day -> 0", tpNear(sbFireworksLevel(6, 15, 1200), 0.0))
+
+    xmasW = sbParseWeather({ scene: "clear", snapshot: { current: { temp: 21.4, weather_code: 95 }, utc_offset_seconds: 0 }, holidays: true, location: { country_code: "US" } })
+    hm = sbHolidayMoment(xmasW, 1798200000&)
+    tpCheck("moment: christmas day", hm <> invalid and hm.id = "christmas" and tpNear(hm.moment, 1.0) and hm.snow and tpNear(hm.fireworks, 0.0))
+    c = sbSceneConditions(xmasW, 1798200000&)
+    tpCheck("cond: christmas day snows over a thunder code", c.precip = "snow" and tpNear(c.intensity, 0.38) and c.sky = "overcast" and c.cloudCover >= 0.75 and not c.thunder)
+    hm = sbHolidayMoment(xmasW, 1798077600&)
+    tpCheck("moment: dec 24 is an eve day (moment 1, no snow)", hm <> invalid and tpNear(hm.moment, 1.0) and not hm.snow)
+    dec23 = sbParseWeather({ scene: "clear", snapshot: { current: { temp: 21.4 }, utc_offset_seconds: -28800 }, holidays: true, location: { country_code: "US" } })
+    hm = sbHolidayMoment(dec23, 1798077600&)
+    tpCheck("moment: local dec 23 in window, moment 0", hm <> invalid and hm.id = "christmas" and tpNear(hm.moment, 0.0) and not hm.snow)
+    nyeW = sbParseWeather({ scene: "clear", snapshot: { current: { temp: 21.4 }, utc_offset_seconds: 0 }, holidays: true, location: { country_code: "US" } })
+    hm = sbHolidayMoment(nyeW, 1798760700&)
+    tpCheck("moment: nye 23:45 fireworks 1", hm <> invalid and hm.id = "new_year" and tpNear(hm.fireworks, 1.0))
+    hm = sbHolidayMoment(nyeW, 1798747200&)
+    tpCheck("moment: nye 20:00 fireworks .35", hm <> invalid and tpNear(hm.fireworks, 0.35))
+    hm = sbHolidayMoment(nyeW, 1798762500&)
+    tpCheck("moment: jan 1 00:15 fireworks 1", hm <> invalid and tpNear(hm.fireworks, 1.0))
+    hm = sbHolidayMoment(nyeW, 1798768800&)
+    tpCheck("moment: jan 1 02:00 fireworks .35", hm <> invalid and tpNear(hm.fireworks, 0.35))
+    hm = sbHolidayMoment(nyeW, 1771329600&)
+    tpCheck("moment: lunar day fireworks .45", hm <> invalid and hm.id = "lunar_new_year" and tpNear(hm.fireworks, 0.45) and tpNear(hm.moment, 1.0))
+    hm = sbHolidayMoment(nyeW, 1795694400&)
+    tpCheck("moment: thanksgiving day", hm <> invalid and hm.id = "thanksgiving" and tpNear(hm.moment, 1.0) and not hm.snow)
+    offW = sbParseWeather({ scene: "clear", snapshot: { current: { temp: 21.4 }, utc_offset_seconds: 0 }, holidays: false, location: { country_code: "US" } })
+    tpCheck("moment: decorations off -> invalid", sbHolidayMoment(offW, 1798200000&) = invalid)
+    tpCheck("moment: no weather -> invalid", sbHolidayMoment(invalid, 1798200000&) = invalid)
+    tpCheck("cond: no weather -> invalid", sbSceneConditions(invalid, 1798200000&) = invalid)
 end sub
