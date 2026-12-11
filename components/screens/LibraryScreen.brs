@@ -239,6 +239,18 @@ function pageLayoutPage() as string
     return "movies"
 end function
 
+' The page-layout fetch's device query (mirrors HomeScreen's
+' layoutDeviceQuery). When vaultScreenId() came back "" (no
+' entropy to mint one), the fetch proceeds WITHOUT a device
+' id, because a literal device="" would normalize server-side
+' to the shared slot and lie about which layout this screen
+' is showing.
+function pageLayoutDeviceQuery() as string
+    screenId = vaultScreenId()
+    if screenId = "" then return ""
+    return "?device=" + hmUrlEncode(screenId)
+end function
+
 sub startLibrary()
     resetBrowseState()
     record = vaultLoad()
@@ -260,7 +272,7 @@ sub startLibrary()
     buildHeader()
     fireApi("catalog", "get", "/api/player/video-catalog", "")
     fireApi("collections", "get", "/api/player/collections", "")
-    fireApi("pagelayout", "get", "/api/player/page-layout/" + pageLayoutPage() + "?device=" + hmUrlEncode(vaultScreenId()), "")
+    fireApi("pagelayout", "get", "/api/player/page-layout/" + pageLayoutPage() + pageLayoutDeviceQuery(), "")
 end sub
 
 sub fireApi(tag as string, operation as string, path as string, body as string)
