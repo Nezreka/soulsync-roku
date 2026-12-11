@@ -34,6 +34,7 @@ sub runTaskBody()
         if base = "" then base = record.last_working_base_url
         if token = "" then token = record.device_token
     end if
+    if m.top.anonymous then token = ""
     base = apiTrimTrailingSlash(base)
     if base = ""
         m.pendingOutcome = "unreachable"

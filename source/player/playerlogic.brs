@@ -440,12 +440,16 @@ end function
 ' acodecs and containers say what the device plays beyond
 ' a browser (server: api/player_stream._declared_plays):
 ' with both sent the server judges each file for this
-' device, so mkv and ac3 / e-ac3 play as they are instead
-' of being converted by browser rules. aac and mp3 always;
+' device, so ac3 / e-ac3 play as they are instead of being
+' converted by browser rules. mkv is NOT declared: Roku
+' plays mkv from USB, but the streaming Video node rejected
+' an mkv direct play on Boulder's TV ("malformed data",
+' Dec 11 2026), so the server converts mkv for the Roku as
+' it does for a browser (the safe direction). aac and mp3 always;
 ' ac3 / eac3 when the audio probes (CanDecodeAudio, which
 ' counts passthrough to a receiver) say yes.
 function pbCapsFromDevice(raw as dynamic) as object
-    out = { maxH: 0, decH: 0, codecs: "h264", hdr: false, acodecs: "aac,mp3", containers: "mp4,mkv,mov,ts" }
+    out = { maxH: 0, decH: 0, codecs: "h264", hdr: false, acodecs: "aac,mp3", containers: "mp4,mov,ts" }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     modeH = 0
     vm = hmPrimStr(raw.videoMode)
@@ -1043,12 +1047,22 @@ function pbParseUpNext(data as dynamic) as object
     for each entry in items
         if rkType(entry) = "roAssociativeArray"
             p = pbNormalizePlayable(entry)
-            if p.title = "" then p.title = "Untitled"
-            durS = hmFloatOrInvalid(entry.duration_s)
-            if durS <> invalid then p.durationMs = pbLongOf(durS * 1000.0)
-            p.isVideo = true
-            p.resumeMs = 0&
-            out.Push(p)
+            ' the server's up-next items are snake_case (item_type,
+            ' item_id, parent_id: core/player/video_playlists.py);
+            ' read as camelCase they came through empty and the
+            ' player asked for /api/player/playable// (403) when it
+            ' moved on. an entry with no kind or id is dropped.
+            if p.itemType = "" then p.itemType = pbStrOf(entry.item_type)
+            if p.itemId = "" then p.itemId = pbStrOf(entry.item_id)
+            if p.parentId = "" then p.parentId = pbStrOf(entry.parent_id)
+            if p.itemType <> "" and p.itemId <> ""
+                if p.title = "" then p.title = "Untitled"
+                durS = hmFloatOrInvalid(entry.duration_s)
+                if durS <> invalid then p.durationMs = pbLongOf(durS * 1000.0)
+                p.isVideo = true
+                p.resumeMs = 0&
+                out.Push(p)
+            end if
         end if
     end for
     return out

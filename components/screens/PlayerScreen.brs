@@ -873,6 +873,10 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     task.operation = operation
     task.path = path
     task.body = body
+    ' the /start twin of a converted stream is authorized by the ?ct=
+    ' cast token in its url; a device token makes the server refuse it
+    ' (403 device_not_allowed: the route is public, not @device_playback)
+    if tag = "tstart" then task.anonymous = true
     task.control = "RUN"
 end sub
 

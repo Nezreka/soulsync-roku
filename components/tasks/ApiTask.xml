@@ -42,6 +42,10 @@
     <field id="body" type="string" value="" />
     <field id="baseUrl" type="string" value="" />
     <field id="token" type="string" value="" />
+    <!-- true: send no device token. for routes a ?ct= cast token in the
+         url authorizes (token-transcode /start): the server refuses a
+         device token on any route not marked @device_playback -->
+    <field id="anonymous" type="boolean" value="false" />
     <field id="tag" type="string" value="" />
     <!-- caller-owned correlation stamp: the shell sets its
          current epoch on every fetch and drops outcomes
