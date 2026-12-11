@@ -359,6 +359,7 @@ sub onPlayRequestField()
     req = m.top.playRequest
     if req = invalid then return
     if m.baseUrl = "" then return
+    m.tickTimer.control = "start"
     beginRequest(req)
 end sub
 
@@ -1628,7 +1629,7 @@ sub closePlayer()
     end if
     item = m.cur
     if item = invalid
-        m.top.playerClosed = true
+        finishClose()
         return
     end if
     m.closing = true
@@ -1657,7 +1658,7 @@ end sub
 sub checkClose()
     cp = m.closePending
     if cp = invalid
-        m.top.playerClosed = true
+        finishClose()
         return
     end if
     now = psNowMs()
@@ -1676,8 +1677,19 @@ sub checkClose()
     else if now >= m.closeDeadlineMs
         m.closePending = invalid
         m.closing = false
-        m.top.playerClosed = true
+        finishClose()
     end if
+end sub
+
+' The shell pops a closed player but keeps the node (m.playerScreen),
+' so its tick would run on: presence beats every 8 s and progress
+' saves for an item already closed (Dec 11 2026: 66 presence 400s
+' from Home, a ghost beating an empty up-next item). Stop the tick
+' and drop the item; startPlayer starts the tick again on a reuse.
+sub finishClose()
+    m.tickTimer.control = "stop"
+    m.cur = invalid
+    m.top.playerClosed = true
 end sub
 
 ' stopPlayback (a server order, More's Stop): the overlay
@@ -1733,7 +1745,7 @@ sub cancelAsk()
     m.askGroup.visible = false
     if ask = invalid then return
     if m.launchedKey = invalid
-        m.top.playerClosed = true
+        finishClose()
     end if
 end sub
 
@@ -1839,7 +1851,7 @@ sub cancelChoice()
             showCenter(msg)
         end if
     else
-        m.top.playerClosed = true
+        finishClose()
     end if
 end sub
 
