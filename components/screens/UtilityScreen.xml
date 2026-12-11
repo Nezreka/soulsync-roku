@@ -72,6 +72,44 @@
       <Rectangle width="242" height="44" color="0x00000057" />
       <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
     </Group>
+    <!-- the guide's own full-frame surface (GuideScreen's
+         time grid): the component is placed at +300 by the
+         shell like every non-full-bleed screen, so this
+         group shifts back to the frame origin and draws
+         its own 1920-wide background — the other five
+         modes keep the 1620 canvas above. Everything
+         inside is built by the .brs (gd* functions). -->
+    <Group id="guideGroup" translation="[-300,0]" visible="false">
+      <Rectangle id="gdBg" width="1920" height="1080" color="0x07070AFF" />
+      <Group id="gdHeadGroup" />
+      <Group id="gdPanelGroup" />
+      <Group id="gdBrowseGroup" />
+      <Group id="gdRulerGroup" />
+      <Group id="gdGridClip" clippingRect="[0,0,1920,1080]">
+        <Group id="gdColumnGroup" />
+      </Group>
+      <Group id="gdMsgGroup" />
+      <Group id="gdLoadGroup" visible="false">
+        <BusySpinner id="gdSpinner" translation="[912,452]" />
+        <Label id="gdLoadLabel" translation="[660,564]" width="600" height="34" horizAlign="center" color="0x9AA0AAFF" text="Tuning channels…" />
+      </Group>
+      <!-- the guide filter search (the TV Filter pill's
+           dialog): the house MiniKeyboard pattern, same
+           shape as the Make-a-Channel keyboard above -->
+      <Group id="gdKbGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000D9" />
+        <Label translation="[640,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Filter channels or shows" />
+        <MiniKeyboard id="gdKb" translation="[640,240]" showTextEditBox="true" />
+        <Group id="gdKbDoneBtn" translation="[710,760]">
+          <Rectangle width="220" height="56" color="0xFFFFFFFF" />
+          <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
+        </Group>
+        <Group id="gdKbClearBtn" translation="[990,760]">
+          <Rectangle width="220" height="56" color="0xFFFFFF1F" />
+          <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Clear" />
+        </Group>
+      </Group>
+    </Group>
   </children>
   <script type="text/brightscript" uri="UtilityScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -90,6 +128,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

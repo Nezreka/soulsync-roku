@@ -27,15 +27,16 @@
 ' Material icons by name (sbGlyphFor), as android draws them —
 ' the port's standing treatment (HomeScreen's header note);
 ' the label text is Android's everywhere.
-' DIVERGENCE: the animated sky canvas and the holiday props
-' (SidebarSky / SidebarHolidayProps) have no SceneGraph
-' equivalent in this port; the header carries the sky's DATA
-' (the weather label, computed exactly as Android computes
-' it) over the plain drawer ground. Of the sky's fields the
-' weather AA keeps only what the label needs — scene, temp,
-' condition, holidays, the utc offset and the country code;
-' the rest of the snapshot (is_day, wind, the daily times)
-' is not read.
+' The sky itself (SidebarSky / WeatherScene / HolidayScene /
+' SidebarHolidayProps) is drawn by the Sidebar component from
+' the conditions AA built here (sbSceneConditions /
+' sbHolidayMoment): a sprite-and-timer reconstruction, since
+' SceneGraph has no canvas. DIVERGENCE (platform): no
+' additive blending and no blur on Roku, so Android's glows
+' and fireworks read flatter — plain alpha sprites, baked
+' offline by tools/make_assets.py. The parse below keeps the
+' full snapshot the scene reads, exactly as SidebarWeather
+' .parse does.
 
 ' ------------------------------------------------------------ NavOrder
 
@@ -815,14 +816,39 @@ function sbIntOrNull(v as dynamic) as dynamic
     return invalid
 end function
 
+' JsonPrimitive.content (SidebarWeather.parse's units
+' read): the primitive's own text, whatever its kind —
+' a string as-is, a boolean as "true" / "false", a
+' number as its digits. invalid for non-primitives
+' (objects, arrays), where the Kotlin's cast fails and
+' the caller's default stands. (A JSON null parses to
+' invalid here and reads as absent; the Kotlin would
+' read JsonNull's content, "null" — a parse-level
+' divergence in the platform, not this helper.)
+function sbPrimitiveContent(v as dynamic) as dynamic
+    if v = invalid then return invalid
+    t = rkType(v)
+    if t = "String" or t = "roString" then return v
+    if t = "Boolean"
+        if v then return "true"
+        return "false"
+    end if
+    if t = "Integer" or t = "LongInteger" then return iplIntStr(v)
+    if t = "Float" or t = "Double" then return Trim(Str(v))
+    return invalid
+end function
+
 ' SidebarWeather.parse (GET /api/weather): null when
 ' weather is off, not set up, or unreadable — the header
-' then shows no label and there's no sky. Only the fields
-' the label needs are read and kept (scene, temp,
-' condition, holidays, utc offset, country code), with the
-' Kotlin's strictness: scene and snapshot.current must be
-' there, scene a string; condition stays invalid (the
-' Kotlin's null) when it isn't a string.
+' then shows no label and there's no sky. The full snapshot
+' is kept, with the Kotlin's strictness and defaults: scene
+' and snapshot.current must be there, scene a string;
+' condition / sunrise / sunset stay invalid (the Kotlin's
+' null) when they aren't strings; is_day reads
+' booleanOrNull, else intOrNull == 1, and stays unprovided
+' (isDayProvided false, isDay defaulting true) when the
+' snapshot omits it, so sunrise/sunset or the clock decides
+' in sbSceneConditions, as toSceneWeatherInput arranges.
 function sbParseWeather(data as dynamic) as dynamic
     if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     scene = data.scene
@@ -837,7 +863,19 @@ function sbParseWeather(data as dynamic) as dynamic
         condition: invalid,
         holidaysOn: false,
         utcOffsetSeconds: 0,
-        countryCode: ""
+        countryCode: "",
+        isDay: true,
+        isDayProvided: false,
+        units: "fahrenheit",
+        weatherCode: invalid,
+        cloudCover: invalid,
+        windSpeed: invalid,
+        windGusts: invalid,
+        windDirection: invalid,
+        precipitation: invalid,
+        sunrise: invalid,
+        sunset: invalid,
+        latitude: 0.0
     }
     if cur.DoesExist("condition") and (rkType(cur.condition) = "String" or rkType(cur.condition) = "roString")
         out.condition = cur.condition
@@ -845,9 +883,50 @@ function sbParseWeather(data as dynamic) as dynamic
     if data.DoesExist("holidays") then out.holidaysOn = sbBooleanOrNull(data.holidays)
     off = sbIntOrNull(snap.utc_offset_seconds)
     if off <> invalid then out.utcOffsetSeconds = int(off)
+    if cur.DoesExist("is_day")
+        dv = cur.is_day
+        if rkType(dv) = "Boolean"
+            out.isDay = dv
+            out.isDayProvided = true
+        else
+            iv = sbIntOrNull(dv)
+            if iv <> invalid
+                out.isDay = int(iv) = 1
+                out.isDayProvided = true
+            end if
+        end if
+    end if
+    if data.DoesExist("units")
+        uc = sbPrimitiveContent(data.units)
+        if uc <> invalid then out.units = uc
+    end if
+    wc = sbIntOrNull(cur.weather_code)
+    if wc <> invalid then out.weatherCode = int(wc)
+    cc = sbIntOrNull(cur.cloud_cover)
+    if cc <> invalid then out.cloudCover = int(cc)
+    out.windSpeed = hmFloatOrInvalid(cur.wind_speed)
+    out.windGusts = hmFloatOrInvalid(cur.wind_gusts)
+    out.windDirection = hmFloatOrInvalid(cur.wind_direction)
+    out.precipitation = hmFloatOrInvalid(cur.precipitation)
+    daily = snap.daily
+    if daily <> invalid and rkType(daily) = "roArray" and daily.Count() > 0
+        day0 = daily[0]
+        if day0 <> invalid and rkType(day0) = "roAssociativeArray"
+            if day0.DoesExist("sunrise") and (rkType(day0.sunrise) = "String" or rkType(day0.sunrise) = "roString")
+                out.sunrise = day0.sunrise
+            end if
+            if day0.DoesExist("sunset") and (rkType(day0.sunset) = "String" or rkType(day0.sunset) = "roString")
+                out.sunset = day0.sunset
+            end if
+        end if
+    end if
     loc = data.location
-    if loc <> invalid and rkType(loc) = "roAssociativeArray" and loc.DoesExist("country_code") and (rkType(loc.country_code) = "String" or rkType(loc.country_code) = "roString")
-        out.countryCode = loc.country_code
+    if loc <> invalid and rkType(loc) = "roAssociativeArray"
+        if loc.DoesExist("country_code") and (rkType(loc.country_code) = "String" or rkType(loc.country_code) = "roString")
+            out.countryCode = loc.country_code
+        end if
+        lat = hmFloatOrInvalid(loc.latitude)
+        if lat <> invalid then out.latitude = lat
     end if
     return out
 end function
@@ -1027,4 +1106,316 @@ function sbLunarNewYear(y as integer) as dynamic
     key = iplIntStr(y)
     if table.DoesExist(key) then return table[key]
     return invalid
+end function
+
+' ------------------------------------------------------------ scene conditions
+' WeatherScene.kt's reading of the snapshot (conditionsFrom
+' Weather :137-249, windSide / windStrength / gustEnvelope,
+' seasonForMonth) and SidebarWeather's holidayMoment /
+' sceneConditions christmas-day override. Pure math on the
+' parsed weather AA; the Sidebar component paints from the
+' AA these return. SceneCanvas' clamp / lerp / smoothstep
+' first (SceneCanvas.kt:118-127).
+
+function sbClampD(v as double, lo as double, hi as double) as double
+    if v < lo then return lo
+    if v > hi then return hi
+    return v
+end function
+
+function sbLerpD(a as double, b as double, k as double) as double
+    return a + (b - a) * k
+end function
+
+function sbSmoothstepD(a as double, b as double, v as double) as double
+    k = sbClampD((v - a) / (b - a), 0.0, 1.0)
+    return k * k * (3.0 - 2.0 * k)
+end function
+
+function sbPi() as double
+    return 3.141592653589793#
+end function
+
+' Holidays.localMinutes: minutes since midnight in the
+' location's time (the server's utc offset).
+function sbLocalMinutes(utcOffsetSeconds as integer, nowSec as longinteger) as integer
+    total = nowSec + utcOffsetSeconds
+    daySec = total - sbFloorDivL(total, 86400&) * 86400&
+    return int(daySec \ 60&)
+end function
+
+' WeatherScene.parseLocalMinutes: "2026-10-06T07:14"
+' (location-local, no offset) -> minutes since midnight,
+' via the T(\d{2}):(\d{2}) pattern; invalid when the text
+' doesn't carry it.
+function sbParseLocalMinutes(iso as dynamic) as dynamic
+    if iso = invalid then return invalid
+    s = hmPrimStr(iso)
+    t = Instr(1, s, "T")
+    if t = 0 or Len(s) < t + 5 then return invalid
+    hh = Mid(s, t + 1, 2)
+    mm = Mid(s, t + 4, 2)
+    if Mid(s, t + 3, 1) <> ":" then return invalid
+    if not hmIsIntText(hh) or not hmIsIntText(mm) then return invalid
+    return int(val(hh)) * 60 + int(val(mm))
+end function
+
+' seasonForMonth: 0-based month to season, flipped in the
+' southern hemisphere.
+function sbSeasonForMonth(month0 as integer, southern as boolean) as string
+    mm = month0
+    if southern then mm = (month0 + 6) mod 12
+    if mm >= 2 and mm <= 4 then return "spring"
+    if mm >= 5 and mm <= 7 then return "summer"
+    if mm >= 8 and mm <= 10 then return "autumn"
+    return "winter"
+end function
+
+' windSide: the sidebar is a side view, so only the wind's
+' east-west part moves things across. +1 blows left to
+' right; a north or south wind still drifts (never a
+' dead-still sideways 0). fromDeg invalid (the Kotlin's
+' null) reads +1.
+function sbWindSide(fromDeg as dynamic) as double
+    if fromDeg = invalid then return 1#
+    toward = ((fromDeg + 180.0) * sbPi()) / 180.0
+    east = Sin(toward)
+    s = 1.0
+    if east < 0.0 then s = -1.0
+    return s * sbLerpD(0.45, 1.0, Abs(east))
+end function
+
+' windStrength: 0..1, how much the wind should show. Calm
+' under ~8 mph.
+function sbWindStrength(windMph as double, gustMph as double) as double
+    g = gustMph * 0.7
+    top = windMph
+    if g > top then top = g
+    return sbClampD((top - 8.0) / 28.0, 0.0, 1.0)
+end function
+
+' gustEnvelope: slow swells between the steady wind and
+' the gust speed, with calm stretches between. 0..1, two
+' incommensurate waves so it never looks periodic.
+function sbGustEnvelope(t as double) as double
+    raw = 0.5 + 0.5 * (0.62 * Sin(t * 0.37) + 0.38 * Sin(t * 0.83 + 1.3))
+    return sbSmoothstepD(0.38, 1.0, raw) ^ 1.3#
+end function
+
+' RAIN_INTENSITY / SNOW_INTENSITY (WeatherScene.kt:82-107):
+' the open-meteo code's share of a full sky. invalid when
+' the code isn't in the table. Branch chains, not AA
+' literals: sbSceneConditions runs these on the sky's
+' frame tick, and rebuilding the tables per call was
+' pure allocation churn — the values are the Kotlin's,
+' unchanged.
+function sbRainIntensity(code as integer) as dynamic
+    if code = 51 then return 0.2
+    if code = 53 then return 0.3
+    if code = 55 then return 0.42
+    if code = 56 then return 0.25
+    if code = 57 then return 0.42
+    if code = 61 then return 0.4
+    if code = 63 then return 0.65
+    if code = 65 then return 0.95
+    if code = 66 then return 0.45
+    if code = 67 then return 0.8
+    if code = 80 then return 0.45
+    if code = 81 then return 0.72
+    if code = 82 then return 1.0
+    if code = 95 then return 0.75
+    if code = 96 then return 0.85
+    if code = 99 then return 1.0
+    return invalid
+end function
+
+function sbSnowIntensity(code as integer) as dynamic
+    if code = 71 then return 0.3
+    if code = 73 then return 0.58
+    if code = 75 then return 0.92
+    if code = 77 then return 0.25
+    if code = 85 then return 0.5
+    if code = 86 then return 0.9
+    return invalid
+end function
+
+function sbIsThunderCode(code as integer) as boolean
+    return code = 95 or code = 96 or code = 99
+end function
+
+' Holidays.fireworksLevel: a few rockets through the
+' evening and early hours, the full midnight show from
+' 23:30 to 00:30. minutes is minutes since midnight in
+' the location's time.
+function sbFireworksLevel(mo as integer, d as integer, minutes as integer) as double
+    if mo = 12 and d = 31
+        if minutes >= 23 * 60 + 30 then return 1#
+        return 0.35#
+    end if
+    if mo = 1 and d = 1
+        if minutes < 30 then return 1#
+        return 0.35#
+    end if
+    return 0#
+end function
+
+' SidebarWeather.holidayMoment: the holiday showing now
+' and what its moment calls for — {id, moment, snow,
+' fireworks, isDay}, or invalid when no holiday is on (or
+' decorations are off: sbWeatherHoliday already gates on
+' the payload's holidays switch).
+function sbHolidayMoment(weather as object, nowSec as longinteger) as dynamic
+    if weather = invalid then return invalid
+    h = sbWeatherHoliday(weather, nowSec)
+    if h = invalid then return invalid
+    d = sbLocalDate(weather.utcOffsetSeconds, nowSec)
+    minutes = sbLocalMinutes(weather.utcOffsetSeconds, nowSec)
+    moment = 0.0
+    if h.isDay then moment = 1.0
+    fireworks = 0.0
+    if h.id = "new_year"
+        fireworks = sbFireworksLevel(d.m, d.d, minutes)
+    else if h.id = "lunar_new_year" and h.isDay
+        fireworks = 0.45
+    end if
+    return {
+        id: h.id,
+        moment: moment,
+        snow: h.id = "christmas" and d.m = 12 and d.d = 25,
+        fireworks: fireworks,
+        isDay: h.isDay
+    }
+end function
+
+' conditionsFromWeather + sceneConditions' christmas-day
+' override: the snapshot -> what to paint. Older cached
+' snapshots don't carry the scene fields; every one of
+' them has a sane fallback, as in the Kotlin. Returns:
+' { sky: clear|partly|cloudy|overcast|fog,
+'   precip: none|rain|snow, intensity, thunder, isDay,
+'   cloudCover (0..1), cloudy (SidebarWeather.cloudy),
+'   windMph, gustMph, windFromDeg (invalid or double),
+'   dayPhase (invalid or 0..1), twilight, season,
+'   nowMin, windSide, windStrength, gustRatio,
+'   holidayMoment (sbHolidayMoment's AA or invalid) }
+function sbSceneConditions(weather as object, nowSec as longinteger) as dynamic
+    if weather = invalid then return invalid
+    code = 0
+    if weather.weatherCode <> invalid then code = weather.weatherCode
+    nowMin = sbLocalMinutes(weather.utcOffsetSeconds, nowSec)
+    d = sbLocalDate(weather.utcOffsetSeconds, nowSec)
+
+    precip = "none"
+    intensity = 0.0
+    rainInt = sbRainIntensity(code)
+    snowInt = sbSnowIntensity(code)
+    if rainInt <> invalid
+        precip = "rain"
+        intensity = rainInt
+    else if snowInt <> invalid
+        precip = "snow"
+        intensity = snowInt
+    end if
+    ' the measured amount sharpens the code's guess (mm in
+    ' the last 15 min)
+    if precip <> "none" and weather.precipitation <> invalid and weather.precipitation > 0.0
+        intensity = sbClampD(sbLerpD(intensity, weather.precipitation / 4.0, 0.4), 0.15, 1.0)
+    end if
+
+    sky = "clear"
+    if code = 45 or code = 48
+        sky = "fog"
+    else if precip <> "none" or code = 3
+        sky = "overcast"
+    else if code = 2
+        sky = "partly"
+    end if
+
+    coverFallback = 0.04
+    if sky = "partly"
+        coverFallback = 0.5
+    else if sky = "overcast"
+        coverFallback = 0.92
+    else if sky = "fog"
+        coverFallback = 0.7
+    else if code = 1
+        coverFallback = 0.18
+    end if
+    cloudCover = coverFallback
+    if weather.cloudCover <> invalid then cloudCover = sbClampD(weather.cloudCover / 100.0, 0.0, 1.0)
+    if sky = "partly" and cloudCover > 0.75 then sky = "cloudy"
+
+    sunrise = sbParseLocalMinutes(weather.sunrise)
+    sunset = sbParseLocalMinutes(weather.sunset)
+    isDay = false
+    if weather.isDayProvided
+        isDay = weather.isDay
+    else if sunrise <> invalid and sunset <> invalid
+        isDay = nowMin >= sunrise and nowMin < sunset
+    else
+        isDay = nowMin >= 6 * 60 and nowMin < 19 * 60
+    end if
+
+    dayPhase = invalid
+    twilight = 0.0
+    if sunrise <> invalid and sunset <> invalid and sunset > sunrise
+        dayPhase = sbClampD((nowMin - sunrise) / (sunset - sunrise), 0.0, 1.0)
+        nearest = Abs(nowMin - sunrise)
+        other = Abs(nowMin - sunset)
+        if other < nearest then nearest = other
+        twilight = 1.0 - sbSmoothstepD(0.0, 60.0, nearest)
+    end if
+    if precip <> "none" and cloudCover < 0.8 then cloudCover = 0.8
+
+    windMph = 0.0
+    if weather.windSpeed <> invalid and weather.windSpeed > 0.0 then windMph = weather.windSpeed
+    ' WeatherScene.kt:213: max(gusts ?: 0, speed ?: 0) —
+    ' no floor of its own (windMph above carries the
+    ' max(0, ...) the Kotlin gives it, gustMph doesn't)
+    gustMph = 0.0
+    if weather.windGusts <> invalid then gustMph = weather.windGusts
+    spd0 = 0.0
+    if weather.windSpeed <> invalid then spd0 = weather.windSpeed
+    if spd0 > gustMph then gustMph = spd0
+
+    coverInt = 0
+    if weather.cloudCover <> invalid then coverInt = weather.cloudCover
+    cloudy = weather.scene = "clear" and (code = 2 or code = 3 or code = 45 or code = 48 or coverInt >= 70)
+
+    cond = {
+        sky: sky,
+        precip: precip,
+        intensity: intensity,
+        thunder: sbIsThunderCode(code),
+        isDay: isDay,
+        cloudCover: cloudCover,
+        cloudy: cloudy,
+        windMph: windMph,
+        gustMph: gustMph,
+        windFromDeg: weather.windDirection,
+        dayPhase: dayPhase,
+        twilight: twilight,
+        season: sbSeasonForMonth(d.m - 1, weather.latitude < 0.0),
+        nowMin: nowMin,
+        windSide: sbWindSide(weather.windDirection),
+        windStrength: sbWindStrength(windMph, gustMph),
+        gustRatio: sbClampD(gustMph / sbMaxD(windMph, 1.0), 1.0, 2.4),
+        holidayMoment: sbHolidayMoment(weather, nowSec)
+    }
+    ' christmas day snows, it's christmas. real snow keeps
+    ' its own weight (sceneConditions' override)
+    hm = cond.holidayMoment
+    if hm <> invalid and hm.snow and cond.precip <> "snow"
+        cond.precip = "snow"
+        cond.intensity = 0.38
+        if cond.sky <> "fog" then cond.sky = "overcast"
+        if cond.cloudCover < 0.75 then cond.cloudCover = 0.75
+        cond.thunder = false
+    end if
+    return cond
+end function
+
+function sbMaxD(a as double, b as double) as double
+    if a > b then return a
+    return b
 end function

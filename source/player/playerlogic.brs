@@ -1694,3 +1694,491 @@ end function
 function pbEqBandLabels() as object
     return ["60", "230", "910", "3.6k", "14k"]
 end function
+
+' ------------------------------------------------------------ skip markers
+'
+' Ported from the shared player's VideoSkip.kt +
+' VideoSkipButton.kt and the overlay's fetch rules
+' (VideoPlayerOverlay.kt): markers come from
+' GET /api/player/markers/{type}/{id} for movies and
+' episodes only (never live guide), as
+' {markers: [{kind, start, end, source, label,
+' post_credits: {start, end} | null}]} with times in
+' seconds. A span offers when the position is inside it
+' (from start - 0.5 s); the skip lands on the span's end,
+' or on the post-credits scene's start for credits; a
+' target within 2 s of the position offers nothing.
+
+function pbMarkersPath(itemType as string, itemId as string) as string
+    return "/api/player/markers/" + itemType + "/" + itemId
+end function
+
+function pbParseMarkers(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    list = data.markers
+    if list = invalid or rkType(list) <> "roArray" then return out
+    for each e in list
+        if rkType(e) = "roAssociativeArray"
+            startS = hmFloatOrInvalid(e.start)
+            if startS <> invalid
+                endMs = -1&
+                endS = hmFloatOrInvalid(e.end)
+                if endS <> invalid then endMs = pbLongOf(endS * 1000.0)
+                postStartMs = -1&
+                postEndMs = -1&
+                pc = e.post_credits
+                if pc <> invalid and rkType(pc) = "roAssociativeArray"
+                    ps = hmFloatOrInvalid(pc.start)
+                    if ps <> invalid then postStartMs = pbLongOf(ps * 1000.0)
+                    pe = hmFloatOrInvalid(pc.end)
+                    if pe <> invalid then postEndMs = pbLongOf(pe * 1000.0)
+                end if
+                out.Push({
+                    kind: hmPrimStr(e.kind),
+                    label: hmPrimStr(e.label),
+                    startMs: pbLongOf(startS * 1000.0),
+                    endMs: endMs,
+                    postStartMs: postStartMs,
+                    postEndMs: postEndMs
+                })
+            end if
+        end if
+    end for
+    return out
+end function
+
+' VideoSkips.defaultLabel: the four kinds that ever
+' offer; anything else (commercials included) never does.
+function pbSkipDefaultLabel(kind as string) as string
+    if kind = "recap" then return "Skip recap"
+    if kind = "intro" then return "Skip intro"
+    if kind = "credits" then return "Skip credits"
+    if kind = "preview" then return "Skip preview"
+    return ""
+end function
+
+' VideoSkipButton's undo words.
+function pbSkipUndoLabel(kind as string) as string
+    if kind = "intro" then return "Watch the intro"
+    if kind = "recap" then return "Watch the recap"
+    return "Watch it"
+end function
+
+' The span's identity inside one item: kind + its start,
+' the overlay's declined-set key (kind:fromSeconds).
+function pbSkipKey(mk as object) as string
+    return mk.kind + ":" + vxLongToStr(mk.startMs \ 1000&)
+end function
+
+' VideoSkips.at: the first span (commercials and
+' unlabelled kinds aside) holding the position, with its
+' landing point; invalid when none offers. The marker's
+' own label wins over the kind's default.
+function pbSkipAt(markers as object, posMs as longinteger, durMs as longinteger) as dynamic
+    for each mk in markers
+        defLabel = pbSkipDefaultLabel(mk.kind)
+        if mk.kind = "commercial" or defLabel = ""
+            ' never offers: not this span's turn to decide
+        else if posMs < mk.startMs - 500&
+            ' not reached yet
+        else if mk.endMs >= 0& and posMs >= mk.endMs
+            ' already past it
+        else
+            ' the first span holding the position decides,
+            ' even when its landing is too close to offer
+            toMs = mk.endMs
+            if mk.kind = "credits" and mk.postStartMs >= 0& then toMs = mk.postStartMs
+            if toMs < 0&
+                toMs = durMs
+            else if durMs > 0& and toMs > durMs
+                toMs = durMs
+            end if
+            if toMs <= posMs + 2000& then return invalid
+            lbl = mk.label
+            if lbl = "" then lbl = defLabel
+            return { kind: mk.kind, label: lbl, fromMs: mk.startMs, toMs: toMs, key: pbSkipKey(mk) }
+        end if
+    end for
+    return invalid
+end function
+
+' PlayerSettings' per-kind mode: skip_intro /
+' skip_credits / skip_recap off the shell settings;
+' preview (and anything unknown) always asks.
+function pbSkipMode(kind as string, introMode as string, creditsMode as string, recapMode as string) as string
+    mode = "ask"
+    if kind = "intro"
+        mode = introMode
+    else if kind = "credits"
+        mode = creditsMode
+    else if kind = "recap"
+        mode = recapMode
+    end if
+    if mode <> "auto" and mode <> "never" then mode = "ask"
+    return mode
+end function
+
+' ------------------------------------------------------------ chapters
+'
+' GET /api/player/chapters/{type}/{id} (+ ?part=) ->
+' {chapters: [{start, end, title, thumb}]} in seconds
+' (PlayerApiClient.parseChapters): entries with no start
+' are dropped, a missing title reads "Chapter {n}" off
+' the ORIGINAL index, the list is sorted by start. The
+' overlay discards a single whole-file "chapter".
+
+function pbChaptersPath(itemType as string, itemId as string, part as string) as string
+    p = "/api/player/chapters/" + itemType + "/" + itemId
+    if part <> "" then p = p + "?part=" + part
+    return p
+end function
+
+function pbParseChapters(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    list = data.chapters
+    if list = invalid or rkType(list) <> "roArray" then return out
+    idx = 0
+    for each e in list
+        if rkType(e) = "roAssociativeArray"
+            startS = hmFloatOrInvalid(e.start)
+            if startS <> invalid
+                endMs = -1&
+                endS = hmFloatOrInvalid(e.end)
+                if endS <> invalid then endMs = pbLongOf(endS * 1000.0)
+                title = hmPrimStr(e.title)
+                if title = "" then title = "Chapter " + iplIntStr(idx + 1)
+                out.Push({ startMs: pbLongOf(startS * 1000.0), endMs: endMs, title: title, thumb: hmPrimStr(e.thumb) })
+            end if
+        end if
+        idx = idx + 1
+    end for
+    ' sorted by start (insertion sort: chapter counts are small)
+    for i = 1 to out.Count() - 1
+        cur = out[i]
+        j = i - 1
+        while j >= 0 and out[j].startMs > cur.startMs
+            out[j + 1] = out[j]
+            j = j - 1
+        end while
+        out[j + 1] = cur
+    end for
+    return out
+end function
+
+' The overlay's single whole-file discard: one chapter
+' starting at 0 that runs to (within a second of) the
+' end — or has no end at all — is no chapter at all.
+function pbChaptersUsable(chapters as object, durMs as longinteger) as object
+    if chapters.Count() <> 1 then return chapters
+    c = chapters[0]
+    if c.startMs <> 0& then return chapters
+    if c.endMs < 0& then return []
+    if durMs > 0& and c.endMs >= durMs - 1000& then return []
+    return chapters
+end function
+
+' Chapters.currentIndex: the last chapter that started
+' at or before the position; -1 before the first.
+function pbChapterIndexAt(chapters as object, posMs as longinteger) as integer
+    idx = -1
+    for i = 0 to chapters.Count() - 1
+        if chapters[i].startMs <= posMs then idx = i
+    end for
+    return idx
+end function
+
+' ------------------------------------------------------------ HLS quality + versions
+'
+' The tracks sheet's VIDEO QUALITY section
+' (AudioSubsSheet.kt): "Direct Play (Original)", then
+' the server's HLS rungs from
+' GET /api/player/hls/capabilities ->
+' {qualities: [{id, label, max_height}], hdr_tonemap}.
+' A pick runs POST /api/player/hls/start
+' {kind, id, quality, start_s, audio,
+' replace_session_id, hdr_supported} ->
+' {success, session: {session_id, quality, start_s,
+' playlist_url, ...}, error}; leaving a session is
+' DELETE /api/player/hls/{sessionId}.
+
+function pbHlsCapsPath() as string
+    return "/api/player/hls/capabilities"
+end function
+
+function pbParseHlsCaps(data as dynamic) as object
+    out = { has: false, qualities: [], hdrTonemap: false }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    list = data.qualities
+    if list = invalid or rkType(list) <> "roArray" then return out
+    for each e in list
+        if rkType(e) = "roAssociativeArray"
+            id = hmPrimStr(e.id)
+            if id <> ""
+                lbl = hmPrimStr(e.label)
+                if lbl = "" then lbl = id
+                out.qualities.Push({ id: id, label: lbl, maxHeight: hmIntOrDef(e.max_height, 0) })
+            end if
+        end if
+    end for
+    out.has = out.qualities.Count() > 0
+    out.hdrTonemap = hmBoolOrDef(data.hdr_tonemap, false)
+    return out
+end function
+
+' A rung's sheet label: the plain "original" rung is the
+' one that reads "(HLS)" after its name (the direct row
+' above it already claims "Original").
+function pbHlsQualityLabel(q as object) as string
+    if q.id = "original" then return q.label + " (HLS)"
+    return q.label
+end function
+
+function pbHlsStartBody(itemType as string, itemId as string, quality as string, startMs as longinteger, audioIdx as integer, replaceId as string, hdrSupported as boolean) as string
+    idJson = vxEscapeJsonString(itemId)
+    if hmIsIntText(itemId) then idJson = itemId
+    repJson = "null"
+    if replaceId <> "" then repJson = vxEscapeJsonString(replaceId)
+    hdrJson = "false"
+    if hdrSupported then hdrJson = "true"
+    return "{""kind"":" + vxEscapeJsonString(itemType) + ",""id"":" + idJson + ",""quality"":" + vxEscapeJsonString(quality) + ",""start_s"":" + pbSecondsText(startMs) + ",""audio"":" + iplIntStr(audioIdx) + ",""replace_session_id"":" + repJson + ",""hdr_supported"":" + hdrJson + "}"
+end function
+
+function pbParseHlsStart(data as dynamic) as object
+    out = { ok: false, sessionId: "", quality: "", startMs: 0&, playlistUrl: "", error: "" }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    out.error = hmPrimStr(data.error)
+    if not hmBoolOrDef(data.success, false) then return out
+    sess = data.session
+    if sess = invalid or rkType(sess) <> "roAssociativeArray" then return out
+    out.sessionId = hmPrimStr(sess.session_id)
+    out.quality = hmPrimStr(sess.quality)
+    startS = hmFloatOrInvalid(sess.start_s)
+    if startS <> invalid then out.startMs = pbLongOf(startS * 1000.0)
+    out.playlistUrl = hmPrimStr(sess.playlist_url)
+    out.ok = out.sessionId <> "" and out.playlistUrl <> ""
+    return out
+end function
+
+function pbHlsSessionPath(sessionId as string) as string
+    return "/api/player/hls/" + sessionId
+end function
+
+' Versions (PlayVersion.kt over
+' GET /api/player/versions/{kind}/{id}): the headline is
+' "4K · Dolby Vision · Atmos 7.1" shaped — resolution
+' word, dynamic range word, audio word — and the detail
+' "{library} · {size} · {edition}", falling back to the
+' file name when all three are empty.
+
+function pbVersionsPath(itemType as string, itemId as string) as string
+    return "/api/player/versions/" + itemType + "/" + itemId
+end function
+
+function pbVersionDynWord(raw as string) as string
+    d = lcase(hmTrim(raw))
+    if d = "dv" or d = "dolby vision" or d = "dolbyvision" then return "Dolby Vision"
+    if d = "hdr10+" or d = "hdr10plus" then return "HDR10+"
+    if d = "hdr" or d = "hdr10" then return "HDR10"
+    if d = "hlg" then return "HLG"
+    if d = "sdr" then return ""
+    return raw
+end function
+
+function pbVersionLayout(channels as integer) as string
+    if channels = 8 then return "7.1"
+    if channels = 6 then return "5.1"
+    if channels = 2 then return "Stereo"
+    if channels = 1 then return "Mono"
+    if channels > 0 then return iplIntStr(channels) + "ch"
+    return ""
+end function
+
+function pbVersionSizeText(sizeBytes as longinteger) as string
+    if sizeBytes <= 0& then return ""
+    gb = sizeBytes / 1000000000.0
+    if gb >= 0.95
+        tenths = int(gb * 10.0 + 0.5)
+        return iplIntStr(tenths \ 10) + "." + iplIntStr(tenths mod 10) + " GB"
+    end if
+    mb = int(sizeBytes / 1000000.0 + 0.5)
+    if mb < 1 then mb = 1
+    return iplIntStr(mb) + " MB"
+end function
+
+function pbVersionHeadline(v as object) as string
+    parts = []
+    if v.height >= 2000
+        parts.Push("4K")
+    else if v.height > 0
+        parts.Push(iplIntStr(v.height) + "p")
+    else if v.resolution <> ""
+        parts.Push(v.resolution)
+    end if
+    dyn = pbVersionDynWord(v.dynRange)
+    if dyn <> "" then parts.Push(dyn)
+    layout = pbVersionLayout(v.channels)
+    audio = ""
+    if v.atmos
+        audio = "Atmos"
+        if layout <> "" then audio = audio + " " + layout
+    else if v.audioCodec <> "" and layout <> ""
+        audio = ucase(v.audioCodec) + " " + layout
+    else if v.audioCodec <> ""
+        audio = ucase(v.audioCodec)
+    else
+        audio = layout
+    end if
+    if audio <> "" then parts.Push(audio)
+    out = ""
+    for each p in parts
+        if out <> "" then out = out + " · "
+        out = out + p
+    end for
+    return out
+end function
+
+function pbVersionDetail(v as object) as string
+    parts = []
+    if v.library <> "" then parts.Push(v.library)
+    sizeText = pbVersionSizeText(v.sizeBytes)
+    if sizeText <> "" then parts.Push(sizeText)
+    if v.edition <> "" then parts.Push(v.edition)
+    out = ""
+    for each p in parts
+        if out <> "" then out = out + " · "
+        out = out + p
+    end for
+    if out = "" then out = v.fileName
+    return out
+end function
+
+function pbParseVersions(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    list = data.versions
+    if list = invalid or rkType(list) <> "roArray" then return out
+    for each e in list
+        if rkType(e) = "roAssociativeArray"
+            sizeF = hmFloatOrInvalid(e.size_bytes)
+            sizeBytes = 0&
+            if sizeF <> invalid then sizeBytes = pbLongOf(sizeF)
+            v = {
+                itemId: hmPrimStr(e.item_id),
+                fileId: hmPrimStr(e.file_id),
+                height: hmIntOrDef(e.height, 0),
+                resolution: hmPrimStr(e.resolution),
+                videoCodec: hmPrimStr(e.video_codec),
+                audioCodec: hmPrimStr(e.audio_codec),
+                dynRange: hmPrimStr(e.dynamic_range),
+                channels: hmIntOrDef(e.audio_channels, 0),
+                atmos: hmBoolOrDef(e.atmos, false),
+                edition: hmPrimStr(e.edition),
+                sizeBytes: sizeBytes,
+                library: hmPrimStr(e.library),
+                fileName: hmPrimStr(e.file_name)
+            }
+            v.headline = pbVersionHeadline(v)
+            v.detail = pbVersionDetail(v)
+            out.Push(v)
+        end if
+    end for
+    return out
+end function
+
+' ------------------------------------------------------------ trickplay
+'
+' Scrub previews (the overlay's trickplay fetch):
+' GET /api/analysis/video/{kind}/{id}/trickplay ->
+' {success, available, manifest: {tile_width,
+' tile_height, cols, rows, interval_s, sprite_count,
+' sprite_url_template}}. A moment's tile: index =
+' floor(seconds / interval_s); the sprite holding it is
+' tile div (cols*rows), the tile's cell inside the
+' sprite is (tile mod cols, tile div cols within the
+' sprite). Sprite addresses are built, not templated:
+' {base}/api/analysis/video/{kind}/{id}/trickplay/{n}.jpg.
+
+function pbTrickplayPath(itemType as string, itemId as string) as string
+    return "/api/analysis/video/" + itemType + "/" + itemId + "/trickplay"
+end function
+
+function pbTrickplaySpritePath(itemType as string, itemId as string, sprite as integer) as string
+    return "/api/analysis/video/" + itemType + "/" + itemId + "/trickplay/" + iplIntStr(sprite) + ".jpg"
+end function
+
+function pbParseTrickplay(data as dynamic) as object
+    out = { available: false, tileW: 320, tileH: 180, cols: 10, rows: 10, intervalS: 10.0, spriteCount: 0 }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not hmBoolOrDef(data.success, false) then return out
+    if not hmBoolOrDef(data.available, false) then return out
+    mf = data.manifest
+    if mf = invalid or rkType(mf) <> "roAssociativeArray" then return out
+    out.tileW = hmIntOrDef(mf.tile_width, 320)
+    out.tileH = hmIntOrDef(mf.tile_height, 180)
+    out.cols = hmIntOrDef(mf.cols, 10)
+    out.rows = hmIntOrDef(mf.rows, 10)
+    iv = hmFloatOrInvalid(mf.interval_s)
+    if iv <> invalid and iv > 0 then out.intervalS = iv
+    out.spriteCount = hmIntOrDef(mf.sprite_count, 0)
+    if out.cols <= 0 or out.rows <= 0 then return { available: false, tileW: 320, tileH: 180, cols: 10, rows: 10, intervalS: 10.0, spriteCount: 0 }
+    out.available = true
+    return out
+end function
+
+function pbTrickplayTile(manifest as object, posMs as longinteger) as object
+    tile = int((posMs / 1000.0) / manifest.intervalS)
+    if tile < 0 then tile = 0
+    per = manifest.cols * manifest.rows
+    sprite = tile \ per
+    within = tile mod per
+    return { sprite: sprite, col: within mod manifest.cols, row: within \ manifest.cols }
+end function
+
+' ------------------------------------------------------------ scrub + waveform helpers
+
+' The scrub step ladder (VideoPlayerOverlay's
+' scrubStepMs): 10 s a press, 30 s from the fifth quick
+' repeat, then a minute or a hundredth of the title
+' (whichever is bigger) from the fifteenth.
+' DIVERGENCE (platform): Roku key events carry no
+' repeatCount, so the screen counts presses inside the
+' current preview burst instead — the same ladder, fed
+' by burst position rather than the OS repeat count.
+function pbSeekStepMs(repeats as integer, durMs as longinteger) as longinteger
+    if repeats >= 14
+        stepMs = durMs \ 100&
+        if stepMs < 60000& then stepMs = 60000&
+        return stepMs
+    end if
+    if repeats >= 4 then return 30000&
+    return 10000&
+end function
+
+' SonicWaveform's bars: deterministic per item (Android
+' seeds its Random by the item id), heights in (0, 1].
+' A string hash + LCG — the same family as the port's
+' shuffle seed, so a queue's bars never change between
+' paints.
+function pbWaveform(seedKey as string, count as integer) as object
+    h = 5381&
+    for i = 1 to len(seedKey)
+        h = ((h * 33&) + asc(mid(seedKey, i, 1))) mod 2147483647&
+    end for
+    state = h
+    if state <= 0& then state = 987654321&
+    bars = []
+    for i = 0 to count - 1
+        state = (state * 1103515245& + 12345&) mod 2147483647&
+        v = ((state \ 256&) mod 1000&) / 1000.0
+        bars.Push(0.12 + 0.88 * v)
+    end for
+    return bars
+end function
+
+' The timeline's remaining-time label: "-M:SS".
+function pbRemainingText(ms as longinteger) as string
+    if ms < 0& then ms = 0&
+    return "-" + vdClock(ms)
+end function

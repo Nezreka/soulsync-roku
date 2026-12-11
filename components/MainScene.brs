@@ -562,6 +562,7 @@ sub applySidebarModel()
         avatarUrl: m.avatarUrl,
         serverName: m.serverName,
         weatherLabel: m.weatherLabel,
+        weather: m.weather,
         railHidden: m.railHidden,
         current: m.currentDest
     }
@@ -3286,7 +3287,7 @@ end sub
 ' 300 px sidebar zone until their own pass
 sub msPlaceScreen(node as object)
     if node = invalid then return
-    full = { HomeScreen: true }
+    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true }
     if full.DoesExist(node.subtype())
         node.translation = [0, 0]
     else

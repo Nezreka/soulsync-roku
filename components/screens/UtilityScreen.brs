@@ -28,11 +28,19 @@
 ' DIVERGENCE (marked): the guide's channel-viewer
 ' avatars / presence pins are not rendered and the
 ' guide presence poll is not run — the port has no
-' avatar strip on this page yet. The guide search box
-' is not built either: the filter chips and the
-' Earlier / Later window shift are, the query stays "".
-' Make-a-Channel is built in this component (the form
-' under renderGuide; docs/pages/make-channel.md).
+' avatar strip on this page yet (the presence feed is
+' the one data the grid does not carry; see
+' guide-design-spec.md §5). Everything else in the
+' guide is the grid below.
+' The guide itself is NOT the line/stop list the other
+' five modes share: it is Android's time grid (channels
+' x time, every programme a focusable cell) built as
+' real focusable groups in the gd* section of this
+' file, on its own full-frame surface (guideGroup in
+' the XML, shifted back to the frame origin — the
+' other modes keep the 1620 canvas). The Make-a-
+' Channel form still renders through the list engine
+' (renderGuide delegates to it while the form is open).
 ' DIVERGENCE: calendar cards don't fetch the TMDB
 ' clear-logo overlay (GET /api/player/logos) — the
 ' cards carry artwork, title and status only.
@@ -45,8 +53,34 @@ sub init()
     m.washRect = m.top.findNode("washRect")
     m.rowsClip = m.top.findNode("rowsClip")
     m.rowsGroup = m.top.findNode("rowsGroup")
+    m.headerGroup = m.top.findNode("headerGroup")
+    m.clockGroup = m.top.findNode("clockGroup")
     m.titleLabel = m.top.findNode("titleLabel")
     m.metaLabel = m.top.findNode("metaLabel")
+    m.guideGroup = m.top.findNode("guideGroup")
+    m.gdBg = m.top.findNode("gdBg")
+    m.gdHeadGroup = m.top.findNode("gdHeadGroup")
+    m.gdPanelGroup = m.top.findNode("gdPanelGroup")
+    m.gdBrowseGroup = m.top.findNode("gdBrowseGroup")
+    m.gdRulerGroup = m.top.findNode("gdRulerGroup")
+    m.gdGridClip = m.top.findNode("gdGridClip")
+    m.gdColumnGroup = m.top.findNode("gdColumnGroup")
+    m.gdMsgGroup = m.top.findNode("gdMsgGroup")
+    m.gdLoadGroup = m.top.findNode("gdLoadGroup")
+    m.gdLoadLabel = m.top.findNode("gdLoadLabel")
+    if m.gdLoadLabel <> invalid then m.gdLoadLabel.font = uiFont(13, "medium")
+    gdSpinner = m.top.findNode("gdSpinner")
+    if gdSpinner <> invalid
+        ' a BusySpinner draws nothing until its poster
+        ' has an image (the PairingScreen idiom)
+        gdSpinner.poster.uri = "pkg:/images/spinner.png"
+        gdSpinner.poster.width = 96
+        gdSpinner.poster.height = 96
+    end if
+    m.gdKbGroup = m.top.findNode("gdKbGroup")
+    m.gdKb = m.top.findNode("gdKb")
+    m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
+    m.gdKbClearBtn = m.top.findNode("gdKbClearBtn")
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
@@ -85,6 +119,7 @@ end sub
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
+    if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
     if m.loaded then rebuildLines()
 end sub
 
@@ -112,16 +147,20 @@ sub onClockTimer()
     ' seconds. That work now runs on a UtilityBuildTask,
     ' and the built channels already carry the whole
     ' browse window (4 hours of programmes), so a tick
-    ' only re-renders: renderGuide recomputes the
-    ' current/next programme from the clock on every
-    ' draw. A rebuild is requested only once "now" runs
-    ' past the built window's end (and only for the live
+    ' only repaints what the clock moves (gdTick). A
+    ' rebuild is requested only once "now" runs past
+    ' the built window's end (and only for the live
     ' window — while browsing an offset window, the
     ' built window is the one on screen and does not
     ' expire).
     if m.mode = "guide" and m.loaded
         if m.guideOffsetHours = 0 and m.guideWinEnd > 0& and nowSec() >= m.guideWinEnd
             buildGuideChannels()
+        else if m.makeForm = invalid and m.gdBuilt
+            ' the grid tick is cheap: needle, now pill,
+            ' in-cell progress and the clock repaint in
+            ' place (gdTick) — the tree is NOT rebuilt
+            gdTick()
         else
             rebuildLines()
         end if
@@ -198,6 +237,34 @@ sub resetUtilityState()
     m.guideRaw = []
     m.guideShiftPending = false
     m.pendingTune = invalid
+    ' guide grid state (the gd* section): view mode,
+    ' the search query ("" until the Filter pill's
+    ' keyboard commits one), the pick behind the
+    ' preview panel, and the grid's focus/scroll model
+    m.guideViewMode = "grid"
+    m.guideQuery = ""
+    m.gdChrome = false
+    m.gdBuilt = false
+    m.gdFocusables = []
+    m.gdChromeF = []
+    m.gdFocus = invalid
+    m.gdFocusKey = ""
+    m.gdVScroll = 0
+    m.gdHScroll = 0
+    m.gdContentH = 0
+    m.gdGridTop = 0
+    m.gdPick = invalid
+    m.gdPickKey = ""
+    m.gdProgGroups = []
+    m.gdNeedles = []
+    m.gdNowRows = []
+    m.gdOnNowCards = []
+    m.gdRulerStrip = invalid
+    m.gdNowPill = invalid
+    m.gdClockLabel = invalid
+    m.gdKbOpen = false
+    if m.guideGroup <> invalid then m.guideGroup.visible = false
+    if m.gdKbGroup <> invalid then m.gdKbGroup.visible = false
     ' Make-a-Channel form state (docs/pages/make-channel.md)
     m.makeForm = invalid
     m.makeKbOpen = false
@@ -265,6 +332,13 @@ sub startUtility()
     m.rowsClip.visible = false
     applyTheme()
     startLoads()
+    if m.mode = "guide"
+        ' the guide shows its own loading state on its
+        ' own surface, not the shared skeleton
+        m.loadingGroup.visible = false
+        gdSetChrome(true)
+        gdShowLoad(true)
+    end if
 end sub
 
 sub startLoads()
@@ -587,6 +661,13 @@ sub usAddCard(spec as object)
 end sub
 
 sub rebuildLines()
+    if m.mode = "guide" and m.makeForm = invalid
+        ' the guide's grid is its own rendering path
+        ' (the gd* section), not the line/stop list
+        gdBuildView()
+        return
+    end if
+    if m.gdChrome then gdSetChrome(false)
     usBeginLines()
     if m.mode = "guide"
         renderGuide()
@@ -681,6 +762,28 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
+    if m.gdKbOpen
+        ' the guide filter keyboard owns keys while open
+        ' (the same contract as the Make-a-Channel one):
+        ' back cancels, OK on Done commits, OK on Clear
+        ' commits an empty query, everything else is
+        ' swallowed and native focus walks
+        if key = "back"
+            closeGuideKeyboard(false)
+            return true
+        end if
+        if key = "OK"
+            if m.gdKbDoneBtn.hasFocus()
+                closeGuideKeyboard(true)
+                return true
+            end if
+            if m.gdKbClearBtn.hasFocus()
+                clearGuideKeyboard()
+                return true
+            end if
+        end if
+        return true
+    end if
     if m.makeKbOpen
         ' the Make-a-Channel keyboard owns keys while open
         ' (the Search screen's contract): back cancels,
@@ -730,6 +833,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         return true
+    end if
+    if m.mode = "guide" and m.makeForm = invalid and m.gdBuilt
+        ' the guide grid has its own focus model (the
+        ' gd* section); the line engine below serves
+        ' the other modes and the Make-a-Channel form
+        return gdOnKey(key)
     end if
     if m.lines.Count() = 0 then return false
     if key = "up"
@@ -1192,6 +1301,10 @@ sub onGuideBuildDone(event as object)
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
+    ' a fresh lineup replaces the channel objects: a
+    ' pick into the old ones is dropped (focus restores
+    ' by key where the cell still exists)
+    m.gdPick = invalid
     if m.loaded then rebuildLines()
     if m.guideBuildDirty then buildGuideChannels()
 end sub
@@ -1226,6 +1339,7 @@ sub buildGuideChannelsInline()
     m.guideWinStart = winStart
     m.guideWinEnd = winEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(dayStartMs, offMin)) + " · " + fmtClockSec(winStart) + " - " + fmtClockSec(winEnd)
+    m.gdPick = invalid
     if m.loaded then rebuildLines()
 end sub
 
@@ -1348,32 +1462,9 @@ sub activateGuideStop(stp as object)
         fireApi("gfavput", "put", "/api/player/guide/favorites", utFavoritesPutBody(favs))
         buildGuideChannels()
     else if a = "gwatch"
-        ' tuneInChannel: live TV tunes first and plays
-        ' only what the tune answer carries; music
-        ' plays its rotated pool queue; video plays the
-        ' active programme with its upcoming queue.
-        ch = stp.data
-        ns = nowSec()
-        cur = utGuideCurrentProgram(ch, ns)
-        if cur = invalid and ch.programs.Count() > 0 then cur = ch.programs[0]
-        if ch.liveTvChannelId <> ""
-            m.pendingTune = { channel: ch, prog: cur }
-            fireApi("gtune", "post", "/api/live/tune/" + ch.liveTvChannelId, "{}")
-            return
-        end if
-        if cur = invalid then return
-        if ch.isMusic and ch.musicPool.Count() > 0
-            playables = utGuideMusicPlayables(m.baseUrl, ch, cur.itemId)
-            if playables.Count() = 0 then return
-            rest = []
-            for i = 1 to playables.Count() - 1
-                rest.Push(playables[i])
-            end for
-            m.top.playRequest = muPlayRequest(playables[0], rest, "watch")
-        else
-            hand = utGuideVideoHandOff(m.baseUrl, ch, cur, ns)
-            m.top.playRequest = muPlayRequest(hand.primary, hand.queue, "watch")
-        end if
+        ' tuneInChannel lives in gdTuneChannel (the
+        ' grid's tune path) — one implementation
+        gdTuneChannel(stp.data, invalid)
     else if a = "gdetails"
         cur = stp.data
         if cur.itemType = "movie"
@@ -1384,6 +1475,1412 @@ sub activateGuideStop(stp as object)
             m.top.navigateRequest = { destination: "ShowDetail", id: iplIntStr(cur.detailId) }
         end if
     end if
+end sub
+
+' ------------------------------------------------------------ guide grid
+' The guide's own rendering path (GuideScreen.kt's
+' time grid): real focusable groups in two zones —
+' "chrome" (the pinned header furniture, preview
+' panel and time-browse bar, in screen coordinates)
+' and "grid" (section rows in a scrolling column, in
+' content coordinates: x is the pinned column plus
+' time at 7.2px/min, y is the column offset). One
+' shared horizontal offset scrolls the ruler strip
+' and every row's programme area in lockstep; the
+' channel column and section bands never move
+' sideways. Focus is real (setFocus on the target
+' group) and painted the Android way: cells and pills
+' get a white ring + wash, channel headers a 6px ring
+' + 1.028 lift. The picked programme is a selection
+' state independent of focus.
+' DIVERGENCE (marked): section captions and the
+' ruler's CHANNELS caption draw without Android's
+' letterSpacing (SceneGraph labels have none).
+
+sub gdSetChrome(on as boolean)
+    m.gdChrome = on
+    if m.guideGroup <> invalid then m.guideGroup.visible = on
+    if on
+        if m.headerGroup <> invalid then m.headerGroup.visible = false
+        if m.clockGroup <> invalid then m.clockGroup.visible = false
+        m.rowsClip.visible = false
+    else
+        if m.headerGroup <> invalid then m.headerGroup.visible = true
+        if m.clockGroup <> invalid then m.clockGroup.visible = true
+        if m.loaded then m.rowsClip.visible = true
+    end if
+end sub
+
+sub gdShowLoad(on as boolean)
+    if m.gdLoadGroup <> invalid then m.gdLoadGroup.visible = on
+end sub
+
+sub gdClearGroup(grp as object)
+    if grp = invalid then return
+    while grp.getChildCount() > 0
+        grp.removeChild(grp.getChild(0))
+    end while
+end sub
+
+sub gdShowMessage(text as string, y as integer)
+    gdClearGroup(m.gdMsgGroup)
+    if text = "" then return
+    lbl = uiLabel(text, 32, y, 1400, 34, 13, "medium", m.theme.text_secondary, "left")
+    m.gdMsgGroup.appendChild(lbl)
+end sub
+
+function gdClockText() as string
+    dt = CreateObject("roDateTime")
+    dt.ToLocalTime()
+    h = dt.GetHours()
+    ap = "AM"
+    if h >= 12 then ap = "PM"
+    h12 = h mod 12
+    if h12 = 0 then h12 = 12
+    mins = dt.GetMinutes()
+    ms = iplIntStr(mins)
+    if mins < 10 then ms = "0" + ms
+    return iplIntStr(h12) + ":" + ms + " " + ap
+end function
+
+' a single-line label with Android's ellipsis (uiLabel
+' clips instead): wrap + maxLines 1 + ellipsize
+function gdTextLabel(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    lbl = CreateObject("roSGNode", "Label")
+    lbl.font = uiFont(sp, weight)
+    lbl.text = text
+    lbl.translation = [x, y]
+    lbl.width = w
+    lbl.height = h
+    lbl.color = color
+    lbl.horizAlign = "left"
+    lbl.vertAlign = "top"
+    lbl.wrap = true
+    lbl.maxLines = 1
+    lbl.ellipsizeOnBoundary = true
+    return lbl
+end function
+
+' a wrapping label (the channel name: 2 lines at a
+' 13sp line height, ellipsized)
+function gdWrapLabel(text as string, x as integer, y as integer, w as integer, sp as float, weight as string, color as string, maxLines as integer, lineSp as float) as object
+    lbl = CreateObject("roSGNode", "Label")
+    lbl.font = uiFont(sp, weight)
+    lbl.text = text
+    lbl.translation = [x, y]
+    lbl.width = w
+    lbl.height = int(lineSp * 2 * maxLines + 0.5)
+    lbl.color = color
+    lbl.horizAlign = "left"
+    lbl.vertAlign = "top"
+    lbl.wrap = true
+    lbl.maxLines = maxLines
+    ls = int((lineSp - sp * 1.17) * 2 + 0.5)
+    if ls < 0 then ls = 0
+    lbl.lineSpacing = ls
+    lbl.ellipsizeOnBoundary = true
+    return lbl
+end function
+
+' a focusable shell: a group carrying the focus wash
+' and ring above whatever the caller draws into it
+' (the caller inserts fill/content at index 0, 1, ...
+' so wash and ring stay on top). ringT: 3 for cells
+' and pills (Android's 1.75dp ring as uiRing
+' quantizes it), 6 for channel headers (the 3dp
+' ArtRing).
+function gdShell(parent as object, x as integer, y as integer, w as integer, h as integer, radius as integer, ringT as integer) as object
+    g = uiGroup(x, y)
+    wash = uiRound(0, 0, w, h, radius, "0xFFFFFF1A")
+    wash.visible = false
+    g.appendChild(wash)
+    ring = uiRing(0, 0, w, h, radius, ringT, "0xFFFFFFE0")
+    ring.visible = false
+    g.appendChild(ring)
+    parent.appendChild(g)
+    return { group: g, wash: wash, ring: ring }
+end function
+
+sub gdReg(list as object, shell as object, key as string, kind as string, zone as string, x as integer, y as integer, w as integer, h as integer, data as dynamic)
+    list.Push({
+        node: shell.group, wash: shell.wash, ring: shell.ring,
+        key: key, kind: kind, zone: zone,
+        x: x, y: y, w: w, h: h, cx: x + w / 2.0, cy: y + h / 2.0,
+        data: data, fill: invalid, border: invalid, bar: invalid, titleLbl: invalid
+    })
+end sub
+
+function gdFindKey(list as object, key as string) as dynamic
+    for each d in list
+        if d.key = key then return d
+    end for
+    return invalid
+end function
+
+sub gdTint(node as object, color as string)
+    if node = invalid then return
+    if node.subtype() = "Rectangle" then node.color = color else uiTint(node, color)
+end sub
+
+sub gdPaintFocus(desc as dynamic, on as boolean)
+    if desc = invalid then return
+    desc.wash.visible = on
+    desc.ring.visible = on
+    if desc.kind = "header" or desc.kind = "card"
+        if on then desc.node.scale = [1.028, 1.028] else desc.node.scale = [1.0, 1.0]
+    end if
+end sub
+
+sub gdSetFocus(desc as dynamic, grab as boolean)
+    if desc = invalid then return
+    if m.gdFocus <> invalid and m.gdFocus.key <> desc.key then gdPaintFocus(m.gdFocus, false)
+    m.gdFocus = desc
+    m.gdFocusKey = desc.key
+    gdPaintFocus(desc, true)
+    if desc.zone = "grid" then gdScrollToFocus(desc)
+    if grab then desc.node.setFocus(true)
+end sub
+
+sub gdScrollToFocus(desc as object)
+    clipH = 1080 - m.gdGridTop
+    vs = m.gdVScroll
+    if desc.y < vs then vs = desc.y
+    if desc.y + desc.h > vs + clipH then vs = desc.y + desc.h - clipH
+    maxVs = m.gdContentH - clipH
+    if maxVs < 0 then maxVs = 0
+    if vs > maxVs then vs = maxVs
+    if vs < 0 then vs = 0
+    if vs <> m.gdVScroll
+        m.gdVScroll = vs
+        m.gdColumnGroup.translation = [0, m.gdGridTop - vs]
+    end if
+    if desc.kind = "cell"
+        hs = m.gdHScroll
+        if desc.x - hs < 256 then hs = desc.x - 256
+        if desc.x + desc.w - hs > 1920 then hs = desc.x + desc.w - 1920
+        if hs > 64 then hs = 64
+        if hs < 0 then hs = 0
+        if hs <> m.gdHScroll then gdApplyHScroll(hs)
+    end if
+end sub
+
+sub gdApplyHScroll(hs as integer)
+    m.gdHScroll = hs
+    for each pg in m.gdProgGroups
+        pg.translation = [256 - hs, 0]
+    end for
+    if m.gdRulerStrip <> invalid then m.gdRulerStrip.translation = [256 - hs, 0]
+end sub
+
+' directional search over one zone's focusables:
+' nearest centre on the pressed axis wins, the
+' off-axis distance breaks ties; sideways moves stay
+' inside the row band
+function gdFindDir(list as object, cur as object, dir as string) as dynamic
+    best = invalid
+    bestP = 0.0
+    bestS = 0.0
+    for each d in list
+        if d.key <> cur.key
+            dx = d.cx - cur.cx
+            dy = d.cy - cur.cy
+            p = -1.0
+            s = 0.0
+            if dir = "right" and dx > 1.0 and abs(dy) < 70.0
+                p = dx
+                s = abs(dy)
+            else if dir = "left" and dx < -1.0 and abs(dy) < 70.0
+                p = -dx
+                s = abs(dy)
+            else if dir = "down" and dy > 1.0
+                p = dy
+                s = abs(dx)
+            else if dir = "up" and dy < -1.0
+                p = -dy
+                s = abs(dx)
+            end if
+            if p >= 0.0
+                if best = invalid or p < bestP - 0.5 or (abs(p - bestP) <= 0.5 and s < bestS)
+                    best = d
+                    bestP = p
+                    bestS = s
+                end if
+            end if
+        end if
+    end for
+    return best
+end function
+
+' entering the grid from the furniture above it lands
+' on a channel header, never a programme cell: the
+' topmost visible row's header (grid) or card (on now)
+function gdGridEntry() as dynamic
+    best = invalid
+    for each d in m.gdFocusables
+        if d.y + d.h > m.gdVScroll
+            if best = invalid or d.y < best.y - 0.5 or (abs(d.y - best.y) <= 0.5 and d.kind = "header" and best.kind <> "header")
+                best = d
+            end if
+        end if
+    end for
+    return best
+end function
+
+' leaving the grid upwards lands on the furniture's
+' bottom row, nearest the column the user came from
+function gdChromeBottom(cx as float) as dynamic
+    best = invalid
+    bestCy = -1.0
+    bestDx = 0.0
+    for each d in m.gdChromeF
+        if d.cy > bestCy + 0.5 or (abs(d.cy - bestCy) <= 0.5 and (best = invalid or abs(d.cx - cx) < bestDx))
+            best = d
+            bestCy = d.cy
+            bestDx = abs(d.cx - cx)
+        end if
+    end for
+    return best
+end function
+
+sub gdRestoreFocus()
+    target = invalid
+    if m.gdFocusKey <> ""
+        target = gdFindKey(m.gdChromeF, m.gdFocusKey)
+        if target = invalid then target = gdFindKey(m.gdFocusables, m.gdFocusKey)
+    end if
+    if target = invalid then target = gdGridEntry()
+    if target = invalid and m.gdChromeF.Count() > 0 then target = m.gdChromeF[0]
+    if target <> invalid then gdSetFocus(target, true)
+end sub
+
+function gdOnKey(key as string) as boolean
+    if key = "back"
+        if m.gdPick <> invalid
+            gdClearPick()
+            return true
+        end if
+        return false
+    end if
+    cur = m.gdFocus
+    if cur = invalid
+        entry = gdGridEntry()
+        if entry <> invalid then gdSetFocus(entry, true)
+        return true
+    end if
+    if key = "OK"
+        gdActivate(cur)
+        return true
+    end if
+    if key = "left" or key = "right" or key = "up" or key = "down"
+        list = m.gdChromeF
+        if cur.zone = "grid" then list = m.gdFocusables
+        nxt = invalid
+        if key = "left" and cur.kind = "cell"
+            ' spec §2.1: Left from a row's first programme
+            ' cell reaches the channel header — the pure
+            ' nearest-centre search would land on the star
+            ' (nearer centre, same band), so a first cell
+            ' targets its row's header explicitly. The star
+            ' stays a stop from every other direction.
+            isFirst = true
+            for each d in m.gdFocusables
+                if d.kind = "cell" and d.y = cur.y and d.x < cur.x - 0.5 then isFirst = false
+            end for
+            if isFirst
+                for each d in m.gdFocusables
+                    if d.kind = "header" and d.y = cur.y then nxt = d
+                end for
+            end if
+        end if
+        if nxt = invalid then nxt = gdFindDir(list, cur, key)
+        if nxt <> invalid
+            gdSetFocus(nxt, true)
+            return true
+        end if
+        if key = "down" and cur.zone = "chrome"
+            entry = gdGridEntry()
+            if entry <> invalid
+                gdSetFocus(entry, true)
+                return true
+            end if
+        end if
+        if key = "up" and cur.zone = "grid"
+            bottom = gdChromeBottom(cur.cx)
+            if bottom <> invalid
+                gdSetFocus(bottom, true)
+                return true
+            end if
+        end if
+        if key = "left" or key = "right" then return false
+        return true
+    end if
+    return false
+end function
+
+sub gdActivate(desc as object)
+    k = desc.kind
+    if k = "filterpill"
+        openGuideKeyboard()
+    else if k = "makepill"
+        openMakeForm()
+    else if k = "toggle"
+        if m.guideViewMode <> desc.data
+            m.guideViewMode = desc.data
+            gdBuildView()
+        end if
+    else if k = "chip"
+        if m.guideFilter <> desc.data
+            m.guideFilter = desc.data
+            gdBuildView()
+        end if
+    else if k = "browse"
+        if desc.data = "earlier"
+            if m.guideOffsetHours > -24
+                m.guideOffsetHours = m.guideOffsetHours - 2
+                refetchGuideWindow()
+            end if
+        else if desc.data = "later"
+            if m.guideOffsetHours < 24
+                m.guideOffsetHours = m.guideOffsetHours + 2
+                refetchGuideWindow()
+            end if
+        else if desc.data = "now"
+            if m.guideOffsetHours <> 0
+                m.guideOffsetHours = 0
+                refetchGuideWindow()
+            end if
+        end if
+    else if k = "header" or k = "cardplay"
+        gdTuneChannel(desc.data, invalid)
+    else if k = "star"
+        gdToggleFavorite(desc.data)
+    else if k = "cell" or k = "card"
+        gdPickProgram(desc.data.ch, desc.data.prog, desc.key)
+    else if k = "pvTune"
+        if m.gdPick <> invalid
+            ch = m.gdPick.ch
+            prog = m.gdPick.prog
+            gdClearPick()
+            gdTuneChannel(ch, prog)
+        end if
+    else if k = "pvDetails"
+        if m.gdPick <> invalid then gdRouteDetails(m.gdPick.prog)
+    else if k = "pvClose"
+        gdClearPick()
+    end if
+end sub
+
+' tuneInChannel (GuideScreen.kt): live TV tunes
+' first and plays only what the tune answer carries;
+' music plays its pool queue rotated to the picked
+' (or current) track; video plays the picked (or
+' current) programme — at its live offset when it is
+' on now, from the top otherwise — with the channel's
+' following programmes as the queue. prog = invalid
+' is the channel-header form: the current programme,
+' falling back to the window's first.
+sub gdTuneChannel(ch as object, prog as dynamic)
+    ns = nowSec()
+    cur = prog
+    if cur = invalid
+        cur = utGuideCurrentProgram(ch, ns)
+        if cur = invalid and ch.programs.Count() > 0 then cur = ch.programs[0]
+    end if
+    if ch.liveTvChannelId <> ""
+        m.pendingTune = { channel: ch, prog: cur }
+        fireApi("gtune", "post", "/api/live/tune/" + ch.liveTvChannelId, "{}")
+        return
+    end if
+    if cur = invalid then return
+    if ch.isMusic and ch.musicPool.Count() > 0
+        playables = utGuideMusicPlayables(m.baseUrl, ch, cur.itemId)
+        if playables.Count() = 0 then return
+        rest = []
+        for i = 1 to playables.Count() - 1
+            rest.Push(playables[i])
+        end for
+        m.top.playRequest = muPlayRequest(playables[0], rest, "watch")
+    else
+        hand = utGuideVideoHandOff(m.baseUrl, ch, cur, ns)
+        m.top.playRequest = muPlayRequest(hand.primary, hand.queue, "watch")
+    end if
+end sub
+
+sub gdToggleFavorite(ch as object)
+    g = guideStore()
+    favs = []
+    found = false
+    for each fid in g.favorites
+        if fid = ch.id then found = true else favs.Push(fid)
+    end for
+    if not found then favs.Push(ch.id)
+    g.favorites = favs
+    fireApi("gfavput", "put", "/api/player/guide/favorites", utFavoritesPutBody(favs))
+    buildGuideChannels()
+end sub
+
+sub gdRouteDetails(prog as object)
+    if prog.detailId < 0 then return
+    if prog.itemType = "movie"
+        m.top.navigateRequest = { destination: "MovieDetail", id: iplIntStr(prog.detailId) }
+    else if prog.itemType = "track"
+        m.top.navigateRequest = { destination: "AlbumDetail", id: iplIntStr(prog.detailId) }
+    else if prog.itemType = "episode"
+        m.top.navigateRequest = { destination: "ShowDetail", id: iplIntStr(prog.detailId) }
+    end if
+end sub
+
+sub gdPickProgram(ch as object, prog as object, key as string)
+    m.gdPick = { ch: ch, prog: prog }
+    m.gdPickKey = key
+    gdBuildView()
+    tune = gdFindKey(m.gdChromeF, "pv:tune")
+    if tune <> invalid then gdSetFocus(tune, true)
+end sub
+
+sub gdClearPick()
+    m.gdPick = invalid
+    gdBuildView()
+    back = gdFindKey(m.gdFocusables, m.gdPickKey)
+    if back <> invalid then gdSetFocus(back, true)
+end sub
+
+' ------------------------------------------------ guide filter search
+
+function gdKbTextBox() as dynamic
+    if m.gdKb = invalid then return invalid
+    tbox = m.gdKb.textEditBox
+    if tbox = invalid then tbox = m.gdKb.findNode("textEditBox")
+    return tbox
+end function
+
+sub openGuideKeyboard()
+    m.gdKbOpen = true
+    m.gdKbSnapshot = m.guideQuery
+    m.gdKbGroup.visible = true
+    tbox = gdKbTextBox()
+    if tbox <> invalid
+        tbox.text = m.guideQuery
+        tbox.hintText = "Channel name, show, number…"
+    end if
+    if m.gdKb <> invalid then m.gdKb.setFocus(true)
+end sub
+
+sub closeGuideKeyboard(commit as boolean)
+    if commit
+        tbox = gdKbTextBox()
+        if tbox <> invalid then m.guideQuery = tbox.text
+    else
+        m.guideQuery = m.gdKbSnapshot
+    end if
+    m.gdKbOpen = false
+    m.gdKbGroup.visible = false
+    gdBuildView()
+    pill = gdFindKey(m.gdChromeF, "filterpill")
+    if pill <> invalid then gdSetFocus(pill, true)
+end sub
+
+sub clearGuideKeyboard()
+    m.guideQuery = ""
+    m.gdKbOpen = false
+    m.gdKbGroup.visible = false
+    gdBuildView()
+    pill = gdFindKey(m.gdChromeF, "filterpill")
+    if pill <> invalid then gdSetFocus(pill, true)
+end sub
+
+' ------------------------------------------------ view construction
+' gdBuildView is the grid's one full render: header
+' furniture, the preview panel when a programme is
+' picked, the time-browse bar + ruler (grid mode),
+' then the scrolling column of section bands and
+' channel rows (grid) or On-now cards. It runs on
+' data landings, filter / view / pick changes and
+' window moves — never on the clock tick (gdTick
+' repaints the moving parts in place).
+
+sub gdBuildView()
+    gdSetChrome(true)
+    if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
+    gdClearGroup(m.gdMsgGroup)
+    g = guideStore()
+    if g.catalog = invalid
+        gdClearGroup(m.gdHeadGroup)
+        gdClearGroup(m.gdPanelGroup)
+        gdClearGroup(m.gdBrowseGroup)
+        gdClearGroup(m.gdRulerGroup)
+        gdClearGroup(m.gdColumnGroup)
+        m.gdFocusables = []
+        m.gdChromeF = []
+        m.gdProgGroups = []
+        m.gdNeedles = []
+        m.gdNowRows = []
+        m.gdOnNowCards = []
+        m.gdRulerStrip = invalid
+        m.gdNowPill = invalid
+        m.gdBuilt = false
+        if m.buildTask <> invalid or m.pendingGuideCatalogData <> invalid
+            gdShowLoad(true)
+        else
+            gdShowLoad(false)
+            gdShowMessage("Couldn't load the guide.", 480)
+        end if
+        return
+    end if
+    gdShowLoad(false)
+    result = utGuideSections(m.guideChannels, m.guideFilter, g.favorites, m.guideQuery)
+    m.gdFocusables = []
+    m.gdChromeF = []
+    m.gdProgGroups = []
+    m.gdNeedles = []
+    m.gdNowRows = []
+    m.gdOnNowCards = []
+    m.gdRulerStrip = invalid
+    m.gdNowPill = invalid
+    m.gdClockLabel = invalid
+    gdBuildHead(result)
+    panelH = 0
+    if m.gdPick <> invalid
+        panelH = gdBuildPanel()
+    else
+        gdClearGroup(m.gdPanelGroup)
+    end if
+    y = 189 + panelH
+    if m.guideViewMode = "grid"
+        gdBuildBrowse(y)
+        gdBuildRuler(y + 48)
+        m.gdGridTop = y + 112
+    else
+        gdClearGroup(m.gdBrowseGroup)
+        gdClearGroup(m.gdRulerGroup)
+        m.gdGridTop = y + 16
+    end if
+    m.gdGridClip.clippingRect = [0, m.gdGridTop, 1920, 1080 - m.gdGridTop]
+    gdBuildColumn(result)
+    m.gdBuilt = true
+    if not m.gdKbOpen and not m.makeKbOpen then gdRestoreFocus()
+end sub
+
+' the header block (GuideScreen's header Column):
+' title + settled channel count, the Filter / Make
+' Channel pills and the Grid / On-now toggle on the
+' right, then the filter pill row
+sub gdBuildHead(result as object)
+    gdClearGroup(m.gdHeadGroup)
+    th = m.theme
+    ttl = uiLabel("Guide", 32, 16, 700, 58, 24, "extrabold", th.text_primary, "left")
+    m.gdHeadGroup.appendChild(ttl)
+    settled = m.guideChannels.Count() > 0 or m.buildTask = invalid
+    countText = "Tuning in…"
+    if settled then countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
+    cnt = uiLabel(countText, 32, 78, 900, 30, 11, "medium", th.text_secondary, "left")
+    m.gdHeadGroup.appendChild(cnt)
+    ' the right cluster is laid out from the right
+    ' edge (x = 1888) leftwards: toggle, Make, Filter
+    filterText = "Filter"
+    if m.guideQuery <> "" then filterText = "Filter: " + m.guideQuery
+    filterW = uiTextWidth(filterText, 11, "bold") + 48
+    if filterW > 480 then filterW = 480
+    makeW = uiTextWidth("+ Make Channel", 11, "extrabold") + 48
+    gridSegW = 12 + 28 + 8 + uiTextWidth("Grid", 11, "bold") + 16
+    onSegW = 12 + 28 + 8 + uiTextWidth("On now", 11, "bold") + 16
+    toggleW = 12 + gridSegW + onSegW
+    toggleX = 1888 - toggleW
+    makeX = toggleX - 16 - makeW
+    filterX = makeX - 16 - filterW
+    ' Filter pill (TV search: opens the filter keyboard)
+    fShell = gdShell(m.gdHeadGroup, filterX, 36, filterW, 48, 24, 3)
+    if m.guideQuery <> ""
+        fFill = uiRound(0, 0, filterW, 48, 24, thAlpha(th.accent, "40"))
+        fBorder = uiRing(0, 0, filterW, 48, 24, 2, th.accent_light)
+    else
+        fFill = uiRound(0, 0, filterW, 48, 24, "0xFFFFFF14")
+        fBorder = uiRing(0, 0, filterW, 48, 24, 2, th.line)
+    end if
+    fShell.group.insertChild(fFill, 0)
+    fShell.group.insertChild(fBorder, 1)
+    fLbl = gdTextLabel(filterText, 24, 9, filterW - 48, 30, 11, "bold", th.text_primary)
+    fShell.group.insertChild(fLbl, 2)
+    gdReg(m.gdChromeF, fShell, "filterpill", "filterpill", "chrome", filterX, 36, filterW, 48, invalid)
+    ' + Make Channel pill
+    mkShell = gdShell(m.gdHeadGroup, makeX, 36, makeW, 48, 24, 3)
+    mkFill = uiRound(0, 0, makeW, 48, 24, thAlpha(th.accent, "38"))
+    mkShell.group.insertChild(mkFill, 0)
+    mkBorder = uiRing(0, 0, makeW, 48, 24, 2, thAlpha(th.accent_light, "A6"))
+    mkShell.group.insertChild(mkBorder, 1)
+    mkLbl = gdTextLabel("+ Make Channel", 24, 9, makeW - 48, 30, 11, "extrabold", th.text_primary)
+    mkShell.group.insertChild(mkLbl, 2)
+    gdReg(m.gdChromeF, mkShell, "makepill", "makepill", "chrome", makeX, 36, makeW, 48, invalid)
+    ' the view-mode toggle: a black-40% container with
+    ' two segments, the active one Accent-filled
+    tGroup = uiGroup(toggleX, 32)
+    tGroup.appendChild(uiRound(0, 0, toggleW, 56, 28, "0x00000066"))
+    m.gdHeadGroup.appendChild(tGroup)
+    segX = [toggleX + 6, toggleX + 6 + gridSegW]
+    segW = [gridSegW, onSegW]
+    segIcon = ["grid_view", "view_list"]
+    segText = ["Grid", "On now"]
+    segMode = ["grid", "onnow"]
+    for i = 0 to 1
+        active = m.guideViewMode = segMode[i]
+        sShell = gdShell(m.gdHeadGroup, segX[i], 38, segW[i], 44, 22, 3)
+        tcol = th.text_soft
+        if active
+            sFill = uiRound(0, 0, segW[i], 44, 22, thAlpha(th.accent, "3D"))
+            sShell.group.insertChild(sFill, 0)
+            tcol = th.text_primary
+        end if
+        sIconNode = uiIcon(segIcon[i], 12, 8, 28, tcol)
+        sShell.group.appendChild(sIconNode)
+        sLbl = gdTextLabel(segText[i], 48, 7, segW[i] - 56, 30, 11, "bold", tcol)
+        sShell.group.appendChild(sLbl)
+        gdReg(m.gdChromeF, sShell, "toggle:" + segMode[i], "toggle", "chrome", segX[i], 38, segW[i], 44, segMode[i])
+    end for
+    ' the filter pill row
+    chips = [{ key: "all", label: "All" }, { key: "favorites", label: "Favorites" }, { key: "video", label: "Video" }, { key: "music", label: "Music" }, { key: "kids", label: "Kids" }]
+    cx = 32
+    for each c in chips
+        w = uiTextWidth(c.label, 12, "semibold") + 48
+        cShell = gdShell(m.gdHeadGroup, cx, 125, w, 52, 26, 3)
+        if m.guideFilter = c.key
+            cFill = uiRound(0, 0, w, 52, 26, thAlpha(th.accent, "33"))
+            cBorder = uiRing(0, 0, w, 52, 26, 2, thAlpha(th.accent, "99"))
+            cCol = th.text_primary
+        else
+            cFill = uiRound(0, 0, w, 52, 26, "0xFFFFFF0D")
+            cBorder = uiRing(0, 0, w, 52, 26, 2, th.line)
+            cCol = th.text_soft
+        end if
+        cShell.group.insertChild(cFill, 0)
+        cShell.group.insertChild(cBorder, 1)
+        cLbl = gdTextLabel(c.label, 24, 11, w - 48, 30, 12, "semibold", cCol)
+        cShell.group.insertChild(cLbl, 2)
+        gdReg(m.gdChromeF, cShell, "chip:" + c.key, "chip", "chrome", cx, 125, w, 52, c.key)
+        cx = cx + w + 12
+    end for
+end sub
+
+' the time-browse bar (grid mode): Earlier / Now /
+' Later pills stepping the window +-2h (clamped
+' +-24h; the end pills dim and stop registering at
+' the clamp), the live clock at the right edge
+sub gdBuildBrowse(y as integer)
+    gdClearGroup(m.gdBrowseGroup)
+    th = m.theme
+    items = [{ key: "browse:earlier", label: "‹ Earlier", data: "earlier" }, { key: "browse:now", label: "Now", data: "now" }, { key: "browse:later", label: "Later ›", data: "later" }]
+    bx = 32
+    for each it in items
+        w = uiTextWidth(it.label, 11, "semibold") + 40
+        disabled = (it.data = "earlier" and m.guideOffsetHours <= -24) or (it.data = "later" and m.guideOffsetHours >= 24)
+        bShell = gdShell(m.gdBrowseGroup, bx, y, w, 40, 20, 3)
+        if it.data = "now" and m.guideOffsetHours = 0
+            bFill = uiRound(0, 0, w, 40, 20, thAlpha(th.accent, "3D"))
+            bBorder = uiRing(0, 0, w, 40, 20, 2, th.accent)
+        else
+            bFill = uiRound(0, 0, w, 40, 20, "0xFFFFFF0F")
+            bBorder = uiRing(0, 0, w, 40, 20, 2, th.line)
+        end if
+        bShell.group.insertChild(bFill, 0)
+        bShell.group.insertChild(bBorder, 1)
+        bLbl = gdTextLabel(it.label, 20, 5, w - 40, 30, 11, "semibold", th.text_primary)
+        bShell.group.insertChild(bLbl, 2)
+        if disabled
+            bShell.group.opacity = 0.4
+        else
+            gdReg(m.gdChromeF, bShell, it.key, "browse", "chrome", bx, y, w, 40, it.data)
+        end if
+        bx = bx + w + 16
+    end for
+    clk = uiLabel(gdClockText(), 1400, y, 488, 40, 11, "bold", th.accent_light, "right")
+    m.gdBrowseGroup.appendChild(clk)
+    m.gdClockLabel = clk
+end sub
+
+' the time ruler (grid mode): a pinned CHANNELS cell
+' over the channel column, then the 30-minute slot
+' labels on the shared horizontal scroll, with the
+' Accent now pill riding the strip when the real
+' "now" is inside the window (the slot label it
+' covers is suppressed, as on Android)
+sub gdBuildRuler(y as integer)
+    gdClearGroup(m.gdRulerGroup)
+    th = m.theme
+    m.gdRulerGroup.appendChild(uiRect(0, y, 1920, 64, "0xFFFFFF08"))
+    m.gdRulerGroup.appendChild(uiRect(0, y, 1920, 2, th.line))
+    m.gdRulerGroup.appendChild(uiRect(0, y + 62, 1920, 2, th.line))
+    m.gdRulerGroup.appendChild(uiRect(0, y, 256, 64, th.panel_solid))
+    m.gdRulerGroup.appendChild(uiRect(254, y, 2, 64, th.line))
+    cap = uiLabel("CHANNELS", 20, y, 220, 64, 10, "bold", th.text_secondary, "left")
+    m.gdRulerGroup.appendChild(cap)
+    clipG = uiGroup(0, y)
+    clipG.clippingRect = [256, 0, 1664, 64]
+    m.gdRulerGroup.appendChild(clipG)
+    strip = uiGroup(256 - m.gdHScroll, 0)
+    clipG.appendChild(strip)
+    m.gdRulerStrip = strip
+    winStart = m.guideWinStart
+    ns = nowSec()
+    nowIn = ns >= winStart and ns < m.guideWinEnd
+    nowX = -1
+    pillX = 0
+    pillW = 0
+    if nowIn
+        nowX = int((ns - winStart) * 0.12 + 0.5)
+        pillW = uiTextWidth(gdClockText(), 10, "extrabold") + 28
+        pillX = nowX - 56
+        if pillX < 0 then pillX = 0
+    end if
+    slots = []
+    for s = 0 to 7
+        slotX = s * 216
+        lbl = uiLabel(fmtClockSec(winStart + s * 1800&), slotX + 12, 0, 200, 64, 11, "medium", th.text_secondary, "left")
+        if nowIn and slotX < pillX + pillW and pillX < slotX + 216 then lbl.visible = false
+        strip.appendChild(lbl)
+        slots.Push({ lbl: lbl, slotX: slotX })
+    end for
+    if nowIn
+        pill = uiGroup(pillX, 16)
+        pbg = uiRound(0, 0, pillW, 32, 16, th.accent)
+        pill.appendChild(pbg)
+        plbl = uiLabel(gdClockText(), 0, 0, pillW, 32, 10, "extrabold", th.on_accent, "center")
+        pill.appendChild(plbl)
+        strip.appendChild(pill)
+        m.gdNowPill = { group: pill, label: plbl, bg: pbg, pillW: pillW, pillX: pillX, text: gdClockText(), slots: slots }
+    end if
+end sub
+
+' the ruler pill's slot-label suppression for its
+' current span: a slot label the pill overlaps hides,
+' and un-hides when the pill moves or re-widths away
+sub gdPillSuppress()
+    pill = m.gdNowPill
+    if pill = invalid then return
+    for each sl in pill.slots
+        overlapped = sl.slotX < pill.pillX + pill.pillW and pill.pillX < sl.slotX + 216
+        sl.lbl.visible = not overlapped
+    end for
+end sub
+
+' the scrolling column under the ruler: section
+' bands and rows, translated by the vertical scroll;
+' the kept scroll is clamped into the new content
+sub gdBuildColumn(result as object)
+    gdClearGroup(m.gdColumnGroup)
+    gdClearGroup(m.gdMsgGroup)
+    if result.sections.Count() = 0
+        gdShowMessage("No channels match this filter.", m.gdGridTop + 40)
+        m.gdContentH = 0
+        m.gdColumnGroup.translation = [0, m.gdGridTop]
+        return
+    end if
+    if m.guideViewMode = "grid"
+        gdBuildGridRows(result)
+    else
+        gdBuildOnNowRows(result)
+    end if
+    clipH = 1080 - m.gdGridTop
+    maxVs = m.gdContentH - clipH
+    if maxVs < 0 then maxVs = 0
+    if m.gdVScroll > maxVs then m.gdVScroll = maxVs
+    if m.gdVScroll < 0 then m.gdVScroll = 0
+    m.gdColumnGroup.translation = [0, m.gdGridTop - m.gdVScroll]
+    gdApplyHScroll(m.gdHScroll)
+end sub
+
+' a section band: full width (it never scrolls
+' sideways), CardRaised at 65%, the label uppercased
+sub gdSectionBand(y as integer, label as string)
+    band = uiGroup(0, y)
+    band.appendChild(uiRect(0, 0, 1920, 48, thAlpha(m.theme.card_raised, "A6")))
+    lbl = uiLabel(UCase(label), 24, 0, 1200, 48, 10.5, "bold", m.theme.text_secondary, "left")
+    band.appendChild(lbl)
+    m.gdColumnGroup.appendChild(band)
+end sub
+
+sub gdBuildGridRows(result as object)
+    g = guideStore()
+    favSet = {}
+    for each fid in g.favorites
+        favSet[fid] = true
+    end for
+    winStart = m.guideWinStart
+    winEnd = m.guideWinEnd
+    ns = nowSec()
+    nowX = -1
+    if ns >= winStart and ns < winEnd then nowX = int((ns - winStart) * 0.12 + 0.5)
+    y = 0
+    for each section in result.sections
+        gdSectionBand(y, section.label)
+        y = y + 48
+        for each ch in section.channels
+            gdBuildChannelRow(ch, y, favSet, winStart, winEnd, nowX)
+            y = y + 138
+        end for
+    end for
+    m.gdContentH = y + 56
+end sub
+
+' one channel row: the clipped programme area (grid
+' lines, cells, the now needle) under the pinned
+' channel header — mosaic tile, number, name, and
+' the favourite star as its own stop inside the
+' header. The header scales on focus and carries
+' masked art, so it rides at 0.99 (the device rule
+' for scaled groups holding a MaskGroup).
+sub gdBuildChannelRow(ch as object, rowY as integer, favSet as object, winStart as longinteger, winEnd as longinteger, nowX as integer)
+    th = m.theme
+    ' a channel can appear twice (Favorites + its kind
+    ' section): focus keys carry this row occurrence's
+    ' tag so a key-based restore returns to the twin
+    ' the user was actually on, not the first twin
+    rowTag = ch.id + "@" + iplIntStr(rowY)
+    row = uiGroup(0, rowY)
+    m.gdColumnGroup.appendChild(row)
+    clipG = uiGroup(0, 0)
+    clipG.clippingRect = [256, 0, 1664, 136]
+    row.appendChild(clipG)
+    progGroup = uiGroup(256 - m.gdHScroll, 0)
+    clipG.appendChild(progGroup)
+    m.gdProgGroups.Push(progGroup)
+    for s = 0 to 8
+        progGroup.appendChild(uiRect(s * 216 - 1, 0, 2, 136, "0xFFFFFF0D"))
+    end for
+    nowBefore = m.gdNowRows.Count()
+    for each p in ch.programs
+        gdBuildCell(progGroup, ch, p, rowY, rowTag, winStart, winEnd)
+    end for
+    if m.gdNowRows.Count() = nowBefore
+        ' nothing on this row is current at build (a
+        ' lineup gap): the row still gets a now entry,
+        ' empty, so the tick can adopt a programme that
+        ' becomes current mid-window (gdRetargetNowRow)
+        m.gdNowRows.Push({ chId: ch.id, rowY: rowY, key: "", desc: invalid, prog: invalid, clipStart: 0&, clipEnd: 0&, visW: 0 })
+    end if
+    if nowX >= 0
+        needle = uiRect(nowX - 2, 0, 4, 136, th.accent_light)
+        progGroup.appendChild(needle)
+        m.gdNeedles.Push(needle)
+    end if
+    row.appendChild(uiRect(0, 136, 1920, 2, th.line))
+    shell = gdShell(row, 0, 0, 256, 136, 8, 6)
+    shell.group.scaleRotateCenter = [128, 68]
+    shell.group.opacity = 0.99
+    bgRect = uiRect(0, 0, 256, 136, th.panel_solid)
+    shell.group.insertChild(bgRect, 0)
+    content = uiGroup(0, 0)
+    content.appendChild(gdMosaicTile(ch, 16, 32))
+    numLbl = uiLabel(iplIntStr(ch.number), 102, 24, 146, 26, 11, "extrabold", th.accent_light, "left")
+    content.appendChild(numLbl)
+    nameLbl = gdWrapLabel(ch.name, 102, 53, 146, 11, "semibold", th.text_primary, 2, 13)
+    content.appendChild(nameLbl)
+    shell.group.insertChild(content, 1)
+    gdReg(m.gdFocusables, shell, "header:" + rowTag, "header", "grid", 0, rowY, 256, 136, ch)
+    isFav = favSet.DoesExist(ch.id)
+    sShell = gdShell(shell.group, 204, 14, 44, 44, 22, 3)
+    if isFav
+        sIcon = uiIcon("star", 9, 9, 26, th.warning)
+    else
+        sIcon = uiIcon("star_border", 9, 9, 26, "0x9AA0AA59")
+    end if
+    sShell.group.insertChild(sIcon, 0)
+    gdReg(m.gdFocusables, sShell, "star:" + rowTag, "star", "grid", 204, rowY + 14, 44, 44, ch)
+end sub
+
+' the 72px mosaic tile: a 2x2 poster mosaic when the
+' channel carries 4+ URLs, the first poster alone
+' below that, a Radio / PlayArrow icon when it
+' carries none — CardRaised behind, a Line ring over
+' the art. The MaskGroup is hand-built (uiArt has no
+' multi-poster form) with the 2/3 maskSize rule and
+' the 0.99 buffered-path opacity.
+function gdMosaicTile(ch as object, x as integer, y as integer) as object
+    th = m.theme
+    tile = uiGroup(x, y)
+    tile.appendChild(uiRound(0, 0, 72, 72, 14, th.card_raised))
+    urls = ch.mosaic
+    if urls.Count() = 0
+        iconName = "play_arrow"
+        if ch.isMusic then iconName = "radio"
+        tile.appendChild(uiIcon(iconName, 18, 18, 36, th.accent_light))
+    else
+        mg = CreateObject("roSGNode", "MaskGroup")
+        mg.maskUri = "pkg:/images/ui/mask_72x72_r14.png"
+        mg.maskSize = [48, 48]
+        mg.opacity = 0.99
+        if urls.Count() >= 4
+            positions = [[0, 0], [36, 0], [0, 36], [36, 36]]
+            for i = 0 to 3
+                p = CreateObject("roSGNode", "Poster")
+                p.translation = positions[i]
+                p.width = 36
+                p.height = 36
+                p.loadWidth = 36
+                p.loadHeight = 36
+                p.loadDisplayMode = "scaleToZoom"
+                rkArt(p, urls[i])
+                mg.appendChild(p)
+            end for
+        else
+            p = CreateObject("roSGNode", "Poster")
+            p.width = 72
+            p.height = 72
+            p.loadWidth = 72
+            p.loadHeight = 72
+            p.loadDisplayMode = "scaleToZoom"
+            rkArt(p, urls[0])
+            mg.appendChild(p)
+        end if
+        tile.appendChild(mg)
+    end if
+    tile.appendChild(uiRing(0, 0, 72, 72, 14, 2, th.line))
+    return tile
+end function
+
+' one programme cell, positioned and sized by its
+' true start / duration at 7.2px per minute, clipped
+' to the window. Commercials draw as inert slivers
+' (never focusable, no text). Text rides only on
+' cells at least 52px wide; the now cell carries its
+' progress bar (grown by gdTick from there).
+sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer, rowTag as string, winStart as longinteger, winEnd as longinteger)
+    if p.endSec <= winStart or p.startSec >= winEnd then return
+    clipStart = p.startSec
+    if clipStart < winStart then clipStart = winStart
+    clipEnd = p.endSec
+    if clipEnd > winEnd then clipEnd = winEnd
+    cellX = int((clipStart - winStart) * 0.12 + 0.5)
+    cellW = int((clipEnd - clipStart) * 0.12 + 0.5)
+    if cellW < 8 then cellW = 8
+    th = m.theme
+    if p.itemType = "commercial"
+        progGroup.appendChild(uiRound(cellX + 3, 8, cellW - 6, 120, 16, "0xFFFFFF04"))
+        progGroup.appendChild(uiRing(cellX + 3, 8, cellW - 6, 120, 16, 2, "0xFFFFFF0A"))
+        return
+    end if
+    ns = nowSec()
+    isNow = ns >= p.startSec and ns < p.endSec
+    key = "cell:" + rowTag + ":" + vxLongToStr(p.startSec)
+    isPicked = m.gdPick <> invalid and m.gdPickKey = key
+    shell = gdShell(progGroup, cellX + 3, 8, cellW - 6, 120, 16, 3)
+    fillColor = "0xFFFFFF08"
+    borderColor = th.line
+    if isNow
+        fillColor = "0xFFFFFF14"
+        borderColor = thAlpha(th.accent, "73")
+    end if
+    if isPicked
+        fillColor = thAlpha(th.accent, "47")
+        borderColor = th.accent_light
+    end if
+    fill = uiRound(0, 0, cellW - 6, 120, 16, fillColor)
+    shell.group.insertChild(fill, 0)
+    border = uiRing(0, 0, cellW - 6, 120, 16, 2, borderColor)
+    shell.group.insertChild(border, 1)
+    titleLbl = invalid
+    if cellW >= 52
+        titleText = p.title
+        if p.premiere then titleText = "NEW · " + titleText
+        if p.startSec < winStart then titleText = "◀ " + titleText
+        tWeight = "medium"
+        tColor = th.text_soft
+        if isNow or isPicked
+            tWeight = "bold"
+            tColor = th.text_primary
+        end if
+        titleLbl = gdTextLabel(titleText, 14, 31, cellW - 34, 30, 12, tWeight, tColor)
+        shell.group.insertChild(titleLbl, 2)
+        subText = ""
+        if p.subtitle <> "" then subText = p.subtitle + " · "
+        if p.startSec < winStart then subText = subText + "Started "
+        subText = subText + fmtClockSec(p.startSec)
+        subLbl = gdTextLabel(subText, 14, 64, cellW - 34, 26, 10, "medium", th.text_secondary)
+        shell.group.insertChild(subLbl, 3)
+    end if
+    bar = invalid
+    if isNow
+        frac = (ns - clipStart) / (clipEnd - clipStart)
+        barW = int(frac * (cellW - 6) + 0.5)
+        if barW < 0 then barW = 0
+        if barW > cellW - 6 then barW = cellW - 6
+        bar = uiRect(0, 115, barW, 5, th.accent)
+        shell.group.appendChild(bar)
+    end if
+    gdReg(m.gdFocusables, shell, key, "cell", "grid", 256 + cellX, rowY, cellW, 136, { ch: ch, prog: p })
+    desc = m.gdFocusables[m.gdFocusables.Count() - 1]
+    desc.fill = fill
+    desc.border = border
+    desc.bar = bar
+    desc.titleLbl = titleLbl
+    if isNow
+        desc.nowAdopted = true
+        m.gdNowRows.Push({ chId: ch.id, rowY: rowY, key: key, desc: desc, prog: p, clipStart: clipStart, clipEnd: clipEnd, visW: cellW - 6 })
+    end if
+end sub
+
+' ------------------------------------------------ the On-now view
+' the toggle's second mode: the same sections, one
+' card per channel — mosaic, CH eyebrow, the current
+' programme, Next, a progress bar, and a play stop
+' that tunes directly. OK on the card picks, exactly
+' like a grid cell. "Current" here is the real now
+' (Android derives this mode from the live clock);
+' in an offset window a channel with nothing current
+' falls back to its first programme so the card is
+' never blank.
+
+sub gdBuildOnNowRows(result as object)
+    ns = nowSec()
+    y = 0
+    for each section in result.sections
+        gdSectionBand(y, section.label)
+        y = y + 48
+        for each ch in section.channels
+            gdBuildOnNowCard(ch, y, ns)
+            y = y + 156
+        end for
+    end for
+    m.gdContentH = y + 56
+end sub
+
+sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
+    th = m.theme
+    rowTag = ch.id + "@" + iplIntStr(cardY)
+    cur = utGuideCurrentProgram(ch, ns)
+    disp = cur
+    if disp = invalid and ch.programs.Count() > 0 then disp = ch.programs[0]
+    ' spec §1.5: art cards take the same focus treatment
+    ' as channel headers — 6px ring + the 1.028 lift in
+    ' gdPaintFocus. The shell scales and holds the
+    ' mosaic's MaskGroup, so it rides at 0.99 (the
+    ' device rule for scaled groups holding a MaskGroup)
+    shell = gdShell(m.gdColumnGroup, 32, cardY, 1856, 144, 24, 6)
+    shell.group.scaleRotateCenter = [928, 72]
+    shell.group.opacity = 0.99
+    fill = uiRound(0, 0, 1856, 144, 24, th.card)
+    shell.group.insertChild(fill, 0)
+    border = uiRing(0, 0, 1856, 144, 24, 2, th.line)
+    shell.group.insertChild(border, 1)
+    content = uiGroup(0, 0)
+    content.appendChild(gdMosaicTile(ch, 24, 24))
+    eyebrow = uiLabel("CH " + iplIntStr(ch.number) + " · " + ch.name, 120, 24, 1500, 26, 10, "extrabold", th.accent_light, "left")
+    content.appendChild(eyebrow)
+    titleLbl = invalid
+    nextLbl = invalid
+    if disp <> invalid
+        titleLbl = gdTextLabel(utGuideProgramLabel(disp), 120, 52, 1560, 34, 14, "bold", th.text_primary)
+        content.appendChild(titleLbl)
+        nxt = utGuideNextProgram(ch, ns)
+        if nxt <> invalid
+            nextLbl = uiLabel("Next: " + utGuideProgramLabel(nxt), 120, 92, 1560, 28, 11, "medium", th.text_secondary, "left")
+            content.appendChild(nextLbl)
+        end if
+    end if
+    shell.group.insertChild(content, 2)
+    track = invalid
+    bar = invalid
+    if cur <> invalid
+        track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+        shell.group.appendChild(track)
+        frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
+        barW = int(frac * 1808 + 0.5)
+        if barW < 0 then barW = 0
+        if barW > 1808 then barW = 1808
+        bar = uiRect(24, 120, barW, 5, th.accent)
+        shell.group.appendChild(bar)
+    end if
+    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, 1856, 144, { ch: ch, prog: disp })
+    cardDesc = m.gdFocusables[m.gdFocusables.Count() - 1]
+    ' the tick rolls this card over in place when its
+    ' current programme ends (gdTickOnNowCard): title,
+    ' Next line, bar and the pick payload all follow
+    ' the live clock, like Android's On-now derivation
+    m.gdOnNowCards.Push({ ch: ch, desc: cardDesc, content: content, titleLbl: titleLbl, nextLbl: nextLbl, track: track, bar: bar, prog: cur })
+    pShell = gdShell(shell.group, 1760, 36, 72, 72, 36, 3)
+    pFill = uiRound(0, 0, 72, 72, 36, "0xFFFFFF14")
+    pShell.group.insertChild(pFill, 0)
+    pIcon = uiIcon("play_arrow", 18, 18, 36, th.accent_light)
+    pShell.group.insertChild(pIcon, 1)
+    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 1792, cardY + 36, 72, 72, ch)
+end sub
+
+' ------------------------------------------------ the preview panel
+' picking a programme opens this panel between the
+' header and the browse bar (GuideScreen's preview):
+' the programme's artwork as a backdrop under a
+' left-to-right scrim, times eyebrow, title,
+' subtitle, Tune in / Play now, Details where the
+' programme routes somewhere, and a close circle.
+' Returns the vertical space it takes (296 + the
+' 12px gap below it), 0 when there is no pick.
+
+function gdBuildPanel() as integer
+    gdClearGroup(m.gdPanelGroup)
+    if m.gdPick = invalid or m.gdPick.prog = invalid then return 0
+    th = m.theme
+    ch = m.gdPick.ch
+    prog = m.gdPick.prog
+    panel = uiGroup(28, 189)
+    m.gdPanelGroup.appendChild(panel)
+    panel.appendChild(uiRound(0, 0, 1864, 296, 28, th.card_raised))
+    if prog.artworkUrl <> ""
+        art = uiArt(prog.artworkUrl, 0, 0, 1864, 296, 28, "")
+        panel.appendChild(art.group)
+        panel.appendChild(uiRect(0, 0, 1864, 296, thAlpha(th.bg, "59")))
+        panel.appendChild(uiGradient("grad_spot_h", 0, 0, 1864, 296, th.bg))
+    end if
+    panel.appendChild(uiRing(0, 0, 1864, 296, 28, 2, thAlpha(th.accent, "73")))
+    ns = nowSec()
+    isLive = ns >= prog.startSec and ns < prog.endSec
+    eyebrowText = ""
+    if isLive then eyebrowText = "● ON NOW · "
+    eyebrowText = eyebrowText + "CH " + iplIntStr(ch.number) + " " + ch.name + " · " + fmtClockSec(prog.startSec) + "–" + fmtClockSec(prog.endSec)
+    eb = uiLabel(eyebrowText, 28, 28, 1500, 26, 10, "extrabold", th.accent_light, "left")
+    panel.appendChild(eb)
+    ttl = gdTextLabel(prog.title, 28, 60, 1700, 40, 17, "extrabold", th.text_primary)
+    panel.appendChild(ttl)
+    if prog.subtitle <> ""
+        subLbl = gdTextLabel(prog.subtitle, 28, 108, 1700, 32, 12, "medium", th.text_soft)
+        panel.appendChild(subLbl)
+    end if
+    tuneLabel = "Play now"
+    if isLive then tuneLabel = "Tune in"
+    tuneW = 28 + 24 + 8 + uiTextWidth(tuneLabel, 12, "bold") + 28
+    tShell = gdShell(panel, 28, 200, tuneW, 68, 34, 3)
+    tFill = uiRound(0, 0, tuneW, 68, 34, "0xFFFFFFFF")
+    tShell.group.insertChild(tFill, 0)
+    tIcon = uiIcon("play_arrow", 24, 22, 24, "0x000000FF")
+    tShell.group.insertChild(tIcon, 1)
+    tLbl = gdTextLabel(tuneLabel, 56, 19, tuneW - 84, 30, 12, "bold", "0x000000FF")
+    tShell.group.insertChild(tLbl, 2)
+    gdReg(m.gdChromeF, tShell, "pv:tune", "pvTune", "chrome", 56, 389, tuneW, 68, invalid)
+    if prog.detailId >= 0 and (prog.itemType = "movie" or prog.itemType = "episode" or prog.itemType = "track")
+        dW = 28 + 24 + 8 + uiTextWidth("Details", 12, "bold") + 28
+        dX = 28 + tuneW + 16
+        dShell = gdShell(panel, dX, 200, dW, 68, 34, 3)
+        dBorder = uiRing(0, 0, dW, 68, 34, 2, th.line_strong)
+        dShell.group.insertChild(dBorder, 0)
+        dIcon = uiIcon("info", 24, 22, 24, th.text_primary)
+        dShell.group.insertChild(dIcon, 1)
+        dLbl = gdTextLabel("Details", 56, 19, dW - 84, 30, 12, "bold", th.text_primary)
+        dShell.group.insertChild(dLbl, 2)
+        gdReg(m.gdChromeF, dShell, "pv:details", "pvDetails", "chrome", 28 + dX, 389, dW, 68, invalid)
+    end if
+    cShell = gdShell(panel, 1776, 28, 60, 60, 30, 3)
+    cFill = uiRound(0, 0, 60, 60, 30, "0x00000066")
+    cShell.group.insertChild(cFill, 0)
+    cIcon = uiIcon("close", 15, 15, 30, "0xFFFFFFFF")
+    cShell.group.insertChild(cIcon, 1)
+    gdReg(m.gdChromeF, cShell, "pv:close", "pvClose", "chrome", 1804, 217, 60, 60, invalid)
+    return 308
+end function
+
+' ------------------------------------------------ the cheap tick
+' the 15s clock tick repaints only what the clock
+' moves: the needles, the ruler's now pill, the
+' browse-bar clock, the now cells' progress (and the
+' On-now cards' bars). When a "now" programme ends,
+' its cell hands the now styling to the programme
+' that replaced it (gdRetargetNowRow) — the tree is
+' never rebuilt here; rebuilds are for window moves
+' and data landings.
+
+sub gdStyleCell(desc as object, isNow as boolean, isPicked as boolean)
+    th = m.theme
+    fillColor = "0xFFFFFF08"
+    borderColor = th.line
+    if isNow
+        fillColor = "0xFFFFFF14"
+        borderColor = thAlpha(th.accent, "73")
+    end if
+    if isPicked
+        fillColor = thAlpha(th.accent, "47")
+        borderColor = th.accent_light
+    end if
+    gdTint(desc.fill, fillColor)
+    gdTint(desc.border, borderColor)
+    if desc.titleLbl <> invalid
+        if isNow or isPicked
+            desc.titleLbl.color = th.text_primary
+        else
+            desc.titleLbl.color = th.text_soft
+        end if
+    end if
+end sub
+
+sub gdTick()
+    if not m.gdBuilt then return
+    ns = nowSec()
+    winStart = m.guideWinStart
+    nowIn = ns >= winStart and ns < m.guideWinEnd
+    nowX = -1
+    if nowIn then nowX = int((ns - winStart) * 0.12 + 0.5)
+    for each needle in m.gdNeedles
+        needle.visible = nowIn
+        if nowIn then needle.translation = [nowX - 2, 0]
+    end for
+    if m.gdNowPill <> invalid
+        m.gdNowPill.group.visible = nowIn
+        if nowIn
+            pillX = nowX - 56
+            if pillX < 0 then pillX = 0
+            spanChanged = pillX <> m.gdNowPill.pillX
+            m.gdNowPill.pillX = pillX
+            m.gdNowPill.group.translation = [pillX, 16]
+            ctext = gdClockText()
+            if ctext <> m.gdNowPill.text
+                ' the clock text changed (a minute rolled,
+                ' or the hour gained/lost a digit): the
+                ' pill re-widths to fit it, or the label
+                ' outgrows the pill built for an earlier
+                ' clock
+                m.gdNowPill.text = ctext
+                m.gdNowPill.label.text = ctext
+                pillW = uiTextWidth(ctext, 10, "extrabold") + 28
+                if pillW <> m.gdNowPill.pillW
+                    m.gdNowPill.pillW = pillW
+                    m.gdNowPill.bg.width = pillW
+                    m.gdNowPill.label.width = pillW
+                    spanChanged = true
+                end if
+            end if
+            if spanChanged then gdPillSuppress()
+        end if
+    end if
+    if m.gdClockLabel <> invalid then m.gdClockLabel.text = gdClockText()
+    for each nr in m.gdNowRows
+        gdTickNowRow(nr, ns)
+    end for
+    if m.gdOnNowCards <> invalid
+        for each oc in m.gdOnNowCards
+            gdTickOnNowCard(oc, ns)
+        end for
+    end if
+end sub
+
+' one On-now card against the live clock: while its
+' programme is still current only the bar grows; at
+' a boundary the card rolls over in place — new
+' current title, new Next line, bar reset (created
+' here when the card was built in a gap, hidden when
+' the channel falls into one) — and the card's pick
+' payload follows, so OK never picks the programme
+' that just ended
+sub gdTickOnNowCard(oc as object, ns as longinteger)
+    cur = utGuideCurrentProgram(oc.ch, ns)
+    same = false
+    if cur = invalid and oc.prog = invalid
+        same = true
+    else if cur <> invalid and oc.prog <> invalid
+        if cur.startSec = oc.prog.startSec and cur.endSec = oc.prog.endSec then same = true
+    end if
+    if same
+        if cur <> invalid and oc.bar <> invalid
+            frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
+            barW = int(frac * 1808 + 0.5)
+            if barW < 0 then barW = 0
+            if barW > 1808 then barW = 1808
+            oc.bar.width = barW
+        end if
+        return
+    end if
+    oc.prog = cur
+    th = m.theme
+    disp = cur
+    if disp = invalid and oc.ch.programs.Count() > 0 then disp = oc.ch.programs[0]
+    if disp <> invalid
+        if oc.titleLbl = invalid
+            oc.titleLbl = gdTextLabel(utGuideProgramLabel(disp), 120, 52, 1560, 34, 14, "bold", th.text_primary)
+            oc.content.appendChild(oc.titleLbl)
+        else
+            oc.titleLbl.text = utGuideProgramLabel(disp)
+        end if
+        nxt = utGuideNextProgram(oc.ch, ns)
+        if nxt <> invalid
+            if oc.nextLbl = invalid
+                oc.nextLbl = uiLabel("Next: " + utGuideProgramLabel(nxt), 120, 92, 1560, 28, 11, "medium", th.text_secondary, "left")
+                oc.content.appendChild(oc.nextLbl)
+            else
+                oc.nextLbl.text = "Next: " + utGuideProgramLabel(nxt)
+                oc.nextLbl.visible = true
+            end if
+        else if oc.nextLbl <> invalid
+            oc.nextLbl.visible = false
+        end if
+    end if
+    if cur <> invalid
+        if oc.bar = invalid
+            oc.track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+            oc.desc.node.appendChild(oc.track)
+            oc.bar = uiRect(24, 120, 0, 5, th.accent)
+            oc.desc.node.appendChild(oc.bar)
+        end if
+        oc.track.visible = true
+        oc.bar.visible = true
+        frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
+        barW = int(frac * 1808 + 0.5)
+        if barW < 0 then barW = 0
+        if barW > 1808 then barW = 1808
+        oc.bar.width = barW
+    else if oc.bar <> invalid
+        oc.track.visible = false
+        oc.bar.visible = false
+    end if
+    oc.desc.data = { ch: oc.ch, prog: disp }
+end sub
+
+sub gdTickNowRow(nr as object, ns as longinteger)
+    prog = nr.prog
+    if prog <> invalid and ns >= prog.startSec and ns < prog.endSec
+        if nr.desc.bar <> invalid
+            frac = (ns - nr.clipStart) / (nr.clipEnd - nr.clipStart)
+            barW = int(frac * nr.visW + 0.5)
+            if barW < 0 then barW = 0
+            if barW > nr.visW then barW = nr.visW
+            nr.desc.bar.width = barW
+        end if
+        return
+    end if
+    gdRetargetNowRow(nr, ns)
+end sub
+
+sub gdRetargetNowRow(nr as object, ns as longinteger)
+    if nr.prog <> invalid
+        wasPicked = m.gdPick <> invalid and m.gdPickKey = nr.key
+        gdStyleCell(nr.desc, false, wasPicked)
+        if nr.desc.bar <> invalid then nr.desc.bar.width = 0
+        nr.desc.nowAdopted = false
+    end if
+    nr.prog = invalid
+    for each d in m.gdFocusables
+        if d.kind = "cell" and d.data.ch.id = nr.chId and d.y = nr.rowY
+            p = d.data.prog
+            if ns >= p.startSec and ns < p.endSec
+                adopted = false
+                if d.DoesExist("nowAdopted") then adopted = d.nowAdopted
+                if not adopted
+                    clipStart = p.startSec
+                    if clipStart < m.guideWinStart then clipStart = m.guideWinStart
+                    clipEnd = p.endSec
+                    if clipEnd > m.guideWinEnd then clipEnd = m.guideWinEnd
+                    isPicked = m.gdPick <> invalid and m.gdPickKey = d.key
+                    gdStyleCell(d, true, isPicked)
+                    if d.bar = invalid
+                        d.bar = uiRect(0, 115, 0, 5, m.theme.accent)
+                        d.node.appendChild(d.bar)
+                    end if
+                    d.nowAdopted = true
+                    nr.prog = p
+                    nr.key = d.key
+                    nr.desc = d
+                    nr.clipStart = clipStart
+                    nr.clipEnd = clipEnd
+                    nr.visW = d.w - 6
+                    gdTickNowRow(nr, ns)
+                    return
+                end if
+            end if
+        end if
+    end for
 end sub
 
 ' ------------------------------------------------------------ calendar

@@ -73,6 +73,14 @@ sub main()
     tvTestFilters()
     print "== pills =="
     tvTestPills()
+    print "== extras =="
+    tvTestExtras()
+    print "== versions =="
+    tvTestVersions()
+    print "== ratings =="
+    tvTestRatings()
+    print "== discovery rails =="
+    tvTestDiscovery()
     st = tvState()
     print ""
     print "VIDEO TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -861,4 +869,252 @@ sub tvTestPills()
     tvEq("clear pill appears when active", lastPill.id, "clear")
     tvEq("busy watch pill label", busyPills[2].label, "Watched")
     tvCheck("busy watch pill selected", busyPills[2].selected)
+
+    ' ---- the page layout (PageShelves): hub row map,
+    ' default rows, arrangedHub ordering
+    mmap = vdHubRowMap("movies")
+    tvEq("movies hub maps edge to thrills", mmap["edge"], "thrills")
+    tvEq("movies hub maps gems to top-rated", mmap["gems"], "top-rated")
+    tvEq("movies hub maps feelgood", mmap["feelgood"], "feel-good")
+    tmap = vdHubRowMap("tv")
+    tvEq("tv hub maps new-eps", tmap["new-eps"], "new-episodes")
+    tvEq("tv hub maps acclaimed-tv", tmap["acclaimed-tv"], "acclaimed")
+    tvEq("unknown page has no hub map", vdHubRowMap("home").Count(), 0)
+    mrows = vdPageDefaultRows("movies")
+    tvEq("movies default rows count", mrows.Count(), 12)
+    tvEq("movies default first row", mrows[0].id, "continue")
+    tvCheck("movies default rows all on", mrows[0].on and mrows[11].on)
+    tvEq("tv default rows count", vdPageDefaultRows("tv").Count(), 13)
+    hubShelves = [vdShelfAA("new-releases", "New", "", []), vdShelfAA("recent", "Recent", "", []), vdShelfAA("top-10", "Top", "", []), vdShelfAA("mini", "Mini", "", [])]
+    unarranged = vdArrangedHubShelves(hubShelves, "movies", [], false)
+    tvEq("unarranged keeps count", unarranged.Count(), 4)
+    tvEq("unarranged keeps order", unarranged[0].id, "new-releases")
+    layoutRows = [{ id: "recent", style: "standard", on: true }, { id: "new-releases", style: "standard", on: true }, { id: "top-10", style: "standard", on: false }]
+    arranged = vdArrangedHubShelves(hubShelves, "movies", layoutRows, true)
+    tvEq("arranged drops off rows", arranged.Count(), 3)
+    tvEq("arranged follows row order 1", arranged[0].id, "recent")
+    tvEq("arranged follows row order 2", arranged[1].id, "new-releases")
+    tvEq("arranged unmapped shelves last", arranged[2].id, "mini")
+    tvShelves = [vdShelfAA("acclaimed-tv", "Acclaimed", "", []), vdShelfAA("new-eps", "New Eps", "", [])]
+    tvRows = [{ id: "new-episodes", style: "wide", on: true }, { id: "acclaimed", style: "standard", on: true }]
+    tvArranged = vdArrangedHubShelves(tvShelves, "tv", tvRows, true)
+    tvEq("tv arranged order 1", tvArranged[0].id, "new-eps")
+    tvEq("tv arranged order 2", tvArranged[1].id, "acclaimed-tv")
 end sub
+
+sub tvTestExtras()
+    data = {
+        trailer: { key: "abc123", name: "Official Trailer" },
+        videos: [
+            { key: "abc123", name: "Official Trailer", type: "Trailer" },
+            { key: "def456", name: "Making of", type: "Behind the Scenes" }
+        ],
+        reviews: [
+            { author: "Critic", content: "Great", rating: 8.0, created: "2024-10-12", avatar: "http://x/y.jpg" }
+        ],
+        keywords: ["heist", "neo-noir"],
+        recommendations: [
+            { title: "Rec One", tmdb_id: 11, kind: "movie", poster: "/p1.jpg", year: 2001, library_id: 5 }
+        ],
+        similar: [
+            { title: "Sim One", tmdb_id: 11, kind: "movie", poster: "/p2.jpg", year: "2002" },
+            { title: "Sim Two", tmdb_id: 12, kind: "movie", year: 2003 }
+        ],
+        collection: {
+            id: 7, name: "Heist Collection", poster: "/c.jpg",
+            items: [
+                { title: "First", tmdb_id: 21, kind: "movie", year: 1999 },
+                { title: "Second", tmdb_id: 22, kind: "movie", year: 2001, library_id: 9 }
+            ]
+        }
+    }
+    ex = vdParseTitleExtras(data)
+    tvCheck("extras trailer", ex.hasTrailer and ex.trailerKey = "abc123")
+    tvEq("extras trailer name", ex.trailerName, "Official Trailer")
+    tvEq("extras videos", ex.videos.Count(), 2)
+    tvEq("extras video type", ex.videos[1].vtype, "Behind the Scenes")
+    tvEq("extras reviews", ex.reviews.Count(), 1)
+    tvEq("extras review rating", ex.reviews[0].rating, 8.0)
+    tvEq("extras review author", ex.reviews[0].author, "Critic")
+    tvEq("extras keywords", ex.keywords.Count(), 2)
+    tvEq("extras rec lib", ex.recommendations[0].libraryId, 5)
+    tvEq("extras rec year", ex.recommendations[0].yearText, "2001")
+    tvEq("extras sim year str", ex.similar[0].yearText, "2002")
+    tvEq("extras sim unowned", ex.similar[0].libraryId, -1)
+    tvCheck("extras collection", ex.hasCollection and ex.collection.name = "Heist Collection")
+    tvEq("extras collection items", ex.collection.items.Count(), 2)
+    sim = vdSimilarList(ex)
+    tvEq("similar merged dedupes", sim.Count(), 2)
+    tvEq("similar first is rec", sim[0].title, "Rec One")
+    tvEq("similar second", sim[1].title, "Sim Two")
+    tvEq("video type label bts", vdVideoTypeLabel("Behind the Scenes"), "Behind the scenes")
+    tvEq("video type label empty", vdVideoTypeLabel(""), "Video")
+    tvEq("video type label other", vdVideoTypeLabel("Teaser"), "Teaser")
+
+    legacy = vdParseTitleExtras({ reviews: [], review: { author: "Old", content: "Solo", rating: 6.5, created: "2020-01-01" } })
+    tvEq("legacy single review", legacy.reviews.Count(), 1)
+    tvEq("legacy review author", legacy.reviews[0].author, "Old")
+    empty = vdParseTitleExtras(invalid)
+    tvCheck("extras invalid is empty", not empty.hasTrailer and empty.videos.Count() = 0 and not empty.hasCollection)
+    noAuthor = vdParseTitleExtras({ reviews: [{ content: "x" }] })
+    tvEq("review default author", noAuthor.reviews[0].author, "Anonymous")
+end sub
+
+sub tvTestVersions()
+    data = { versions: [
+        { item_id: 5, file_id: 51, height: 2160, resolution: "4K", video_codec: "hevc", audio_codec: "truehd", dynamic_range: "dv", audio_channels: 8.0, atmos: true, edition: "Extended Edition", size_bytes: 58200000000.0, library: "4K Movies", file_name: "heat.mkv" },
+        { item_id: 5, file_id: 52, height: 1080, video_codec: "h264", audio_codec: "aac", dynamic_range: "sdr", audio_channels: 2.0, size_bytes: 8000000000.0, file_name: "heat2.mkv" }
+    ] }
+    vs = vdParseTitleVersions(data)
+    tvEq("versions count", vs.Count(), 2)
+    tvEq("version file id", vs[0].fileId, 51)
+    tvEq("version headline 4k", vdVersionHeadline(vs[0]), "4K  ·  Dolby Vision  ·  Atmos 7.1  ·  HEVC")
+    tvEq("version detail 4k", vdVersionDetail(vs[0]), "4K Movies  ·  58.2 GB  ·  Extended Edition")
+    tvEq("version headline 1080", vdVersionHeadline(vs[1]), "1080p  ·  AAC Stereo  ·  H264")
+    tvEq("version detail size only", vdVersionDetail(vs[1]), "8.0 GB")
+    tvEq("versions invalid", vdParseTitleVersions(invalid).Count(), 0)
+    tvEq("versions missing key", vdParseTitleVersions({}).Count(), 0)
+    tvEq("pretty range hdr", vdPrettyRange("hdr10"), "HDR10")
+    tvEq("pretty range other", vdPrettyRange("smpte2084"), "SMPTE2084")
+end sub
+
+sub tvTestRatings()
+    tr = vdParseTitleRating({ rating: 4.5, server: { average: 4.3, count: 12, distribution: { "0.5": 1, "5": 3 } }, reviews: 2, can: { rate: true, review: true, words: true, moderate: false } })
+    tvCheck("rating has", tr.hasRating and tr.rating = 4.5)
+    tvEq("rating server avg", tr.server.average, 4.3)
+    tvEq("rating server count", tr.server.count, 12)
+    tvEq("rating dist", tr.server.distribution["5"], 3)
+    tvEq("rating reviews", tr.reviews, 2)
+    tvCheck("rating can", tr.can.rate and tr.can.review and tr.can.words and not tr.can.moderate)
+    none = vdParseTitleRating({})
+    tvCheck("rating none", not none.hasRating and none.server.count = 0 and not none.can.rate)
+
+    tvEq("star fill full", vdStarFill(4.5, 3), 1.0)
+    tvEq("star fill half", vdStarFill(4.5, 4), 0.5)
+    tvEq("star fill empty", vdStarFill(4.5, 5), 0.0)
+    tvEq("star snap", vdStarSnap(4.26), 4.5)
+    tvEq("star snap zero", vdStarSnap(0.0), -1.0)
+    tvEq("star snap clamp", vdStarSnap(5.4), 5.0)
+    tvEq("avg text", vdStarAverageText(tr.server), "4.3")
+    tvEq("avg text none", vdStarAverageText(none.server), "")
+    tvEq("rate btn unrated", vdRateButtonText(false, -1.0), "Rate")
+    tvEq("rate btn half", vdRateButtonText(true, 4.5), "4½")
+    tvEq("rate btn whole", vdRateButtonText(true, 4.0), "4")
+    tvEq("rate btn half only", vdRateButtonText(true, 0.5), "½")
+    tvEq("star text half", vdStarText(true, 4.5), "4.5")
+    tvEq("star text whole", vdStarText(true, 4.0), "4")
+    tvEq("ratings count", vdRatingsCountText(12), "12 ratings")
+    tvEq("ratings count one", vdRatingsCountText(1), "1 rating")
+    counts = vdStarCounts(tr.server.distribution)
+    tvEq("star counts len", counts.Count(), 10)
+    tvEq("star counts low", counts[0], 1)
+    tvEq("star counts high", counts[9], 3)
+    heights = vdStarBarHeights(tr.server.distribution)
+    tvEq("bar height max", heights[9], 100)
+    tvEq("bar height third", heights[0], 33)
+    tvEq("caption resting", vdStarCaption(tr.server.distribution, -1), "Most gave 5")
+    tvEq("caption picked", vdStarCaption(tr.server.distribution, 0), "1 person gave ½")
+    tvEq("caption empty", vdStarCaption({}, -1), "")
+    tvEq("review stars", vdReviewStarsText(8.0), "4.0")
+    tvEq("review stars none", vdReviewStarsText(0.0), "")
+    tvEq("set rating body", vdSetRatingBody(true, 4.5), "{""rating"":4.5}")
+    tvEq("clear rating body", vdSetRatingBody(false, -1.0), "{""rating"":0}")
+    tvEq("save review body", vdSaveReviewBody(true, 5.0, "Great", true, true, false), "{""rating"":5,""body"":""Great"",""spoiler"":true,""shared"":false}")
+    tvEq("save review no words", vdSaveReviewBody(true, 5.0, "Great", false, false, true), "{""rating"":5,""body"":null,""spoiler"":false,""shared"":true}")
+
+    nowS = 1767225600.0 + 30 * 86400.0
+    tvEq("age hours", vdAgeText(nowS - 3 * 3600.0, nowS), "3h ago")
+    tvEq("age minutes", vdAgeText(nowS - 90.0, nowS), "1m ago")
+    tvEq("age now", vdAgeText(nowS - 10.0, nowS), "just now")
+    tvEq("age days", vdAgeText(nowS - 2 * 86400.0, nowS), "2d ago")
+    tvEq("age date", vdAgeText(1767225600.0, nowS), "Jan 1")
+
+    page = vdParseReviewsPage({
+        mine: { id: "r1", profile_id: 3, profile: { name: "Me", avatar_color: "#fff", avatar_url: "" }, body: "Mine", spoiler: false, shared: true, mine: true, created_at: 1760000000.0, rating: 5.0, helpful: 0, replies: [] },
+        reviews: [
+            { id: "r2", profile_id: 4, profile: { name: "Ana" }, body: "Theirs", created_at: 1760000100.0, edited_at: 1760000200.0, rating: 4.0, helpful: 2, my_helpful: true, friend: true, replies: [
+                { id: "rp1", profile_id: 5, profile: { name: "Bo" }, body: "Agree", mine: false, created_at: 1760000300.0 }
+            ] }
+        ],
+        total: 1, rating: 4.5, server: { average: 4.5, count: 2, distribution: {} }, can: { rate: true, review: true, words: false, moderate: false }
+    })
+    tvCheck("page mine", page.mine <> invalid and page.mine.body = "Mine")
+    tvEq("page reviews", page.reviews.Count(), 1)
+    tvEq("page review helpful", page.reviews[0].helpful, 2)
+    tvCheck("page review flags", page.reviews[0].myHelpful and page.reviews[0].friend)
+    tvEq("page reply", page.reviews[0].replies.Count(), 1)
+    tvEq("page reply name", page.reviews[0].replies[0].profileName, "Bo")
+    tvEq("page total", page.total, 1)
+    tvCheck("section shows", vdShowReviewsSection(page))
+    emptyPage = vdParseReviewsPage({ reviews: [], total: 0, server: { average: -1.0, count: 0 }, can: { rate: false, review: false } })
+    tvCheck("section hides for guest", not vdShowReviewsSection(emptyPage))
+    emptyWritable = vdParseReviewsPage({ reviews: [], total: 0, server: { count: 0 }, can: { review: true } })
+    tvCheck("section shows when writable", vdShowReviewsSection(emptyWritable))
+end sub
+
+sub tvTestDiscovery()
+    detail = {
+        kind: "movie", id: 5, title: "Heat", studio: "Warner Bros", network: "",
+        cast: [
+            { name: "Al Pacino", character: "Hanna", photo: "", tmdbId: 101 },
+            { name: "Robert De Niro", character: "McCauley", photo: "", tmdbId: 102 },
+            { name: "Val Kilmer", character: "Chris", photo: "", tmdbId: 103 }
+        ],
+        crew: [ { name: "Michael Mann", job: "Director", tmdbId: 100, photo: "" } ]
+    }
+    featured = vdFeaturedPeople(detail, "Director")
+    tvEq("featured count", featured.Count(), 3)
+    tvEq("featured first", featured[0].railTitle, "More from Michael Mann")
+    tvEq("featured second", featured[1].railTitle, "More with Al Pacino")
+    tvEq("featured third", featured[2].railTitle, "More with Robert De Niro")
+    tvCheck("self credit self", vdIsSelfCredit("Self"))
+    tvCheck("self credit himself", vdIsSelfCredit("Himself - Guest"))
+    tvCheck("self credit herself", vdIsSelfCredit("Herself (archive footage)"))
+    tvCheck("self credit role", not vdIsSelfCredit("Detective"))
+    tvCheck("self credit name", not vdIsSelfCredit("Selfridge"))
+    tvCheck("self credit empty", not vdIsSelfCredit(""))
+
+    mSelf = tvCatMovie(5, "Heat", 1995, 8.0, 500, "Warner Bros")
+    mWb1 = tvCatMovie(6, "WB One", 2001, 7.5, 501, "Warner Bros")
+    mWb2 = tvCatMovie(7, "WB Two", 1999, 9.0, 502, "warner bros")
+    mOther = tvCatMovie(8, "Other One", 2020, 9.5, 503, "Other")
+    mCredit = tvCatMovie(9, "Credit Film", 2010, 7.0, 504, "Other")
+    catalog = { movies: [mSelf, mWb1, mWb2, mOther, mCredit], shows: [] }
+    collections = [ { id: 31, name: "Mann Collection", mediaType: "movie", members: [5, 6, 9] } ]
+    extrasCollection = { id: 7, name: "Heist Collection", poster: "", items: [
+        { title: "Heat", tmdbId: 500, kind: "movie", poster: "", yearText: "1995", libraryId: 5 },
+        { title: "First", tmdbId: 21, kind: "movie", poster: "/f.jpg", yearText: "1999", libraryId: -1 },
+        { title: "Second", tmdbId: 22, kind: "movie", poster: "", yearText: "2001", libraryId: 9 }
+    ] }
+    mann = { credits: [
+        { kind: "movie", tmdbId: 504, title: "Credit Film", role: "Director", yearText: "2010", libraryId: 9 },
+        { kind: "movie", tmdbId: 500, title: "Heat", role: "Director", yearText: "1995", libraryId: 5 },
+        { kind: "movie", tmdbId: 999, title: "Unowned", role: "Director", yearText: "2011", libraryId: -1 },
+        { kind: "movie", tmdbId: 501, title: "WB One", role: "Self", yearText: "2001", libraryId: 6 }
+    ] }
+    people = { "100": mann, "101": invalid }
+    rails = vdDiscoveryRails("movie", 5, detail, extrasCollection, catalog, collections, people, "http://base")
+    tvEq("rails count", rails.Count(), 4)
+    tvEq("rail franchise title", rails[0].title, "Heist Collection · 1 of 2 more")
+    tvEq("rail franchise items", rails[0].items.Count(), 2)
+    tvEq("rail franchise first", rails[0].items[0].title, "First")
+    tvEq("rail franchise unowned", rails[0].items[0].libraryId, -1)
+    tvEq("rail franchise owned", rails[0].items[1].libraryId, 9)
+    tvEq("rail collection title", rails[1].title, "In Mann Collection")
+    tvEq("rail collection items", rails[1].items.Count(), 2)
+    tvEq("rail person title", rails[2].title, "More from Michael Mann")
+    tvEq("rail person items", rails[2].items.Count(), 1)
+    tvEq("rail maker title", rails[3].title, "More from Warner Bros")
+    tvEq("rail maker first", rails[3].items[0].title, "WB Two")
+    tvEq("rail maker second", rails[3].items[1].title, "WB One")
+    owned = vdOwnedDiscoveryRails(rails)
+    tvEq("owned rails count", owned.Count(), 2)
+    tvEq("owned rail first", owned[0].title, "In Mann Collection")
+    tvEq("owned rail second", owned[1].title, "More from Warner Bros")
+    noCatalog = vdDiscoveryRails("movie", 5, detail, invalid, invalid, [], {}, "http://base")
+    tvEq("rails without data", noCatalog.Count(), 0)
+end sub
+
+function tvCatMovie(id as integer, title as string, year as integer, rating as float, tmdbId as integer, studio as string) as object
+    return { id: id, idStr: iplIntStr(id), title: title, year: year, rating: rating, tmdbId: tmdbId, studio: studio, network: "" }
+end function

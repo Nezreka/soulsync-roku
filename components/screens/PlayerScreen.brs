@@ -46,12 +46,20 @@
 ' played the original file even when the answer said
 ' convert, because the converter's addresses were
 ' header-auth only then; the signed twins retired that.
-' DIVERGENCE (marked): no playback-speed control (the
-' Video node has no rate), no audio sync (the transcode
-' delay machinery), no minimize / PiP (Back
-' closes with the close save), no cast, no downloads /
-' offline copies, no skip intro / credits, no rate prompts,
-' no lyrics / visualizer / crossfade on the audio face, no
+' DIVERGENCE (marked): no playback-speed control —
+' re-verified Dec 11, 2026 against Roku's Video node
+' reference (developer.roku.com): the node's documented
+' field list carries no rate / playbackSpeed field. A
+' developer-forum thread reports an undocumented
+' playbackSpeed property that works on some models
+' (e.g. 4800X) with stereo-only audio problems and no
+' way to detect support, so the deck's Speed pill is
+' omitted rather than faked or shipped blind. No audio
+' sync (the transcode delay machinery), no minimize /
+' PiP (Back closes with the close save), no cast, no
+' downloads / offline copies, no rate prompts, no
+' lyrics / visualizer on the audio face (the Like
+' button, chips row and waveform ARE ported), no
 ' live-guide channel surfing inside the player (Android's
 ' onSurfChannel steps +/-1 through the guide's channel
 ' list; the port's tune hand-off carries ONE channel's
@@ -74,53 +82,61 @@
 ' prefs with the same words, but Roku offers no audio DSP,
 ' so the shaping cannot take effect on playback (see
 ' docs/pages/audio-player.md §5).
-' DIVERGENCE (marked): holding Left/Right on the seek bar
-' steps 10 s per key press; Android grows the step to 30 s
-' after three key repeats, and Roku key events carry no
-' repeat count.
+' DIVERGENCE (marked): the scrub step ladder (10 s, then
+' 30 s, then a minute / a hundredth of the title) is fed
+' by presses counted inside the current preview burst:
+' Roku key events carry no repeatCount, so burst position
+' stands in for Android's OS repeat count.
+' DIVERGENCE (marked): the deck's design pass (Dec 11,
+' 2026) ports the TV overlay's look and its wireable
+' features — the gradient deck, the wavy timeline, skip
+' intro / recap / credits, chapters, the tracks sheet's
+' VIDEO QUALITY section (HLS rungs + versions), trickplay
+' scrub previews, the actionable Up Next card and resume
+' chip, the audio face's Like — but not the in-player
+' party sync or UI, the social layer (reactions / heat /
+' Send), the in-player Info and Report sheets, the
+' rate-at-end stars, or subtitle search / AI subtitles
+' (their endpoints exist and follow the port's ApiTask
+' pattern, but the sheets themselves are a build of
+' their own). They are follow-ups, not silent drops.
 
 sub init()
     root = m.top.findNode("video")
     m.video = root
     m.audioFace = m.top.findNode("audioFace")
     m.audioBg = m.top.findNode("audioBg")
-    m.audioArt = m.top.findNode("audioArt")
-    m.audioTitle = m.top.findNode("audioTitle")
-    m.audioSubtitle = m.top.findNode("audioSubtitle")
-    m.audioChips = m.top.findNode("audioChips")
-    m.audioChip = m.top.findNode("audioChip")
-    m.audioQueueGroup = m.top.findNode("audioQueueGroup")
-    m.audioPos = m.top.findNode("audioPos")
-    m.audioSeekFill = m.top.findNode("audioSeekFill")
-    m.audioDur = m.top.findNode("audioDur")
-    m.audioButtons = m.top.findNode("audioButtons")
+    m.audioBase = m.top.findNode("audioBase")
+    m.audioSeekGroup = m.top.findNode("audioSeekGroup")
+    m.audioTransportGroup = m.top.findNode("audioTransportGroup")
     m.hudGroup = m.top.findNode("hudGroup")
-    m.vidTitle = m.top.findNode("vidTitle")
-    m.vidSub = m.top.findNode("vidSub")
-    m.vidPos = m.top.findNode("vidPos")
-    m.vidSeekFill = m.top.findNode("vidSeekFill")
-    m.vidSeekFocus = m.top.findNode("vidSeekFocus")
-    m.vidDur = m.top.findNode("vidDur")
-    m.vidButtons = m.top.findNode("vidButtons")
-    m.chipLabel = m.top.findNode("chipLabel")
+    m.deckBase = m.top.findNode("deckBase")
+    m.deckTimeline = m.top.findNode("deckTimeline")
+    m.deckTransport = m.top.findNode("deckTransport")
+    m.chipGroup = m.top.findNode("chipGroup")
+    m.skipGroup = m.top.findNode("skipGroup")
     m.upNextGroup = m.top.findNode("upNextGroup")
-    m.upNextHead = m.top.findNode("upNextHead")
-    m.upNextTitle = m.top.findNode("upNextTitle")
-    m.upNextSub = m.top.findNode("upNextSub")
+    m.seekPillGroup = m.top.findNode("seekPillGroup")
+    m.bufferGroup = m.top.findNode("bufferGroup")
+    m.errGroup = m.top.findNode("errGroup")
     m.centerLabel = m.top.findNode("centerLabel")
-    m.loadingLabel = m.top.findNode("loadingLabel")
     m.panelGroup = m.top.findNode("panelGroup")
+    m.panelBgNode = m.top.findNode("panelBg")
+    m.chapGroup = m.top.findNode("chapGroup")
     m.panelTitle = m.top.findNode("panelTitle")
     m.panelRows = m.top.findNode("panelRows")
     m.askGroup = m.top.findNode("askGroup")
+    m.askCardBg = m.top.findNode("askCardBg")
     m.askTitle = m.top.findNode("askTitle")
     m.askButtons = m.top.findNode("askButtons")
     m.choiceGroup = m.top.findNode("choiceGroup")
+    m.choiceCardBg = m.top.findNode("choiceCardBg")
     m.choiceTitle = m.top.findNode("choiceTitle")
     m.choiceMessage = m.top.findNode("choiceMessage")
     m.choiceNote = m.top.findNode("choiceNote")
     m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
+    m.stillCardBg = m.top.findNode("stillCardBg")
     m.stillButtons = m.top.findNode("stillButtons")
     m.tickTimer = m.top.findNode("tickTimer")
     m.hudTimer = m.top.findNode("hudTimer")
@@ -186,6 +202,58 @@ sub init()
     m.serverTracksLoaded = false
     m.tracksKey = "" ' the item the server tracks in hand belong to
     m.startAuto = false ' the current launch came from autoplay
+    m.chosenUrl = "" ' the address the current non-session playback came from (playable's pick, a fallback switch, a track-pick reload): what the quality sheet's Direct row returns to. For a conversion this is the conversion address itself — the direct-equivalent, there being no direct file stream behind it
+    m.hdrSupported = false ' the caps' hdr flag, for HLS starts
+
+    ' the design pass's per-item state (reset in launch):
+    ' skip markers + their session rules, chapters,
+    ' trickplay, the HLS quality session, versions
+    m.markers = []
+    m.skipDeclined = {} ' span keys declined this item (undo / seek-back)
+    m.skippedSpans = {} ' span keys already skipped this item
+    m.autoSkip = invalid ' an armed auto-skip { key, atMs, skip }
+    m.undoSkip = invalid ' a fired auto-skip's undo { skip, untilMs }
+    m.videosStarted = 0 ' non-trailer videos this player run (the first intro never auto-skips)
+    m.skipModes = { intro: "ask", credits: "ask", recap: "ask" }
+    m.chapters = []
+    m.trickplay = invalid ' the trickplay manifest AA, when the server has one
+    m.hlsCaps = invalid ' the HLS capabilities answer, once per player
+    m.hlsCapsLoaded = false
+    m.hls = invalid ' a running quality session { sessionId, quality }
+    m.hlsStartSec = 0.0 ' a quality session's clock offset
+    m.hlsPending = invalid ' an hls/start in flight { atMs, quality, seq }
+    m.hlsStartSeq = 0 ' hls/start calls carry their own seq, not m.attempt (see startHlsAt)
+    m.hlsProbe = invalid ' the playlist probe wait { path, absUrl, tries, inFlight, nextMs, firedMs }
+    m.versions = []
+    m.versionsLoaded = false
+    m.versionsLoading = false
+    m.selVersionFileId = "" ' the version the sheet marks current
+    m.preview = invalid ' a scrub preview { targetMs, lastMs, repeats }
+    m.bufferingSinceMs = 0& ' when the current buffering stretch began
+    m.errorCard = invalid ' the error card { msg, idx } while it is up
+    m.seekPillUntilMs = 0& ' the seek feedback pill's expiry
+    m.popup = "" ' the focused over-picture popup: "", "skip", "undo", "upnext", "chip"
+    m.chipShown = false ' the video resume chip's painted state
+    m.audioChipShown = false ' the audio resume chip's painted state
+    m.bufSpinner = invalid ' the buffering card's spinner node, built once
+    ' the per-tick painters' change gates (the buffering
+    ' card's bufKey pattern): a painter rebuilds only
+    ' when its key moves
+    m.upNextKey = ""
+    m.chipKey = ""
+    m.skipKey = ""
+    m.deckKey = ""
+    m.timelineKey = ""
+    m.sleepChipKey = "" ' the audio face's sleep chip text as last painted
+    m.panelScroll = 0 ' the panel's first painted row
+    m.chapIdx = 0 ' the chapters sheet's focused card
+
+    ' the audio face's liked-tracks state (the music
+    ' screens' LikedTracksState, seeded the same way)
+    m.likedState = { ids: {}, keys: {} }
+    m.likedLoaded = false
+    m.likedLoading = false
+    m.likePendings = {}
 
     ' start pipeline state
     m.pendingStart = invalid
@@ -281,6 +349,9 @@ sub applySettings()
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
+    if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
+    if s.DoesExist("skip_credits") then m.skipModes.credits = hmPrimStr(s.skip_credits)
+    if s.DoesExist("skip_recap") then m.skipModes.recap = hmPrimStr(s.skip_recap)
 end sub
 
 function psAskResume() as boolean
@@ -327,6 +398,7 @@ sub buildCaps()
     capsAA = pbCapsFromDevice(raw)
     m.caps = capsAA
     m.capsQuery = pbCapsQuery(capsAA)
+    m.hdrSupported = hmBoolOrDef(capsAA.hdr, false)
 end sub
 
 function diCanDecodeAudio(di as object, codec as string) as boolean
@@ -484,7 +556,40 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.choiceGroup.visible = false
     m.streamMime = ""
     m.durEstimate = false
+    ' the design pass's per-item reset: a quality session
+    ' belongs to the item that started it (Android
+    ' disposes the session with the item), and so do the
+    ' skip session rules, the chapters and the preview
+    stopHlsSession()
+    m.chosenUrl = ""
+    m.upNextKey = ""
+    m.chipKey = ""
+    m.skipKey = ""
+    m.deckKey = ""
+    m.timelineKey = ""
+    m.markers = []
+    m.skipDeclined = {}
+    m.skippedSpans = {}
+    m.autoSkip = invalid
+    m.undoSkip = invalid
+    m.chapters = []
+    m.trickplay = invalid
+    m.versions = []
+    m.versionsLoaded = false
+    m.versionsLoading = false
+    m.selVersionFileId = it.part
+    m.preview = invalid
+    m.popup = ""
+    m.errorCard = invalid
+    m.errGroup.visible = false
+    m.panel = ""
+    m.panelGroup.visible = false
+    m.chapGroup.visible = false
+    m.chipShown = false
+    m.audioChipShown = false
+    m.panelScroll = 0
     showFace()
+    fetchPlayerExtras(it)
     if it.itemType = "live_tv"
         startLiveWait(it)
     else if it.itemType = "trailer"
@@ -500,6 +605,32 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     ' has its queue)
     if it.isVideo and m.qIndex = 0 and pbFollowsUpNext(it, m.queue.Count() - 1)
         fireApi("upnext", "get", pbUpNextPath(it), "", m.attempt)
+    end if
+end sub
+
+' The design pass's per-item fetches, fired at launch
+' the way the overlay fires them: skip markers and
+' chapters and trickplay for server video (markers and
+' trickplay for movies and episodes only — never live
+' guide; trailers fetch nothing but still count as a
+' video started), the HLS capabilities once per player,
+' and the liked-tracks seed for a track. Every answer is
+' best-effort: a failure just leaves the feature off.
+sub fetchPlayerExtras(it as object)
+    if it.isVideo
+        if it.itemType <> "trailer" then m.videosStarted = m.videosStarted + 1
+        if it.itemType = "live_tv" or it.itemType = "trailer" then return
+        if it.itemType = "movie" or it.itemType = "episode"
+            fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
+            if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
+        end if
+        fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
+        if not m.hlsCapsLoaded
+            m.hlsCapsLoaded = true
+            fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
+        end if
+    else if it.itemType = "track"
+        ensureLikedLoaded()
     end if
 end sub
 
@@ -536,6 +667,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
     atMs = item.resumeMs
     if pend.DoesExist("resumeAtMs") then atMs = pend.resumeAtMs
     isReload = pend.DoesExist("resumeAtMs")
+    if m.cur <> invalid then m.cur.part = item.part
     url = ""
     if outcome = "success" and data <> invalid
         decision = pbParsePlayable(data)
@@ -624,6 +756,10 @@ end sub
 ' node starts, as before.
 sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     m.convHls = false
+    ' the Direct row's way back: the address as it
+    ' arrived, before any converter-HLS rewrite — a
+    ' reload re-derives the playable form from it
+    m.chosenUrl = url
     if pbIsTokenTranscodeUrl(url)
         ' the node can't play the converter's fragmented mp4. a server
         ' that offers it: the converter's own HLS, the standing track
@@ -816,6 +952,266 @@ sub applyTranscodeTracks()
     end if
 end sub
 
+' ------------------------------------------------------------ HLS quality sessions
+'
+' The tracks sheet's VIDEO QUALITY picks (the overlay's
+' startHlsQualityAt): a rung starts a server HLS session
+' at the current position (POST /api/player/hls/start,
+' the standing session named as replace_session_id),
+' the playlist is polled until it exists (20 x 200 ms,
+' the overlay's budget), and the item then plays from
+' the session with the position read as start + node
+' position, exactly like a conversion's /start clock.
+' Seeks restart the session at the target. "Direct"
+' stops the session (DELETE, fire-and-forget) and
+' reloads the address playable chose. Picking a server
+' audio track while a session runs restarts it with the
+' new index — the session bakes its audio in; burned
+' subtitles can't ride an HLS start (no burn parameter
+' exists), so a burn pick leaves the session for the
+' converter instead.
+'
+' Session-leak invariant: every start carries its own
+' seq (m.hlsStartSeq), NOT m.attempt, and onHlsStart
+' answers for EVERY response — the current pending one
+' is adopted; a superseded one (a newer pick or seek
+' restart replaced it, or the item changed under it)
+' is never loaded, and the session it created is
+' DELETE'd the moment its response lands. No start
+' response is ever dropped on the floor, so no session
+' is ever created server-side without an owner here.
+
+sub startHlsAt(atMs as longinteger, quality as string)
+    item = m.cur
+    if item = invalid then return
+    audioIdx = m.audioSel
+    if audioIdx < 0 then audioIdx = 0
+    replaceId = ""
+    if m.hls <> invalid then replaceId = m.hls.sessionId
+    m.hlsStartSeq = m.hlsStartSeq + 1
+    m.hlsPending = { atMs: atMs, quality: quality, seq: m.hlsStartSeq }
+    showLoading(true)
+    fireApi("hlsstart", "post", "/api/player/hls/start", pbHlsStartBody(item.itemType, item.itemId, quality, atMs, audioIdx, replaceId, m.hdrSupported), m.hlsStartSeq)
+end sub
+
+sub onHlsStart(outcome as string, data as dynamic, seq as integer)
+    pend = m.hlsPending
+    st = { ok: false, error: "" }
+    if outcome = "success" then st = pbParseHlsStart(data)
+    if pend = invalid or seq <> pend.seq
+        ' a superseded start: its session exists on the
+        ' server but will never play — delete it here,
+        ' the only place its id is ever learned. The
+        ' pending start (if any) owns the loading face.
+        if st.ok and st.sessionId <> "" then fireApi("hlsstop", "delete", pbHlsSessionPath(st.sessionId), "", m.attempt)
+        return
+    end if
+    m.hlsPending = invalid
+    showLoading(false)
+    if not st.ok
+        msg = "Couldn't start that quality."
+        if st.error <> "" then msg = st.error
+        showErrorCard(msg)
+        return
+    end if
+    m.hls = { sessionId: st.sessionId, quality: st.quality }
+    m.hlsStartSec = st.startMs / 1000.0
+    ' the playlist may not exist yet: poll it like the
+    ' live wait does, then load it either way once the
+    ' polls run out
+    path = st.playlistUrl
+    absUrl = path
+    if left(path, 4) = "http"
+        if left(path, len(m.baseUrl)) = m.baseUrl
+            absUrl = path
+            path = mid(path, len(m.baseUrl) + 1)
+        end if
+    else if left(path, 1) <> "/"
+        path = "/" + path
+        absUrl = m.baseUrl + path
+    else
+        absUrl = m.baseUrl + path
+    end if
+    if left(path, 1) <> "/" or absUrl = path
+        ' a playlist outside the paired base can't be
+        ' probed through ApiTask: load it at once
+        loadHlsPlaylist(absUrl)
+        return
+    end if
+    m.hlsProbe = { path: path, absUrl: absUrl, tries: 0, inFlight: false, nextMs: 0&, firedMs: 0&, seq: m.attempt }
+    fireHlsProbe()
+end sub
+
+sub fireHlsProbe()
+    w = m.hlsProbe
+    if w = invalid or w.inFlight then return
+    w.inFlight = true
+    w.firedMs = psNowMs()
+    w.tries = w.tries + 1
+    fireApi("hlsprobe", "get", w.path, "", w.seq)
+end sub
+
+' Load a quality session's playlist: the item plays
+' from the session's start offset, the node's own
+' position counting from there.
+sub loadHlsPlaylist(url as string)
+    item = m.cur
+    if item = invalid then return
+    m.playKind = "hls"
+    m.durEstimate = (m.durMs <= 0&)
+    m.streamBaseUrl = url
+    it = {}
+    for each k in item
+        it[k] = item[k]
+    end for
+    it.resumeMs = 0&
+    setContent(it, url)
+    keepPausedIfPaused()
+    paintTransport()
+    if m.panel = "tracks"
+        buildPanelRows()
+        paintPanel()
+    end if
+end sub
+
+sub stopHlsSession()
+    if m.hls <> invalid
+        fireApi("hlsstop", "delete", pbHlsSessionPath(m.hls.sessionId), "", m.attempt)
+        m.hls = invalid
+    end if
+    m.hlsPending = invalid
+    m.hlsProbe = invalid
+    if m.playKind = "hls" then m.playKind = "direct"
+end sub
+
+' A VIDEO QUALITY row's pick. "Direct" leaves the
+' session for the address the current playback came
+' from (m.chosenUrl): playable's own pick — for a
+' conversion, the conversion address itself, reloaded
+' the way playable chose it. The session is stopped
+' only when there is somewhere to go: a pick never
+' leaves the node streaming a deleted session.
+sub pickQuality(qid as string)
+    item = m.cur
+    if item = invalid then return
+    if qid = "direct"
+        if m.hls = invalid then return
+        if m.chosenUrl = ""
+            showCenter("There's no original stream to return to.")
+            return
+        end if
+        stopHlsSession()
+        showLoading(true)
+        loadPlayableUrl(item, m.chosenUrl, m.posMs)
+        keepPausedIfPaused()
+    else
+        startHlsAt(m.posMs, qid)
+    end if
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' A VERSIONS row's pick: the same item with the chosen
+' copy as its part, re-asked at the position reached
+' (the playable path appends &part=; the DetailScreen's
+' version picker proved the shape end to end).
+sub pickVersion(fileId as string)
+    item = m.cur
+    if item = invalid or fileId = "" or fileId = m.selVersionFileId then return
+    m.selVersionFileId = fileId
+    stopHlsSession()
+    it = {}
+    for each k in item
+        it[k] = item[k]
+    end for
+    it.part = fileId
+    m.pendingStart = { item: it, seq: m.attempt, resumeAtMs: m.posMs }
+    showLoading(true)
+    fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
+    ' the picked copy's own per-item extras replace the
+    ' old copy's (launch's fetches, minus the
+    ' once-per-player pieces): its markers, trickplay
+    ' and chapters
+    m.markers = []
+    m.chapters = []
+    m.trickplay = invalid
+    if it.itemType = "movie" or it.itemType = "episode"
+        fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
+        if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
+    end if
+    fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
+    closePanel()
+end sub
+
+' ------------------------------------------------------------ likes (audio face)
+'
+' The music screens' LikedTracksState pattern, carried
+' into the player for the audio face's Like button:
+' seed from the "Liked Songs" playlist detail, flip
+' optimistically, POST the SongRef body to
+' /api/user-playlists/liked (or /liked/remove), roll
+' back on error. A track item's id is its library id
+' and its subtitle its artist (muSongPlayable's shape).
+
+sub ensureLikedLoaded()
+    if m.likedLoaded or m.likedLoading then return
+    m.likedLoading = true
+    fireApi("likedPlaylists", "get", "/api/player/playlists", "", m.attempt)
+end sub
+
+sub onLikedPlaylists(outcome as string, data as dynamic)
+    if outcome = "success" and data <> invalid
+        pls = muParsePlaylists(data)
+        for each p in pls.all
+            if lcase(p.name) = "liked songs"
+                if hmIsIntText(p.idStr)
+                    fireApi("likedDetail", "get", "/api/player/playlists/" + p.idStr, "", m.attempt)
+                    return
+                end if
+            end if
+        end for
+    end if
+    m.likedLoaded = true
+    m.likedLoading = false
+end sub
+
+function trackLiked() as boolean
+    item = m.cur
+    if item = invalid or item.itemType <> "track" then return false
+    return muIsLiked(m.likedState, item.itemId, item.subtitle, item.title)
+end function
+
+sub toggleLikePlayer()
+    item = m.cur
+    if item = invalid or item.itemType <> "track" then return
+    libId = item.itemId
+    artist = item.subtitle
+    was = muIsLiked(m.likedState, libId, artist, item.title)
+    nowLiked = not was
+    muLikedSet(m.likedState, libId, artist, item.title, nowLiked)
+    key = "key:" + muLikedKey(artist, item.title)
+    if libId <> "" then key = "id:" + libId
+    m.likePendings[key] = { libId: libId, artist: artist, title: item.title, was: was }
+    body = muSongRefBody(item.title, artist, "", false, item.durationMs, item.durationMs > 0&, libId, libId <> "")
+    if nowLiked
+        fireApi("like:" + key, "post", "/api/user-playlists/liked", body, m.attempt)
+    else
+        fireApi("unlike:" + key, "post", "/api/user-playlists/liked/remove", body, m.attempt)
+    end if
+    paintTransport()
+end sub
+
+sub onLikeResult(outcome as string, key as string)
+    if m.likePendings = invalid then return
+    if not m.likePendings.DoesExist(key) then return
+    p = m.likePendings[key]
+    if outcome <> "success"
+        muLikedSet(m.likedState, p.libId, p.artist, p.title, p.was)
+        paintTransport()
+    end if
+    m.likePendings.Delete(key)
+end sub
+
 ' Live TV (the overlay's load effect, VideoPlayerOverlay.kt
 ' ~497-512): the tuned session's playlist may not exist yet
 ' — the server's live HLS relay writes the first
@@ -862,7 +1258,7 @@ end sub
 sub setContent(item as object, url as string)
     showLoading(false)
     if url = ""
-        showCenter("Couldn't play that. The server didn't send a playable address.")
+        showErrorCard("Couldn't play that. The server didn't send a playable address.")
         return
     end if
     m.launchedKey = pbHoldKey(item)
@@ -885,18 +1281,13 @@ sub showFace()
     if item.isVideo
         m.audioFace.visible = false
         m.video.visible = true
-        m.vidTitle.text = item.title
-        m.vidSub.text = item.subtitle
         showHud(true)
     else
         m.video.visible = true
         m.audioFace.visible = true
         m.hudGroup.visible = false
-        m.audioTitle.text = item.title
-        m.audioSubtitle.text = item.subtitle
-        if item.artwork <> "" then rkArt(m.audioArt, item.artwork)
-        paintAudioMeta()
-        paintAudioQueue()
+        m.audioBg.color = m.theme.bg
+        paintAudioFace()
         paintTransport()
     end if
     paintSeek()
@@ -1058,6 +1449,104 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onPrevShowDetail(outcome, data)
         return
     end if
+    if tag = "markers"
+        if seq <> m.attempt then return
+        if outcome = "success" then m.markers = pbParseMarkers(data)
+        paintSkip()
+        return
+    end if
+    if tag = "chapters"
+        if seq <> m.attempt then return
+        if outcome = "success"
+            chs = pbParseChapters(data)
+            for each c in chs
+                c.thumb = pbAbsolutize(m.baseUrl, c.thumb)
+            end for
+            m.chapters = pbChaptersUsable(chs, m.durMs)
+            if m.panel = "chapters" then paintChapters()
+            paintTransport()
+        end if
+        return
+    end if
+    if tag = "trickplay"
+        if seq <> m.attempt then return
+        if outcome = "success"
+            tp = pbParseTrickplay(data)
+            if tp.available then m.trickplay = tp
+        end if
+        return
+    end if
+    if tag = "hlscaps"
+        ' once per player (the fetch is gated in
+        ' fetchPlayerExtras); the sheet section appears
+        ' when the answer lands. A failure clears the
+        ' gate, so the next sheet open asks again instead
+        ' of the section vanishing for the player's life.
+        if outcome = "success"
+            m.hlsCaps = pbParseHlsCaps(data)
+        else
+            m.hlsCapsLoaded = false
+        end if
+        if m.panel = "tracks"
+            buildPanelRows()
+            paintPanel()
+        end if
+        return
+    end if
+    if tag = "versions"
+        if seq <> m.attempt then return
+        m.versionsLoading = false
+        if outcome = "success"
+            m.versions = pbParseVersions(data)
+            m.versionsLoaded = true
+        end if
+        if m.panel = "tracks"
+            buildPanelRows()
+            paintPanel()
+        end if
+        return
+    end if
+    if tag = "hlsstart"
+        ' no m.attempt gate: the call carries its own
+        ' seq, and a start the player has moved past
+        ' still has to be answered for — its session
+        ' exists server-side (onHlsStart deletes it)
+        onHlsStart(outcome, data, seq)
+        return
+    end if
+    if tag = "hlsprobe"
+        w = m.hlsProbe
+        if w = invalid or seq <> m.attempt then return
+        w.inFlight = false
+        if outcome = "success" or w.tries >= 20
+            m.hlsProbe = invalid
+            loadHlsPlaylist(w.absUrl)
+        else
+            w.nextMs = psNowMs() + 200&
+        end if
+        return
+    end if
+    if tag = "hlsstop"
+        return
+    end if
+    if tag = "likedPlaylists"
+        onLikedPlaylists(outcome, data)
+        return
+    end if
+    if tag = "likedDetail"
+        if outcome = "success" and data <> invalid
+            detail = muParsePlaylistDetail(data)
+            if detail <> invalid then m.likedState = muLikedSeed(detail)
+        end if
+        m.likedLoaded = true
+        m.likedLoading = false
+        paintTransport()
+        return
+    end if
+    if left(tag, 5) = "like:" or left(tag, 7) = "unlike:"
+        onLikeResult(outcome, mid(tag, instr(1, tag, ":") + 1))
+        return
+    end if
 end sub
 
 ' ServerOrders.parse: {"stop": {...}} stops playback with
@@ -1132,6 +1621,8 @@ sub onVideoPosition()
         ' the real position is start + the node's
         if m.playKind = "transcode"
             m.posMs = pbRealPosMs(m.transStartSec, nodeMs)
+        else if m.playKind = "hls"
+            m.posMs = pbRealPosMs(m.hlsStartSec, nodeMs)
         else
             m.posMs = nodeMs
         end if
@@ -1145,11 +1636,13 @@ sub onVideoPosition()
     ' remainder, firmed up as seeks re-base the start —
     ' better an honest estimate than durMs 0, which would
     ' quietly disable the watched / close-save rules
-    if m.playKind = "transcode"
+    if m.playKind = "transcode" or m.playKind = "hls"
         if m.durEstimate
             dur = m.video.duration
             if dur <> invalid and dur > 0
-                est = pbTranscodeDurationMs(m.transStartSec, int(dur * 1000.0) * 1&)
+                offSec = m.transStartSec
+                if m.playKind = "hls" then offSec = m.hlsStartSec
+                est = pbTranscodeDurationMs(offSec, int(dur * 1000.0) * 1&)
                 if est > 0& then m.durMs = est
             end if
         end if
@@ -1181,6 +1674,7 @@ sub onVideoState()
         m.playing = false
         onVideoError()
     end if
+    paintBuffering()
     paintTransport()
 end sub
 
@@ -1215,8 +1709,7 @@ sub onVideoError()
     if m.video.errorMsg <> invalid and m.video.errorMsg <> "" then msg = m.video.errorMsg
     ' the node's own words on the debug console (no url: it carries the token)
     print "[player] video error "; m.video.errorCode; " "; msg
-    showCenter(msg)
-    if item <> invalid and item.isVideo then showHud(true)
+    showErrorCard(msg)
 end sub
 
 ' The overlay's 400 ms loop + syncAudioProgress, on one
@@ -1234,6 +1727,27 @@ sub onTick()
     ' the live playlist wait's next probe, on its spacing
     lw = m.liveWait
     if lw <> invalid and not lw.inFlight and now >= lw.nextMs then fireLiveProbe()
+    ' an HLS quality playlist's next probe, on its
+    ' spacing; a probe whose ApiTask never answers
+    ' counts as a failed try after 4 s, so the sequence
+    ' can never stick on inFlight forever
+    hp = m.hlsProbe
+    if hp <> invalid and hp.inFlight and now - hp.firedMs > 4000&
+        hp.inFlight = false
+        if hp.tries >= 20
+            m.hlsProbe = invalid
+            loadHlsPlaylist(hp.absUrl)
+            hp = invalid
+        else
+            hp.nextMs = now + 200&
+        end if
+    end if
+    if hp <> invalid and not hp.inFlight and now >= hp.nextMs then fireHlsProbe()
+    ' a scrub preview commits once, 750 ms after the
+    ' last press
+    if m.preview <> invalid and now - m.preview.lastMs >= 750& then commitPreview()
+    ' the seek feedback pill's expiry
+    if m.seekPillUntilMs > 0& and now >= m.seekPillUntilMs then clearSeekPill()
     pausedJustNow = m.wasPlaying and not m.playing
     m.wasPlaying = m.playing
 
@@ -1297,17 +1811,24 @@ sub onTick()
         end if
     end if
 
-    ' the up-next card + the resumed chips
+    ' the up-next card + the resumed chips + the skip
+    ' button's session rules
     if item.isVideo
         paintUpNextCard()
         paintChip()
+        updateSkipState(now)
     else
         paintAudioChip()
+        ' the sleep chip's countdown text moves once a
+        ' second; the face repaints when it does (the
+        ' chip rides paintAudioFace)
+        if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
     end if
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
         m.centerLabel.visible = false
         m.centerUntilMs = 0&
     end if
+    paintBuffering()
     paintSeek()
 end sub
 
@@ -1602,6 +2123,25 @@ end sub
 sub seekToMs(ms as longinteger)
     if ms < 0& then ms = 0&
     if m.durMs > 0& and ms > m.durMs then ms = m.durMs
+    ' seeking back into a span that was already skipped
+    ' declines it for the session (the overlay's rule)
+    if m.markers.Count() > 0
+        span = pbSkipAt(m.markers, ms, m.durMs)
+        if span <> invalid and m.skippedSpans.DoesExist(span.key) and m.posMs > span.toMs
+            m.skipDeclined[span.key] = true
+        end if
+    end if
+    if m.playKind = "hls" and m.hls <> invalid
+        ' a quality session cannot be sought inside
+        ' either: the session restarts at the target,
+        ' replacing itself (the overlay's seek rule for
+        ' an active HLS session)
+        startHlsAt(ms, m.hls.quality)
+        m.posMs = ms
+        if m.ended and (m.durMs = 0& or ms < m.durMs) then m.ended = false
+        paintSeek()
+        return
+    end if
     if m.playKind = "transcode" and m.streamBaseUrl <> ""
         ' a conversion cannot be sought inside: the jump
         ' is a reload through /start (or a plain reload
@@ -1624,14 +2164,35 @@ sub seekToMs(ms as longinteger)
     paintSeek()
 end sub
 
-' skipBy with the overlay's feedback texts.
+' skipBy with the overlay's feedback: the seek pill at
+' the top centre of the picture ("« -10s" / "+10s »").
 sub skipBy(delta as longinteger)
     seekToMs(m.posMs + delta)
     if delta > 0&
-        showCenterTimed("+10s »", 1200&)
+        showSeekPill("+10s »")
     else
-        showCenterTimed("« -10s", 1200&)
+        showSeekPill("« -10s")
     end if
+end sub
+
+sub showSeekPill(text as string)
+    m.seekPillUntilMs = psNowMs() + 900&
+    group = m.seekPillGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    w = uiTextWidth(text, 15, "bold") + 56
+    x = (1920 - w) \ 2
+    group.appendChild(uiRound(x, 168, w, 64, 32, "0x000000D1"))
+    group.appendChild(uiRing(x, 168, w, 64, 32, 3, m.theme.accent_light))
+    group.appendChild(uiLabel(text, x, 168, w, 64, 15, "bold", "0xFFFFFFFF", "center"))
+end sub
+
+sub clearSeekPill()
+    m.seekPillUntilMs = 0&
+    while m.seekPillGroup.getChildCount() > 0
+        m.seekPillGroup.removeChild(m.seekPillGroup.getChild(0))
+    end while
 end sub
 
 sub toggleShuffle()
@@ -1672,6 +2233,7 @@ sub closePlayer()
     end if
     m.closing = true
     m.liveWait = invalid
+    stopHlsSession()
     m.video.control = "stop"
     if item.itemType = "live_tv"
         fireApi("liveleave", "post", pbLiveLeavePath(item.itemId), "{}", m.attempt)
@@ -1742,6 +2304,7 @@ end sub
 sub showAsk()
     ask = m.ask
     if ask = invalid then return
+    paintSheetCard(m.askCardBg, 500, 330, 32)
     m.askIdx = 0
     m.askTitle.text = ask.item.title
     m.askGroup.visible = true
@@ -1813,6 +2376,7 @@ end sub
 sub showChoice()
     ch = m.choice
     if ch = invalid then return
+    paintSheetCard(m.choiceCardBg, 600, 580, 32)
     asked = ch.asked
     never = hmBoolOrDef(asked.never, false) or hmPrimStr(asked.never) = "true"
     if never
@@ -1838,27 +2402,7 @@ sub paintChoiceButtons()
     ch = m.choice
     if ch = invalid then return
     for i = 0 to ch.buttons.Count() - 1
-        bg = "0xFFFFFF14"
-        fg = "0xFFFFFFFF"
-        if i = m.choiceIdx
-            bg = m.theme.accent
-            fg = m.theme.on_accent
-        end if
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [0, i * 64]
-        r.width = 530
-        r.height = 52
-        r.color = bg
-        group.appendChild(r)
-        lbl = CreateObject("roSGNode", "Label")
-        lbl.translation = [20, i * 64]
-        lbl.width = 490
-        lbl.height = 52
-        lbl.vertAlign = "center"
-        lbl.color = fg
-        lbl.font = "font:MediumBoldSystemFont"
-        lbl.text = ch.buttons[i].label
-        group.appendChild(lbl)
+        drawSheetRow(group, ch.buttons[i].label, i * 68, 530, i = m.choiceIdx)
     end for
 end sub
 
@@ -1941,8 +2485,8 @@ end function
 
 sub showLoading(b as boolean)
     m.loading = b
-    m.loadingLabel.text = "Loading…"
-    m.loadingLabel.visible = b
+    if b and m.bufferingSinceMs = 0& then m.bufferingSinceMs = psNowMs()
+    paintBuffering()
 end sub
 
 sub showCenter(msg as string)
@@ -1956,13 +2500,29 @@ sub showCenterTimed(msg as string, ms as longinteger)
 end sub
 
 sub showHud(b as boolean)
+    if not b and m.preview <> invalid then commitPreview()
+    if not b then m.popup = ""
+    wasHud = m.hud
     m.hud = b
     m.hudGroup.visible = b
     if b
         m.hudTimer.control = "stop"
         m.hudTimer.control = "start"
+        ' a reopen always lands the deck's focus on
+        ' play/pause (the overlay's initial focus),
+        ' whatever zone it hid in; a poke while the deck
+        ' is already up leaves the focus where it is
+        if not wasHud
+            btns = currentButtons()
+            for i = 0 to btns.Count() - 1
+                if btns[i].id = "playpause" then m.btnIdx = i
+            end for
+        end if
         paintTransport()
         paintSeek()
+        paintSkip()
+        paintUpNextCard()
+        paintChip()
     end if
 end sub
 
@@ -1972,7 +2532,7 @@ end sub
 
 sub onHudTimer()
     ' the 5 s TV auto-hide, while playing with nothing open
-    if m.playing and m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching
+    if m.playing and m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.preview = invalid and m.popup = "" and m.errorCard = invalid
         showHud(false)
     end if
 end sub
@@ -1980,66 +2540,442 @@ end sub
 sub paintSeek()
     item = m.cur
     if item = invalid then return
-    frac = 0.0
-    if m.durMs > 0& then frac = m.posMs / m.durMs
-    if frac < 0.0 then frac = 0.0
-    if frac > 1.0 then frac = 1.0
     if item.isVideo
-        m.vidSeekFill.width = int(1520.0 * frac)
-        m.vidPos.text = vdClock(m.posMs)
-        m.vidDur.text = vdClock(m.durMs)
-        if m.zone = "seek"
-            m.vidSeekFocus.color = thAlpha(m.theme.accent, "3A")
-        else
-            m.vidSeekFocus.color = "0x00000000"
-        end if
+        if m.hud then paintHudBase()
+        paintTimeline()
     else
-        m.audioSeekFill.width = int(760.0 * frac)
-        m.audioPos.text = vdClock(m.posMs)
-        m.audioDur.text = vdClock(m.durMs)
+        paintAudioSeek()
     end if
 end sub
 
-' The current face's transport buttons, as data.
+' The deck's fixed chrome: the top vignette, the
+' gradient scrim (grad_deck carries the overlay's stops:
+' transparent, 0.72 at 28%, 0.90 at 65%, 0.96 at the
+' bottom), the badges, the title block, the Up Next pill
+' and "Ends at". The timeline and transport paint into
+' their own groups over it.
+sub paintHudBase()
+    ' change gate (the bufKey pattern): the deck's
+    ' fixed chrome is decided by the item, its live /
+    ' conversion badges, the next item's pill and the
+    ' Ends-at minute — none of which move per tick
+    key = ""
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        key = gateItem.itemType + ":" + gateItem.itemId
+        if gateItem.isLiveGuide or gateItem.itemType = "live_tv" then key = key + "|live" + iplIntStr(gateItem.channelNumber)
+        if onConversion() or m.playKind = "hls" then key = key + "|tc"
+        gnxt = nextVideoItem()
+        if gnxt <> invalid and not gateItem.isLiveGuide then key = key + "|next:" + gnxt.title
+        if m.durMs > 0& and not gateItem.isLiveGuide then key = key + "|" + endsAtText()
+    end if
+    if key = m.deckKey then return
+    m.deckKey = key
+    group = m.deckBase
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    item = m.cur
+    if item = invalid or not item.isVideo then return
+    group.appendChild(uiGradient("grad_vignette", 0, 0, 1920, 200, "0x000000FF"))
+    group.appendChild(uiGradient("grad_deck", 0, 470, 1920, 610, "0x000000FF"))
+    ' badges row
+    bx = 80
+    if item.isLiveGuide or item.itemType = "live_tv"
+        liveText = "LIVE"
+        if item.channelNumber >= 0 then liveText = "LIVE · CH " + iplIntStr(item.channelNumber)
+        bw = uiTextWidth(liveText, 12, "bold") + 62
+        group.appendChild(uiRound(bx, 660, bw, 40, 20, "0x0000008C"))
+        group.appendChild(uiRing(bx, 660, bw, 40, 20, 2, "0xFFFFFF2E"))
+        group.appendChild(uiRound(bx + 16, 672, 16, 16, 8, m.theme.danger))
+        group.appendChild(uiLabel(liveText, bx + 42, 660, bw - 42, 40, 12, "bold", "0xFFFFFFFF", "left"))
+        bx = bx + bw + 16
+    end if
+    if onConversion() or m.playKind = "hls"
+        bw = uiTextWidth("TRANSCODED", 12, "bold") + 36
+        group.appendChild(uiRound(bx, 660, bw, 40, 20, thAlpha(m.theme.accent, "2E")))
+        group.appendChild(uiLabel("TRANSCODED", bx, 660, bw, 40, 12, "bold", m.theme.accent_light, "center"))
+        bx = bx + bw + 16
+    end if
+    ' the Up Next pill, right end of the badges line
+    nxt = nextVideoItem()
+    if nxt <> invalid and not item.isLiveGuide
+        pillText = "Up Next · " + nxt.title
+        tw = uiTextWidth(pillText, 12.5, "semibold")
+        if tw > 470 then tw = 470
+        bw = tw + 78
+        bx2 = 1840 - bw
+        group.appendChild(uiRound(bx2, 660, bw, 40, 20, "0x0000008C"))
+        group.appendChild(uiRing(bx2, 660, bw, 40, 20, 2, "0xFFFFFF2E"))
+        group.appendChild(uiIcon("skip_next", bx2 + 14, 668, 24, "0xFFFFFFFF"))
+        group.appendChild(uiLabel(pillText, bx2 + 46, 660, tw + 16, 40, 12.5, "semibold", "0xFFFFFFFF", "left"))
+    end if
+    group.appendChild(uiLabel(item.title, 80, 704, 1180, 56, 26, "extrabold", "0xFFFFFFFF", "left"))
+    group.appendChild(uiLabel(item.subtitle, 80, 762, 1180, 36, 14, "regular", m.theme.text_soft, "left"))
+    if m.durMs > 0& and not item.isLiveGuide
+        group.appendChild(uiLabel(endsAtText(), 1290, 762, 550, 36, 13, "medium", "0xFFFFFFBF", "right"))
+    end if
+end sub
+
+' "Ends at 9:41 PM": the wall clock when the item ends
+' at the position reached.
+function endsAtText() as string
+    remainMs = m.durMs - m.posMs
+    if remainMs < 0& then remainMs = 0&
+    dt = CreateObject("roDateTime")
+    target = CreateObject("roDateTime")
+    target.fromSeconds(dt.asSeconds() + int(remainMs \ 1000&))
+    target.toLocalTime()
+    h = target.getHours()
+    ampm = "AM"
+    if h >= 12 then ampm = "PM"
+    h12 = h mod 12
+    if h12 = 0 then h12 = 12
+    mm = iplIntStr(target.getMinutes())
+    if len(mm) < 2 then mm = "0" + mm
+    return "Ends at " + iplIntStr(h12) + ":" + mm + " " + ampm
+end function
+
+' The wavy timeline (TvWavyTimeline): the played part
+' waves while playing (amplitude 3.2 dp, wavelength
+' 34 dp, the phase looping over 1400 ms, easing flat
+' toward the head; the gradient runs AccentLight ->
+' AccentNeon -> white in bands where Android lerps it
+' continuously) and lies flat when paused; the unplayed
+' part is white 0.20 with the buffered stretch at 0.36;
+' chapter starts cut 3 px gaps; marker spans tint
+' AccentLight 0.55 under the wave. While a scrub
+' preview runs, a ring marks the target, a white 0.55
+' line stretches from the real head, and the bubble
+' over it carries the trickplay tile (or just the time
+' chip when the server has no trickplay).
+sub paintTimeline()
+    ' change gate (the bufKey pattern): rebuild only
+    ' when a painted input moves — the position or
+    ' buffered second, the chapter / marker sets, the
+    ' preview target, the focus ring, or the wave's
+    ' phase (bucketed at 350 ms, so the wave still
+    ' animates); paused and still, it paints once
+    key = ""
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        focBit = "0"
+        if m.zone = "seek" then focBit = "1"
+        playBit = "0"
+        if m.playing then playBit = "1"
+        bufSec = -1
+        if m.video.hasField("bufferedPosition")
+            bpv = m.video.bufferedPosition
+            if bpv <> invalid then bufSec = int(bpv)
+        end if
+        chapSig = iplIntStr(m.chapters.Count())
+        if m.chapters.Count() > 0 then chapSig = chapSig + ":" + iplIntStr(int(m.chapters[0].startMs)) + ":" + iplIntStr(int(m.chapters[m.chapters.Count() - 1].startMs))
+        markSig = iplIntStr(m.markers.Count())
+        if m.markers.Count() > 0 then markSig = markSig + ":" + iplIntStr(int(m.markers[0].startMs)) + ":" + iplIntStr(int(m.markers[m.markers.Count() - 1].startMs))
+        prevSec = -1
+        if m.preview <> invalid then prevSec = int(m.preview.targetMs \ 1000&)
+        phaseBucket = -1
+        if m.playing and m.hud then phaseBucket = int((psNowMs() mod 1400&) \ 350&)
+        key = gateItem.itemType + ":" + gateItem.itemId + "|" + hudBit + "|" + iplIntStr(int(m.posMs \ 1000&)) + "|" + iplIntStr(bufSec) + "|" + iplIntStr(int(m.durMs \ 1000&)) + "|" + playBit + "|" + focBit + "|" + chapSig + "|" + markSig + "|" + iplIntStr(prevSec) + "|" + iplIntStr(phaseBucket) + "|" + m.theme.accent + m.theme.accent_light + m.theme.accent_neon
+    end if
+    if key = m.timelineKey then return
+    m.timelineKey = key
+    group = m.deckTimeline
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    item = m.cur
+    if item = invalid or not item.isVideo or not m.hud then return
+    dur = m.durMs
+    previewing = m.preview <> invalid
+    shownMs = m.posMs
+    if previewing then shownMs = m.preview.targetMs
+    frac = 0.0
+    if dur > 0& then frac = m.posMs / dur
+    if frac < 0.0 then frac = 0.0
+    if frac > 1.0 then frac = 1.0
+    trackX = 80
+    trackW = 1760
+    cy = 866
+    focused = (m.zone = "seek")
+    thick = 8
+    if focused then thick = 12
+    playedX = trackX + int(frac * trackW)
+    ' the buffered stretch, on the item's own clock
+    bufFrac = frac
+    if m.video.hasField("bufferedPosition")
+        bp = m.video.bufferedPosition
+        if bp <> invalid and dur > 0&
+            offMs = 0&
+            if m.playKind = "transcode" then offMs = int(m.transStartSec * 1000.0) * 1&
+            if m.playKind = "hls" then offMs = int(m.hlsStartSec * 1000.0) * 1&
+            bf = (offMs + int(bp * 1000.0) * 1&) / dur
+            if bf > bufFrac then bufFrac = bf
+            if bufFrac > 1.0 then bufFrac = 1.0
+        end if
+    end if
+    ' chapter boundaries inside the track
+    bounds = [0.0]
+    if dur > 0&
+        for each c in m.chapters
+            f = c.startMs / dur
+            if f > 0.0 and f < 1.0 then bounds.Push(f)
+        end for
+    end if
+    bounds.Push(1.0)
+    ' unplayed + buffered, segment by segment (the 3 px
+    ' chapter gaps fall between segments)
+    for si = 0 to bounds.Count() - 2
+        s0 = bounds[si]
+        s1 = bounds[si + 1]
+        x0 = trackX + int(s0 * trackW)
+        if si > 0 then x0 = x0 + 3
+        x1 = trackX + int(s1 * trackW)
+        if si < bounds.Count() - 2 then x1 = x1 - 3
+        if x1 > x0
+            group.appendChild(uiRect(x0, cy - thick \ 2, x1 - x0, thick, "0xFFFFFF33"))
+            bx1 = x1
+            if s1 > bufFrac then bx1 = trackX + int(bufFrac * trackW)
+            if bx1 > x0 then group.appendChild(uiRect(x0, cy - thick \ 2, bx1 - x0, thick, "0xFFFFFF5C"))
+        end if
+    end for
+    ' marker spans tint the unplayed track
+    if dur > 0&
+        for each mk in m.markers
+            f0 = mk.startMs / dur
+            f1 = 1.0
+            if mk.endMs >= 0& then f1 = mk.endMs / dur
+            if f1 > 1.0 then f1 = 1.0
+            if f1 > f0
+                group.appendChild(uiRect(trackX + int(f0 * trackW), cy - thick \ 2, int((f1 - f0) * trackW), thick, thAlpha(m.theme.accent_light, "8C")))
+            end if
+        end for
+    end if
+    ' the played part
+    if playedX > trackX
+        if m.playing
+            phasePx = ((psNowMs() mod 1400&) / 1400.0) * 68.0
+            span = playedX - trackX
+            x = trackX
+            while x < playedX
+                t = (x - trackX) / span
+                inGap = false
+                for bi = 1 to bounds.Count() - 2
+                    gx = trackX + int(bounds[bi] * trackW)
+                    if x >= gx - 1 and x < gx + 3 then inGap = true
+                end for
+                if not inGap
+                    yOff = 6.4 * sin(6.2831853 * (x - phasePx) / 68.0) * (1.0 - 0.8 * t)
+                    col = m.theme.accent_light
+                    if t >= 0.8
+                        col = "0xFFFFFFFF"
+                    else if t >= 0.5
+                        col = m.theme.accent_neon
+                    end if
+                    group.appendChild(uiRect(x, cy + int(yOff) - thick \ 2, 5, thick, col))
+                end if
+                x = x + 8
+            end while
+        else
+            ' paused: the flat line, in the same bands
+            mid1 = trackX + int((playedX - trackX) * 0.5)
+            mid2 = trackX + int((playedX - trackX) * 0.8)
+            group.appendChild(uiRect(trackX, cy - thick \ 2, mid1 - trackX, thick, m.theme.accent_light))
+            if mid2 > mid1 then group.appendChild(uiRect(mid1, cy - thick \ 2, mid2 - mid1, thick, m.theme.accent_neon))
+            if playedX > mid2 then group.appendChild(uiRect(mid2, cy - thick \ 2, playedX - mid2, thick, "0xFFFFFFFF"))
+        end if
+    end if
+    ' a scrub preview: the stretch line, the target ring,
+    ' the bubble
+    if previewing
+        targetX = playedX
+        if dur > 0& then targetX = trackX + int((shownMs / dur) * trackW)
+        lx0 = playedX
+        lx1 = targetX
+        if lx1 < lx0
+            tmp = lx0
+            lx0 = lx1
+            lx1 = tmp
+        end if
+        if lx1 > lx0 then group.appendChild(uiRect(lx0, cy - 2, lx1 - lx0, 4, "0xFFFFFF8C"))
+        group.appendChild(uiRing(targetX - 22, cy - 22, 44, 44, 22, 3, "0xFFFFFFFF"))
+        paintScrubBubble(group, targetX, shownMs)
+    end if
+    ' the head (a white circle, glowing when focused)
+    if focused then group.appendChild(uiRound(playedX - 38, cy - 38, 76, 76, 38, "0xFFFFFF38"))
+    headR = 12
+    if focused then headR = 18
+    group.appendChild(uiRound(playedX - headR, cy - headR, headR * 2, headR * 2, headR, "0xFFFFFFFF"))
+    ' the labels under the track: elapsed, the centred
+    ' chapter / hint line, remaining
+    group.appendChild(uiLabel(vdClock(shownMs), trackX, 884, 220, 30, 13, "medium", "0xFFFFFFFF", "left"))
+    centreText = ""
+    chIdx = pbChapterIndexAt(m.chapters, shownMs)
+    if chIdx >= 0 then centreText = m.chapters[chIdx].title
+    if focused and not previewing then centreText = "◀ ▶ to skip · hold to go faster · OK to pause"
+    if centreText <> "" then group.appendChild(uiLabel(centreText, 460, 884, 1000, 30, 12.5, "medium", "0xFFFFFFBF", "center"))
+    group.appendChild(uiLabel(pbRemainingText(dur - shownMs), 1540, 884, 300, 30, 13, "medium", "0xFFFFFF8C", "right"))
+end sub
+
+' The scrub bubble: the trickplay tile for the target
+' moment (the sprite sheet cropped by a MaskGroup to
+' the one tile), with the time chip under it; without a
+' manifest, the chip alone.
+sub paintScrubBubble(group as object, targetX as integer, targetMs as longinteger)
+    item = m.cur
+    chIdx = pbChapterIndexAt(m.chapters, targetMs)
+    chTitle = ""
+    if chIdx >= 0 then chTitle = m.chapters[chIdx].title
+    timeText = vdClock(targetMs)
+    chipW = uiTextWidth(timeText, 16, "bold") + 44
+    if chTitle <> "" then chipW = chipW + 16 + uiTextWidth(chTitle, 11.5, "medium")
+    chipX = targetX - chipW \ 2
+    if chipX < 80 then chipX = 80
+    if chipX + chipW > 1840 then chipX = 1840 - chipW
+    chipY = 756
+    if m.trickplay <> invalid and item <> invalid
+        tile = pbTrickplayTile(m.trickplay, targetMs)
+        bw = 400
+        bh = 225
+        bx = targetX - 200
+        if bx < 80 then bx = 80
+        if bx + bw > 1840 then bx = 1840 - bw
+        by = 756 - 14 - bh
+        mg = CreateObject("roSGNode", "MaskGroup")
+        mg.maskUri = "pkg:/images/ui/mask_400x225_r20.png"
+        ' MaskGroup measures maskSize in 720p units even
+        ' on an fhd manifest (the 2/3 rule), and a masked
+        ' group rides at 0.99, never the direct path
+        mg.maskSize = [(bw * 2) \ 3, (bh * 2) \ 3]
+        mg.opacity = 0.99
+        mg.translation = [bx, by]
+        bgRect = CreateObject("roSGNode", "Rectangle")
+        bgRect.width = bw
+        bgRect.height = bh
+        bgRect.color = m.theme.card
+        mg.appendChild(bgRect)
+        poster = CreateObject("roSGNode", "Poster")
+        scaleF = 400.0 / m.trickplay.tileW
+        poster.width = int(m.trickplay.tileW * m.trickplay.cols * scaleF)
+        poster.height = int(m.trickplay.tileH * m.trickplay.rows * scaleF)
+        ' a tile displays 400 wide; its height follows
+        ' the manifest's own tile shape, not a 16:9 guess
+        tileDispH = int(m.trickplay.tileH * scaleF)
+        poster.translation = [-tile.col * 400, -tile.row * tileDispH]
+        poster.loadDisplayMode = "scaleToFit"
+        rkArt(poster, m.baseUrl + pbTrickplaySpritePath(item.itemType, item.itemId, tile.sprite))
+        mg.appendChild(poster)
+        group.appendChild(mg)
+    end if
+    group.appendChild(uiRound(chipX, chipY, chipW, 56, 20, "0x000000C7"))
+    tx = chipX + 22
+    group.appendChild(uiLabel(timeText, tx, chipY, uiTextWidth(timeText, 16, "bold") + 4, 56, 16, "bold", "0xFFFFFFFF", "left"))
+    if chTitle <> ""
+        tx = tx + uiTextWidth(timeText, 16, "bold") + 16
+        group.appendChild(uiLabel(chTitle, tx, chipY, uiTextWidth(chTitle, 11.5, "medium") + 4, 56, 11.5, "medium", "0xFFFFFFBF", "left"))
+    end if
+end sub
+
+' ------------------------------------------------------------ scrub preview
+'
+' The overlay's scrub model: Left/Right on the timeline
+' moves a PREVIEW head (the picture keeps playing); the
+' step grows with quick repeats (pbSeekStepMs); the
+' seek commits once, 750 ms after the last press (or at
+' once on OK / Down / focus loss); Back cancels it.
+
+sub previewStep(dir as integer)
+    if m.cur = invalid then return
+    if m.cur.isLiveGuide or m.cur.itemType = "live_tv"
+        skipBy(dir * 10000&)
+        return
+    end if
+    now = psNowMs()
+    if m.preview = invalid then m.preview = { targetMs: m.posMs, lastMs: 0&, repeats: 0 }
+    pv = m.preview
+    if pv.lastMs > 0& and now - pv.lastMs > 600& then pv.repeats = 0
+    pv.targetMs = pv.targetMs + dir * pbSeekStepMs(pv.repeats, m.durMs)
+    if pv.targetMs < 0& then pv.targetMs = 0&
+    if m.durMs > 0& and pv.targetMs > m.durMs then pv.targetMs = m.durMs
+    pv.repeats = pv.repeats + 1
+    pv.lastMs = now
+    pokeHud()
+    paintSeek()
+end sub
+
+sub commitPreview()
+    pv = m.preview
+    if pv = invalid then return
+    m.preview = invalid
+    if pv.targetMs = m.posMs
+        paintSeek()
+    else
+        seekToMs(pv.targetMs)
+    end if
+end sub
+
+sub cancelPreview()
+    if m.preview = invalid then return
+    m.preview = invalid
+    paintSeek()
+end sub
+
+' The current face's transport buttons, as data. Kinds:
+' "play" (the white circle), "circle" (the round skip
+' buttons), "pill" (a CinemaPill). The player's focus
+' language is a white fill with dark content; the accent
+' lives on the wave and the eyebrows only.
 function currentButtons() as object
     item = m.cur
     if item = invalid then return []
     if item.isVideo
         out = []
         canStartOver = item.partyId = "" and not item.isLiveGuide and (item.itemType = "movie" or item.itemType = "episode" or item.itemType = "youtube" or item.itemType = "home")
-        if pbHasPrevious(item, m.history) and item.partyId = "" and not item.isLiveGuide
-            out.Push({ id: "prev", label: "Previous" })
-        end if
+        hasPrev = pbHasPrevious(item, m.history) and item.partyId = "" and not item.isLiveGuide
+        if hasPrev then out.Push({ id: "prev", kind: "circle", icon: "skip_previous" })
+        out.Push({ id: "minus10", kind: "circle", icon: "replay_10" })
         if m.playing
-            out.Push({ id: "playpause", label: "Pause" })
+            out.Push({ id: "playpause", kind: "play", icon: "pause" })
         else
-            out.Push({ id: "playpause", label: "Play" })
+            out.Push({ id: "playpause", kind: "play", icon: "play_arrow" })
         end if
+        out.Push({ id: "plus10", kind: "circle", icon: "forward_10" })
         if nextVideoItem() <> invalid and item.partyId = "" and not item.isLiveGuide
-            out.Push({ id: "next", label: "Next" })
+            out.Push({ id: "next", kind: "circle", icon: "skip_next" })
         end if
-        if canStartOver then out.Push({ id: "startover", label: "Start over" })
-        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded)
-            out.Push({ id: "tracks", label: "Audio & Subtitles" })
+        if canStartOver and not hasPrev then out.Push({ id: "startover", kind: "circle", icon: "restart_alt" })
+        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded) or m.hlsCaps <> invalid or item.itemType = "movie" or item.itemType = "episode"
+            out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio & Subs", side: "right" })
         end if
+        if m.chapters.Count() > 0 then out.Push({ id: "chapters", kind: "pill", label: "Chapters", side: "right" })
         return out
     end if
     out = []
-    shLabel = "Shuffle"
-    if m.shuffleOn then shLabel = "Shuffle · On"
-    out.Push({ id: "shuffle", label: shLabel })
-    out.Push({ id: "prev", label: "Previous" })
-    if m.playing
-        out.Push({ id: "playpause", label: "Pause" })
-    else
-        out.Push({ id: "playpause", label: "Play" })
+    liked = trackLiked()
+    likeIcon = "favorite_border"
+    likeLabel = "Like"
+    if liked
+        likeIcon = "favorite"
+        likeLabel = "Liked"
     end if
-    out.Push({ id: "next", label: "Next" })
-    repLabel = "Repeat"
-    if m.repeatMode = "all" then repLabel = "Repeat · All"
-    if m.repeatMode = "one" then repLabel = "Repeat · One"
-    out.Push({ id: "repeat", label: repLabel })
-    out.Push({ id: "more", label: "More" })
+    out.Push({ id: "like", kind: "pill", icon: likeIcon, label: likeLabel })
+    out.Push({ id: "shuffle", kind: "circle", icon: "shuffle", on: m.shuffleOn })
+    out.Push({ id: "prev", kind: "bigcircle", icon: "skip_previous" })
+    if m.playing
+        out.Push({ id: "playpause", kind: "play", icon: "pause" })
+    else
+        out.Push({ id: "playpause", kind: "play", icon: "play_arrow" })
+    end if
+    out.Push({ id: "next", kind: "bigcircle", icon: "skip_next" })
+    if item.itemType = "audiobook" or item.itemType = "podcast_episode"
+        out.Push({ id: "startover", kind: "circle", icon: "restart_alt" })
+    end if
+    repIcon = "repeat"
+    if m.repeatMode = "one" then repIcon = "repeat_one"
+    out.Push({ id: "repeat", kind: "circle", icon: repIcon, on: m.repeatMode <> "off" })
+    out.Push({ id: "more", kind: "pill", label: "More" })
     return out
 end function
 
@@ -2050,142 +2986,848 @@ sub paintTransport()
     m.btns = btns
     if m.btnIdx >= btns.Count() then m.btnIdx = btns.Count() - 1
     if m.btnIdx < 0 then m.btnIdx = 0
-    group = m.vidButtons
-    if not item.isVideo then group = m.audioButtons
+    if item.isVideo
+        paintVideoTransport(btns)
+    else
+        paintAudioTransport(btns)
+    end if
+end sub
+
+' One transport button's width, by kind.
+function btnWidth(b as object) as integer
+    if b.kind = "play" then return 100
+    if b.kind = "circle" then return 84
+    if b.kind = "bigcircle" then return 96
+    w = uiTextWidth(b.label, 11, "semibold") + 40
+    if b.DoesExist("icon") then w = w + 42
+    return w
+end function
+
+' A CinemaPill: black 0.55 with a white 0.18 ring at
+' rest, a white fill with dark content when focused.
+sub drawPill(group as object, b as object, x as integer, cy as integer, focused as boolean)
+    w = btnWidth(b)
+    h = 60
+    y = cy - h \ 2
+    if focused
+        group.appendChild(uiRound(x, y, w, h, 30, "0xFFFFFFFF"))
+    else
+        group.appendChild(uiRound(x, y, w, h, 30, "0x0000008C"))
+        group.appendChild(uiRing(x, y, w, h, 30, 2, "0xFFFFFF2E"))
+    end if
+    fg = "0xFFFFFFFF"
+    if focused then fg = "0x14141CFF"
+    tx = x + 20
+    if b.DoesExist("icon")
+        iconCol = fg
+        if b.id = "like" and trackLiked() then iconCol = "0xF43F5EFF"
+        group.appendChild(uiIcon(b.icon, tx, cy - 15, 30, iconCol))
+        tx = tx + 42
+    end if
+    textCol = fg
+    if b.id = "like" and trackLiked() and not focused then textCol = "0xF43F5EFF"
+    group.appendChild(uiLabel(b.label, tx, y, w - (tx - x) - 12, h, 11, "semibold", textCol, "left"))
+end sub
+
+' A round skip button: a dark disc at rest, white when
+' focused; an "on" state (shuffle / repeat) tints the
+' icon with the accent and sets a dot under the button.
+sub drawCircleBtn(group as object, b as object, x as integer, cy as integer, focused as boolean, d as integer)
+    y = cy - d \ 2
+    if focused
+        group.appendChild(uiRound(x, y, d, d, d \ 2, "0xFFFFFFFF"))
+    else
+        group.appendChild(uiRound(x, y, d, d, d \ 2, "0x0000008C"))
+        group.appendChild(uiRing(x, y, d, d, d \ 2, 2, "0xFFFFFF2E"))
+    end if
+    iconSize = 44
+    if d >= 96 then iconSize = 48
+    iconCol = "0xFFFFFFFF"
+    if focused
+        iconCol = "0x14141CFF"
+    else if b.DoesExist("on") and b.on
+        iconCol = m.theme.accent_light
+    end if
+    group.appendChild(uiIcon(b.icon, x + (d - iconSize) \ 2, cy - iconSize \ 2, iconSize, iconCol))
+    if b.DoesExist("on") and b.on
+        group.appendChild(uiRound(x + d \ 2 - 5, cy + d \ 2 + 8, 10, 10, 5, m.theme.accent))
+    end if
+end sub
+
+' The white play circle: 100 px on video, 120 on the
+' audio face; focused it grows with a soft white glow.
+sub drawPlayBtn(group as object, b as object, x as integer, cy as integer, focused as boolean, d as integer)
+    if focused
+        gd = d + 24
+        group.appendChild(uiRound(x + (d - gd) \ 2, cy - gd \ 2, gd, gd, gd \ 2, "0xFFFFFF2E"))
+        d = d + 8
+        x = x - 4
+    end if
+    group.appendChild(uiRound(x, cy - d \ 2, d, d, d \ 2, "0xFFFFFFFF"))
+    iconSize = 60
+    if d >= 120 then iconSize = 64
+    group.appendChild(uiIcon(b.icon, x + d \ 2 - iconSize \ 2, cy - iconSize \ 2, iconSize, "0x000000FF"))
+end sub
+
+sub paintVideoTransport(btns as object)
+    group = m.deckTransport
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    x = 0
+    if not m.hud then return
+    cy = 970
+    focusedZone = (m.zone = "buttons")
+    ' the left cluster
+    x = 80
     for i = 0 to btns.Count() - 1
         b = btns[i]
-        w = len(b.label) * 13 + 40
-        focused = (m.zone = "buttons" and i = m.btnIdx)
-        bg = "0xFFFFFF14"
-        fg = "0xFFFFFFFF"
-        if focused
-            bg = m.theme.accent
-            fg = m.theme.on_accent
+        if b.DoesExist("side") and b.side = "right" then goto nextLeft
+        focused = focusedZone and i = m.btnIdx
+        if b.kind = "play"
+            drawPlayBtn(group, b, x, cy, focused, 100)
+        else if b.kind = "pill"
+            drawPill(group, b, x, cy, focused)
+        else
+            drawCircleBtn(group, b, x, cy, focused, 84)
         end if
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [x, 0]
-        r.width = w
-        r.height = 52
-        r.color = bg
-        group.appendChild(r)
-        lbl = CreateObject("roSGNode", "Label")
-        lbl.translation = [x, 0]
-        lbl.width = w
-        lbl.height = 52
-        lbl.horizAlign = "center"
-        lbl.vertAlign = "center"
-        lbl.color = fg
-        lbl.font = "font:MediumBoldSystemFont"
-        lbl.text = b.label
-        group.appendChild(lbl)
+        x = x + btnWidth(b) + 20
+        nextLeft:
+    end for
+    ' the right pills, right-aligned to the deck padding
+    totalW = 0
+    for i = 0 to btns.Count() - 1
+        b = btns[i]
+        if b.DoesExist("side") and b.side = "right"
+            if totalW > 0 then totalW = totalW + 16
+            totalW = totalW + btnWidth(b)
+        end if
+    end for
+    x = 1840 - totalW
+    for i = 0 to btns.Count() - 1
+        b = btns[i]
+        if b.DoesExist("side") and b.side = "right"
+            focused = focusedZone and i = m.btnIdx
+            drawPill(group, b, x, cy, focused)
+            x = x + btnWidth(b) + 16
+        end if
+    end for
+end sub
+
+sub paintAudioTransport(btns as object)
+    group = m.audioTransportGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    cy = 950
+    focusedZone = (m.zone = "buttons")
+    x = 992
+    for i = 0 to btns.Count() - 1
+        b = btns[i]
+        focused = focusedZone and i = m.btnIdx
+        w = btnWidth(b)
+        if b.kind = "play"
+            drawPlayBtn(group, b, x, cy, focused, 120)
+            w = 120
+        else if b.kind = "pill"
+            drawPill(group, b, x, cy, focused)
+        else if b.kind = "bigcircle"
+            drawCircleBtn(group, b, x, cy, focused, 96)
+        else
+            drawCircleBtn(group, b, x, cy, focused, 84)
+        end if
         x = x + w + 16
     end for
 end sub
 
-sub paintAudioMeta()
-    item = m.cur
-    if item = invalid or item.isVideo then return
-    chips = ""
-    if m.sleepEndsAtMs > 0& or m.sleepAtEnd then chips = "Sleep timer"
-    m.audioChips.text = chips
-    paintAudioChip()
-end sub
+' ------------------------------------------------------------ the audio face
+'
+' TvMusicNowPlaying at the port's scale: the cover at
+' 74% of the frame's height (800 px, radius 40, with a
+' soft shadow), then the right column — the chips row,
+' the title block, the queue, the Sonic waveform
+' scrubber and the circular transport (painted by
+' paintTransport). The whole face paints into audioBase;
+' the waveform and transport have their own groups so
+' the tick and the keys can repaint them alone.
 
-' The Resumed-at chip (AudioResumedChip): live for the
-' first seconds of play after the point. Android's chip is
-' itself a button (it starts the item over); the port shows
-' it, and the start-over lives on More's "Play from the
-' start" and the video face's Start over button.
-sub paintAudioChip()
-    item = m.cur
-    if item = invalid or item.isVideo then return
-    live = (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
-    if live
-        m.audioChip.text = pbChipLabel(item.resumedFromMs)
-    else
-        m.audioChip.text = ""
+' One info chip (the chips row's pill): white 0.08 at
+' rest, accent-tinted when accented. Returns its width.
+function drawInfoChip(group as object, x as integer, y as integer, text as string, accented as boolean) as integer
+    w = uiTextWidth(text, 11, "bold") + 36
+    bg = "0xFFFFFF14"
+    fg = "0xFFFFFFFF"
+    if accented
+        bg = thAlpha(m.theme.accent, "29")
+        fg = m.theme.accent_light
     end if
-end sub
+    group.appendChild(uiRound(x, y, w, 44, 22, bg))
+    group.appendChild(uiLabel(text, x, y, w, 44, 11, "bold", fg, "center"))
+    return w
+end function
 
-sub paintAudioQueue()
-    item = m.cur
-    if item = invalid or item.isVideo then return
-    group = m.audioQueueGroup
+' The quality chip's words, from the playable answer's
+' mime (the track's own format).
+function audioQualityChip() as string
+    mime = lcase(m.streamMime)
+    if mime = "" then return ""
+    slash = instr(1, mime, "/")
+    if slash = 0 then return ""
+    subType = mid(mime, slash + 1)
+    if subType = "flac" then return "LOSSLESS · FLAC"
+    if subType = "wav" or subType = "x-wav" then return "LOSSLESS · WAV"
+    if subType = "alac" then return "LOSSLESS · ALAC"
+    if subType = "mpeg" then return "MP3"
+    if subType = "aac" or subType = "mp4" then return "AAC"
+    if subType = "ogg" or subType = "vorbis" then return "OGG"
+    if subType = "opus" then return "OPUS"
+    return ucase(subType)
+end function
+
+function sleepChipText() as string
+    if m.sleepAtEnd then return "Sleep · End"
+    if m.sleepEndsAtMs > 0&
+        leftMs = m.sleepEndsAtMs - psNowMs()
+        if leftMs < 0& then leftMs = 0&
+        return "Sleep · " + vdClock(leftMs)
+    end if
+    return ""
+end function
+
+sub paintAudioFace()
+    group = m.audioBase
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    upcoming = m.queue.Count() - 1 - m.qIndex
-    if m.shuffleOn or m.repeatMode <> "off" then upcoming = m.queue.Count() - 1
-    y = 0
+    item = m.cur
+    if item = invalid or item.isVideo then return
+    if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
+    ' the cover, with its shadow
+    group.appendChild(uiRound(112, 118, 800, 800, 40, "0x00000059"))
+    art = uiArt(item.artwork, 112, 96, 800, 800, 40, m.theme.card)
+    group.appendChild(art.group)
+    ' the chips row
+    cx = 992
+    q = audioQualityChip()
+    if q <> "" then cx = cx + drawInfoChip(group, cx, 96, q, false) + 12
+    cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
+    st = sleepChipText()
+    m.sleepChipKey = st
+    if st <> "" then drawInfoChip(group, cx, 96, st, true)
+    ' the title block
+    group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
+    group.appendChild(uiLabel(item.subtitle, 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
+    meta = ""
+    if m.durMs > 0& then meta = vdClock(m.durMs)
     if m.queue.Count() > 1
-        head = CreateObject("roSGNode", "Label")
-        head.translation = [0, y]
-        head.width = 1000
-        head.height = 30
-        head.color = "0xFFFFFF8F"
-        head.font = "font:SmallBoldSystemFont"
-        head.text = "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex)
-        group.appendChild(head)
-        y = y + 40
+        if meta <> "" then meta = meta + " · "
+        meta = meta + "Track " + iplIntStr(m.qIndex + 1) + " of " + iplIntStr(m.queue.Count())
+    end if
+    if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
+    paintAudioQueueInto(group)
+    ' the resumed chip, over the queue's foot
+    live = (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
+    m.audioChipShown = live
+    if live
+        text = pbChipLabel(item.resumedFromMs)
+        w = uiTextWidth(text, 13, "semibold") + 86
+        focused = (m.zone = "chip")
+        if focused
+            group.appendChild(uiRound(992, 692, w, 52, 26, "0xFFFFFFFF"))
+            group.appendChild(uiIcon("restart_alt", 1010, 704, 28, "0x14141CFF"))
+            group.appendChild(uiLabel(text, 1050, 692, w - 58, 52, 13, "semibold", "0x14141CFF", "left"))
+        else
+            group.appendChild(uiRound(992, 692, w, 52, 26, "0x0000009E"))
+            group.appendChild(uiRing(992, 692, w, 52, 26, 2, "0xFFFFFF2E"))
+            group.appendChild(uiIcon("restart_alt", 1010, 704, 28, "0xFFFFFFFF"))
+            group.appendChild(uiLabel(text, 1050, 692, w - 58, 52, 13, "semibold", "0xFFFFFFFF", "left"))
+        end if
+    end if
+end sub
+
+' The queue block of the audio face (its own painter in
+' the old face; now a section of paintAudioFace, with
+' this entry kept for the key handlers' repaints).
+sub paintAudioQueue()
+    paintAudioFace()
+end sub
+
+sub paintAudioQueueInto(group as object)
+    item = m.cur
+    if item = invalid or item.isVideo then return
+    y = 430
+    if m.queue.Count() > 1
+        group.appendChild(uiLabel("Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex), 992, y, 848, 30, 12, "bold", "0xFFFFFF8F", "left"))
+        y = y + 42
     end if
     shown = 0
-    ' the order's upcoming items, in play order
     opos = m.orderPos + 1
-    while opos < m.order.Count() and shown < 6
+    while opos < m.order.Count() and shown < 5
         qi = m.order[opos]
         p = m.queue[qi]
-        lbl = CreateObject("roSGNode", "Label")
-        lbl.translation = [0, y]
-        lbl.width = 1000
-        lbl.height = 34
-        lbl.font = "font:MediumSystemFont"
-        if m.zone = "queue" and shown = m.queueIdx
-            lbl.color = m.theme.accent_light
-        else
-            lbl.color = "0xFFFFFFFF"
-        end if
+        col = "0xFFFFFFFF"
+        if m.zone = "queue" and shown = m.queueIdx then col = m.theme.accent_light
         txt = p.title
         if p.subtitle <> "" then txt = txt + " — " + p.subtitle
-        lbl.text = txt
-        group.appendChild(lbl)
-        y = y + 40
+        group.appendChild(uiLabel(txt, 992, y, 848, 36, 15, "medium", col, "left"))
+        y = y + 44
         shown = shown + 1
         opos = opos + 1
     end while
 end sub
 
-sub paintUpNextCard()
+' The Sonic waveform scrubber: bars seeded by the item
+' (pbWaveform), the played stretch white, the rest
+' white 0.35; while a scrub preview runs, the stretch
+' up to the target tints AccentLight.
+sub paintAudioSeek()
+    group = m.audioSeekGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
     item = m.cur
-    if item = invalid then return
+    if item = invalid or item.isVideo then return
+    dur = m.durMs
+    shownMs = m.posMs
+    if m.preview <> invalid then shownMs = m.preview.targetMs
+    frac = 0.0
+    if dur > 0& then frac = m.posMs / dur
+    if frac < 0.0 then frac = 0.0
+    if frac > 1.0 then frac = 1.0
+    targetFrac = frac
+    if m.preview <> invalid and dur > 0& then targetFrac = m.preview.targetMs / dur
+    bars = pbWaveform(item.itemType + ":" + item.itemId, 76)
+    maxH = 56
+    if m.zone = "seek" then maxH = 64
+    midY = 780
+    for i = 0 to bars.Count() - 1
+        bh = int(bars[i] * maxH)
+        if bh < 4 then bh = 4
+        f = i / bars.Count()
+        col = "0xFFFFFF59"
+        if m.preview <> invalid
+            if f <= targetFrac then col = thAlpha(m.theme.accent_light, "B3")
+        else if f <= frac
+            col = "0xFFFFFFFF"
+        end if
+        group.appendChild(uiRect(992 + i * 11, midY - bh \ 2, 6, bh, col))
+    end for
+    group.appendChild(uiLabel(vdClock(shownMs), 992, 824, 220, 30, 12.5, "semibold", "0xFFFFFFFF", "left"))
+    group.appendChild(uiLabel(pbRemainingText(dur - shownMs), 1490, 824, 350, 30, 12.5, "regular", "0xFFFFFF8C", "right"))
+end sub
+
+' The sleep timer's repaint entry (the chips carry it).
+sub paintAudioMeta()
+    paintAudioFace()
+end sub
+
+' The audio Resumed-at chip: live for the first seconds
+' after the point; it is itself a button (the "chip"
+' zone starts the item over).
+sub paintAudioChip()
+    item = m.cur
+    if item = invalid or item.isVideo then return
+    live = (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
+    if live <> m.audioChipShown then paintAudioFace()
+end sub
+
+' ------------------------------------------------------------ up next + chip + skip
+
+function upNextState() as object
+    item = m.cur
+    if item = invalid or not item.isVideo then return { show: false, secondsLeft: -1, nxt: invalid }
     nxt = nextVideoItem()
     card = pbUpNextCard(m.posMs, m.durMs, m.ended, nxt <> invalid, m.settings.autoplay_next, item.isLiveGuide)
-    if not card.show or nxt = invalid
+    return { show: card.show, secondsLeft: card.secondsLeft, nxt: nxt }
+end function
+
+' The Up Next card (VideoUpNext's TV card): 880 wide,
+' black 0.78, radius 24, a white 0.22 ring (a 2 dp white
+' ring when it holds the popup focus), the 300 px 16:9
+' thumbnail, the AccentLight eyebrow, and the Play-now
+' pill. OK on it plays now (pressUpNext).
+sub paintUpNextCard()
+    st = upNextState()
+    ' change gate (the buffering card's bufKey pattern):
+    ' the card's inputs are its show state, the next
+    ' item, the countdown second, the deck's lift and
+    ' its popup focus — a rebuild on any other tick
+    ' would refetch the thumbnail Poster for nothing
+    key = "off"
+    if st.show and st.nxt <> invalid
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        focBit = "0"
+        if m.popup = "upnext" then focBit = "1"
+        key = st.nxt.itemType + ":" + st.nxt.itemId + "|" + st.nxt.title + "|" + st.nxt.artwork + "|" + iplIntStr(st.secondsLeft) + "|" + hudBit + "|" + focBit
+    end if
+    if key = m.upNextKey then return
+    m.upNextKey = key
+    group = m.upNextGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    if not st.show or st.nxt = invalid
         m.upNextGroup.visible = false
+        if m.popup = "upnext" then m.popup = ""
         return
     end if
-    if card.secondsLeft >= 0
-        m.upNextHead.text = "UP NEXT IN " + iplIntStr(card.secondsLeft)
+    nxt = st.nxt
+    focused = (m.popup = "upnext")
+    cardY = 700
+    if m.hud then cardY = 384
+    inner = uiGroup(960, cardY)
+    inner.appendChild(uiRound(0, 0, 880, 236, 24, "0x000000C7"))
+    if focused
+        inner.appendChild(uiRing(0, 0, 880, 236, 24, 4, "0xFFFFFFFF"))
     else
-        m.upNextHead.text = "UP NEXT"
+        inner.appendChild(uiRing(0, 0, 880, 236, 24, 2, "0xFFFFFF38"))
     end if
-    m.upNextTitle.text = nxt.title
-    m.upNextSub.text = nxt.subtitle
+    art = uiArt(nxt.artwork, 28, 34, 300, 169, 16, m.theme.card)
+    inner.appendChild(art.group)
+    head = "UP NEXT"
+    if st.secondsLeft >= 0 then head = "UP NEXT IN " + iplIntStr(st.secondsLeft)
+    inner.appendChild(uiLabel(head, 352, 38, 500, 30, 12, "bold", m.theme.accent_light, "left"))
+    inner.appendChild(uiParagraph(nxt.title, 352, 72, 500, 17, 20, 2, "bold", "0xFFFFFFFF"))
+    inner.appendChild(uiLabel(nxt.subtitle, 352, 158, 280, 30, 13, "regular", "0xFFFFFFB3", "left"))
+    ' the Play-now pill
+    pw = uiTextWidth("Play now", 11, "semibold") + 82
+    px = 880 - 28 - pw
+    pillBtn = { id: "playnow", kind: "pill", icon: "play_arrow", label: "Play now" }
+    drawPill(inner, pillBtn, px, 172, focused)
+    group.appendChild(inner)
     m.upNextGroup.visible = true
 end sub
 
+' The video Resumed-at chip: a pill at the bottom left,
+' lifted over the deck while the HUD is up; focused
+' through the popup chain it turns white.
 sub paintChip()
     item = m.cur
-    if item = invalid or not item.isVideo then return
-    ' position-based, like the audio face (ResumeRules
-    ' .chipLive): live while the position is inside
-    ' [point - 2 s, point + 8 s) — a seek away ends it
+    if item = invalid or not item.isVideo
+        m.chipShown = false
+        m.chipKey = ""
+        return
+    end if
     show = pbChipLive(item.resumedFromMs, m.posMs)
-    m.chipLabel.visible = show
-    if show then m.chipLabel.text = pbChipLabel(item.resumedFromMs)
+    ' change gate (the bufKey pattern): the chip's
+    ' inputs are its liveness, the point it names, the
+    ' deck's lift and its popup focus — the position
+    ' moving alone never repaints it
+    showBit = "0"
+    if show then showBit = "1"
+    hudBit = "0"
+    if m.hud then hudBit = "1"
+    focBit = "0"
+    if m.popup = "chip" then focBit = "1"
+    key = item.itemType + ":" + item.itemId + "|" + iplIntStr(int(item.resumedFromMs \ 1000&)) + "|" + showBit + "|" + hudBit + "|" + focBit
+    if key = m.chipKey then return
+    m.chipKey = key
+    group = m.chipGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    m.chipShown = show
+    if not show
+        if m.popup = "chip" then m.popup = ""
+        return
+    end if
+    text = pbChipLabel(item.resumedFromMs)
+    w = uiTextWidth(text, 13, "semibold") + 86
+    y = 968
+    if m.hud then y = 596
+    focused = (m.popup = "chip")
+    if focused
+        group.appendChild(uiRound(80, y, w, 52, 26, "0xFFFFFFFF"))
+        group.appendChild(uiIcon("restart_alt", 98, y + 12, 28, "0x14141CFF"))
+        group.appendChild(uiLabel(text, 138, y, w - 58, 52, 13, "semibold", "0x14141CFF", "left"))
+    else
+        group.appendChild(uiRound(80, y, w, 52, 26, "0x0000009E"))
+        group.appendChild(uiRing(80, y, w, 52, 26, 2, "0xFFFFFF2E"))
+        group.appendChild(uiIcon("restart_alt", 98, y + 12, 28, "0xFFFFFFFF"))
+        group.appendChild(uiLabel(text, 138, y, w - 58, 52, 13, "semibold", "0xFFFFFFFF", "left"))
+    end if
+end sub
+
+' The span the skip button would offer right now
+' (VideoSkips.at over the fetched markers, the session's
+' declined set honoured), or invalid.
+function currentSkipOffer() as dynamic
+    item = m.cur
+    if item = invalid or not item.isVideo then return invalid
+    if item.isLiveGuide or item.itemType = "trailer" then return invalid
+    if m.markers.Count() = 0 then return invalid
+    sk = pbSkipAt(m.markers, m.posMs, m.durMs)
+    if sk = invalid then return invalid
+    if m.skipDeclined.DoesExist(sk.key) then return invalid
+    return sk
+end function
+
+function skipModeOf(sk as object) as string
+    return pbSkipMode(sk.kind, m.skipModes.intro, m.skipModes.credits, m.skipModes.recap)
+end function
+
+' The skip / undo button, bottom right over the picture
+' (lifted over the deck while the HUD is up): black 0.62
+' with a white 0.55 ring at rest, a white fill when it
+' holds the popup focus; an armed auto-skip sweeps
+' white 0.22 across it over its 3 s.
+sub paintSkip()
+    ' change gate (the bufKey pattern): what's painted
+    ' is decided by the undo / offer state, the popup
+    ' focus, the deck's lift and the auto-skip sweep —
+    ' the sweep quantized to twentieths, so its fill
+    ' still animates without a rebuild on every tick
+    key = "x"
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        if m.undoSkip <> invalid
+            focBit = "0"
+            if m.popup = "undo" then focBit = "1"
+            key = "undo|" + m.undoSkip.skip.key + "|" + focBit + "|" + hudBit
+        else
+            gsk = currentSkipOffer()
+            if gsk = invalid or skipModeOf(gsk) = "never"
+                key = "none"
+            else
+                focBit = "0"
+                if m.popup = "skip" then focBit = "1"
+                sweepBucket = -1
+                if m.autoSkip <> invalid and m.autoSkip.key = gsk.key
+                    sweepBucket = int((1.0 - (m.autoSkip.atMs - psNowMs()) / 3000.0) * 20.0)
+                    if sweepBucket < 0 then sweepBucket = 0
+                    if sweepBucket > 20 then sweepBucket = 20
+                end if
+                key = "skip|" + gsk.key + "|" + focBit + "|" + hudBit + "|" + iplIntStr(sweepBucket)
+            end if
+        end if
+    end if
+    if key = m.skipKey then return
+    m.skipKey = key
+    group = m.skipGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    item = m.cur
+    if item = invalid or not item.isVideo then return
+    if m.undoSkip <> invalid
+        drawSkipButton(group, pbSkipUndoLabel(m.undoSkip.skip.kind), m.popup = "undo", 0.0)
+        return
+    end if
+    sk = currentSkipOffer()
+    if sk = invalid
+        if m.popup = "skip" then m.popup = ""
+        return
+    end if
+    if skipModeOf(sk) = "never"
+        if m.popup = "skip" then m.popup = ""
+        return
+    end if
+    sweep = 0.0
+    if m.autoSkip <> invalid and m.autoSkip.key = sk.key
+        sweep = 1.0 - (m.autoSkip.atMs - psNowMs()) / 3000.0
+        if sweep < 0.0 then sweep = 0.0
+        if sweep > 1.0 then sweep = 1.0
+    end if
+    drawSkipButton(group, sk.label, m.popup = "skip", sweep)
+end sub
+
+sub drawSkipButton(group as object, label as string, focused as boolean, sweep as float)
+    w = uiTextWidth(label, 17, "bold") + 110
+    h = 84
+    x = 1808 - w
+    y = 932
+    if m.hud then y = 556
+    fg = "0xFFFFFFFF"
+    if focused
+        group.appendChild(uiRound(x, y, w, h, 20, "0xFFFFFFFF"))
+        fg = "0x000000FF"
+    else
+        group.appendChild(uiRound(x, y, w, h, 20, "0x0000009E"))
+    end if
+    if sweep > 0.0
+        sw = int((w - 8) * sweep)
+        if sw > 4 then group.appendChild(uiRound(x + 4, y + 4, sw, h - 8, 16, "0xFFFFFF38"))
+    end if
+    if not focused then group.appendChild(uiRing(x, y, w, h, 20, 2, "0xFFFFFF8C"))
+    group.appendChild(uiLabel(label, x + 24, y, w - 100, h, 17, "bold", fg, "left"))
+    group.appendChild(uiIcon("skip_next", x + w - 58, y + 25, 34, fg))
+end sub
+
+' A skip fires (the button, or an auto-skip's sweep
+' ending): the span is spent for the session; an
+' auto-skip leaves its undo behind for 5 s, a manual
+' press does not.
+sub doSkip(sk as object, auto as boolean)
+    m.skippedSpans[sk.key] = true
+    m.autoSkip = invalid
+    if m.popup = "skip" then m.popup = ""
+    seekToMs(sk.toMs)
+    if auto then m.undoSkip = { skip: sk, untilMs: psNowMs() + 5000& }
+    paintSkip()
+end sub
+
+' The undo: back to the span's start, and the span is
+' declined for the session.
+sub pressUndo()
+    u = m.undoSkip
+    if u = invalid then return
+    m.skipDeclined[u.skip.key] = true
+    m.undoSkip = invalid
+    if m.popup = "undo" then m.popup = ""
+    seekToMs(u.skip.fromMs)
+    paintSkip()
+end sub
+
+' The tick's skip bookkeeping: arm an auto-skip when an
+' auto span is entered, fire it when its 3 s sweep
+' ends, expire undos. The first-video exemption is
+' Android's own (VideoSkipButton.kt:83): it covers the
+' INTRO kind only, while the run's started count is
+' still <= 1 — recap and credits auto-skip from the
+' first video when their setting says auto.
+sub updateSkipState(now as longinteger)
+    sk = currentSkipOffer()
+    if sk <> invalid
+        if skipModeOf(sk) = "auto" and not m.skippedSpans.DoesExist(sk.key) and not (sk.kind = "intro" and m.videosStarted <= 1)
+            if m.autoSkip = invalid or m.autoSkip.key <> sk.key
+                m.autoSkip = { key: sk.key, atMs: now + 3000& }
+            else if now >= m.autoSkip.atMs
+                doSkip(sk, true)
+                return
+            end if
+        else
+            m.autoSkip = invalid
+        end if
+    else
+        m.autoSkip = invalid
+    end if
+    if m.undoSkip <> invalid and now >= m.undoSkip.untilMs
+        m.undoSkip = invalid
+        if m.popup = "undo" then m.popup = ""
+    end if
+    paintSkip()
+end sub
+
+' The over-picture popups Up can reach, in the overlay's
+' order: the skip (or its undo), the Up Next card, the
+' resume chip. (The rate stars that follow them on
+' Android are out of this build's scope.)
+function popupChain() as object
+    out = []
+    item = m.cur
+    if item = invalid or not item.isVideo then return out
+    if m.undoSkip <> invalid
+        out.Push("undo")
+    else
+        sk = currentSkipOffer()
+        if sk <> invalid and skipModeOf(sk) <> "never" then out.Push("skip")
+    end if
+    st = upNextState()
+    if st.show then out.Push("upnext")
+    if pbChipLive(item.resumedFromMs, m.posMs) then out.Push("chip")
+    return out
+end function
+
+sub activatePopup()
+    p = m.popup
+    if p = "skip"
+        sk = currentSkipOffer()
+        if sk <> invalid then doSkip(sk, false)
+    else if p = "undo"
+        pressUndo()
+    else if p = "upnext"
+        m.popup = ""
+        pressUpNext()
+    else if p = "chip"
+        m.popup = ""
+        startOverCurrent()
+    end if
+    paintSkip()
+    paintUpNextCard()
+    paintChip()
+end sub
+
+' The Up Next card's press: the end-of-item path — the
+' still-watching rule judges first, then the advance
+' with autoplay semantics.
+sub pressUpNext()
+    if pbAsksStillWatching(m.autoRun, m.settings.still_watching_after)
+        m.stillWatching = true
+        m.stillIdx = 0
+        m.stillGroup.visible = true
+        paintStillButtons()
+        return
+    end if
+    m.autoRun = m.autoRun + 1
+    playNextVideo(true, true)
+end sub
+
+' ------------------------------------------------------------ buffering + error cards
+
+' The buffering card: centred, black 0.78, radius 36,
+' the spinner and the staged headline (LoadingMessages:
+' the words change at 3 s, 8 s and 18 s). Shown while a
+' load is in flight or the node buffers; repainted only
+' when its words change.
+sub paintBuffering()
+    active = false
+    item = m.cur
+    if item <> invalid and m.errorCard = invalid and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.panel = ""
+        if m.loading then active = true
+        if m.video.state = "buffering" then active = true
+    end if
+    if not active
+        m.bufferingSinceMs = 0&
+        m.bufKey = ""
+        if m.bufferGroup.visible then m.bufferGroup.visible = false
+        return
+    end if
+    if m.bufferingSinceMs = 0& then m.bufferingSinceMs = psNowMs()
+    elapsed = psNowMs() - m.bufferingSinceMs
+    transcoding = onConversion() or m.playKind = "hls" or m.hlsPending <> invalid
+    secs = int(elapsed \ 1000&)
+    headline = "Loading stream…"
+    if transcoding then headline = "Starting transcode…"
+    subText = ""
+    if elapsed >= 18000&
+        headline = "Still waking storage drive…"
+        subText = "Sleeping drives can take up to 30 seconds to spin up (" + iplIntStr(secs) + "s)"
+    else if elapsed >= 8000&
+        headline = "Waking storage drive…"
+        subText = "Sleeping drives can take up to 30 seconds to spin up (" + iplIntStr(secs) + "s)"
+    else if elapsed >= 3000&
+        if transcoding
+            headline = "Preparing transcoded stream…"
+        else
+            headline = "Locating media file on server…"
+        end if
+        subText = "Hang tight (" + iplIntStr(secs) + "s)"
+    end if
+    key = headline + "|" + subText
+    if m.bufferGroup.visible and m.bufKey = key then return
+    m.bufKey = key
+    group = m.bufferGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    cardX = 600
+    cardY = 445
+    group.appendChild(uiRound(cardX, cardY, 720, 190, 36, "0x000000C7"))
+    group.appendChild(uiRing(cardX, cardY, 720, 190, 36, 2, "0xFFFFFF24"))
+    if m.bufSpinner = invalid
+        sp = CreateObject("roSGNode", "BusySpinner")
+        sp.poster.uri = "pkg:/images/spinner.png"
+        m.bufSpinner = sp
+    end if
+    m.bufSpinner.translation = [cardX + 46, cardY + 61]
+    group.appendChild(m.bufSpinner)
+    group.appendChild(uiLabel(headline, cardX + 146, cardY + 52, 530, 40, 14.5, "semibold", "0xFFFFFFFF", "left"))
+    if subText <> "" then group.appendChild(uiLabel(subText, cardX + 146, cardY + 100, 530, 34, 12.5, "regular", "0xFFFFFF99", "left"))
+    m.bufferGroup.visible = true
+end sub
+
+' The error card's pills: Retry always; Transcode only
+' when direct-playing something the answer can convert
+' — offered exactly when its activation can perform:
+' a fallback not yet spent, or a converter address.
+function errorPills() as object
+    out = [{ id: "retry", label: "Retry" }]
+    if not onConversion() and m.playKind <> "hls" and ((m.fallbackUrl <> "" and not m.fallbackUsed) or m.transcodeUrl <> "")
+        out.Push({ id: "transcode", label: "Transcode" })
+    end if
+    out.Push({ id: "close", label: "Close" })
+    return out
+end function
+
+sub showErrorCard(msg as string)
+    m.errorCard = { msg: msg, idx: 0 }
+    m.loading = false
+    paintErrorCard()
+    paintBuffering()
+end sub
+
+sub paintErrorCard()
+    group = m.errGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    ec = m.errorCard
+    if ec = invalid
+        m.errGroup.visible = false
+        return
+    end if
+    cardX = 570
+    cardY = 380
+    group.appendChild(uiRound(cardX, cardY, 780, 320, 32, "0x000000DB"))
+    group.appendChild(uiRing(cardX, cardY, 780, 320, 32, 2, "0xFFFFFF24"))
+    group.appendChild(uiLabel("Playback error", cardX + 56, cardY + 44, 668, 44, 16, "bold", "0xFFFFFFFF", "left"))
+    group.appendChild(uiParagraph(ec.msg, cardX + 56, cardY + 102, 668, 13, 17, 3, "regular", m.theme.text_soft))
+    pills = errorPills()
+    totalW = 0
+    for each p in pills
+        if totalW > 0 then totalW = totalW + 16
+        totalW = totalW + btnWidth({ id: p.id, kind: "pill", label: p.label })
+    end for
+    x = cardX + 780 - 56 - totalW
+    for i = 0 to pills.Count() - 1
+        drawPill(group, { id: pills[i].id, kind: "pill", label: pills[i].label }, x, cardY + 234, i = ec.idx)
+        x = x + btnWidth({ id: pills[i].id, kind: "pill", label: pills[i].label }) + 16
+    end for
+    m.errGroup.visible = true
+end sub
+
+sub activateErrorPill()
+    ec = m.errorCard
+    if ec = invalid then return
+    pills = errorPills()
+    if ec.idx < 0 or ec.idx >= pills.Count() then return
+    id = pills[ec.idx].id
+    m.errorCard = invalid
+    m.errGroup.visible = false
+    if id = "retry"
+        item = m.cur
+        if item <> invalid
+            m.retried = false
+            m.pendingStart = { item: item, seq: m.attempt, resumeAtMs: m.posMs }
+            showLoading(true)
+            fireApi("playable", "get", playableRefetchPath(item), "", m.attempt)
+        end if
+    else if id = "transcode"
+        if m.fallbackUrl <> "" and not m.fallbackUsed
+            switchToFallback()
+        else if m.transcodeUrl <> ""
+            showLoading(true)
+            loadPlayableUrl(m.cur, m.transcodeUrl, m.posMs)
+            keepPausedIfPaused()
+        end if
+    else
+        closePlayer()
+    end if
+end sub
+
+' A sheet's button row: full-width, radius 28, white
+' 0.08 at rest and a white fill with dark words on
+' focus (the player's focus language).
+sub drawSheetRow(group as object, label as string, y as integer, w as integer, focused as boolean)
+    if focused
+        group.appendChild(uiRound(0, y, w, 56, 28, "0xFFFFFFFF"))
+        group.appendChild(uiLabel(label, 24, y, w - 48, 56, 14, "semibold", "0x14141CFF", "left"))
+    else
+        group.appendChild(uiRound(0, y, w, 56, 28, "0xFFFFFF14"))
+        group.appendChild(uiLabel(label, 24, y, w - 48, 56, 14, "semibold", "0xFFFFFFFF", "left"))
+    end if
+end sub
+
+' A sheet's card background, painted when the sheet
+' shows (its colour is the canvas's card).
+sub paintSheetCard(group as object, w as integer, h as integer, radius as integer)
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    group.appendChild(uiRound(0, 0, w, h, radius, m.theme.card))
+    group.appendChild(uiRing(0, 0, w, h, radius, 2, "0xFFFFFF1F"))
 end sub
 
 sub paintAskButtons()
@@ -2197,62 +3839,32 @@ sub paintAskButtons()
     if ask = invalid then return
     labels = [vdResumeLabel(ask.atMs), "Start over"]
     for i = 0 to labels.Count() - 1
-        bg = "0xFFFFFF14"
-        fg = "0xFFFFFFFF"
-        if i = m.askIdx
-            bg = m.theme.accent
-            fg = m.theme.on_accent
-        end if
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [0, i * 64]
-        r.width = 430
-        r.height = 52
-        r.color = bg
-        group.appendChild(r)
-        lbl = CreateObject("roSGNode", "Label")
-        lbl.translation = [20, i * 64]
-        lbl.width = 400
-        lbl.height = 52
-        lbl.vertAlign = "center"
-        lbl.color = fg
-        lbl.font = "font:MediumBoldSystemFont"
-        lbl.text = labels[i]
-        group.appendChild(lbl)
+        drawSheetRow(group, labels[i], i * 68, 430, i = m.askIdx)
     end for
 end sub
 
 sub paintStillButtons()
+    paintSheetCard(m.stillCardBg, 600, 280, 32)
     group = m.stillButtons
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    labels = ["Keep watching", "Close"]
-    x = 0
+    ' Android's words: "Keep watching" / "Done"
+    labels = ["Keep watching", "Done"]
+    totalW = 0
+    widths = []
+    for each lab in labels
+        w = btnWidth({ id: "still", kind: "pill", label: lab })
+        widths.Push(w)
+        totalW = totalW + w
+    end for
+    totalW = totalW + 20
+    ' centred on the card (the group sits at [710, 540];
+    ' the card's centre is 250 in from its left edge)
+    x = 250 - totalW \ 2
     for i = 0 to labels.Count() - 1
-        w = len(labels[i]) * 13 + 48
-        bg = "0xFFFFFF14"
-        fg = "0xFFFFFFFF"
-        if i = m.stillIdx
-            bg = m.theme.accent
-            fg = m.theme.on_accent
-        end if
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [x, 0]
-        r.width = w
-        r.height = 56
-        r.color = bg
-        group.appendChild(r)
-        lbl = CreateObject("roSGNode", "Label")
-        lbl.translation = [x, 0]
-        lbl.width = w
-        lbl.height = 56
-        lbl.horizAlign = "center"
-        lbl.vertAlign = "center"
-        lbl.color = fg
-        lbl.font = "font:MediumBoldSystemFont"
-        lbl.text = labels[i]
-        group.appendChild(lbl)
-        x = x + w + 20
+        drawPill(group, { id: "still", kind: "pill", label: labels[i] }, x, 28, i = m.stillIdx)
+        x = x + widths[i] + 20
     end for
 end sub
 
@@ -2290,6 +3902,17 @@ end function
 sub openPanel(kind as string)
     m.panel = kind
     m.panelIdx = 0
+    m.panelScroll = 0
+    if kind = "chapters"
+        ' the chapters sheet is its own bottom sheet;
+        ' focus starts on the chapter playing
+        m.chapIdx = pbChapterIndexAt(m.chapters, m.posMs)
+        if m.chapIdx < 0 then m.chapIdx = 0
+        m.panelGroup.visible = false
+        m.chapGroup.visible = true
+        paintChapters()
+        return
+    end if
     buildPanelRows()
     ' land on the first selectable row
     for i = 0 to m.panelRowsData.Count() - 1
@@ -2299,13 +3922,33 @@ sub openPanel(kind as string)
             exit for
         end if
     end for
+    ' the sheet's rounded background (panel-solid)
+    while m.panelBgNode.getChildCount() > 0
+        m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
+    end while
+    m.panelBgNode.appendChild(uiRound(0, 0, 580, 840, 20, m.theme.panel_solid))
+    m.panelBgNode.appendChild(uiRing(0, 0, 580, 840, 20, 2, "0xFFFFFF14"))
     m.panelGroup.visible = true
     paintPanel()
+    ' the versions fetch rides the sheet opening (the
+    ' overlay fetches them for its sheet the same way)
+    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.versionsLoaded and not m.versionsLoading
+        m.versionsLoading = true
+        fireApi("versions", "get", pbVersionsPath(m.cur.itemType, m.cur.itemId), "", m.attempt)
+    end if
+    ' the HLS capabilities retry rides the sheet opening
+    ' too, when an earlier fetch failed (the answer's
+    ' handler clears the gate on failure)
+    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.hlsCapsLoaded
+        m.hlsCapsLoaded = true
+        fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
+    end if
 end sub
 
 sub closePanel()
     m.panel = ""
     m.panelGroup.visible = false
+    m.chapGroup.visible = false
     if m.cur <> invalid and m.cur.isVideo then pokeHud()
 end sub
 
@@ -2372,6 +4015,41 @@ sub buildPanelRows()
                 if m.subSel <> invalid and m.subSel = i then sel = "• "
                 rows.Push({ kind: "sub", idx: i, label: sel + trackLabel(m.subTracks[i], i), value: "" })
             end for
+        end if
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+            ' VIDEO QUALITY (AudioSubsSheet's section):
+            ' Direct Play, then the server's HLS rungs.
+            ' A quality pick replaces the stream — the
+            ' session machinery is startHlsAt / pickQuality.
+            if m.hlsCaps <> invalid and m.hlsCaps.has
+                rows.Push({ kind: "header", label: "Video quality", value: "" })
+                sel = "  "
+                ' the bullet marks what's actually
+                ' playing: with no session running that
+                ' is the Direct row — unless a conversion
+                ' is playing, which is no row's pick
+                if m.hls = invalid and not onConversion() then sel = "• "
+                rows.Push({ kind: "quality", qid: "direct", label: sel + "Direct Play (Original)", value: "" })
+                for each q in m.hlsCaps.qualities
+                    sel = "  "
+                    if m.hls <> invalid and m.hls.quality = q.id then sel = "• "
+                    rows.Push({ kind: "quality", qid: q.id, label: sel + pbHlsQualityLabel(q), value: "" })
+                end for
+                if m.tcBurn >= 0
+                    rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
+                end if
+            end if
+            ' VERSIONS: the item's copies, fetched when the
+            ' sheet opens; a pick replays the item from
+            ' that copy at the position reached
+            if m.versionsLoaded and m.versions.Count() > 1
+                rows.Push({ kind: "header", label: "Versions", value: "" })
+                for each v in m.versions
+                    sel = "  "
+                    if v.fileId = m.selVersionFileId then sel = "• "
+                    rows.Push({ kind: "version", fileId: v.fileId, label: sel + v.headline, value: v.detail })
+                end for
+            end if
         end if
     else if m.panel = "more"
         m.panelTitle.text = "More"
@@ -2451,72 +4129,154 @@ sub applySleepChoice()
     paintAudioMeta()
 end sub
 
+function panelRowHeight(r as object) as integer
+    if r.kind = "header" then return 44
+    if r.kind = "note" then return 58
+    if r.kind = "version" then return 80
+    return 64
+end function
+
+' The sheet's rows (AudioSubsSheet's dressing): rows on
+' a 10 dp radius; the focused row is accent-tinted
+' (0.18 fill, 0.55 ring) with white text — never a solid
+' accent fill; the current pick keeps a lighter tint
+' (0.10) and AccentLight words. The list windows so the
+' focused row is always on the sheet.
 sub paintPanel()
+    if m.panel = "chapters"
+        paintChapters()
+        return
+    end if
     group = m.panelRows
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    rows = m.panelRowsData
+    avail = 690
+    heights = []
+    for each r in rows
+        heights.Push(panelRowHeight(r))
+    end for
+    scroll = m.panelScroll
+    if m.panelIdx < scroll then scroll = m.panelIdx
+    guard = 0
+    while guard < rows.Count()
+        hsum = 0
+        for i = scroll to m.panelIdx
+            if i >= 0 and i < heights.Count() then hsum = hsum + heights[i]
+        end for
+        if hsum <= avail or scroll >= m.panelIdx then exit while
+        scroll = scroll + 1
+        guard = guard + 1
+    end while
+    m.panelScroll = scroll
     y = 0
-    for i = 0 to m.panelRowsData.Count() - 1
-        r = m.panelRowsData[i]
+    for i = scroll to rows.Count() - 1
+        if i > scroll and y + heights[i] > avail then exit for
+        r = rows[i]
+        h = heights[i]
         if r.kind = "header"
-            lbl = CreateObject("roSGNode", "Label")
-            lbl.translation = [0, y + 8]
-            lbl.width = 500
-            lbl.height = 26
-            lbl.color = "0xFFFFFF8F"
-            lbl.font = "font:SmallBoldSystemFont"
-            lbl.text = ucase(r.label)
-            group.appendChild(lbl)
-            y = y + 40
+            group.appendChild(uiLabel(ucase(r.label), 0, y + 10, 500, 26, 11, "bold", "0xFFFFFF8F", "left"))
         else if r.kind = "note"
-            lbl = CreateObject("roSGNode", "Label")
-            lbl.translation = [0, y + 8]
-            lbl.width = 500
-            lbl.height = 26
-            lbl.color = "0xFFFFFF8F"
-            lbl.font = "font:SmallSystemFont"
-            lbl.text = r.label
-            group.appendChild(lbl)
-            y = y + 40
+            group.appendChild(uiParagraph(r.label, 0, y + 8, 500, 12, 15, 2, "regular", "0xFFFFFF8F"))
         else
-            bg = "0x00000000"
+            selected = (left(r.label, 2) = "• ")
+            focused = (i = m.panelIdx)
+            if focused
+                group.appendChild(uiRound(-20, y + 4, 540, h - 8, 20, thAlpha(m.theme.accent, "2E")))
+                group.appendChild(uiRing(-20, y + 4, 540, h - 8, 20, 2, thAlpha(m.theme.accent, "8C")))
+            else if selected
+                group.appendChild(uiRound(-20, y + 4, 540, h - 8, 20, thAlpha(m.theme.accent, "1A")))
+            end if
             fg = "0xFFFFFFFF"
             if r.kind = "suboff" then fg = "0xFFFFFF8F"
-            if i = m.panelIdx
-                bg = m.theme.accent
-                fg = m.theme.on_accent
+            if selected and not focused then fg = m.theme.accent_light
+            weight = "medium"
+            if focused or selected then weight = "semibold"
+            if r.kind = "version"
+                group.appendChild(uiLabel(r.label, 0, y + 10, 500, 32, 14, weight, fg, "left"))
+                subCol = "0xFFFFFF8F"
+                if selected and not focused then subCol = m.theme.accent_light
+                group.appendChild(uiLabel(r.value, 0, y + 46, 500, 26, 12, "regular", subCol, "left"))
+            else
+                group.appendChild(uiLabel(r.label, 0, y, 320, h, 14, weight, fg, "left"))
+                if r.value <> ""
+                    vCol = "0xFFFFFF8F"
+                    if focused then vCol = "0xFFFFFFFF"
+                    group.appendChild(uiLabel(r.value, 300, y, 200, h, 13, "regular", vCol, "right"))
+                end if
             end if
-            rect = CreateObject("roSGNode", "Rectangle")
-            rect.translation = [-12, y]
-            rect.width = 524
-            rect.height = 46
-            rect.color = bg
-            group.appendChild(rect)
-            lbl = CreateObject("roSGNode", "Label")
-            lbl.translation = [0, y]
-            lbl.width = 360
-            lbl.height = 46
-            lbl.vertAlign = "center"
-            lbl.color = fg
-            lbl.font = "font:MediumSystemFont"
-            lbl.text = r.label
-            group.appendChild(lbl)
-            if r.value <> ""
-                val2 = CreateObject("roSGNode", "Label")
-                val2.translation = [360, y]
-                val2.width = 140
-                val2.height = 46
-                val2.vertAlign = "center"
-                val2.horizAlign = "right"
-                val2.color = fg
-                val2.font = "font:MediumSystemFont"
-                val2.text = r.value
-                group.appendChild(val2)
-            end if
-            y = y + 52
         end if
+        y = y + h
     end for
+end sub
+
+' ------------------------------------------------------------ chapters sheet
+'
+' The overlay's chapter sheet: a bottom sheet on
+' panel-solid, cards 224 dp wide with the 16:9 thumb,
+' the start-time chip at its bottom left, the playing
+' chapter ringed in the accent, the focused card ringed
+' white. A press seeks and dismisses.
+
+sub paintChapters()
+    group = m.chapGroup
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    if m.chapters.Count() = 0
+        m.chapGroup.visible = false
+        return
+    end if
+    group.appendChild(uiRound(0, 716, 1920, 364, 20, m.theme.panel_solid))
+    group.appendChild(uiLabel("Chapters", 80, 736, 400, 36, 16, "bold", "0xFFFFFFFF", "left"))
+    curIdx = pbChapterIndexAt(m.chapters, m.posMs)
+    first = m.chapIdx - 2
+    if first < 0 then first = 0
+    maxFirst = m.chapters.Count() - 4
+    if maxFirst < 0 then maxFirst = 0
+    if first > maxFirst then first = maxFirst
+    for i = first to m.chapters.Count() - 1
+        cx = 80 + (i - first) * 472
+        if cx + 448 > 1840 then exit for
+        c = m.chapters[i]
+        focused = (i = m.chapIdx)
+        current = (i = curIdx)
+        if c.thumb <> ""
+            art = uiArt(c.thumb, cx, 788, 448, 252, 22, m.theme.card)
+            group.appendChild(art.group)
+        else
+            group.appendChild(uiRound(cx, 788, 448, 252, 22, m.theme.card))
+            group.appendChild(uiIcon("movie", cx + 184, 874, 80, "0xFFFFFF59"))
+        end if
+        t = vdClock(c.startMs)
+        tw = uiTextWidth(t, 11, "bold") + 24
+        group.appendChild(uiRound(cx + 16, 988, tw, 36, 12, "0x000000A8"))
+        group.appendChild(uiLabel(t, cx + 16, 988, tw, 36, 11, "bold", "0xFFFFFFFF", "center"))
+        if current then group.appendChild(uiRing(cx, 788, 448, 252, 22, 4, m.theme.accent))
+        if focused then group.appendChild(uiRing(cx - 3, 785, 454, 258, 22, 6, "0xFFFFFFFF"))
+        col = "0xFFFFFFBF"
+        if current then col = m.theme.accent_light
+        if focused then col = "0xFFFFFFFF"
+        group.appendChild(uiLabel(c.title, cx, 1046, 448, 30, 13, "semibold", col, "left"))
+    end for
+end sub
+
+sub chapMove(delta as integer)
+    n = m.chapters.Count()
+    if n = 0 then return
+    idx = m.chapIdx + delta
+    if idx < 0 then idx = 0
+    if idx > n - 1 then idx = n - 1
+    m.chapIdx = idx
+    paintChapters()
+end sub
+
+sub chapActivate()
+    if m.chapIdx < 0 or m.chapIdx >= m.chapters.Count() then return
+    target = m.chapters[m.chapIdx].startMs
+    closePanel()
+    seekToMs(target)
 end sub
 
 sub panelMove(delta as integer)
@@ -2535,7 +4295,11 @@ end sub
 sub panelActivate()
     if m.panelRowsData.Count() = 0 then return
     r = m.panelRowsData[m.panelIdx]
-    if r.kind = "audio"
+    if r.kind = "quality"
+        pickQuality(r.qid)
+    else if r.kind = "version"
+        pickVersion(r.fileId)
+    else if r.kind = "audio"
         m.audioSel = r.idx
         if onConversion()
             ' a conversion bakes its audio in: the pick
@@ -2543,6 +4307,10 @@ sub panelActivate()
             ' &audio= (the default row writes no param)
             m.tcAudio = r.idx
             applyTranscodeTracks()
+        else if m.playKind = "hls" and m.hls <> invalid
+            ' a quality session bakes its audio in too:
+            ' the session restarts with the new index
+            startHlsAt(m.posMs, m.hls.quality)
         else if r.idx >= 0
             m.video.audioTrack = iplIntStr(r.idx)
         end if
@@ -2619,7 +4387,15 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.ask <> invalid then return askKey(key)
     if m.choice <> invalid then return choiceKey(key)
     if m.stillWatching then return stillKey(key)
+    if m.errorCard <> invalid then return errorKey(key)
     if m.panel <> ""
+        if m.panel = "chapters"
+            if key = "back" then closePanel()
+            if key = "left" then chapMove(-1)
+            if key = "right" then chapMove(1)
+            if key = "OK" then chapActivate()
+            return true
+        end if
         if key = "back"
             if m.panel = "eq" and m.panelFromMore
                 openPanel("more")
@@ -2642,6 +4418,30 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if item = invalid then return true
     if item.isVideo then return videoKey(key)
     return audioKey(key)
+end function
+
+function errorKey(key as string) as boolean
+    ec = m.errorCard
+    if ec = invalid then return true
+    pills = errorPills()
+    if key = "left"
+        if ec.idx > 0
+            ec.idx = ec.idx - 1
+            paintErrorCard()
+        end if
+    else if key = "right"
+        if ec.idx < pills.Count() - 1
+            ec.idx = ec.idx + 1
+            paintErrorCard()
+        end if
+    else if key = "OK"
+        activateErrorPill()
+    else if key = "back"
+        m.errorCard = invalid
+        m.errGroup.visible = false
+        closePlayer()
+    end if
+    return true
 end function
 
 function askKey(key as string) as boolean
@@ -2693,8 +4493,36 @@ function stillKey(key as string) as boolean
 end function
 
 function videoKey(key as string) as boolean
+    ' a scrub preview owns the keys while it runs: more
+    ' presses grow it, OK / Down commit it, Back cancels
+    if m.preview <> invalid
+        if key = "left"
+            previewStep(-1)
+        else if key = "right"
+            previewStep(1)
+        else if key = "OK" or key = "down"
+            commitPreview()
+            if key = "down" and m.zone = "seek"
+                m.zone = "buttons"
+                paintTransport()
+                paintSeek()
+            end if
+        else if key = "back"
+            cancelPreview()
+        else if key = "play"
+            commitPreview()
+            togglePlayPause()
+            showHud(true)
+        end if
+        return true
+    end if
     if key = "back"
-        if m.hud
+        if m.popup <> ""
+            m.popup = ""
+            paintSkip()
+            paintUpNextCard()
+            paintChip()
+        else if m.hud
             showHud(false)
         else
             closePlayer()
@@ -2716,6 +4544,36 @@ function videoKey(key as string) as boolean
         showHud(true)
         return true
     end if
+    if m.popup <> ""
+        ' an over-picture popup holds the focus: Up / Down
+        ' walk the chain, OK presses it, Back (above)
+        ' releases it
+        chain = popupChain()
+        idx = -1
+        for i = 0 to chain.Count() - 1
+            if chain[i] = m.popup then idx = i
+        end for
+        if key = "OK"
+            activatePopup()
+        else if key = "up"
+            if idx >= 0 and idx < chain.Count() - 1
+                m.popup = chain[idx + 1]
+                paintSkip()
+                paintUpNextCard()
+                paintChip()
+            end if
+        else if key = "down"
+            if idx > 0
+                m.popup = chain[idx - 1]
+            else
+                m.popup = ""
+            end if
+            paintSkip()
+            paintUpNextCard()
+            paintChip()
+        end if
+        return true
+    end if
     if not m.hud
         if key = "right"
             skipBy(10000&)
@@ -2723,7 +4581,20 @@ function videoKey(key as string) as boolean
         else if key = "left"
             skipBy(-10000&)
             showHud(true)
-        else if key = "OK" or key = "up" or key = "down"
+        else if key = "up"
+            ' Up from the picture reaches the popups
+            ' first (the overlay's focus order); with
+            ' none live it opens the deck
+            chain = popupChain()
+            if chain.Count() > 0
+                m.popup = chain[0]
+                paintSkip()
+                paintUpNextCard()
+                paintChip()
+            else
+                showHud(true)
+            end if
+        else if key = "OK" or key = "down"
             showHud(true)
         end if
         return true
@@ -2732,14 +4603,14 @@ function videoKey(key as string) as boolean
     pokeHud()
     if key = "left"
         if m.zone = "seek"
-            skipBy(-10000&)
+            previewStep(-1)
         else if m.btnIdx > 0
             m.btnIdx = m.btnIdx - 1
             paintTransport()
         end if
     else if key = "right"
         if m.zone = "seek"
-            skipBy(10000&)
+            previewStep(1)
         else if m.btnIdx < m.btns.Count() - 1
             m.btnIdx = m.btnIdx + 1
             paintTransport()
@@ -2749,6 +4620,14 @@ function videoKey(key as string) as boolean
             m.zone = "seek"
             paintTransport()
             paintSeek()
+        else if m.zone = "seek"
+            chain = popupChain()
+            if chain.Count() > 0
+                m.popup = chain[0]
+                paintSkip()
+                paintUpNextCard()
+                paintChip()
+            end if
         end if
     else if key = "down"
         if m.zone = "seek"
@@ -2766,7 +4645,25 @@ function videoKey(key as string) as boolean
     return true
 end function
 
+function audioChipLive() as boolean
+    item = m.cur
+    if item = invalid then return false
+    return (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
+end function
+
 function audioKey(key as string) as boolean
+    if m.preview <> invalid
+        if key = "left"
+            previewStep(-1)
+        else if key = "right"
+            previewStep(1)
+        else if key = "OK" or key = "down"
+            commitPreview()
+        else if key = "back"
+            cancelPreview()
+        end if
+        return true
+    end if
     if key = "back"
         closePlayer()
         return true
@@ -2785,7 +4682,7 @@ function audioKey(key as string) as boolean
     end if
     if key = "left"
         if m.zone = "seek"
-            skipBy(-10000&)
+            previewStep(-1)
         else if m.zone = "buttons" and m.btnIdx > 0
             m.btnIdx = m.btnIdx - 1
             paintTransport()
@@ -2794,7 +4691,7 @@ function audioKey(key as string) as boolean
     end if
     if key = "right"
         if m.zone = "seek"
-            skipBy(10000&)
+            previewStep(1)
         else if m.zone = "buttons" and m.btnIdx < m.btns.Count() - 1
             m.btnIdx = m.btnIdx + 1
             paintTransport()
@@ -2802,7 +4699,12 @@ function audioKey(key as string) as boolean
         return true
     end if
     if key = "up"
-        if m.zone = "buttons"
+        if m.zone = "seek"
+            if audioChipLive()
+                m.zone = "chip"
+                paintAudioFace()
+            end if
+        else if m.zone = "buttons"
             m.zone = "seek"
             paintTransport()
         else if m.zone = "queue"
@@ -2812,7 +4714,10 @@ function audioKey(key as string) as boolean
         return true
     end if
     if key = "down"
-        if m.zone = "seek"
+        if m.zone = "chip"
+            m.zone = "seek"
+            paintAudioFace()
+        else if m.zone = "seek"
             m.zone = "buttons"
             paintTransport()
         else if m.zone = "buttons" and m.order.Count() > 1
@@ -2830,7 +4735,10 @@ function audioKey(key as string) as boolean
         return true
     end if
     if key = "OK"
-        if m.zone = "seek"
+        if m.zone = "chip"
+            m.zone = "seek"
+            startOverCurrent()
+        else if m.zone = "seek"
             togglePlayPause()
         else if m.zone = "buttons"
             activateButton()
@@ -2858,16 +4766,21 @@ sub activateButton()
         if id = "playpause" then togglePlayPause()
         if id = "next" then playNextVideo(false, false)
         if id = "prev" then videoPrevious()
+        if id = "minus10" then skipBy(-10000&)
+        if id = "plus10" then skipBy(10000&)
         if id = "startover" then startOverCurrent()
         if id = "tracks"
             refreshTracks()
             m.panelFromMore = false
             openPanel("tracks")
         end if
+        if id = "chapters" then openPanel("chapters")
     else
         if id = "playpause" then togglePlayPause()
         if id = "next" then audioNext()
         if id = "prev" then audioPrevious()
+        if id = "like" then toggleLikePlayer()
+        if id = "startover" then startOverCurrent()
         if id = "shuffle" then toggleShuffle()
         if id = "repeat"
             m.repeatMode = pbRepeatCycle(m.repeatMode)

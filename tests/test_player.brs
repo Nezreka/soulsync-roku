@@ -817,6 +817,136 @@ sub tpTestEq()
     tpEq("band label 3.6k", pbEqBandLabels()[3], "3.6k")
 end sub
 
+' ------------------------------------------------------------ design pass additions
+
+sub tpTestSkips()
+    data = ParseJSON("{""markers"":[{""kind"":""intro"",""start"":60.0,""end"":90.0,""label"":""""},{""kind"":""commercial"",""start"":100.0,""end"":130.0},{""kind"":""credits"",""start"":1500.0,""end"":1560.0,""post_credits"":{""start"":1560.0,""end"":1620.0}}]}")
+    mks = pbParseMarkers(data)
+    tpEq("markers: count", mks.Count(), 3)
+    tpEq("markers: intro start ms", mks[0].startMs, 60000&)
+    tpEq("markers: credits post start", mks[2].postStartMs, 1560000&)
+    ' inside the intro (with the 0.5 s early window)
+    sk = pbSkipAt(mks, 59500&, 1800000&)
+    tpCheck("skip: intro offers at start-0.5s", sk <> invalid)
+    if sk <> invalid
+        tpEq("skip: intro label", sk.label, "Skip intro")
+        tpEq("skip: intro lands on end", sk.toMs, 90000&)
+        tpEq("skip: key", sk.key, "intro:60")
+    end if
+    ' a commercial span never offers, and does not decide
+    tpCheck("skip: commercial silent", pbSkipAt(mks, 110000&, 1800000&) = invalid)
+    ' credits land on the post-credits scene start
+    sk = pbSkipAt(mks, 1510000&, 1800000&)
+    tpCheck("skip: credits offers", sk <> invalid)
+    if sk <> invalid then tpEq("skip: credits lands post", sk.toMs, 1560000&)
+    ' a landing within 2 s of the position offers nothing
+    tpCheck("skip: too close", pbSkipAt(mks, 88500&, 1800000&) = invalid)
+    ' past every span: nothing
+    tpCheck("skip: after all", pbSkipAt(mks, 1700000&, 1800000&) = invalid)
+    ' the marker's own label wins
+    data2 = ParseJSON("{""markers"":[{""kind"":""recap"",""start"":10.0,""end"":40.0,""label"":""Skip the recap, eh""}]}")
+    sk = pbSkipAt(pbParseMarkers(data2), 20000&, 100000&)
+    tpCheck("skip: custom label offers", sk <> invalid)
+    if sk <> invalid then tpEq("skip: custom label", sk.label, "Skip the recap, eh")
+    ' modes
+    tpEq("skip mode: intro auto", pbSkipMode("intro", "auto", "ask", "never"), "auto")
+    tpEq("skip mode: recap never", pbSkipMode("recap", "auto", "ask", "never"), "never")
+    tpEq("skip mode: preview asks", pbSkipMode("preview", "auto", "auto", "auto"), "ask")
+    tpEq("skip mode: junk asks", pbSkipMode("intro", "junk", "ask", "ask"), "ask")
+    tpEq("skip undo: intro", pbSkipUndoLabel("intro"), "Watch the intro")
+    tpEq("skip undo: credits", pbSkipUndoLabel("credits"), "Watch it")
+    tpEq("markers path", pbMarkersPath("movie", "42"), "/api/player/markers/movie/42")
+end sub
+
+sub tpTestChapters()
+    data = ParseJSON("{""chapters"":[{""start"":300.0,""end"":600.0,""title"":""Middle""},{""start"":0.0,""end"":300.0},{""end"":900.0,""title"":""No start""},{""start"":600.0,""title"":""End""}]}")
+    chs = pbParseChapters(data)
+    tpEq("chapters: no-start dropped", chs.Count(), 3)
+    tpEq("chapters: sorted first", chs[0].title, "Chapter 2")
+    tpEq("chapters: sorted last", chs[2].title, "End")
+    tpEq("chapters: index before first", pbChapterIndexAt(chs, -1&), -1)
+    tpEq("chapters: index at 0", pbChapterIndexAt(chs, 0&), 0)
+    tpEq("chapters: index mid", pbChapterIndexAt(chs, 450000&), 1)
+    tpEq("chapters: index late", pbChapterIndexAt(chs, 9999999&), 2)
+    ' a single whole-file chapter is discarded
+    one = pbParseChapters(ParseJSON("{""chapters"":[{""start"":0.0,""end"":1800.0,""title"":""All""}]}"))
+    tpEq("chapters: whole file dropped", pbChaptersUsable(one, 1800000&).Count(), 0)
+    tpEq("chapters: real single kept", pbChaptersUsable(one, 3600000&).Count(), 1)
+    tpEq("chapters path", pbChaptersPath("movie", "7", ""), "/api/player/chapters/movie/7")
+    tpEq("chapters path part", pbChaptersPath("movie", "7", "f9"), "/api/player/chapters/movie/7?part=f9")
+end sub
+
+sub tpTestHlsVersions()
+    caps = pbParseHlsCaps(ParseJSON("{""qualities"":[{""id"":""original"",""label"":""Original"",""max_height"":2160},{""id"":""1080p"",""label"":""1080p"",""max_height"":1080}],""hdr_tonemap"":true}"))
+    tpCheck("hls caps: has", caps.has)
+    tpEq("hls caps: count", caps.qualities.Count(), 2)
+    tpCheck("hls caps: tonemap", caps.hdrTonemap)
+    tpEq("hls label: original", pbHlsQualityLabel(caps.qualities[0]), "Original (HLS)")
+    tpEq("hls label: rung", pbHlsQualityLabel(caps.qualities[1]), "1080p")
+    body = pbHlsStartBody("movie", "42", "1080p", 65000&, 2, "sess1", true)
+    tpHas("hls body: kind", body, """kind"":""movie""")
+    tpHas("hls body: numeric id", body, """id"":42")
+    tpHas("hls body: start", body, """start_s"":65")
+    tpHas("hls body: replace", body, """replace_session_id"":""sess1""")
+    tpHas("hls body: hdr", body, """hdr_supported"":true")
+    body2 = pbHlsStartBody("episode", "abc", "original", 0&, -1, "", false)
+    tpHas("hls body: string id", body2, """id"":""abc""")
+    tpHas("hls body: null replace", body2, """replace_session_id"":null")
+    st = pbParseHlsStart(ParseJSON("{""success"":true,""session"":{""session_id"":""s9"",""quality"":""1080p"",""start_s"":65.0,""playlist_url"":""/api/player/hls/s9/index.m3u8""}}"))
+    tpCheck("hls start: ok", st.ok)
+    tpEq("hls start: session", st.sessionId, "s9")
+    tpEq("hls start: offset", st.startMs, 65000&)
+    bad = pbParseHlsStart(ParseJSON("{""success"":false,""error"":""busy""}"))
+    tpCheck("hls start: failed not ok", not bad.ok)
+    tpEq("hls start: error", bad.error, "busy")
+    tpEq("hls session path", pbHlsSessionPath("s9"), "/api/player/hls/s9")
+    ' versions
+    vs = pbParseVersions(ParseJSON("{""versions"":[{""item_id"":""42"",""file_id"":""f1"",""height"":2160,""video_codec"":""hevc"",""audio_codec"":""eac3"",""dynamic_range"":""dv"",""audio_channels"":8,""atmos"":true,""edition"":""Director's Cut"",""size_bytes"":21474836480,""library"":""Movies"",""file_name"":""film.mkv""},{""item_id"":""42"",""file_id"":""f2"",""height"":1080,""audio_codec"":""aac"",""dynamic_range"":""sdr"",""audio_channels"":2,""size_bytes"":1500000000,""file_name"":""film-1080.mkv""}]}"))
+    tpEq("versions: count", vs.Count(), 2)
+    tpEq("versions: headline 4k", vs[0].headline, "4K · Dolby Vision · Atmos 7.1")
+    tpEq("versions: detail 4k", vs[0].detail, "Movies · 21.5 GB · Director's Cut")
+    tpEq("versions: headline 1080", vs[1].headline, "1080p · AAC Stereo")
+    tpEq("versions: detail fallback", vs[1].detail, "1.5 GB")
+    tpEq("versions path", pbVersionsPath("movie", "42"), "/api/player/versions/movie/42")
+end sub
+
+sub tpTestTrickplayScrub()
+    tp = pbParseTrickplay(ParseJSON("{""success"":true,""available"":true,""manifest"":{""tile_width"":320,""tile_height"":180,""cols"":10,""rows"":10,""interval_s"":10,""sprite_count"":3}}"))
+    tpCheck("trickplay: available", tp.available)
+    tile = pbTrickplayTile(tp, 0&)
+    tpEq("trickplay: tile0 sprite", tile.sprite, 0)
+    tile = pbTrickplayTile(tp, 65000&)
+    tpEq("trickplay: tile6 col", tile.col, 6)
+    tpEq("trickplay: tile6 row", tile.row, 0)
+    tile = pbTrickplayTile(tp, 1050000&)
+    tpEq("trickplay: sprite1", tile.sprite, 1)
+    tpEq("trickplay: sprite1 col", tile.col, 5)
+    tpEq("trickplay: sprite1 row", tile.row, 0)
+    no = pbParseTrickplay(ParseJSON("{""success"":true,""available"":false}"))
+    tpCheck("trickplay: unavailable", not no.available)
+    tpEq("trickplay path", pbTrickplayPath("movie", "42"), "/api/analysis/video/movie/42/trickplay")
+    tpEq("trickplay sprite path", pbTrickplaySpritePath("movie", "42", 2), "/api/analysis/video/movie/42/trickplay/2.jpg")
+    ' the step ladder
+    tpEq("step: first", pbSeekStepMs(0, 3600000&), 10000&)
+    tpEq("step: fifth", pbSeekStepMs(4, 3600000&), 30000&)
+    tpEq("step: fifteenth floor", pbSeekStepMs(14, 3600000&), 60000&)
+    tpEq("step: fifteenth long", pbSeekStepMs(20, 10800000&), 108000&)
+    ' waveform: deterministic, in range, seed-sensitive
+    bars = pbWaveform("track:42", 64)
+    tpEq("waveform: count", bars.Count(), 64)
+    inRange = true
+    for each b in bars
+        if b <= 0.0 or b > 1.0 then inRange = false
+    end for
+    tpCheck("waveform: range", inRange)
+    bars2 = pbWaveform("track:42", 64)
+    tpEq("waveform: deterministic", bars2[10], bars[10])
+    bars3 = pbWaveform("track:43", 64)
+    tpCheck("waveform: seed differs", bars3[10] <> bars[10] or bars3[11] <> bars[11])
+    tpEq("remaining text", pbRemainingText(125000&), "-2:05")
+    tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
+end sub
+
 sub main()
     print "== queues =="
     tpTestQueues()
@@ -842,6 +972,14 @@ sub main()
     tpTestPrevious()
     print "== equalizer =="
     tpTestEq()
+    print "== skips =="
+    tpTestSkips()
+    print "== chapters =="
+    tpTestChapters()
+    print "== hls + versions =="
+    tpTestHlsVersions()
+    print "== trickplay + scrub =="
+    tpTestTrickplayScrub()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub

@@ -18,9 +18,10 @@
     <!-- the shell's sidebar inputs (one AA, replaced whole):
          {settings, theme, serverPrefs, libraries, isAdmin,
          isGuest, watchingCount, notifyCount, profileName,
-         avatarUrl, serverName, weatherLabel, railHidden,
-         current} — see Sidebar.brs' header for the
-         derivation; theme is the profile's thThemeFor AA -->
+         avatarUrl, serverName, weatherLabel, weather,
+         railHidden, current} — see Sidebar.brs' header for
+         the derivation; theme is the profile's thThemeFor
+         AA, weather sbParseWeather's AA (the sky's input) -->
     <field id="modelData" type="assocarray" onChange="onModelData" />
     <!-- a row was chosen: {dest, id, mediaType, label} -->
     <field id="selectedDestination" type="assocarray" alwaysNotify="true" />
@@ -37,10 +38,19 @@
       <!-- the floating drawer: 14 dp in, 264 dp wide, r 22 dp, the near-black
            glass with a 1 dp white 14% border (Sidebar.brs tints these) -->
       <Poster id="drawerBg" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/r44.9.png" blendColor="0x0B0D18FF" opacity="0.965" />
+      <!-- the ambient sky (Sidebar.brs' sky section): built
+           sprites behind the drawer content, clipped to the
+           drawer box; the border ring stays over it -->
+      <Group id="skyGroup" />
       <Poster id="drawerBorder" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/ring44_2.9.png" blendColor="0xFFFFFFFF" opacity="0.14" />
       <Group id="headerGroup" />
       <Group id="profileGroup" />
       <Group id="listGroup" />
+      <!-- holiday props hanging from the divider row and
+           pooling at the drawer's bottom edge, over the
+           rows as Android's overlays sit over its column -->
+      <Group id="dividerPropsGroup" />
+      <Group id="cardPropsGroup" />
     </Group>
   </children>
   <script type="text/brightscript" uri="pkg:/components/widgets/Sidebar.brs" />

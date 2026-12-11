@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- DetailScreen: a movie's or a show's detail page
-     (TvCinemaMovieDetail / TvCinemaShowDetail + the season
-     view from TvShowSeasonView.kt). Static chrome only: the
-     canvas, the backdrop group, the hero group, the rows
-     group, the loading skeleton, the error group and the
-     clock pill; the .brs builds the rest. -->
+     (TvCinemaDetailScreens.kt + TvShowSeasonView.kt +
+     TvDetailParts.kt), built at Android's own geometry
+     (2 px per dp on the full 1920x1080 frame, full bleed
+     under the floating sidebar — MainScene's msPlaceScreen
+     sits this screen at the frame origin). Static chrome
+     only: the canvas, the backdrop group, the scrolling
+     page group, the loading spinner, the error group, the
+     clock pill, the sheet overlay and the review
+     composer's keyboard; the .brs builds the rest. -->
 <component name="DetailScreen" extends="Group">
   <interface>
     <!-- "movie" or "show" -->
@@ -34,30 +38,30 @@
     <function name="startDetail" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x151326FF" />
     <Group id="bgGroup" />
-    <Group id="heroGroup" />
-    <Group id="rowsClip" clippingRect="[0,430,1620,650]">
-      <Group id="rowsGroup" />
+    <Group id="contentClip" clippingRect="[0, 0, 1920, 1080]">
+      <Group id="contentGroup" />
     </Group>
+    <!-- Android's LoadingBox: one centered spinner, no skeleton -->
     <Group id="loadingGroup">
-      <Rectangle translation="[117,150]" width="700" height="126" color="0x14141CFF" />
-      <Rectangle translation="[117,320]" width="500" height="28" color="0x14141CFF" />
-      <Rectangle translation="[117,380]" width="907" height="87" color="0x14141CFF" />
-      <Rectangle translation="[117,560]" width="220" height="51" color="0x14141CFF" />
-      <Rectangle translation="[117,700]" width="156" height="200" color="0x14141CFF" />
-      <Rectangle translation="[300,700]" width="156" height="200" color="0x14141CFF" />
+      <BusySpinner id="loadSpinner" translation="[928, 508]" />
     </Group>
-    <Group id="errorGroup" visible="false">
-      <Label id="errorLabel" translation="[117,300]" width="1200" height="40" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Group id="retryGroup" translation="[117,380]">
-        <Rectangle id="retryBg" width="170" height="51" color="0xFFFFFFFF" />
-        <Label width="170" height="51" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Retry" />
+    <Group id="errorGroup" visible="false" />
+    <Group id="clockGroup" />
+    <!-- sheets (versions / rate / more / text / composer):
+         scrim + right panel, built by the .brs -->
+    <Group id="sheetGroup" visible="false" />
+    <!-- the review composer's text entry (the SearchScreen
+         MiniKeyboard pattern) -->
+    <Group id="kbGroup" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000D9" />
+      <Label id="kbTitle" translation="[640, 150]" width="640" height="48" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Your review" />
+      <MiniKeyboard id="kb" translation="[640, 230]" showTextEditBox="true" />
+      <Group id="kbDoneBtn" translation="[850, 790]">
+        <Rectangle id="kbDoneBg" width="220" height="56" color="0xFFFFFFFF" />
+        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
       </Group>
-    </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
     </Group>
   </children>
   <script type="text/brightscript" uri="DetailScreen.brs" />
@@ -76,6 +80,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/unownedlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

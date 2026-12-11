@@ -15,18 +15,37 @@
 ' GENRES (genre tiles). The header carries the page title,
 ' the page set's count, and the mode tabs.
 '
-' DIVERGENCE (marked): the Customize pill is not drawn —
-' it opens the page-rows arrangement editor (arrangedHub /
-' PageRowsEditor), a subsystem deferred with Home's page
-' rows; with no arrangement the hub renders its built
-' order, which is what this screen renders.
-' DIVERGENCE: the stage's ambient color stays the theme
-' canvas (Android extracts a hue from the focused card's
+' DESIGN PASS (Dec 11, 2026): the screen is drawn in the
+' true 1920 frame at the 156 px gutter (MainScene's
+' full-bleed map), at Android's x2 geometry — 264x392
+' poster tiles, full-round pills in ONE header row, the
+' gradient-stack backdrop behind all four modes, focus =
+' white ring + 1.06 scale. The stage/backdrop swap follows
+' SETTLED focus (a 200 ms timer, the enrichment cadence),
+' and entry focus lands on the remembered per-page anchor
+' card (shelf + card, kept across exits in m.anchors —
+' Android delays the auto-focus ~90 ms; Roku applies it
+' at the first build, which is the same paint).
+' The page layout is read and applied: the hubs fetch
+' /api/player/page-layout/<movies|tv> like Music and
+' Listening fetch theirs, and vdArrangedHubShelves orders
+' the Discover shelves by it.
+' DIVERGENCE (marked): the Customize pill is drawn and
+' focusable (Discover only, as Android's), but pressing it
+' does nothing yet — Android opens PageRowsEditor (the
+' HomeEditorSheet reused for the page); the port's
+' HomeEditor is Home-shaped (static "Customize Home"
+' title, a billboard switch the page editor hides, the
+' legacy 1620 frame, HomeScreen's child), so the editor
+' hand-off needs that component parameterized first. See
+' openCustomize.
+' DIVERGENCE: the stage's ambient color is the flat
+' #151326 (Android extracts a hue from the focused card's
 ' art; BrightScript cannot read bitmap pixels — the same
-' divergence Home carries).
-' DIVERGENCE: tiles get the white focus ring without
-' Android's 1.06x scale (no shadow primitive; Home's
-' treatment).
+' divergence Home and DetailScreen carry).
+' DIVERGENCE: the focused tile's 16 dp shadow is not drawn
+' (no shadow primitive; Home's and DetailScreen's
+' treatment). The ring + scale carry the focus.
 ' DIVERGENCE: the clear-selection pill's mark is "×"
 ' (U+00D7) where Android draws "✕" — the system font's
 ' coverage decides, and × is the safe glyph.
@@ -40,12 +59,23 @@ sub init()
     m.bgGroup = m.top.findNode("bgGroup")
     m.contentGroup = m.top.findNode("contentGroup")
     m.headerGroup = m.top.findNode("headerGroup")
-    m.titleLabel = m.top.findNode("titleLabel")
-    m.countLabel = m.top.findNode("countLabel")
-    m.tabsGroup = m.top.findNode("tabsGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    ' a BusySpinner draws nothing until its poster has an
+    ' image (the PairingScreen idiom)
+    if m.loadSpinner <> invalid then m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
+    m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
+    ' the flat ambient the backdrop gradients tint (the
+    ' artwork-extraction divergence in the header)
+    m.ambient = "0x151326FF"
+    ' the per-page focus anchors (Android's remembered
+    ' shelf + card per page): component-lifetime state,
+    ' deliberately NOT cleared by resetBrowseState — the
+    ' shell reuses this one instance for every page, so
+    ' the anchors are how a page remembers its place
+    ' across exits.
+    m.anchors = {}
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -59,6 +89,15 @@ sub init()
     m.enrichTimer.repeat = false
     m.enrichTimer.observeField("fire", "onEnrichTimer")
     m.top.appendChild(m.enrichTimer)
+    ' the stage/backdrop settle: the visual swap waits for
+    ' focus to rest, on the same 200 ms cadence as the
+    ' enrichment fetch (TvFocusSettle)
+    m.stageTimer = CreateObject("roSGNode", "Timer")
+    m.stageTimer.duration = 0.2
+    m.stageTimer.repeat = false
+    m.stageTimer.observeField("fire", "onStageTimer")
+    m.top.appendChild(m.stageTimer)
+    buildClock()
     resetBrowseState()
     updateClock()
     m.clockTimer.control = "start"
@@ -74,6 +113,22 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+end sub
+
+' The clock pill (TvCinemaBrowseScaffold's top-right HUD):
+' full-round, black 36%, a white 12% ring, 13 sp SemiBold —
+' DetailScreen's dtBuildClock idiom, at the header's top.
+sub buildClock()
+    while m.clockGroup.getChildCount() > 0
+        m.clockGroup.removeChildIndex(0)
+    end while
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.clockLabel = uiLabel("", 0, 5, w, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    g.appendChild(m.clockLabel)
+    m.clockGroup.appendChild(g)
 end sub
 
 sub updateClock()
@@ -119,6 +174,13 @@ sub resetBrowseState()
     m.decades = []
     m.knowsWatch = false
     m.shelves = []
+    m.rawShelves = []
+    m.pageLayoutRows = []
+    m.pageArranged = false
+    m.pageKey = ""
+    m.pendingAnchor = invalid
+    m.pageTitleText = ""
+    m.countText = ""
     m.genreCounts = []
     m.namedGroups = []
     m.mode = "DISCOVER"
@@ -126,7 +188,10 @@ sub resetBrowseState()
     m.selectedGenre = ""
     m.selectedGroup = ""
     m.tabIdx = 0
-    m.focusZone = "tabs"
+    m.tabNodes = []
+    ' entry focus lands on content (the remembered anchor
+    ' or the first card), never on the tab strip (G11)
+    m.focusZone = "content"
     m.sections = []
     m.focusSection = 0
     m.scrollY = 0
@@ -148,6 +213,10 @@ sub resetBrowseState()
     m.rowNodes = []
     m.genreTiles = []
     m.stageBackdrop = invalid
+    m.stageInfo = invalid
+    m.stageCard = invalid
+    m.stageShownKey = ""
+    m.stageBackdropUrl = ""
     m.logos = {}
     m.logoRequested = {}
     m.enrichCache = {}
@@ -160,6 +229,27 @@ sub resetBrowseState()
 end sub
 
 ' ------------------------------------------------------------ load
+
+' The page-layout key for this screen's kind: the TV hubs
+' fetch "movies" / "tv" (TvCinemaVideoBrowse's
+' rememberPageRows calls) — including for per-library
+' pages, whose hubs share the page kind's layout.
+function pageLayoutPage() as string
+    if m.top.kind = "show" then return "tv"
+    return "movies"
+end function
+
+' The page-layout fetch's device query (mirrors HomeScreen's
+' layoutDeviceQuery). When vaultScreenId() came back "" (no
+' entropy to mint one), the fetch proceeds WITHOUT a device
+' id, because a literal device="" would normalize server-side
+' to the shared slot and lie about which layout this screen
+' is showing.
+function pageLayoutDeviceQuery() as string
+    screenId = vaultScreenId()
+    if screenId = "" then return ""
+    return "?device=" + hmUrlEncode(screenId)
+end function
 
 sub startLibrary()
     resetBrowseState()
@@ -176,11 +266,13 @@ sub startLibrary()
     m.loadingGroup.visible = true
     m.contentGroup.visible = false
     m.bgGroup.visible = false
-    m.titleLabel.text = m.top.pageTitle
-    m.countLabel.text = ""
-    buildTabs()
+    m.pageTitleText = m.top.pageTitle
+    m.pageKey = m.top.kind + ":" + iplIntStr(m.top.libraryId)
+    if m.anchors.DoesExist(m.pageKey) then m.pendingAnchor = m.anchors[m.pageKey]
+    buildHeader()
     fireApi("catalog", "get", "/api/player/video-catalog", "")
     fireApi("collections", "get", "/api/player/collections", "")
+    fireApi("pagelayout", "get", "/api/player/page-layout/" + pageLayoutPage() + pageLayoutDeviceQuery(), "")
 end sub
 
 sub fireApi(tag as string, operation as string, path as string, body as string)
@@ -239,6 +331,52 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         end if
         m.collectionsLanded = true
         if m.loaded then rebuildData()
+        return
+    end if
+    if tag = "pagelayout"
+        if outcome = "success" and data <> invalid
+            ' PageRows.take: the layout replaces the page's
+            ' rows only when it carries a non-empty rows
+            ' list; "arranged" is the response carrying a
+            ' scope at all (Android reads scope != null —
+            ' the server omits it until someone has arranged
+            ' the page for this profile).
+            parsed = lnParsePageLayoutResponse(data)
+            if parsed.ok
+                m.pageArranged = (hmPrimStr(data.scope) <> "")
+                if parsed.hasRows and parsed.rows.Count() > 0
+                    m.pageLayoutRows = parsed.rows
+                else
+                    m.pageLayoutRows = vdPageDefaultRows(pageLayoutPage())
+                end if
+                if m.dataBuilt
+                    ' re-derive the Discover order under the
+                    ' layout, keeping the person's place by
+                    ' shelf id (indices may have moved)
+                    keepShelfId = ""
+                    keepCard = 0
+                    if m.sections.Count() > 0 and m.focusSection >= 0 and m.focusSection < m.sections.Count()
+                        keepShelfId = m.sections[m.focusSection].shelfId
+                        keepCard = m.sections[m.focusSection].focusIdx
+                    end if
+                    refreshShelves()
+                    buildContent()
+                    if keepShelfId <> ""
+                        for si = 0 to m.sections.Count() - 1
+                            if m.sections[si].shelfId = keepShelfId
+                                m.focusSection = si
+                                sec = m.sections[si]
+                                if keepCard >= sec.tiles.Count() then keepCard = sec.tiles.Count() - 1
+                                if keepCard < 0 then keepCard = 0
+                                sec.focusIdx = keepCard
+                                applyFocus()
+                                exit for
+                            end if
+                        end for
+                    end if
+                end if
+            end if
+        end if
         return
     end if
     if tag = "logos"
@@ -313,15 +451,18 @@ sub onCatalogLanded()
     rebuildData()
 end sub
 
-' Every derived list for the page, recomputed when the
-' catalog or the collections land (Android's LaunchedEffect
-' over rowMovies / studioCollections).
-' rebuildData is the request entry: the derivation runs on
-' a LibraryBuildTask, not this thread — it decodes the whole
-' catalog and walks it half a dozen times, the same work
-' that blew the render-thread watchdog on Home (Dec 11
-' 2026). Requests that land while a build is running
-' coalesce into one follow-up build.
+' ------------------------------------------------------------ the data build (LibraryBuildTask)
+' The task derives every list from the raw parsed catalog
+' off this thread; its completion is the page's one data
+' change event (onDataDone).
+
+' The Discover shelves under the page layout (see the
+' pagelayout landing): the task's raw shelves are the
+' source; the layout orders/filters them.
+sub refreshShelves()
+    m.shelves = vdArrangedHubShelves(m.rawShelves, pageLayoutPage(), m.pageLayoutRows, m.pageArranged)
+end sub
+
 sub rebuildData()
     if m.dataTask <> invalid
         m.dataDirty = true
@@ -376,15 +517,14 @@ sub onDataDone(event as object)
     m.sortables = task.sortables
     m.decades = task.decades
     m.knowsWatch = task.knowsWatch
-    m.shelves = task.shelves
+    m.rawShelves = task.shelves
+    refreshShelves()
     m.genreCounts = task.genreCounts
     m.namedGroups = task.namedGroups
     ' the header count: "{n} films" / "{n} series"
     word = "films"
     if m.top.kind = "show" then word = "series"
-    m.countLabel.text = iplIntStr(task.pageCount) + " " + word
-    tw = len(m.titleLabel.text) * 17 + 133
-    m.countLabel.translation = [tw, 32]
+    m.countText = iplIntStr(task.pageCount) + " " + word
     firstBuild = not m.dataBuilt
     m.dataBuilt = true
     if firstBuild
@@ -423,12 +563,12 @@ sub rebuildDataInline()
     year = dt.GetYear()
     hubCols = vdHubCollections(m.collections, kind)
     if kind = "movie"
-        m.shelves = vdMovieShelves(m.baseUrl, m.rowItems, m.pageItems, hubCols, year)
+        m.rawShelves = vdMovieShelves(m.baseUrl, m.rowItems, m.pageItems, hubCols, year)
         m.genreCounts = vdGenreCounts(m.rowItems)
         m.namedGroups = vdNamedGroups(m.rowItems)
     else
         recentEps = vdPageRecentEpisodes(m.catalog, m.pageItems)
-        m.shelves = vdShowShelves(m.baseUrl, m.rowItems, m.pageItems, recentEps, hubCols)
+        m.rawShelves = vdShowShelves(m.baseUrl, m.rowItems, m.pageItems, recentEps, hubCols)
         m.genreCounts = vdGenreCounts(m.pageItems)
         nets = vdNetworks(m.pageItems)
         m.namedGroups = []
@@ -436,12 +576,11 @@ sub rebuildDataInline()
             m.namedGroups.Push({ name: n.name, items: n.shows })
         end for
     end if
+    refreshShelves()
     ' the header count: "{n} films" / "{n} series"
     word = "films"
     if kind = "show" then word = "series"
-    m.countLabel.text = iplIntStr(m.pageItems.Count()) + " " + word
-    tw = len(m.titleLabel.text) * 17 + 133
-    m.countLabel.translation = [tw, 32]
+    m.countText = iplIntStr(m.pageItems.Count()) + " " + word
     firstBuild = not m.dataBuilt
     m.dataBuilt = true
     if firstBuild
@@ -488,55 +627,112 @@ sub prefetchLogos()
     end while
 end sub
 
-' ------------------------------------------------------------ header tabs
+' ------------------------------------------------------------ header
+' TvCinemaBrowseScaffold's header, ONE row at the top:
+' the page title (20 sp ExtraBold), the set's count (12 sp
+' SemiBold, white 56%), then the mode tabs as full-round
+' pills (12.5 sp Bold, 28 px of side padding, 49 px tall).
+' The Customize pill trails the tabs on Discover only.
+' The row is rebuilt on every focus change — cheap label
+' and pill nodes at real text metrics (uiTextWidth), so
+' nothing is estimated.
 
 function tabLabels() as object
     return ["Discover", "All " + m.top.pageTitle, "Collections", "Genres"]
 end function
 
-' TvCinemaPillTab: focused = white bg + ink text; selected =
-' accent 30% bg + accent text; resting = black 34% + white.
-sub buildTabs()
-    while m.tabsGroup.getChildCount() > 0
-        m.tabsGroup.removeChildIndex(0)
+' A full-round pill in one of its three states:
+'   focused  — white fill, theme-ink text
+'   selected — the accent at 30% with an accent ring
+'   resting  — black 34% with a white 14% ring
+' Shared by the mode tabs and the Library filter pills
+' (TvCinemaBrowseScaffold draws both the same way).
+function buildPill(label as string, state as string) as object
+    w = uiTextWidth(label, 12.5, "bold") + 56
+    g = uiGroup(0, 0)
+    bg = uiRound(0, 0, w, 49, 24, "0x00000057")
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, 49, 24, 2, "0xFFFFFF24")
+    g.appendChild(ring)
+    lab = uiLabel(label, 0, 0, w, 49, 12.5, "bold", "0xFFFFFFFF", "center")
+    g.appendChild(lab)
+    node = { group: g, bg: bg, ring: ring, label: lab, w: w }
+    stylePill(node, state)
+    return node
+end function
+
+sub stylePill(node as object, state as string)
+    if state = "focused"
+        uiTint(node.bg, "0xFFFFFFFF")
+        uiTint(node.ring, "0xFFFFFFFF")
+        node.label.color = m.theme.ink
+    else if state = "selected"
+        uiTint(node.bg, thAlpha(m.theme.accent, "4D"))
+        uiTint(node.ring, m.theme.accent)
+        node.label.color = m.theme.accent_light
+    else
+        uiTint(node.bg, "0x00000057")
+        uiTint(node.ring, "0xFFFFFF24")
+        node.label.color = "0xFFFFFFFF"
+    end if
+end sub
+
+sub buildHeader()
+    while m.headerGroup.getChildCount() > 0
+        m.headerGroup.removeChildIndex(0)
     end while
-    m.tabNodes = []
+    titleW = uiTextWidth(m.pageTitleText, 20, "extrabold")
+    if titleW > 560 then titleW = 560
+    m.titleLabel = uiLabel(m.pageTitleText, 156, 32, titleW + 4, 48, 20, "extrabold", "0xFFFFFFFF", "left")
+    m.headerGroup.appendChild(m.titleLabel)
+    x = 156 + titleW + 20
+    m.countLabel = uiLabel(m.countText, x, 44, 320, 29, 12, "semibold", "0xFFFFFF8F", "left")
+    m.headerGroup.appendChild(m.countLabel)
+    if m.countText <> "" then x = x + uiTextWidth(m.countText, 12, "semibold") + 20
     labels = tabLabels()
     modes = ["DISCOVER", "LIBRARY", "COLLECTIONS", "GENRES"]
-    x = 0
+    m.tabNodes = []
     for i = 0 to labels.Count() - 1
-        w = len(labels[i]) * 11 + 42
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [x, 0]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = w
-        bg.height = 38
-        g.appendChild(bg)
-        lab = CreateObject("roSGNode", "Label")
-        lab.width = w
-        lab.height = 38
-        lab.horizAlign = "center"
-        lab.vertAlign = "center"
-        lab.font = "font:SmallBoldSystemFont"
-        lab.text = labels[i]
-        g.appendChild(lab)
-        m.tabsGroup.appendChild(g)
-        focused = (m.focusZone = "tabs" and m.tabIdx = i)
-        selected = (m.mode = modes[i])
-        if focused
-            bg.color = "0xFFFFFFFF"
-            lab.color = m.theme.ink
-        else if selected
-            bg.color = thAlpha(m.theme.accent, "4D")
-            lab.color = m.theme.accent_light
-        else
-            bg.color = "0x00000057"
-            lab.color = "0xFFFFFFFF"
+        state = "resting"
+        if m.focusZone = "tabs" and m.tabIdx = i
+            state = "focused"
+        else if m.mode = modes[i]
+            state = "selected"
         end if
-        m.tabNodes.Push({ group: g, bg: bg, label: lab, w: w })
-        x = x + w + 12
+        pn = buildPill(labels[i], state)
+        pn.group.translation = [x, 32]
+        m.headerGroup.appendChild(pn.group)
+        pn.mode = modes[i]
+        m.tabNodes.Push(pn)
+        x = x + pn.w + 20
     end for
+    if m.mode = "DISCOVER"
+        ' TvCinemaBrowseScaffold's Customize pill — present
+        ' whenever a page layout exists for the page (this
+        ' port always has one: the read side is wired).
+        state = "resting"
+        if m.focusZone = "tabs" and m.tabIdx = 4 then state = "focused"
+        pn = buildPill("Customize", state)
+        pn.group.translation = [x, 32]
+        m.headerGroup.appendChild(pn.group)
+        pn.mode = "CUSTOMIZE"
+        m.tabNodes.Push(pn)
+    end if
 end sub
+
+' DIVERGENCE (the header note): Android's Customize pill
+' opens PageRowsEditor — the shared layout editor — for
+' this page. The port's HomeEditor cannot serve a page
+' yet (it is Home-shaped: static title, the billboard
+' switch the page editor hides, the legacy 1620 frame,
+' and it lives as HomeScreen's child), so the pill is
+' drawn and focusable and pressing it does nothing. The
+' layout read side IS wired: a page arranged on any other
+' client orders this screen's shelves today.
+sub openCustomize()
+end sub
+
+' ------------------------------------------------------------ modes
 
 sub setMode(mode as string)
     if mode = m.mode
@@ -557,22 +753,43 @@ sub setMode(mode as string)
     m.rowIdx = 0
     m.genreIdx = 0
     m.pillIdx = 0
-    buildTabs()
+    buildHeader()
     buildContent()
 end sub
 
-' ------------------------------------------------------------ content build
-
-sub buildContent()
-    while m.contentGroup.getChildCount() > 0
-        m.contentGroup.removeChildIndex(0)
-    end while
+' The backdrop: Android's stage art with the gradient
+' stack over it, behind ALL FOUR modes (each mode's
+' scaffold call passes the same backdrop — the focused
+' card's art, settled). Built once per buildContent; the
+' settle timer swaps the poster and the info block.
+sub buildBackdrop()
     while m.bgGroup.getChildCount() > 0
         m.bgGroup.removeChildIndex(0)
     end while
+    m.bgGroup.appendChild(uiRect(0, 0, 1920, 1080, m.ambient))
+    m.stageBackdrop = CreateObject("roSGNode", "Poster")
+    m.stageBackdrop.translation = [499, 0]
+    m.stageBackdrop.width = 1421
+    m.stageBackdrop.height = 713
+    m.stageBackdrop.loadDisplayMode = "scaleToFill"
+    rkArt(m.stageBackdrop, m.stageBackdropUrl)
+    m.bgGroup.appendChild(m.stageBackdrop)
+    m.bgGroup.appendChild(uiGradient("grad_spot_h", 499, 0, 1421, 713, m.ambient))
+    m.bgGroup.appendChild(uiGradient("grad_spot_v_black", 499, 0, 1421, 713, "0x000000FF"))
+    m.bgGroup.appendChild(uiGradient("grad_spot_v_amb", 499, 0, 1421, 713, m.ambient))
+    m.stageInfo = CreateObject("roSGNode", "Group")
+    m.bgGroup.appendChild(m.stageInfo)
+end sub
+
+sub buildContent()
+    buildBackdrop()
+    while m.contentGroup.getChildCount() > 0
+        m.contentGroup.removeChildIndex(0)
+    end while
     if not m.loaded then return
+    m.sections = []
+    m.gridTiles = invalid
     if m.mode = "DISCOVER"
-        buildStage()
         buildShelves()
     else if m.mode = "LIBRARY"
         buildLibrary()
@@ -581,57 +798,84 @@ sub buildContent()
     else if m.mode = "GENRES"
         buildGenres()
     end if
+    ' re-entry: the remembered anchor (see init) puts the
+    ' place back — Discover only; the other modes always
+    ' started at their first row on Android too (their
+    ' remembers are per-screen-instance there, and the
+    ' port's single shared instance resets them in
+    ' setMode/startLibrary the same way).
+    if m.pendingAnchor <> invalid
+        a = m.pendingAnchor
+        m.pendingAnchor = invalid
+        if m.mode = "DISCOVER" and m.sections.Count() > 0
+            si = a.shelf
+            if si >= m.sections.Count() then si = m.sections.Count() - 1
+            if si < 0 then si = 0
+            m.focusSection = si
+            sec = m.sections[si]
+            ci = a.card
+            if ci >= sec.tiles.Count() then ci = sec.tiles.Count() - 1
+            if ci < 0 then ci = 0
+            sec.focusIdx = ci
+        end if
+    end if
+    if m.mode = "DISCOVER"
+        settleStage()
+        updateStage()
+    else if m.mode = "LIBRARY"
+        settleStage()
+    end if
     applyFocus()
 end sub
 
-' The discover stage: the settled card's backdrop anchored
-' top-right (74% x 66% of the screen) with the feathering
-' strips, and the text block bottom-left — logo or title,
-' subtitle, chips, overview, cast. The block rebuilds on
-' every focus change (updateStage), the Android
-' AnimatedContent's Roku shape (no crossfade primitive).
-sub buildStage()
-    m.stageBackdrop = CreateObject("roSGNode", "Poster")
-    m.stageBackdrop.translation = [421, 0]
-    m.stageBackdrop.width = 1199
-    m.stageBackdrop.height = 713
-    m.stageBackdrop.loadDisplayMode = "scaleToFill"
-    m.bgGroup.appendChild(m.stageBackdrop)
-    strips = [[421, 150, "FF"], [571, 130, "B0"], [701, 130, "5C"]]
-    for each st in strips
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [st[0], 0]
-        r.width = st[1]
-        r.height = 713
-        r.color = thAlpha(m.theme.bg, st[2])
-        m.bgGroup.appendChild(r)
+' ------------------------------------------------------------ the stage
+' The stage text block sits over the backdrop's lower
+' left: a 957 px column bottom-anchored at y 413 (the
+' stage is 421 px tall; Android's block bottom-pads 8).
+' It draws the SETTLED card (m.stageCard), swapped by the
+' settle timer — fast focus moves never repaint it.
+
+' How many lines `text` takes at `width` under (sp,
+' weight) — greedy word wrap on the measured widths
+' (DetailScreen's dtWrapCount, same idiom).
+function lbWrapCount(text as string, width as integer, sp as float, weight as string) as integer
+    if text = "" then return 0
+    words = text.split(" ")
+    lines = 1
+    cur = ""
+    for each w in words
+        trial = w
+        if cur <> "" then trial = cur + " " + w
+        if uiTextWidth(trial, sp, weight) > width and cur <> ""
+            lines = lines + 1
+            cur = w
+        else
+            cur = trial
+        end if
     end for
-    bottom = CreateObject("roSGNode", "Rectangle")
-    bottom.translation = [0, 545]
-    bottom.width = 1620
-    bottom.height = 168
-    bottom.color = thAlpha(m.theme.bg, "73")
-    m.bgGroup.appendChild(bottom)
-    m.stageInfo = CreateObject("roSGNode", "Group")
-    m.bgGroup.appendChild(m.stageInfo)
-end sub
+    return lines
+end function
 
 sub updateStage()
-    if m.mode <> "DISCOVER" or m.stageBackdrop = invalid then return
-    card = activeCard()
+    if m.mode <> "DISCOVER" or m.stageInfo = invalid then return
+    card = m.stageCard
+    if card = invalid then card = activeCard()
     while m.stageInfo.getChildCount() > 0
         m.stageInfo.removeChildIndex(0)
     end while
     if card = invalid
-        rkArt(m.stageBackdrop, "")
+        if m.stageBackdrop <> invalid then rkArt(m.stageBackdrop, "")
         return
     end if
-    rkArt(m.stageBackdrop, card.backdropUrl)
     entry = invalid
-    if card.detailKind <> "" and card.detailId <> 0
+    if card.detailKind <> "" and card.detailId > 0
         ekey = card.detailKind + ":" + iplIntStr(card.detailId)
         if m.enrichCache.DoesExist(ekey) then entry = m.enrichCache[ekey]
     end if
+    overview = card.overview
+    if entry <> invalid and entry.overview <> "" then overview = entry.overview
+    castLine = ""
+    if entry <> invalid then castLine = entry.castLine
     ' the stage logo rides the enrichment entry (seeded
     ' from the prefetched logos, as Android's is); the
     ' prefetch map itself is the same source, read directly
@@ -641,101 +885,121 @@ sub updateStage()
     if logoUrl = "" and card.tmdbId > 0 and m.logos.DoesExist(card.detailKind + ":" + iplIntStr(card.tmdbId))
         logoUrl = m.logos[card.detailKind + ":" + iplIntStr(card.tmdbId)]
     end if
-    y = 168
+    ' measure the block bottom-up: the logo (or a title of
+    ' up to two lines), the subtitle, the meta row, the
+    ' overview (two lines at most), the cast line — 10 px
+    ' between blocks, the whole column bottom-anchored.
+    blocks = []
     if logoUrl <> ""
-        logo = CreateObject("roSGNode", "Poster")
-        logo.translation = [117, y]
-        logo.width = 700
-        logo.height = 90
-        logo.loadDisplayMode = "scaleToFit"
-        rkArt(logo, logoUrl)
-        m.stageInfo.appendChild(logo)
-        y = y + 102
+        blocks.Push({ kind: "logo", h: 120 })
     else
-        title = CreateObject("roSGNode", "Label")
-        title.translation = [117, y]
-        title.width = 907
-        title.height = 92
-        title.font = "font:LargeBoldSystemFont"
-        title.color = "0xFFFFFFFF"
-        title.text = card.title
-        title.wrap = true
-        m.stageInfo.appendChild(title)
-        y = y + 96
+        tl = lbWrapCount(card.title, 957, 26, "extrabold")
+        if tl > 2 then tl = 2
+        if tl < 1 then tl = 1
+        blocks.Push({ kind: "title", h: tl * 68 })
     end if
-    if card.subtitle <> ""
-        subLab = CreateObject("roSGNode", "Label")
-        subLab.translation = [117, y]
-        subLab.width = 907
-        subLab.height = 32
-        subLab.font = "font:MediumBoldSystemFont"
-        subLab.color = "0xFFFFFFE6"
-        subLab.text = card.subtitle
-        m.stageInfo.appendChild(subLab)
-        y = y + 38
-    end if
-    metaParts = []
-    for each chip in card.chips
-        metaParts.Push(chip)
-    end for
-    if card.ratingText <> "" then metaParts.Push(card.ratingText)
-    if card.contentRating <> "" then metaParts.Push("[ " + card.contentRating + " ]")
-    if metaParts.Count() > 0
-        meta = CreateObject("roSGNode", "Label")
-        meta.translation = [117, y]
-        meta.width = 907
-        meta.height = 28
-        meta.font = "font:SmallSystemFont"
-        meta.color = "0xFFFFFFC7"
-        meta.text = hmJoinParts(metaParts, " · ")
-        m.stageInfo.appendChild(meta)
-        y = y + 34
-    end if
-    overview = card.overview
-    castLine = ""
-    if entry <> invalid
-        if entry.overview <> "" then overview = entry.overview
-        castLine = entry.castLine
-    end if
+    if card.subtitle <> "" then blocks.Push({ kind: "subtitle", h: 35 })
+    if card.chips.Count() > 0 or card.ratingText <> "" or card.contentRating <> "" then blocks.Push({ kind: "meta", h: 32 })
     if overview <> ""
-        ov = CreateObject("roSGNode", "Label")
-        ov.translation = [117, y]
-        ov.width = 907
-        ov.height = 58
-        ov.font = "font:SmallSystemFont"
-        ov.color = "0xFFFFFFFF"
-        ov.text = overview
-        ov.wrap = true
-        m.stageInfo.appendChild(ov)
-        y = y + 62
+        ol = lbWrapCount(overview, 957, 13, "regular")
+        if ol > 2 then ol = 2
+        blocks.Push({ kind: "overview", h: ol * 36 })
     end if
-    if castLine <> ""
-        cast = CreateObject("roSGNode", "Label")
-        cast.translation = [117, y]
-        cast.width = 907
-        cast.height = 26
-        cast.font = "font:SmallSystemFont"
-        cast.color = "0xFFFFFF8F"
-        cast.text = castLine
-        m.stageInfo.appendChild(cast)
-    end if
+    if castLine <> "" then blocks.Push({ kind: "cast", h: 29 })
+    total = 0
+    for i = 0 to blocks.Count() - 1
+        total = total + blocks[i].h
+        if i > 0 then total = total + 10
+    end for
+    y = 413 - total
+    for each b in blocks
+        if b.kind = "logo"
+            logo = CreateObject("roSGNode", "Poster")
+            logo.translation = [156, y]
+            logo.width = 804
+            logo.height = 120
+            logo.loadDisplayMode = "scaleToFit"
+            rkArt(logo, logoUrl)
+            m.stageInfo.appendChild(logo)
+        else if b.kind = "title"
+            m.stageInfo.appendChild(uiParagraph(card.title, 156, y, 957, 26, 34, 2, "extrabold", "0xFFFFFFFF"))
+        else if b.kind = "subtitle"
+            m.stageInfo.appendChild(uiLabel(card.subtitle, 156, y, 957, 35, 14.5, "semibold", "0xFFFFFFE6", "left"))
+        else if b.kind = "meta"
+            x = 156
+            chipsText = hmJoinParts(card.chips, "  ·  ")
+            if chipsText <> ""
+                m.stageInfo.appendChild(uiLabel(chipsText, x, y + 2, 700, 30, 12.5, "medium", "0xFFFFFFC7", "left"))
+                x = x + uiTextWidth(chipsText, 12.5, "medium") + 16
+            end if
+            if card.ratingText <> ""
+                m.stageInfo.appendChild(uiLabel(card.ratingText, x, y + 2, 140, 30, 12.5, "bold", "0xFBBF24FF", "left"))
+                x = x + uiTextWidth(card.ratingText, 12.5, "bold") + 16
+            end if
+            if card.contentRating <> ""
+                ' the content rating as a bordered box (the
+                ' same treatment as DetailScreen's meta row)
+                bw = uiTextWidth(card.contentRating, 10, "bold") + 20
+                m.stageInfo.appendChild(uiRing(x, y + 3, bw, 26, 8, 2, "0xFFFFFF6B"))
+                m.stageInfo.appendChild(uiLabel(card.contentRating, x, y + 3, bw, 26, 10, "bold", "0xFFFFFFFF", "center"))
+            end if
+        else if b.kind = "overview"
+            m.stageInfo.appendChild(uiParagraph(overview, 156, y, 957, 13, 18, 2, "regular", "0xFFFFFFD6"))
+        else if b.kind = "cast"
+            m.stageInfo.appendChild(uiLabel(castLine, 156, y, 957, 29, 12, "regular", "0xFFFFFF8F", "left"))
+        end if
+        y = y + b.h + 10
+    end for
     maybeEnrich(card)
 end sub
 
-' The settled card's overview + cast + logo come from its
-' detail payload (they are not in the catalog): Android's
-' hub enrichment — keyed "kind:id" (the same title in two
-' shelves enriches once), a 200 ms debounce behind the
-' settle so fast focus moves skip the fetch, one fetch in
-' flight, and the result cached even on failure.
+' ------------------------------------------------------------ the settled-focus swap
+
+' Focus moves call this (via applyFocus): when the
+' focused card differs from the one the stage shows, the
+' settle timer starts; a further move restarts it, so
+' the backdrop and the stage text only swap once focus
+' rests — TvFocusSettle's shape.
+sub scheduleStage()
+    if m.mode <> "DISCOVER" and m.mode <> "LIBRARY" then return
+    if m.mode = "LIBRARY" and m.focusZone <> "grid" then return
+    if m.mode = "DISCOVER" and m.focusZone <> "content" then return
+    card = activeCard()
+    if card = invalid then return
+    if card.key = m.stageShownKey then return
+    m.stageTimer.control = "stop"
+    m.stageTimer.control = "start"
+end sub
+
+sub onStageTimer()
+    settleStage()
+end sub
+
+sub settleStage()
+    if m.mode <> "DISCOVER" and m.mode <> "LIBRARY" then return
+    card = activeCard()
+    if card = invalid then return
+    if card.key = m.stageShownKey then return
+    m.stageShownKey = card.key
+    m.stageCard = card
+    m.stageBackdropUrl = card.backdropUrl
+    if m.stageBackdrop <> invalid then rkArt(m.stageBackdrop, card.backdropUrl)
+    if m.mode = "DISCOVER" then updateStage()
+end sub
+
+' ------------------------------------------------------------ hub enrichment
+' TvCinemaVideoBrowse's enrichment: when focus settles on
+' a card whose detail the hub doesn't know yet, the hub
+' fetches /api/player/detail/<kind>/<id> (200 ms debounce,
+' one fetch in flight) for the overview, the cast line and
+' a logo. A movie card's id is its movie id, a show card's
+' its show id (the same ids the detail page opens).
+
 sub maybeEnrich(card as object)
     if card.detailKind = "" or card.detailId = 0 then return
     key = card.detailKind + ":" + iplIntStr(card.detailId)
     if m.enrichCache.DoesExist(key) then return
     if m.enrichPending.DoesExist(key)
-        ' already queued: if a later settle superseded it
-        ' before its debounce ran, re-arm the debounce —
-        ' otherwise the entry would sit pending forever
         if m.enrichInFlight <> key and m.enrichDebounceKey <> key
             m.enrichDebounceCard = card
             m.enrichDebounceKey = key
@@ -754,8 +1018,6 @@ end sub
 sub onEnrichTimer()
     card = m.enrichDebounceCard
     if card = invalid then return
-    ' another fetch is in flight: this card stays pending
-    ' and the enrich result handler starts it on landing
     if m.enrichInFlight <> "" then return
     startEnrich(card)
 end sub
@@ -768,167 +1030,112 @@ sub startEnrich(card as object)
 end sub
 
 ' ------------------------------------------------------------ discover shelves
+' Each shelf: a header (16 sp Bold title, the subtitle
+' beside it at 12 sp Medium, white 55%) and a card row
+' under it. The shelves column is clipped to the frame
+' below the stage and scrolls as one column; each row
+' scrolls horizontally on its own translation.
 
 sub buildShelves()
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 430, 1620, 650]
+    clip.clippingRect = [0, 429, 1920, 651]
     m.contentGroup.appendChild(clip)
     m.shelvesGroup = CreateObject("roSGNode", "Group")
     clip.appendChild(m.shelvesGroup)
     m.sections = []
     y = 0
     for si = 0 to m.shelves.Count() - 1
-        shelf = m.shelves[si]
-        section = buildShelfRow(shelf, si, y)
+        section = buildShelfRow(m.shelves[si], si, y)
         m.sections.Push(section)
         y = y + section.height
     end for
     m.shelvesTotalH = y
-    if m.sections.Count() > 0 and m.focusSection >= m.sections.Count() then m.focusSection = m.sections.Count() - 1
+    if m.focusSection >= m.sections.Count() then m.focusSection = m.sections.Count() - 1
     if m.focusSection < 0 then m.focusSection = 0
+    if m.sections.Count() > 0
+        sec = m.sections[m.focusSection]
+        if sec.focusIdx >= sec.tiles.Count() then sec.focusIdx = sec.tiles.Count() - 1
+        if sec.focusIdx < 0 then sec.focusIdx = 0
+    end if
 end sub
 
 function buildShelfRow(shelf as object, shelfIdx as integer, topY as integer) as object
-    group = CreateObject("roSGNode", "Group")
-    group.translation = [0, topY]
+    group = uiGroup(0, topY)
+    group.clippingRect = [0, 0, 1920, 486]
     m.shelvesGroup.appendChild(group)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [117, 0]
-    title.width = 1200
-    title.height = 34
-    title.text = shelf.title
-    title.font = "font:MediumBoldSystemFont"
-    title.color = "0xFFFFFFFF"
-    group.appendChild(title)
+    group.appendChild(uiLabel(shelf.title, 156, 0, 1200, 38, 16, "bold", "0xFFFFFFFF", "left"))
     if shelf.subtitle <> ""
-        subLabel = CreateObject("roSGNode", "Label")
-        subLabel.translation = [117 + len(shelf.title) * 15 + 12, 5]
-        subLabel.width = 700
-        subLabel.height = 30
-        subLabel.text = "· " + shelf.subtitle
-        subLabel.font = "font:SmallSystemFont"
-        subLabel.color = "0xFFFFFF8C"
-        group.appendChild(subLabel)
+        tw = uiTextWidth(shelf.title, 16, "bold")
+        group.appendChild(uiLabel("· " + shelf.subtitle, 156 + tw + 16, 5, 1000, 30, 12, "medium", "0xFFFFFF8C", "left"))
     end if
-    group.clippingRect = [0, 40, 1620, 294 + 54]
-    rowGroup = CreateObject("roSGNode", "Group")
-    rowGroup.translation = [0, 48]
+    rowGroup = uiGroup(0, 58)
     group.appendChild(rowGroup)
     tiles = []
-    x = 117
+    x = 156
     for each card in shelf.cards
         tile = buildBrowseTile(card)
-        tile.group.translation = [x, 6]
+        tile.group.translation = [x, 0]
         rowGroup.appendChild(tile.group)
         tiles.Push(tile)
-        x = x + 197 + 27
+        x = x + 292
     end for
-    return {
-        shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
-        top: topY, height: 48 + 294 + 12 + 27,
-        tiles: tiles, cards: shelf.cards, focusIdx: 0, rowTx: 0
-    }
+    return { shelfIdx: shelfIdx, shelfId: shelf.id, group: group, rowGroup: rowGroup, top: topY, height: 486, tiles: tiles, cards: shelf.cards, focusIdx: 0, rowTx: 0 }
 end function
 
-' TvBrowsePosterTile: poster only, 132x196 dp (197x294 px),
-' a rank chip or a badge top-left; NO watched check, NO
-' progress bar (those are Home's tiles, not the hub's).
+' The browse tile, shared by the Discover shelves and the
+' Library grid (TvCinemaPosterTile): a 264x392 poster at
+' radius 22 on the theme's Panel2, a white 8% resting
+' ring, and the rank/badge chip at the top-left. The tile
+' group rides at 0.99 opacity permanently — it scales on
+' focus and its artwork is a MaskGroup (the device
+' lesson: a scaled group holding a mask paints its
+' bounding box black on the direct render path).
 function buildBrowseTile(card as object) as object
-    group = CreateObject("roSGNode", "Group")
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = 197
-    bg.height = 294
-    bg.color = m.theme.panel2
-    group.appendChild(bg)
+    group = uiGroup(0, 0)
+    group.scaleRotateCenter = [132, 196]
+    group.opacity = 0.99
+    group.appendChild(uiRound(0, 0, 264, 392, 22, m.theme.panel2))
     if card.posterUrl <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.width = 197
-        poster.height = 294
-        poster.loadDisplayMode = "scaleToFill"
-        rkArt(poster, card.posterUrl)
-        group.appendChild(poster)
+        art = uiArt(card.posterUrl, 0, 0, 264, 392, 22, "")
+        group.appendChild(art.group)
     else
-        initial = CreateObject("roSGNode", "Label")
-        initial.width = 197
-        initial.height = 294
-        initial.horizAlign = "center"
-        initial.vertAlign = "center"
-        initial.font = "font:LargeBoldSystemFont"
-        initial.color = m.theme.text_secondary
-        initial.text = ucase(left(card.title, 1))
-        group.appendChild(initial)
+        group.appendChild(uiLabel(ucase(left(card.title, 1)), 0, 0, 264, 392, 40, "extrabold", m.theme.text_secondary, "center"))
     end if
-    border = buildBorder(197, 294, m.theme.line, 2)
-    group.appendChild(border)
+    group.appendChild(uiRing(0, 0, 264, 392, 22, 2, "0xFFFFFF14"))
     chipText = ""
-    chipColor = "0xFFFFFFFF"
     if card.rank > 0
         chipText = "#" + iplIntStr(card.rank)
-        chipColor = "0xFFFBBF24"
     else if card.badge <> ""
         chipText = card.badge
     end if
     if chipText <> ""
-        chipGroup = CreateObject("roSGNode", "Group")
-        chipGroup.translation = [9, 9]
-        chipBg = CreateObject("roSGNode", "Rectangle")
-        chipBg.width = len(chipText) * 11 + 16
-        chipBg.height = 28
-        chipBg.color = "0x000000B8"
-        chipGroup.appendChild(chipBg)
-        chipLabel = CreateObject("roSGNode", "Label")
-        chipLabel.width = chipBg.width
-        chipLabel.height = 28
-        chipLabel.horizAlign = "center"
-        chipLabel.vertAlign = "center"
-        chipLabel.font = "font:SmallBoldSystemFont"
-        chipLabel.color = chipColor
-        chipLabel.text = chipText
-        chipGroup.appendChild(chipLabel)
+        chipGroup = uiGroup(14, 14)
+        if card.rank > 0
+            cw = uiTextWidth(chipText, 11, "extrabold") + 28
+            chipGroup.appendChild(uiRound(0, 0, cw, 30, 12, "0x0B0D14D9"))
+            chipGroup.appendChild(uiRing(0, 0, cw, 30, 12, 2, "0xFBBF24B3"))
+            chipGroup.appendChild(uiLabel(chipText, 0, 0, cw, 30, 11, "extrabold", "0xFBBF24FF", "center"))
+        else
+            cw = uiTextWidth(chipText, 10, "bold") + 24
+            chipGroup.appendChild(uiRound(0, 0, cw, 30, 10, "0x000000B8"))
+            chipGroup.appendChild(uiLabel(chipText, 0, 0, cw, 30, 10, "bold", "0xFFFFFFFF", "center"))
+        end if
         group.appendChild(chipGroup)
     end if
-    ring = buildBorder(197, 294, "0xFFFFFFFF", 4)
+    ring = uiRing(0, 0, 264, 392, 22, 5, "0xFFFFFFFF")
     ring.visible = false
     group.appendChild(ring)
     return { group: group, ring: ring, card: card }
 end function
 
-function buildBorder(w as integer, h as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    ww = w + (t * 2)
-    hh = h + (t * 2)
-    top = CreateObject("roSGNode", "Rectangle")
-    top.width = ww
-    top.height = t
-    top.color = color
-    g.appendChild(top)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, hh - t]
-    bottomR.width = ww
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = hh
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [ww - t, 0]
-    rightR.width = t
-    rightR.height = hh
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
-end function
+' ------------------------------------------------------------ library (the grid)
+' The filter bar under the header (full-round pills, the
+' same builder as the tabs) and the full grid below it:
+' six columns of the shared poster tile with the title
+' captioned under each. The grid draws a window of rows
+' around the focused row (the same window scheme as
+' before, at the new pitch).
 
-' ------------------------------------------------------------ library mode
-
-' The LIBRARY mode: the clear-selection pill (when a genre
-' or group is picked), the SmartFilter pills, the filtered
-' count, and the poster grid (7 columns of the fixed
-' 197x294 tile + a title caption).
 sub buildLibrary()
     m.gridCards = []
     sorted = vdFilterSortables(m.sortables, m.selectedGenre, m.selectedGroup, m.filter)
@@ -937,46 +1144,30 @@ sub buildLibrary()
     end for
     if m.gridIdx >= m.gridCards.Count() then m.gridIdx = m.gridCards.Count() - 1
     if m.gridIdx < 0 then m.gridIdx = 0
-
-    bar = CreateObject("roSGNode", "Group")
-    bar.translation = [117, 124]
+    bar = uiGroup(156, 97)
     m.contentGroup.appendChild(bar)
     m.pillNodes = []
     pills = currentPills()
     x = 0
     for i = 0 to pills.Count() - 1
         p = pills[i]
-        w = len(p.label) * 11 + 42
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [x, 0]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = w
-        bg.height = 38
-        g.appendChild(bg)
-        lab = CreateObject("roSGNode", "Label")
-        lab.width = w
-        lab.height = 38
-        lab.horizAlign = "center"
-        lab.vertAlign = "center"
-        lab.font = "font:SmallBoldSystemFont"
-        lab.text = p.label
-        g.appendChild(lab)
-        bar.appendChild(g)
-        m.pillNodes.Push({ group: g, bg: bg, label: lab, id: p.id, selected: p.selected })
-        x = x + w + 12
+        state = "resting"
+        if p.selected then state = "selected"
+        pn = buildPill(p.label, state)
+        pn.group.translation = [x, 0]
+        bar.appendChild(pn.group)
+        pn.id = p.id
+        pn.selected = p.selected
+        m.pillNodes.Push(pn)
+        x = x + pn.w + 16
     end for
-    stylePills()
-    countLab = CreateObject("roSGNode", "Label")
-    countLab.translation = [x + 10, 6]
-    countLab.width = 300
-    countLab.height = 26
-    countLab.font = "font:SmallSystemFont"
-    countLab.color = "0xFFFFFFA6"
-    countLab.text = iplIntStr(m.gridCards.Count()) + " titles"
-    bar.appendChild(countLab)
-
+    ' the filtered count, right-aligned at the frame's
+    ' right edge (Android's bar carries it at the end)
+    countText = iplIntStr(m.gridCards.Count()) + " titles"
+    cw = uiTextWidth(countText, 12.5, "semibold")
+    bar.appendChild(uiLabel(countText, 1920 - 56 - cw - 156, 12, cw + 4, 30, 12.5, "semibold", "0xFFFFFFA6", "right"))
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 186, 1620, 894]
+    clip.clippingRect = [0, 158, 1920, 922]
     m.contentGroup.appendChild(clip)
     m.gridGroup = CreateObject("roSGNode", "Group")
     clip.appendChild(m.gridGroup)
@@ -984,6 +1175,9 @@ sub buildLibrary()
     buildGridWindow()
 end sub
 
+' The pill set for the current filter: the selection's
+' clear pill first (when a genre/group selection is
+' active), then SmartFilters' own pills (vdPills).
 function currentPills() as object
     out = []
     selName = m.selectedGenre
@@ -1001,29 +1195,23 @@ sub stylePills()
     if m.pillNodes = invalid then return
     for i = 0 to m.pillNodes.Count() - 1
         pn = m.pillNodes[i]
-        focused = (m.focusZone = "pills" and m.pillIdx = i)
-        if focused
-            pn.bg.color = "0xFFFFFFFF"
-            pn.label.color = m.theme.ink
+        state = "resting"
+        if m.focusZone = "pills" and m.pillIdx = i
+            state = "focused"
         else if pn.selected
-            pn.bg.color = thAlpha(m.theme.accent, "4D")
-            pn.label.color = m.theme.accent_light
-        else
-            pn.bg.color = "0x00000057"
-            pn.label.color = "0xFFFFFFFF"
+            state = "selected"
         end if
+        stylePill(pn, state)
     end for
 end sub
 
-' The grid renders a 5-row window around the focus (a
-' library can hold thousands of titles; Android's grid is
-' lazy the same way). Rows outside the window are not
-' built; the window rebuilds when the focus leaves it.
+' The grid window: rows around the focused row, rebuilt
+' only when the window's first row moves.
 sub buildGridWindow()
     if m.gridGroup = invalid then return
     focusRow = 0
-    if m.gridCards.Count() > 0 then focusRow = m.gridIdx \ 7
-    rowCount = (m.gridCards.Count() + 6) \ 7
+    if m.gridCards.Count() > 0 then focusRow = m.gridIdx \ 6
+    rowCount = (m.gridCards.Count() + 5) \ 6
     first = focusRow - 2
     if first < 0 then first = 0
     if first + 5 > rowCount then first = rowCount - 5
@@ -1037,31 +1225,29 @@ sub buildGridWindow()
     last = first + 4
     if last > rowCount - 1 then last = rowCount - 1
     for r = first to last
-        for c = 0 to 6
-            idx = r * 7 + c
+        for c = 0 to 5
+            idx = r * 6 + c
             if idx < m.gridCards.Count()
                 card = m.gridCards[idx]
-                cell = CreateObject("roSGNode", "Group")
-                cell.translation = [117 + c * 211, 186 + (r - first) * 356]
+                cell = uiGroup(156 + c * 292, 158 + (r - first) * 470)
                 tile = buildBrowseTile(card)
                 cell.appendChild(tile.group)
-                cap = CreateObject("roSGNode", "Label")
-                cap.translation = [0, 303]
-                cap.width = 197
-                cap.height = 26
-                cap.font = "font:SmallBoldSystemFont"
-                cap.color = "0xFFFFFFEB"
-                cap.text = card.title
-                cell.appendChild(cap)
+                cell.appendChild(uiLabel(card.title, 0, 404, 264, 29, 12, "semibold", "0xFFFFFFEB", "left"))
                 m.gridGroup.appendChild(cell)
                 m.gridTiles[iplIntStr(idx)] = tile
             end if
         end for
     end for
-    m.gridGroup.translation = [0, -first * 356]
+    m.gridGroup.translation = [0, -first * 470]
 end sub
 
-' ------------------------------------------------------------ collections + genres
+' ------------------------------------------------------------ collections
+' Android draws ONE list: studio collections first, then
+' the server's named groups — full-width rows (radius 32,
+' black 36% + white 12% ring) carrying a strip of mini
+' posters (92x136 at radius 14) and the row's name and
+' counts. Focus flips the row to a white fill — title to
+' the theme ink, subtitle to #475569.
 
 sub buildCollections()
     m.rows = []
@@ -1077,20 +1263,19 @@ sub buildCollections()
     if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
     if m.rowIdx < 0 then m.rowIdx = 0
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 124, 1620, 956]
+    clip.clippingRect = [0, 100, 1920, 980]
     m.contentGroup.appendChild(clip)
-    m.rowsGroup = CreateObject("roSGNode", "Group")
-    clip.appendChild(m.rowsGroup)
+    rowsGroup = uiGroup(0, 108 - m.rowsScrollY)
+    clip.appendChild(rowsGroup)
+    m.rowsGroup = rowsGroup
     m.rowNodes = []
     for i = 0 to m.rows.Count() - 1
         row = m.rows[i]
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [117, 124 + i * 156]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 1461
-        bg.height = 138
-        bg.color = "0x0000005C"
+        g = uiGroup(156, i * 208)
+        bg = uiRound(0, 0, 1708, 184, 32, "0x0000005C")
         g.appendChild(bg)
+        ring = uiRing(0, 0, 1708, 184, 32, 2, "0xFFFFFF1F")
+        g.appendChild(ring)
         posters = []
         title = ""
         subtitle = ""
@@ -1113,83 +1298,54 @@ sub buildCollections()
                 end if
             end for
         end if
-        px = 18
+        px = 24
         for each u in posters
-            p = CreateObject("roSGNode", "Poster")
-            p.translation = [px, 18]
-            p.width = 69
-            p.height = 102
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, u)
-            g.appendChild(p)
-            px = px + 78
+            art = uiArt(u, px, 24, 92, 136, 14, "")
+            g.appendChild(art.group)
+            px = px + 104
         end for
-        textX = px + 12
-        t = CreateObject("roSGNode", "Label")
-        t.translation = [textX, 30]
-        t.width = 1461 - textX - 18
-        t.height = 34
-        t.font = "font:MediumBoldSystemFont"
-        t.color = "0xFFFFFFFF"
-        t.text = title
-        g.appendChild(t)
-        s = CreateObject("roSGNode", "Label")
-        s.translation = [textX, 68]
-        s.width = 1461 - textX - 18
-        s.height = 28
-        s.font = "font:SmallSystemFont"
-        s.color = "0xFFFFFFA6"
-        s.text = subtitle
-        g.appendChild(s)
-        ring = buildBorder(1461, 138, "0xFFFFFFFF", 4)
-        ring.visible = false
-        g.appendChild(ring)
-        m.rowsGroup.appendChild(g)
-        m.rowNodes.Push({ group: g, ring: ring, bg: bg, title: t, row: row })
+        textX = px + 32
+        titleNode = uiLabel(title, textX, 56, 1708 - textX - 24, 38, 16, "bold", "0xFFFFFFFF", "left")
+        g.appendChild(titleNode)
+        subtitleNode = uiLabel(subtitle, textX, 100, 1708 - textX - 24, 30, 12.5, "regular", "0xFFFFFFA6", "left")
+        g.appendChild(subtitleNode)
+        rowsGroup.appendChild(g)
+        m.rowNodes.Push({ group: g, bg: bg, ring: ring, title: titleNode, subtitle: subtitleNode, row: row })
     end for
 end sub
 
+' ------------------------------------------------------------ genres
+' Genre tiles: four columns, at least 352 px wide (406 at
+' this frame), radius 32, black 38% + white 14% ring,
+' 36 px of padding — the genre name (17 sp ExtraBold)
+' over its title count (12.5 sp Medium). Focus flips the
+' tile to a white fill, ink name, #475569 count.
+
 sub buildGenres()
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 124, 1620, 956]
+    clip.clippingRect = [0, 100, 1920, 980]
     m.contentGroup.appendChild(clip)
-    m.genreGroup = CreateObject("roSGNode", "Group")
-    clip.appendChild(m.genreGroup)
+    gg = uiGroup(0, 108 - m.genreScrollY)
+    clip.appendChild(gg)
+    m.genreGroup = gg
     if m.genreIdx >= m.genreCounts.Count() then m.genreIdx = m.genreCounts.Count() - 1
     if m.genreIdx < 0 then m.genreIdx = 0
     m.genreTiles = []
     for i = 0 to m.genreCounts.Count() - 1
         gc = m.genreCounts[i]
-        col = i mod 5
-        row = i \ 5
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [117 + col * 296, 124 + row * 141]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 275
-        bg.height = 120
-        bg.color = "0x00000061"
+        col = i mod 4
+        row = i \ 4
+        g = uiGroup(156 + col * 434, row * 180)
+        bg = uiRound(0, 0, 406, 152, 32, "0x00000061")
         g.appendChild(bg)
-        name = CreateObject("roSGNode", "Label")
-        name.translation = [27, 24]
-        name.width = 221
-        name.height = 38
-        name.font = "font:LargeBoldSystemFont"
-        name.color = "0xFFFFFFFF"
-        name.text = gc.name
-        g.appendChild(name)
-        cnt = CreateObject("roSGNode", "Label")
-        cnt.translation = [27, 66]
-        cnt.width = 221
-        cnt.height = 28
-        cnt.font = "font:SmallSystemFont"
-        cnt.color = "0xFFFFFFA6"
-        cnt.text = iplIntStr(gc.count) + " titles"
-        g.appendChild(cnt)
-        ring = buildBorder(275, 120, "0xFFFFFFFF", 4)
-        ring.visible = false
+        ring = uiRing(0, 0, 406, 152, 32, 2, "0xFFFFFF24")
         g.appendChild(ring)
-        m.genreGroup.appendChild(g)
-        m.genreTiles.Push({ group: g, ring: ring, bg: bg, name: name, gc: gc })
+        name = uiLabel(gc.name, 36, 36, 334, 41, 17, "extrabold", "0xFFFFFFFF", "left")
+        g.appendChild(name)
+        cnt = uiLabel(iplIntStr(gc.count) + " titles", 36, 84, 334, 30, 12.5, "medium", "0xFFFFFFA6", "left")
+        g.appendChild(cnt)
+        gg.appendChild(g)
+        m.genreTiles.Push({ group: g, bg: bg, ring: ring, name: name, cnt: cnt, gc: gc })
     end for
 end sub
 
@@ -1210,92 +1366,111 @@ function activeCard() as object
 end function
 
 sub applyFocus()
-    buildTabs()
+    buildHeader()
     if m.mode = "DISCOVER"
         if m.shelvesGroup = invalid then return
         for si = 0 to m.sections.Count() - 1
             sec = m.sections[si]
             for ti = 0 to sec.tiles.Count() - 1
-                sec.tiles[ti].ring.visible = (m.focusZone = "content" and si = m.focusSection and ti = sec.focusIdx)
+                tile = sec.tiles[ti]
+                focused = (m.focusZone = "content" and si = m.focusSection and ti = sec.focusIdx)
+                tile.ring.visible = focused
+                if focused then tile.group.scale = [1.06, 1.06] else tile.group.scale = [1.0, 1.0]
             end for
         end for
         if m.sections.Count() > 0
             sec = m.sections[m.focusSection]
-            viewH = 1080 - 440
-            top = sec.top
-            bottom = sec.top + sec.height
-            if top - m.scrollY < 0 then m.scrollY = top
-            if bottom - m.scrollY > viewH then m.scrollY = bottom - viewH
-            maxScroll = m.shelvesTotalH - viewH
+            ' bring into view: the focused shelf's header
+            ' clears the top of the shelves column by 84 px
+            ' (76 in column space — the column's base sits
+            ' 8 px below its clip top); a section running
+            ' past the bottom pulls up just enough to show
+            ' its cards; the last section rests with 72 px
+            ' of bottom padding.
+            if sec.top - m.scrollY < 76 then m.scrollY = sec.top - 76
+            if sec.top + sec.height - m.scrollY > 643 then m.scrollY = sec.top + sec.height - 643
+            maxScroll = m.shelvesTotalH + 72 - 643
             if maxScroll < 0 then maxScroll = 0
             if m.scrollY > maxScroll then m.scrollY = maxScroll
             if m.scrollY < 0 then m.scrollY = 0
-            tileLeft = 117 + sec.focusIdx * (197 + 27)
-            tileRight = tileLeft + 197
-            if tileLeft + sec.rowTx < 117 then sec.rowTx = 117 - tileLeft
-            if tileRight + sec.rowTx > 1620 - 48 then sec.rowTx = 1620 - 48 - tileRight
+            ' the row scrolls so the focused tile sits
+            ' inside the frame: the left clearance is the
+            ' gutter (156), the right keeps 64 px clear.
+            tileLeft = 156 + sec.focusIdx * 292
+            tileRight = tileLeft + 264
+            if tileLeft + sec.rowTx < 156 then sec.rowTx = 156 - tileLeft
+            if tileRight + sec.rowTx > 1920 - 64 then sec.rowTx = 1920 - 64 - tileRight
             if sec.rowTx > 0 then sec.rowTx = 0
-            sec.rowGroup.translation = [sec.rowTx, 48]
+            sec.rowGroup.translation = [sec.rowTx, 58]
+            if m.focusZone = "content" and m.pageKey <> ""
+                ' the remembered anchor (Android remembers
+                ' the focused shelf + card per page)
+                m.anchors[m.pageKey] = { shelf: m.focusSection, card: sec.focusIdx }
+            end if
         end if
-        m.shelvesGroup.translation = [0, 440 - m.scrollY]
-        updateStage()
+        m.shelvesGroup.translation = [0, 437 - m.scrollY]
     else if m.mode = "LIBRARY"
         stylePills()
         buildGridWindow()
         if m.gridTiles <> invalid
             for each k in m.gridTiles
-                m.gridTiles[k].ring.visible = false
+                tile = m.gridTiles[k]
+                tile.ring.visible = false
+                tile.group.scale = [1.0, 1.0]
             end for
             key = iplIntStr(m.gridIdx)
             if m.focusZone = "grid" and m.gridTiles.DoesExist(key)
-                m.gridTiles[key].ring.visible = true
+                tile = m.gridTiles[key]
+                tile.ring.visible = true
+                tile.group.scale = [1.06, 1.06]
             end if
         end if
     else if m.mode = "COLLECTIONS"
-        if m.rowNodes = invalid then return
         for i = 0 to m.rowNodes.Count() - 1
             rn = m.rowNodes[i]
             focused = (m.focusZone = "content" and i = m.rowIdx)
-            rn.ring.visible = focused
             if focused
-                rn.bg.color = "0xFFFFFFFF"
+                uiTint(rn.bg, "0xFFFFFFFF")
+                rn.ring.visible = false
                 rn.title.color = m.theme.ink
+                rn.subtitle.color = "0x475569FF"
             else
-                rn.bg.color = "0x0000005C"
+                uiTint(rn.bg, "0x0000005C")
+                rn.ring.visible = true
                 rn.title.color = "0xFFFFFFFF"
+                rn.subtitle.color = "0xFFFFFFA6"
             end if
         end for
-        if m.rows.Count() > 0
-            top = m.rowIdx * 156
-            viewH = 956
-            if top - m.rowsScrollY < 0 then m.rowsScrollY = top
-            if top + 138 - m.rowsScrollY > viewH then m.rowsScrollY = top + 138 - viewH
-            if m.rowsScrollY < 0 then m.rowsScrollY = 0
-            m.rowsGroup.translation = [0, -m.rowsScrollY]
-        end if
+        top = m.rowIdx * 208
+        if top - m.rowsScrollY < 0 then m.rowsScrollY = top
+        if top + 184 - m.rowsScrollY > 972 then m.rowsScrollY = top + 184 - 972
+        if m.rowsScrollY < 0 then m.rowsScrollY = 0
+        if m.rowsGroup <> invalid then m.rowsGroup.translation = [0, 108 - m.rowsScrollY]
     else if m.mode = "GENRES"
-        if m.genreTiles = invalid then return
         for i = 0 to m.genreTiles.Count() - 1
             gt = m.genreTiles[i]
             focused = (m.focusZone = "content" and i = m.genreIdx)
-            gt.ring.visible = focused
             if focused
-                gt.bg.color = "0xFFFFFFFF"
+                uiTint(gt.bg, "0xFFFFFFFF")
+                gt.ring.visible = false
                 gt.name.color = m.theme.ink
+                gt.cnt.color = "0x475569FF"
             else
-                gt.bg.color = "0x00000061"
+                uiTint(gt.bg, "0x00000061")
+                gt.ring.visible = true
                 gt.name.color = "0xFFFFFFFF"
+                gt.cnt.color = "0xFFFFFFA6"
             end if
         end for
-        if m.genreCounts.Count() > 0
-            row = m.genreIdx \ 5
-            top = row * 141
-            if top - m.genreScrollY < 0 then m.genreScrollY = top
-            if top + 120 - m.genreScrollY > 956 then m.genreScrollY = top + 120 - 956
-            if m.genreScrollY < 0 then m.genreScrollY = 0
-            m.genreGroup.translation = [0, -m.genreScrollY]
-        end if
+        grow = 0
+        if m.genreCounts.Count() > 0 then grow = m.genreIdx \ 4
+        gtop = grow * 180
+        if gtop - m.genreScrollY < 0 then m.genreScrollY = gtop
+        if gtop + 152 - m.genreScrollY > 972 then m.genreScrollY = gtop + 152 - 972
+        if m.genreScrollY < 0 then m.genreScrollY = 0
+        if m.genreGroup <> invalid then m.genreGroup.translation = [0, 108 - m.genreScrollY]
     end if
+    scheduleStage()
 end sub
 
 ' ------------------------------------------------------------ activation
@@ -1339,18 +1514,22 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if key = "left"
             if m.tabIdx > 0
                 m.tabIdx = m.tabIdx - 1
-                buildTabs()
+                buildHeader()
                 return true
             end if
             return false
         else if key = "right"
-            if m.tabIdx < 3
+            if m.tabIdx < m.tabNodes.Count() - 1
                 m.tabIdx = m.tabIdx + 1
-                buildTabs()
+                buildHeader()
             end if
             return true
         else if key = "OK"
-            setMode(modes[m.tabIdx])
+            if m.tabIdx < 4
+                setMode(modes[m.tabIdx])
+            else
+                openCustomize()
+            end if
             return true
         else if key = "down"
             m.focusZone = zoneBelowTabs()
@@ -1375,7 +1554,7 @@ function discoverKeys(key as string) as boolean
     if m.sections.Count() = 0
         if key = "up"
             m.focusZone = "tabs"
-            buildTabs()
+            buildHeader()
         end if
         return true
     end if
@@ -1459,21 +1638,21 @@ function libraryKeys(key as string) as boolean
         end if
         return true
     else if key = "left"
-        if (m.gridIdx mod 7) > 0
+        if (m.gridIdx mod 6) > 0
             m.gridIdx = m.gridIdx - 1
             applyFocus()
             return true
         end if
         return false
     else if key = "down"
-        if m.gridIdx + 7 < m.gridCards.Count()
-            m.gridIdx = m.gridIdx + 7
+        if m.gridIdx + 6 < m.gridCards.Count()
+            m.gridIdx = m.gridIdx + 6
             applyFocus()
         end if
         return true
     else if key = "up"
-        if m.gridIdx >= 7
-            m.gridIdx = m.gridIdx - 7
+        if m.gridIdx >= 6
+            m.gridIdx = m.gridIdx - 6
             applyFocus()
             return true
         end if
@@ -1538,21 +1717,21 @@ function genresKeys(key as string) as boolean
         end if
         return true
     else if key = "left"
-        if (m.genreIdx mod 5) > 0
+        if (m.genreIdx mod 4) > 0
             m.genreIdx = m.genreIdx - 1
             applyFocus()
             return true
         end if
         return false
     else if key = "down"
-        if m.genreIdx + 5 < m.genreCounts.Count()
-            m.genreIdx = m.genreIdx + 5
+        if m.genreIdx + 4 < m.genreCounts.Count()
+            m.genreIdx = m.genreIdx + 4
             applyFocus()
         end if
         return true
     else if key = "up"
-        if m.genreIdx >= 5
-            m.genreIdx = m.genreIdx - 5
+        if m.genreIdx >= 4
+            m.genreIdx = m.genreIdx - 4
             applyFocus()
             return true
         end if
