@@ -223,7 +223,15 @@ function reloadHome() as boolean
     return true
 end function
 
+' Stage timing on the debug console: ms since this load began.
+sub homeMark(label as string)
+    if m.homeClock = invalid then return
+    print "[home] "; m.homeClock.TotalMilliseconds(); "ms "; label
+end sub
+
 sub beginLoad()
+    m.homeClock = CreateObject("roTimespan")
+    homeMark("load start")
     record = vaultLoad()
     if record = invalid
         ' No pairing: the shell only starts Home when paired, so
@@ -349,11 +357,13 @@ sub onApiOutcomeField(event as object)
     if task = invalid then return
     tag = task.tag
     outcome = task.outcome
+    homeMark("answer " + tag)
     data = task.data
     ' The raw body rides along for the catalog fingerprint
     ' (hmCatalogBodyHash); onApiResult reads it as m.pendingBody,
     ' set here, synchronously, before the call.
     m.pendingBody = task.response
+    homeMark("copied " + tag)
     m.top.removeChild(task)
     onApiResult(tag, outcome, data)
 end sub
@@ -525,6 +535,7 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
         ' the copies rebuild entirely; continue and layout
         ' still apply from their own results, as Android's do.
         h = hmCatalogBodyHash(m.pendingBody)
+        homeMark("catalog hashed")
         if h <> "" and h = m.catalogHash and m.catalogCache <> invalid
             m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
             m.catalogCacheBase = m.baseUrl
@@ -560,6 +571,7 @@ sub publishLibraries()
 end sub
 
 sub finishLoad()
+    homeMark("finish load")
     m.loading = false
     if m.revoked
         m.top.deviceRevoked = true
@@ -768,6 +780,7 @@ sub startBuild(preserveFocus as boolean)
     m.buildTask = task
     m.buildPreserve = preserveFocus
     m.buildDirty = false
+    homeMark("build task run")
     task.control = "RUN"
 end sub
 
@@ -784,6 +797,7 @@ sub onBuildDone(event as object)
     end if
     m.buildTask = invalid
     m.top.removeChild(task)
+    homeMark("build done")
     if m.revoked then return
     ' one read per field: each read deep-copies the whole catalog
     cat = task.catalogOut
@@ -800,6 +814,7 @@ sub onBuildDone(event as object)
     firstDraw = not m.firstDrawDone
     m.firstDrawDone = true
     drawContent(m.buildPreserve)
+    homeMark("drawn")
     if firstDraw then afterFirstDraw()
     if m.buildDirty then buildContent(m.buildPreserve)
 end sub

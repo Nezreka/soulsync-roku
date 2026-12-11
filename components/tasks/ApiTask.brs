@@ -43,7 +43,9 @@ sub runTaskBody()
 
     path = m.top.path
     if left(path, 1) <> "/" then path = "/" + path
+    clock = CreateObject("roTimespan")
     result = apiHttp(op, base + path, m.top.body, token)
+    fetchMs = clock.TotalMilliseconds()
     ' one line per call on the debug console: the path without its query
     ' (queries can carry search text), the status. never the token
     shown = path
@@ -52,7 +54,7 @@ sub runTaskBody()
     if result = invalid
         print "[api] "; ucase(op); " "; shown; " -> no answer"
     else
-        print "[api] "; ucase(op); " "; shown; " -> "; result.code
+        print "[api] "; ucase(op); " "; shown; " -> "; result.code; " "; fetchMs; "ms "; len(result.body); "b"
     end if
     if result = invalid
         m.pendingOutcome = "unreachable"
@@ -68,10 +70,13 @@ sub runTaskBody()
         m.pendingOutcome = "unauthorized"
     else if result.code >= 200 and result.code < 300
         m.pendingOutcome = "success"
+        clock.Mark()
         parsed = ParseJSON(result.body)
+        parseMs = clock.TotalMilliseconds()
         if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
             m.top.data = parsed
         end if
+        if parseMs >= 100 then print "[api] parse "; shown; " "; parseMs; "ms publish "; clock.TotalMilliseconds() - parseMs; "ms"
     else
         m.pendingOutcome = "http_error"
     end if

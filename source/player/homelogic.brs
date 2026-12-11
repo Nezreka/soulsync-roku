@@ -243,6 +243,66 @@ function hmSortAddedDesc(items as object) as object
     return hmMergeSort(items, "added")
 end function
 
+' The newest k items by addedAt, in exactly the order
+' hmSortAddedDesc gives them (descending, ties keep their input
+' order). A full sort of a real library (9016 movies on
+' Boulder's TV) cost 7.7 s of Home's build, Dec 11 2026, all to
+' show 50 cards: this keeps a small sorted window instead, and
+' walks the list newest-end first (catalogs come oldest first)
+' so nearly every item is turned away with one compare.
+function hmTopAddedDesc(items as object, k as integer) as object
+    n = items.Count()
+    if k <= 0 or n = 0 then return []
+    top = [] ' entries { it, idx }, best first
+    for i = n - 1 to 0 step -1
+        it = items[i]
+        keep = true
+        if top.Count() >= k
+            last = top[top.Count() - 1]
+            c = vxStrCodePointCompare(it.addedAt, last.it.addedAt)
+            ' worse, or tied with a smaller-index (earlier) item: out
+            if c < 0 or (c = 0 and i > last.idx) then keep = false
+        end if
+        if keep
+            ' the slot: after every entry that ranks before it
+            slot = top.Count()
+            while slot > 0
+                prev = top[slot - 1]
+                c = vxStrCodePointCompare(it.addedAt, prev.it.addedAt)
+                if c < 0 or (c = 0 and i > prev.idx) then exit while
+                slot = slot - 1
+            end while
+            top.Push(invalid)
+            j = top.Count() - 1
+            while j > slot
+                top[j] = top[j - 1]
+                j = j - 1
+            end while
+            top[slot] = { it: it, idx: i }
+            if top.Count() > k then top.Pop()
+        end if
+    end for
+    out = []
+    for each e in top
+        out.Push(e.it)
+    end for
+    return out
+end function
+
+' The first `want` of hmCopiesMovies / hmCopiesShows over the
+' newest-first list, without sorting the whole list: a window a
+' little larger than `want`, widened when copies collapse it.
+function hmTopAddedCopies(copies as object, items as object, want as integer, isMovie as boolean) as object
+    k = want + 10
+    while true
+        top = hmTopAddedDesc(items, k)
+        if isMovie then deduped = hmCopiesMovies(copies, top) else deduped = hmCopiesShows(copies, top)
+        if deduped.Count() >= want or top.Count() >= items.Count() then return hmTake(deduped, want)
+        k = k * 2
+    end while
+    return []
+end function
+
 function hmSortRatingDesc(items as object) as object
     return hmMergeSort(items, "rating")
 end function
@@ -2505,7 +2565,11 @@ function hmBuildShelves(layout as object, ctx as object) as object
         showIds[s.idStr] = true
     end for
 
+    ' TIMING PROBE (Dec 11 2026): per-row cost on the debug console
+    rowClock = CreateObject("roTimespan")
+    print "[home] catalog movies "; catalog.movies.Count(); " shows "; catalog.shows.Count(); " recentEps "; catalog.recentEpisodes.Count()
     for each row in layout.rows
+        if rowClock <> invalid then rowClock.Mark()
         if row.on
         rowId = row.id
         parsed = hmLibParse(rowId)
@@ -2550,18 +2614,18 @@ function hmBuildShelves(layout as object, ctx as object) as object
             end for
             if cards.Count() > 0 then out.Push(hmShelf("continue", "Continue Watching", "poster", cards))
         else if rowId = "recent-movies"
-            sorted = hmCopiesMovies(copies, hmSortAddedDesc(catalog.movies))
+            sorted = hmTopAddedCopies(copies, catalog.movies, 50, true)
             cards = []
-            for each mv in hmTake(sorted, 50)
+            for each mv in sorted
                 badge = ""
                 if hmMovieHas4k(copies, mv.id, mv.idStr) then badge = "4K"
                 cards.Push(hmMovieSpotCard(base, copies, watched, "recent-m", mv, mv.progress, badge))
             end for
             if cards.Count() > 0 then out.Push(hmShelf("recent-movies", "Recently Added in Movies", "poster", cards))
         else if rowId = "recent-shows"
-            sorted = hmCopiesShows(copies, hmSortAddedDesc(catalog.shows))
+            sorted = hmTopAddedCopies(copies, catalog.shows, 50, false)
             cards = []
-            for each s in hmTake(sorted, 50)
+            for each s in sorted
                 badge = ""
                 if hmShowHas4k(copies, s.id, s.idStr) then badge = "4K"
                 cards.Push(hmShowSpotCard(base, "recent-s", s, "", -1.0, badge))
@@ -2818,11 +2882,14 @@ function hmBuildShelves(layout as object, ctx as object) as object
             ' below replace "because" on TV.
         end if
         end if
+        if rowClock <> invalid and row.on then print "[home] row "; row.id; " "; rowClock.TotalMilliseconds(); "ms"
     end for
 
+    if rowClock <> invalid then rowClock.Mark()
     for each shelf in hmBecauseShelves(base, catalog, copies, ctx.continueItems)
         out.Push(shelf)
     end for
+    if rowClock <> invalid then print "[home] row because "; rowClock.TotalMilliseconds(); "ms"
     return out
 end function
 
