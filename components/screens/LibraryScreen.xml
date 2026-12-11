@@ -2,10 +2,13 @@
 <!-- LibraryScreen: one component serving the Movies page,
      the TV Shows page and every per-library page, as
      TvCinemaBrowseScaffold serves all three on Android.
-     Static chrome only: the canvas, the header (title, count,
-     mode tabs), the clock pill, and the groups the .brs fills
-     per mode (discover stage + shelves, filter pills + grid,
-     collection rows, genre tiles). -->
+     Static chrome only: the full-bleed 1920 canvas, the
+     backdrop group, the content group, the header group
+     (title, count, mode pills — built by the .brs at real
+     text metrics), the loading spinner, and the clock
+     group (the pill is built by the .brs). The screen sits
+     in MainScene's full-bleed map: the 1920 frame at the
+     156 px gutter, no sidebar offset. -->
 <component name="LibraryScreen" extends="Group">
   <interface>
     <!-- "movie" or "show" -->
@@ -23,25 +26,16 @@
     <function name="startLibrary" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
     <Group id="bgGroup" />
     <Group id="contentGroup" />
-    <Group id="headerGroup">
-      <Label id="titleLabel" translation="[117,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Label id="countLabel" translation="[0,32]" width="300" height="26" color="0xFFFFFF8F" font="font:SmallSystemFont" text="" />
-      <Group id="tabsGroup" translation="[117,68]" />
-    </Group>
+    <Group id="headerGroup" />
+    <!-- Android has no skeleton on this page: one centered
+         spinner covers the catalog build's wait -->
     <Group id="loadingGroup">
-      <Rectangle translation="[117,150]" width="1199" height="420" color="0x14141CFF" />
-      <Rectangle translation="[117,640]" width="210" height="24" color="0x14141CFF" />
-      <Rectangle translation="[117,680]" width="197" height="294" color="0x14141CFF" />
-      <Rectangle translation="[341,680]" width="197" height="294" color="0x14141CFF" />
-      <Rectangle translation="[565,680]" width="197" height="294" color="0x14141CFF" />
+      <BusySpinner id="loadSpinner" translation="[928, 508]" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="LibraryScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -59,6 +53,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

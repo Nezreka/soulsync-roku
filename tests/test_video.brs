@@ -861,4 +861,35 @@ sub tvTestPills()
     tvEq("clear pill appears when active", lastPill.id, "clear")
     tvEq("busy watch pill label", busyPills[2].label, "Watched")
     tvCheck("busy watch pill selected", busyPills[2].selected)
+
+    ' ---- the page layout (PageShelves): hub row map,
+    ' default rows, arrangedHub ordering
+    mmap = vdHubRowMap("movies")
+    tvEq("movies hub maps edge to thrills", mmap["edge"], "thrills")
+    tvEq("movies hub maps gems to top-rated", mmap["gems"], "top-rated")
+    tvEq("movies hub maps feelgood", mmap["feelgood"], "feel-good")
+    tmap = vdHubRowMap("tv")
+    tvEq("tv hub maps new-eps", tmap["new-eps"], "new-episodes")
+    tvEq("tv hub maps acclaimed-tv", tmap["acclaimed-tv"], "acclaimed")
+    tvEq("unknown page has no hub map", vdHubRowMap("home").Count(), 0)
+    mrows = vdPageDefaultRows("movies")
+    tvEq("movies default rows count", mrows.Count(), 12)
+    tvEq("movies default first row", mrows[0].id, "continue")
+    tvCheck("movies default rows all on", mrows[0].on and mrows[11].on)
+    tvEq("tv default rows count", vdPageDefaultRows("tv").Count(), 13)
+    hubShelves = [vdShelfAA("new-releases", "New", "", []), vdShelfAA("recent", "Recent", "", []), vdShelfAA("top-10", "Top", "", []), vdShelfAA("mini", "Mini", "", [])]
+    unarranged = vdArrangedHubShelves(hubShelves, "movies", [], false)
+    tvEq("unarranged keeps count", unarranged.Count(), 4)
+    tvEq("unarranged keeps order", unarranged[0].id, "new-releases")
+    layoutRows = [{ id: "recent", style: "standard", on: true }, { id: "new-releases", style: "standard", on: true }, { id: "top-10", style: "standard", on: false }]
+    arranged = vdArrangedHubShelves(hubShelves, "movies", layoutRows, true)
+    tvEq("arranged drops off rows", arranged.Count(), 3)
+    tvEq("arranged follows row order 1", arranged[0].id, "recent")
+    tvEq("arranged follows row order 2", arranged[1].id, "new-releases")
+    tvEq("arranged unmapped shelves last", arranged[2].id, "mini")
+    tvShelves = [vdShelfAA("acclaimed-tv", "Acclaimed", "", []), vdShelfAA("new-eps", "New Eps", "", [])]
+    tvRows = [{ id: "new-episodes", style: "wide", on: true }, { id: "acclaimed", style: "standard", on: true }]
+    tvArranged = vdArrangedHubShelves(tvShelves, "tv", tvRows, true)
+    tvEq("tv arranged order 1", tvArranged[0].id, "new-eps")
+    tvEq("tv arranged order 2", tvArranged[1].id, "acclaimed-tv")
 end sub

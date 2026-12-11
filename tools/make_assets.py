@@ -149,6 +149,10 @@ MASKS = (
     # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
     # disc (164 dp) — full circles, radius = half the side
     (136, 136, 68), (276, 276, 138), (292, 292, 146), (300, 300, 150), (328, 328, 164),
+    # library browse (TvCinemaVideoBrowse): the poster tile
+    # (132x196 dp, r 11) and the collection row's mini posters
+    # (46x68 dp, r 7)
+    (264, 392, 22), (92, 136, 14),
 )
 
 

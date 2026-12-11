@@ -1474,6 +1474,94 @@ function vdShelfAA(id as string, title as string, subtitle as string, cards as o
     return { id: id, title: title, subtitle: subtitle, cards: cards }
 end function
 
+' ------------------------------------------------------------ page layout (PageShelves / PageRows)
+' The page-layout contract (core/player/page_layout.py, the
+' same mechanism as Home's layout): a profile can arrange a
+' browse page's rows per device or shared. The TV hubs fetch
+' theirs with page keys "movies" / "tv" (TvCinemaVideoBrowse
+' calls rememberPageRows(api, "movies" | "tv") — including
+' for per-library pages, whose hubs share the page's layout).
+
+' PageShelves.TV_HUB_ROWS: which page row each of the TV
+' hubs' own shelves is. Shelves absent here (the binges, the
+' per-network shelves) are no row of the page.
+function vdHubRowMap(page as string) as object
+    if page = "movies"
+        return {
+            "new-releases": "new-releases", "recent": "recent", "top-10": "top-10",
+            "collections": "collections", "acclaimed": "acclaimed", "edge": "thrills",
+            "feelgood": "feel-good", "quick": "quick-watches", "epics": "epics",
+            "gems": "top-rated", "classics": "classics"
+        }
+    end if
+    if page = "tv"
+        return {
+            "new-eps": "new-episodes", "recent": "recent", "top-10": "top-10",
+            "collections": "collections", "acclaimed-tv": "acclaimed",
+            "comfort-tv": "comfort", "prestige-tv": "drama-scifi"
+        }
+    end if
+    return {}
+end function
+
+' PageShelves.DEFAULT_ROWS for the two video pages: the rows
+' a page shows before anyone has arranged it (PageRowsState
+' starts from these; they only drive arrangedHub in the
+' arranged-with-no-rows edge — until a page is arranged, the
+' hub's own order stands regardless).
+function vdPageDefaultRows(page as string) as object
+    ids = []
+    if page = "movies"
+        ids = ["continue", "recommended", "recent", "recommended-add", "more-like", "top-rated", "genres", "popular", "in-theaters", "coming-soon", "top-all-time", "rediscover"]
+    else if page = "tv"
+        ids = ["continue", "new-episodes", "recommended", "recent", "recommended-add", "more-like", "top-rated", "genres", "popular", "airing-today", "on-the-air", "top-all-time", "rediscover"]
+    end if
+    out = []
+    for each id in ids
+        style = "standard"
+        if id = "continue" or id = "new-episodes" then style = "wide"
+        out.Push({ id: id, style: style, on: true })
+    end for
+    return out
+end function
+
+' PageShelves.arrangedHub: the order a TV hub's own shelves
+' take under the page layout. Until someone has arranged the
+' page (arranged false) the hub's own order stands. Once
+' arranged, the page's rows decide: a shelf whose row is off
+' (or absent from the on rows) is gone, the rest follow the
+' rows' order, and shelves that are no row of the page keep
+' their order after them.
+function vdArrangedHubShelves(shelves as object, page as string, layoutRows as object, arranged as boolean) as object
+    if not arranged then return shelves
+    rowOf = vdHubRowMap(page)
+    if rowOf.Count() = 0 then return shelves
+    byRow = {}
+    unmapped = []
+    for each shelf in shelves
+        rid = ""
+        if rowOf.DoesExist(shelf.id) then rid = rowOf[shelf.id]
+        if rid = ""
+            unmapped.Push(shelf)
+        else
+            if not byRow.DoesExist(rid) then byRow[rid] = []
+            byRow[rid].Push(shelf)
+        end if
+    end for
+    out = []
+    for each row in layoutRows
+        if row.on and byRow.DoesExist(row.id)
+            for each shelf in byRow[row.id]
+                out.Push(shelf)
+            end for
+        end if
+    end for
+    for each shelf in unmapped
+        out.Push(shelf)
+    end for
+    return out
+end function
+
 ' pickUnique: candidates not yet seen, taken to the limit, and
 ' marked seen — one title in at most one shelf.
 function vdPickUnique(candidates as object, limit as integer, seen as object) as object
