@@ -259,7 +259,7 @@ sub startPlayer()
     if scene <> invalid and scene.presenceSessionId <> invalid and scene.presenceSessionId <> ""
         m.sessionId = scene.presenceSessionId
     else
-        m.sessionId = pbPresenceSessionId(GetRandomUUID())
+        m.sessionId = pbPresenceSessionId(CreateObject("roDeviceInfo").GetRandomUUID())
         if scene <> invalid then scene.presenceSessionId = m.sessionId
     end if
     if m.eqPrefs = invalid then m.eqPrefs = dpLoad()

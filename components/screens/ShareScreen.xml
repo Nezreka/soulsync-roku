@@ -36,4 +36,21 @@
     </Group>
   </children>
   <script type="text/brightscript" uri="ShareScreen.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sharelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

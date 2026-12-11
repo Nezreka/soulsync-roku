@@ -1477,8 +1477,8 @@ sub renderWatchlist()
         return
     end if
     chips = []
-    for each tab in utWatchlistTabs(m.wlItems)
-        chips.Push({ label: tab.label, selected: m.wlTab = tab.key, action: "wtab", data: tab.key })
+    for each wt in utWatchlistTabs(m.wlItems)
+        chips.Push({ label: wt.label, selected: m.wlTab = wt.key, action: "wtab", data: wt.key })
     end for
     usAddChips(chips)
     sortLbl = "Recently added"

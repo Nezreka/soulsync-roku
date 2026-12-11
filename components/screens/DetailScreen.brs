@@ -233,7 +233,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             fetched = (outcome = "success" and data <> invalid)
             prog = { has: false, positionSeconds: 0.0, finished: false }
             if fetched then prog = vdParseProgress(data)
-            parts = split(key, ":")
+            parts = key.Split(":")
             if m.top.kind = "movie"
                 m.heroResumeMs = 0&
                 if fetched then m.heroResumeMs = vdResumeFromProgress(prog, 0&)

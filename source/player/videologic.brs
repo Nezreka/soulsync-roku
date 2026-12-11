@@ -232,8 +232,8 @@ end function
 function vdParseNextUp(raw as dynamic) as object
     if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
     sNum = hmIntOrInvalid(raw.season_number)
-    eNum = hmIntOrInvalid(raw.episode_number)
-    if sNum = invalid or eNum = invalid then return invalid
+    nextEpNum = hmIntOrInvalid(raw.episode_number)
+    if sNum = invalid or nextEpNum = invalid then return invalid
     ' ShowNextUp.view_offset_ms is a plain Long in
     ' PlayerModels.kt: a fractional (or otherwise non-integer)
     ' wire value throws in kotlinx, so it fails here too
@@ -253,7 +253,7 @@ function vdParseNextUp(raw as dynamic) as object
     return {
         episodeId: hmIntOrDef(raw.episode_id, 0),
         seasonNumber: sNum,
-        episodeNumber: eNum,
+        episodeNumber: nextEpNum,
         resume: hmBoolOrDef(raw.resume, false),
         viewOffsetMs: offMs
     }

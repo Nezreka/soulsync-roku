@@ -11,7 +11,7 @@
     <!-- this device's remembered start point for the
          party (PartyStartPoints, owned by the shell);
          -1 when there is none -->
-    <field id="startAtSec" type="double" value="-1" />
+    <field id="startAtSec" type="time" value="-1" />
     <!-- the active profile theme AA (theme.brs), set by the shell -->
     <field id="themeData" type="assocarray" onChange="onThemeData" />
     <!-- a 401 with a revocation marker on a call that maps
@@ -69,4 +69,22 @@
     </Group>
   </children>
   <script type="text/brightscript" uri="PartyRoomScreen.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/partylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

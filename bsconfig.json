@@ -1,0 +1,12 @@
+{
+  "rootDir": ".",
+  "files": ["manifest", "source/**/*.brs", "components/**/*.brs", "components/**/*.xml", "images/**/*"],
+  "createPackage": false,
+  "stagingDir": "build/staging",
+  "retainStagingDir": false,
+  "diagnosticFilters": [
+    { "src": "source/connect/codecs.brs", "codes": [1140] },
+    { "src": "source/connect/ed25519.brs", "codes": [1140] },
+    { "codes": [1104] }
+  ]
+}
