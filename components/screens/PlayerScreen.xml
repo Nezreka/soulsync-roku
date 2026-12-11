@@ -18,7 +18,8 @@
     <!-- the active profile theme AA (theme.brs), set by the shell -->
     <field id="themeData" type="assocarray" onChange="onThemeData" />
     <!-- the shell's PlayerSettings AA (settingslogic's parse):
-         autoplay_next / still_watching_after / ask_resume -->
+         autoplay_next / still_watching_after / ask_resume /
+         skip_intro / skip_credits / skip_recap -->
     <field id="settingsData" type="assocarray" />
     <!-- a 401 with a revocation marker on any call: the shell unpairs -->
     <field id="deviceRevoked" type="boolean" value="false" />
@@ -113,6 +114,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>
