@@ -241,7 +241,7 @@ sub buildHeader()
     brand.loadWidth = 84
     brand.loadHeight = 84
     brand.loadDisplayMode = "scaleToFit"
-    brand.uri = "pkg:/images/icon_side_hd.png"
+    brand.uri = "pkg:/images/logo_mark.png"
     m.headerGroup.appendChild(brand)
     name = makeLabel(96, 34, 230, 38, m.serverName, "font:MediumBoldSystemFont", "0xFFFFFFFF")
     m.headerGroup.appendChild(name)
@@ -409,7 +409,7 @@ sub buildPill()
     brand.loadWidth = 72
     brand.loadHeight = 72
     brand.loadDisplayMode = "scaleToFit"
-    brand.uri = "pkg:/images/icon_side_hd.png"
+    brand.uri = "pkg:/images/logo_mark.png"
     m.pillGroup.appendChild(brand)
     y = y + 36 + 21
     if hasAvatar

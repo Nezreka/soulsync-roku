@@ -33,7 +33,7 @@
       <Rectangle translation="[540,300]" width="840" height="480" color="0xFA141828" />
       <Poster id="exitBrand" translation="[925,336]" width="70" height="70"
               loadWidth="140" loadHeight="140" loadDisplayMode="scaleToFit"
-              uri="pkg:/images/icon_side_hd.png" />
+              uri="pkg:/images/logo_mark.png" />
       <Label translation="[540,436]" width="840" height="52" horizAlign="center"
              vertAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont"
              text="Exit SoulSync?" />

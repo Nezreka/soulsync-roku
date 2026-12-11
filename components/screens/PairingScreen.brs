@@ -135,6 +135,14 @@ sub init()
     m.unlockBtnLabel = m.top.findNode("unlockBtnLabel")
 
     m.pairedSpinner = m.top.findNode("pairedSpinner")
+    ' a BusySpinner draws nothing until its poster has an image
+    for each sp in [m.continueSpinner, m.matchesSpinner, m.profileSpinner, m.pairedSpinner]
+        if sp <> invalid
+            sp.poster.uri = "pkg:/images/spinner.png"
+            sp.poster.width = 56
+            sp.poster.height = 56
+        end if
+    end for
 
     ' State (mirrors PairingStep in PairingViewModel.kt)
     m.state = "code"          ' code | fingerprint | profiles | paired
@@ -224,7 +232,7 @@ sub refreshLocalFoundLabel()
     ' is untouched by the link flow).
     if m.localFoundLabel = invalid then return
     if m.localServer <> invalid and not m.fromLink
-        m.localFoundLabel.text = "Found SoulSync on this network · " + m.localServer.fingerprint
+        m.localFoundLabel.text = "Found SoulSync on this network · " + groupCode(ucase(m.localServer.fingerprint))
         m.localFoundLabel.visible = true
     else
         m.localFoundLabel.visible = false
@@ -350,10 +358,10 @@ sub refreshStyles()
         m.unlockBtnBg.color = "0x1DB954FF"
     end if
     if m.cancelBtn.hasFocus()
-        m.cancelBtnBg.color = "0x2A2A2AFF"
+        m.cancelBtnBg.color = "0x3A3A52FF"
         m.cancelBtnLabel.color = "0xF4F5F7FF"
     else
-        m.cancelBtnBg.color = "0x1E1E2EFF"
+        m.cancelBtnBg.color = "0x2A2A3CFF"
         m.cancelBtnLabel.color = "0xB3B3B3FF"
     end if
 
