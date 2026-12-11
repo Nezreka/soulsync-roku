@@ -1082,10 +1082,22 @@ end function
 '                  desc, score desc, addedAt desc
 '   "count"      — wrappers {k = -count, idx}: count desc
 '   "filter"     — sortables (see vdSortableCmp), ctx = the filter
+'   "strkey"     — wrappers {s (string), idx}: s asc (the
+'                  franchise rail's year order)
+'   "maker"      — wrappers {score, year, idx}: rating desc,
+'                  then year desc (the discovery maker rail)
 function vdCmp(a as object, b as object, mode as string, ctx as object) as integer
     c = 0
     if mode = "intkey" or mode = "count"
         if a.k < b.k then c = -1 else if a.k > b.k then c = 1
+    else if mode = "strkey"
+        if a.s < b.s then c = -1 else if a.s > b.s then c = 1
+    else if mode = "maker"
+        if a.score <> b.score
+            if a.score > b.score then c = -1 else c = 1
+        else if a.year <> b.year
+            if a.year > b.year then c = -1 else c = 1
+        end if
     else if mode = "score"
         if a.score > b.score then c = -1 else if a.score < b.score then c = 1
     else if mode = "added"
@@ -3523,6 +3535,880 @@ function vdCollectionMembers(catalog as object, collection as object, base as st
         if isMovie then poster = hmMoviePosterW(base, item.id, 342) else poster = hmShowPosterW(base, item.id, 342)
         out.Push({ id: item.id, idStr: item.idStr, title: item.title, subtitle: subt, poster: poster })
         end for
+    end for
+    return out
+end function
+
+' ============================================================ cinema detail:
+' the fetches the detail page never made — extras, versions, the
+' ratings subsystem — plus StarMath and the discovery rail builder.
+' Translations of PlayerModels.kt (TitleExtras / TitleVideo /
+' TitleReview / ExtraTitle / FranchiseCollection / TitleVersion),
+' RatingsModels.kt (TitleRating / ServerScore / Review /
+' ReviewsPage), RatingsLogic.kt (StarMath), PlayVersion.kt (the
+' version labels) and VideoDiscoveryAndIssues.kt
+' (rememberRelatedDiscoveryRails) at Android main dece11d.
+' Sentinel conventions match the file's: absent string "",
+' absent number -1 / -1.0, absent object invalid, absent
+' library id -1 (ExtraTitle.library_id is null on the wire for
+' an unowned title). One deliberate leniency: a malformed item
+' inside an extras list is skipped, where Android's strict
+' decode would fail the whole extras fetch — one bad similar
+' title should not cost the page its trailer.
+
+' ------------------------------------------------------------ extras
+
+function vdParseExtraTitle(el as dynamic) as object
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return invalid
+    title = hmPrimStr(el.title)
+    if title = "" then return invalid
+    kind = hmPrimStr(el.kind)
+    if kind = "" then kind = "movie"
+    yearText = ""
+    if el.DoesExist("year") and el.year <> invalid
+        ys = hmPrimStr(el.year)
+        if ys <> "" and ys <> "null" then yearText = ys
+    end if
+    libId = -1
+    lv = hmIntOrInvalid(el.library_id)
+    if lv <> invalid then libId = lv
+    return { title: title, tmdbId: hmIntOrDef(el.tmdb_id, 0), kind: kind, poster: hmPrimStr(el.poster), yearText: yearText, libraryId: libId }
+end function
+
+function vdParseExtraTitles(list as dynamic) as object
+    out = []
+    if list = invalid or rkType(list) <> "roArray" then return out
+    for each el in list
+        t = vdParseExtraTitle(el)
+        if t <> invalid then out.Push(t)
+    end for
+    return out
+end function
+
+function vdEmptyExtras() as object
+    return { hasTrailer: false, trailerKey: "", trailerName: "", videos: [], reviews: [], keywords: [], recommendations: [], similar: [], hasCollection: false, collection: { id: 0, name: "", poster: "", items: [] } }
+end function
+
+function vdParseTitleExtras(data as dynamic) as object
+    out = vdEmptyExtras()
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("trailer") and data.trailer <> invalid and rkType(data.trailer) = "roAssociativeArray"
+        tk = hmPrimStr(data.trailer.key)
+        if tk <> ""
+            out.hasTrailer = true
+            out.trailerKey = tk
+            out.trailerName = hmPrimStr(data.trailer.name)
+        end if
+    end if
+    if data.DoesExist("videos") and rkType(data.videos) = "roArray"
+        for each vel in data.videos
+            if rkType(vel) = "roAssociativeArray"
+                vk = hmPrimStr(vel.key)
+                if vk <> "" then out.videos.Push({ key: vk, name: hmPrimStr(vel.name), vtype: hmPrimStr(vel.type) })
+            end if
+        end for
+    end if
+    if data.DoesExist("reviews") and rkType(data.reviews) = "roArray"
+        for each rel in data.reviews
+            rv = vdParseTitleReview(rel)
+            if rv <> invalid then out.reviews.Push(rv)
+        end for
+    end if
+    ' the older single-review field, used when the list is empty
+    if out.reviews.Count() = 0 and data.DoesExist("review") and data.review <> invalid
+        rv = vdParseTitleReview(data.review)
+        if rv <> invalid then out.reviews.Push(rv)
+    end if
+    if data.DoesExist("keywords") and rkType(data.keywords) = "roArray"
+        for each kw in data.keywords
+            ks = hmPrimStr(kw)
+            if ks <> "" then out.keywords.Push(ks)
+        end for
+    end if
+    out.recommendations = vdParseExtraTitles(data.recommendations)
+    out.similar = vdParseExtraTitles(data.similar)
+    if data.DoesExist("collection") and data.collection <> invalid and rkType(data.collection) = "roAssociativeArray"
+        col = data.collection
+        out.hasCollection = true
+        out.collection = { id: hmIntOrDef(col.id, 0), name: hmPrimStr(col.name), poster: hmPrimStr(col.poster), items: vdParseExtraTitles(col.items) }
+    end if
+    return out
+end function
+
+function vdParseTitleReview(el as dynamic) as object
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return invalid
+    author = hmPrimStr(el.author)
+    if author = "" then author = "Anonymous"
+    rating = -1.0
+    rv = hmFloatOrInvalid(el.rating)
+    if rv <> invalid then rating = rv
+    return { author: author, content: hmPrimStr(el.content), rating: rating, created: hmPrimStr(el.created), avatar: hmPrimStr(el.avatar) }
+end function
+
+' The Trailers & Extras type line (TvDetailParts'
+' videoTypeLabel): "Behind the Scenes" reads "Behind the
+' scenes"; an absent type reads "Video".
+function vdVideoTypeLabel(vtype as string) as string
+    if vtype = "Behind the Scenes" then return "Behind the scenes"
+    if vtype = "" then return "Video"
+    return vtype
+end function
+
+' The More Like This list (TvCinemaDetailScreens):
+' recommendations + similar, first wins per tmdb id, max 18.
+function vdSimilarList(extras as object) as object
+    out = []
+    if extras = invalid then return out
+    seen = {}
+    for each t in extras.recommendations
+        key = iplIntStr(t.tmdbId)
+        if not seen.DoesExist(key)
+            seen[key] = true
+            out.Push(t)
+        end if
+    end for
+    for each t in extras.similar
+        key = iplIntStr(t.tmdbId)
+        if not seen.DoesExist(key)
+            seen[key] = true
+            out.Push(t)
+        end if
+    end for
+    if out.Count() > 18
+        trimmed = []
+        for i = 0 to 17
+            trimmed.Push(out[i])
+        end for
+        out = trimmed
+    end if
+    return out
+end function
+
+' ------------------------------------------------------------ versions
+
+function vdParseTitleVersions(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("versions") or rkType(data.versions) <> "roArray" then return out
+    for each vel in data.versions
+        if rkType(vel) = "roAssociativeArray"
+            sizeBytes = -1.0
+            sv = hmFloatOrInvalid(vel.size_bytes)
+            if sv <> invalid then sizeBytes = sv
+            channels = -1.0
+            cv = hmFloatOrInvalid(vel.audio_channels)
+            if cv <> invalid then channels = cv
+            out.Push({
+                itemId: hmIntOrDef(vel.item_id, 0), fileId: hmIntOrDef(vel.file_id, 0),
+                height: hmIntOrDef(vel.height, -1), resolution: hmPrimStr(vel.resolution),
+                videoCodec: hmPrimStr(vel.video_codec), audioCodec: hmPrimStr(vel.audio_codec),
+                dynamicRange: hmPrimStr(vel.dynamic_range), audioChannels: channels,
+                atmos: hmBoolStrict(vel.atmos), edition: hmPrimStr(vel.edition),
+                sizeBytes: sizeBytes, library: hmPrimStr(vel.library), fileName: hmPrimStr(vel.file_name)
+                })
+        end if
+    end for
+    return out
+end function
+
+function vdPrettyRange(r as string) as string
+    lr = lcase(r)
+    if lr = "dv" or lr = "dolby vision" or lr = "dovi" then return "Dolby Vision"
+    if lr = "hdr10+" or lr = "hdr10plus" then return "HDR10+"
+    if lr = "hdr" or lr = "hdr10" then return "HDR10"
+    if lr = "hlg" then return "HLG"
+    return ucase(r)
+end function
+
+function vdVersionAudioWords(v as object) as string
+    layout = ""
+    if v.audioChannels >= 0
+        ch = int(v.audioChannels)
+        if ch = 8 then layout = "7.1"
+        if ch = 6 then layout = "5.1"
+        if ch = 2 then layout = "Stereo"
+        if ch = 1 then layout = "Mono"
+        if layout = "" then layout = iplIntStr(ch) + "ch"
+    end if
+    codec = ucase(v.audioCodec)
+    if v.atmos
+        if layout <> "" then return "Atmos " + layout
+        return "Atmos"
+    end if
+    if layout <> "" and codec <> "" then return codec + " " + layout
+    if layout <> "" then return layout
+    return codec
+end function
+
+' "4K · Dolby Vision · Atmos 7.1" (PlayVersion.versionHeadline)
+function vdVersionHeadline(v as object) as string
+    parts = []
+    if v.height >= 2000
+        parts.Push("4K")
+    else if v.height > 0
+        parts.Push(iplIntStr(v.height) + "p")
+    else if v.resolution <> ""
+        parts.Push(v.resolution)
+    end if
+    dr = v.dynamicRange
+    if dr <> "" and lcase(dr) <> "sdr" then parts.Push(vdPrettyRange(dr))
+    aw = vdVersionAudioWords(v)
+    if aw <> "" then parts.Push(aw)
+    if v.videoCodec <> "" then parts.Push(ucase(v.videoCodec))
+    return hmJoinParts(parts, "  ·  ")
+end function
+
+' "4K Movies · 58.2 GB · Extended Edition"
+' (PlayVersion.versionDetail; the file name when nothing else)
+function vdVersionDetail(v as object) as string
+    parts = []
+    if v.library <> "" then parts.Push(v.library)
+    if v.sizeBytes > 0
+        gb = v.sizeBytes / 1000000000.0
+        parts.Push(hmFormatRating1(gb) + " GB")
+    end if
+    if v.edition <> "" then parts.Push(v.edition)
+    out = hmJoinParts(parts, "  ·  ")
+    if out = "" then out = v.fileName
+    return out
+end function
+
+' ------------------------------------------------------------ ratings
+
+function vdParseServerScore(el as dynamic) as object
+    out = { average: -1.0, count: 0, distribution: {} }
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return out
+    av = hmFloatOrInvalid(el.average)
+    if av <> invalid then out.average = av
+    out.count = hmIntOrDef(el.count, 0)
+    if el.DoesExist("distribution") and rkType(el.distribution) = "roAssociativeArray"
+        for each k in el.distribution
+            out.distribution[k] = hmIntOrDef(el.distribution[k], 0)
+        end for
+    end if
+    return out
+end function
+
+function vdParseRateCan(el as dynamic) as object
+    out = { rate: false, review: false, words: false, moderate: false }
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return out
+    out.rate = hmBoolStrict(el.rate)
+    out.review = hmBoolStrict(el.review)
+    out.words = hmBoolStrict(el.words)
+    out.moderate = hmBoolStrict(el.moderate)
+    return out
+end function
+
+' GET /api/player/ratings/{kind}/{id} (RatingsApiClient's
+' TitleRating): my stars (-1.0 = none), the server score, the
+' review count, and what this profile may do.
+function vdParseTitleRating(data as dynamic) as object
+    out = { hasRating: false, rating: -1.0, server: vdParseServerScore(invalid), reviews: 0, can: vdParseRateCan(invalid) }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    rv = hmFloatOrInvalid(data.rating)
+    if rv <> invalid
+        out.hasRating = true
+        out.rating = rv
+    end if
+    out.server = vdParseServerScore(data.server)
+    out.reviews = hmIntOrDef(data.reviews, 0)
+    out.can = vdParseRateCan(data.can)
+    return out
+end function
+
+function vdParseReviewProfile(el as dynamic) as object
+    out = { name: "", avatarColor: "", avatarUrl: "" }
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return out
+    out.name = hmPrimStr(el.name)
+    out.avatarColor = hmPrimStr(el.avatar_color)
+    out.avatarUrl = hmPrimStr(el.avatar_url)
+    return out
+end function
+
+function vdParseReviewReply(el as dynamic) as object
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return invalid
+    createdAt = -1.0
+    cv = hmFloatOrInvalid(el.created_at)
+    if cv <> invalid then createdAt = cv
+    prof = vdParseReviewProfile(el.profile)
+    return { id: hmPrimStr(el.id), profileId: hmIntOrDef(el.profile_id, 0), profileName: prof.name, avatarColor: prof.avatarColor, avatarUrl: prof.avatarUrl, body: hmPrimStr(el.body), mine: hmBoolStrict(el.mine), createdAt: createdAt }
+end function
+
+function vdParseServerReview(el as dynamic) as object
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return invalid
+    rating = -1.0
+    rv = hmFloatOrInvalid(el.rating)
+    if rv <> invalid then rating = rv
+    createdAt = -1.0
+    cv = hmFloatOrInvalid(el.created_at)
+    if cv <> invalid then createdAt = cv
+    editedAt = -1.0
+    ev = hmFloatOrInvalid(el.edited_at)
+    if ev <> invalid then editedAt = ev
+    prof = vdParseReviewProfile(el.profile)
+    replies = []
+    if el.DoesExist("replies") and rkType(el.replies) = "roArray"
+        for each rel in el.replies
+            rp = vdParseReviewReply(rel)
+            if rp <> invalid then replies.Push(rp)
+        end for
+    end if
+    helpful = 0
+    hv = hmIntOrInvalid(el.helpful)
+    if hv <> invalid then helpful = hv
+    return {
+        id: hmPrimStr(el.id), profileId: hmIntOrDef(el.profile_id, 0),
+        profileName: prof.name, avatarColor: prof.avatarColor, avatarUrl: prof.avatarUrl,
+        body: hmPrimStr(el.body), spoiler: hmBoolStrict(el.spoiler), shared: hmBoolStrict(el.shared),
+        mine: hmBoolStrict(el.mine), createdAt: createdAt, editedAt: editedAt,
+        rating: rating, helpful: helpful, myHelpful: hmBoolStrict(el.my_helpful),
+        friend: hmBoolStrict(el.friend), replies: replies
+        }
+end function
+
+' GET /api/player/reviews/{kind}/{id}?sort=... (ReviewsPage)
+function vdParseReviewsPage(data as dynamic) as object
+    out = { mine: invalid, reviews: [], total: 0, hasRating: false, rating: -1.0, server: vdParseServerScore(invalid), can: vdParseRateCan(invalid) }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("mine") and data.mine <> invalid
+        out.mine = vdParseServerReview(data.mine)
+    end if
+    if data.DoesExist("reviews") and rkType(data.reviews) = "roArray"
+        for each rel in data.reviews
+            rv = vdParseServerReview(rel)
+            if rv <> invalid then out.reviews.Push(rv)
+        end for
+    end if
+    out.total = hmIntOrDef(data.total, 0)
+    rv2 = hmFloatOrInvalid(data.rating)
+    if rv2 <> invalid
+        out.hasRating = true
+        out.rating = rv2
+    end if
+    out.server = vdParseServerScore(data.server)
+    out.can = vdParseRateCan(data.can)
+    return out
+end function
+
+' ReviewPowers.showSection: the guest with nothing to read
+' gets no section at all.
+function vdShowReviewsSection(page as object) as boolean
+    if page = invalid then return false
+    empty = page.reviews.Count() = 0 and page.mine = invalid and page.server.count <= 0
+    return not (empty and not page.can.review)
+end function
+
+' ------------------------------------------------------------ StarMath
+' RatingsLogic.kt's StarMath, function for function. The star
+' glyph Android draws as text cannot ride the port's Roboto
+' subset (no U+2605), so the words here carry the number only
+' and the screens draw the star icon beside them — the Rate
+' button does the same on Android (its label strips the star,
+' the icon carries it).
+
+function vdStarHalves() as object
+    return ["0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "4.5", "5"]
+end function
+
+' how full star i (0 to 4) is for value: 0, 0.5 or 1
+function vdStarFill(value as float, i as integer) as float
+    f = value - i
+    if f < 0.0 then f = 0.0
+    if f > 1.0 then f = 1.0
+    return f
+end function
+
+' keep a server value on the half-star grid
+function vdStarSnap(v as float) as float
+    if v <= 0.0 then return -1.0
+    n = int(v * 2 + 0.5)
+    if n < 1 then n = 1
+    if n > 10 then n = 10
+    return n / 2.0
+end function
+
+' "4.3" from the server average, "" when nobody rated it
+function vdStarAverageText(server as object) as string
+    if server = invalid or server.count <= 0 or server.average < 0 then return ""
+    return hmFormatRating1(server.average)
+end function
+
+' the Rate button's word beside its star icon: "Rate", or
+' the rating itself ("4½", "4") once rated (StarMath's
+' buttonLabel minus the star glyph — see the note above)
+function vdRateButtonText(hasRating as boolean, rating as float) as string
+    if not hasRating or rating <= 0.0 then return "Rate"
+    whole = int(rating)
+    out = ""
+    if whole > 0 then out = iplIntStr(whole)
+    if rating - whole <> 0.0 then out = out + "½"
+    return out
+end function
+
+' "4.5" / "4" / "" (StarMath.text)
+function vdStarText(hasRating as boolean, rating as float) as string
+    if not hasRating or rating <= 0.0 then return ""
+    if rating - int(rating) = 0.0 then return iplIntStr(int(rating))
+    return hmFormatRating1(rating)
+end function
+
+' "12 ratings" / "1 rating" (StarMath.ratingsCount)
+function vdRatingsCountText(n as integer) as string
+    if n = 1 then return "1 rating"
+    return iplIntStr(n) + " ratings"
+end function
+
+function vdStarCounts(distribution as object) as object
+    out = []
+    for each k in vdStarHalves()
+        c = 0
+        if distribution <> invalid and distribution.DoesExist(k) then c = distribution[k]
+        out.Push(c)
+    end for
+    return out
+end function
+
+' each half star's bar as a share of the biggest, 0 to 100
+function vdStarBarHeights(distribution as object) as object
+    counts = vdStarCounts(distribution)
+    most = 0
+    for each c in counts
+        if c > most then most = c
+    end for
+    out = []
+    for each c in counts
+        if most > 0 then out.Push(int(c / most * 100 + 0.5)) else out.Push(0)
+    end for
+    return out
+end function
+
+' "½" / "4" / "4½" for a distribution key (StarMath.halfStars
+' minus the star glyph — see the note above)
+function vdHalfStarsText(key as string) as string
+    v = val(key)
+    whole = int(v)
+    out = ""
+    if whole > 0 then out = iplIntStr(whole)
+    if v - whole <> 0.0 then out = out + "½"
+    return out
+end function
+
+' "12 people gave 4½" (StarMath.gaveWords)
+function vdGaveWords(n as integer, key as string) as string
+    who = "Nobody"
+    if n = 1 then who = "1 person"
+    if n > 1 then who = iplIntStr(n) + " people"
+    return who + " gave " + vdHalfStarsText(key)
+end function
+
+' the chart's caption: the picked bar's words, else the
+' resting ones (StarMath.caption / restingWords)
+function vdStarCaption(distribution as object, picked as integer) as string
+    halves = vdStarHalves()
+    if picked >= 0 and picked < halves.Count()
+        c = 0
+        if distribution <> invalid and distribution.DoesExist(halves[picked]) then c = distribution[halves[picked]]
+        return vdGaveWords(c, halves[picked])
+    end if
+    counts = vdStarCounts(distribution)
+    total = 0
+    most = 0
+    for each c in counts
+        total = total + c
+        if c > most then most = c
+    end for
+    if total <= 0 then return ""
+    tops = 0
+    topIdx = -1
+    firstUsed = -1
+    lastUsed = -1
+    for i = 0 to counts.Count() - 1
+        if counts[i] = most
+            tops = tops + 1
+            topIdx = i
+        end if
+        if counts[i] > 0
+            if firstUsed < 0 then firstUsed = i
+            lastUsed = i
+        end if
+    end for
+    if total = 1 then return vdGaveWords(1, halves[topIdx])
+    if tops = 1 then return "Most gave " + vdHalfStarsText(halves[topIdx])
+    return "From " + vdHalfStarsText(halves[firstUsed]) + " to " + vdHalfStarsText(halves[lastUsed])
+end function
+
+' a review's stars out of 5 (DetailPresentation.reviewStars:
+' the tmdb score out of 10, shown out of 5)
+function vdReviewStarsText(rating as float) as string
+    if rating <= 0 then return ""
+    return hmFormatRating1(rating / 2.0)
+end function
+
+' Social.kt's ageOf: "just now", "3h ago", "Oct 12". The
+' params are Double: an epoch in a Float loses whole minutes
+' to the 32-bit grid.
+function vdAgeText(epochSeconds as double, nowSeconds as double) as string
+    ago = nowSeconds - epochSeconds
+    if ago < 0 then ago = 0
+    if ago < 60 then return "just now"
+    if ago < 3600 then return iplIntStr(int(ago / 60)) + "m ago"
+    if ago < 86400 then return iplIntStr(int(ago / 3600)) + "h ago"
+    if ago < 86400 * 7 then return iplIntStr(int(ago / 86400)) + "d ago"
+    ' "MMM d" in UTC, computed arithmetically (civil-from-days)
+    ' so the function stays pure: no roDateTime in the harness.
+    days = int(epochSeconds / 86400)
+    z = days + 719468
+    era = z \ 146097
+    if z < 0 then era = (z - 146096) \ 146097
+    doe = z - era * 146097
+    yoe = (doe - doe \ 1460 + doe \ 36524 - doe \ 146096) \ 365
+    doy = doe - (365 * yoe + yoe \ 4 - yoe \ 100)
+    mp = (5 * doy + 2) \ 153
+    dy = doy - (153 * mp + 2) \ 5 + 1
+    mo = mp + 3
+    if mp >= 10 then mo = mp - 9
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return months[mo - 1] + " " + iplIntStr(dy)
+end function
+
+' ------------------------------------------------------------ rating writes
+
+' RatingsApiClient.setRating's body: {"rating": stars}, with
+' 0 clearing the rating.
+function vdSetRatingBody(hasRating as boolean, rating as float) as string
+    v = "0"
+    if hasRating then v = vdStarText(true, rating)
+    return "{""rating"":" + v + "}"
+end function
+
+' RatingsApiClient.saveReview's body for a detail-page
+' target (RateTarget carries no meta there): rating always,
+' body only when the profile may write words (null drops the
+' words server-side), spoiler + shared always.
+function vdSaveReviewBody(hasRating as boolean, rating as float, bodyText as string, canWords as boolean, spoiler as boolean, shared as boolean) as string
+    out = "{""rating"":" + vdStarText(hasRating, rating)
+    if canWords
+        out = out + ",""body"":" + vxEscapeJsonString(bodyText)
+    else
+        out = out + ",""body"":null"
+    end if
+    if spoiler then out = out + ",""spoiler"":true" else out = out + ",""spoiler"":false"
+    if shared then out = out + ",""shared"":true}" else out = out + ",""shared"":false}"
+    return out
+end function
+
+' ------------------------------------------------------------ discovery rails
+' rememberRelatedDiscoveryRails (VideoDiscoveryAndIssues.kt):
+' the rails a detail page builds from data it already holds —
+' the catalog, the collections list, and up to three people's
+' filmographies. A rail card: {key, kind, libraryId (-1 =
+' unowned), tmdbId, title, subtitle, artwork}. The detail
+' page renders only the owned cards and only rails that keep
+' at least two (vdOwnedDiscoveryRails).
+
+' The featured people: the first lead crew member with a
+' tmdb id ("More from"), then the top cast ("More with"),
+' three at most. leadCrew is the wrapper's filter — the
+' movie page passes Directors, the show page Creators
+' (MoviesAndTvScreens) — so the filter rides in as jobWord.
+function vdFeaturedPeople(detail as object, jobWord as string) as object
+    out = []
+    if detail = invalid then return out
+    seen = {}
+    for each c in detail.crew
+        if c.job = jobWord and c.tmdbId > 0
+            seen[iplIntStr(c.tmdbId)] = true
+            out.Push({ tmdbId: c.tmdbId, name: c.name, railTitle: "More from " + c.name })
+            exit for
+        end if
+    end for
+    for each c in detail.cast
+        if out.Count() >= 3 then exit for
+        if c.tmdbId > 0 and not seen.DoesExist(iplIntStr(c.tmdbId))
+            seen[iplIntStr(c.tmdbId)] = true
+            out.Push({ tmdbId: c.tmdbId, name: c.name, railTitle: "More with " + c.name })
+        end if
+    end for
+    return out
+end function
+
+' "Self", "Himself - Guest", "Herself (archive footage)": a
+' talk-show or news spot, not a role (DetailPresentation.
+' isSelfCredit — the regex ^(self|himself|herself|themselves|
+' themself)\b as prefix + word-boundary checks).
+function vdIsSelfCredit(role as string) as boolean
+    r = lcase(hmTrim(role))
+    if r = "" then return false
+    for each w in ["self", "himself", "herself", "themselves", "themself"]
+        if left(r, len(w)) = w
+            rest = mid(r, len(w) + 1, 1)
+            if rest = "" or rest = " " or rest = "-" or rest = "(" or rest = "," or rest = "." then return true
+        end if
+    end for
+    return false
+end function
+
+' sameTitleOnce: drop this title itself, then one card per
+' tmdb id (an id-less card keeps its own key).
+function vdSameTitleOnce(cards as object, selfTmdbId as integer) as object
+    out = []
+    seen = {}
+    for each c in cards
+        if selfTmdbId <= 0 or c.tmdbId <> selfTmdbId
+            key = c.key
+            if c.tmdbId > 0 then key = c.kind + ":" + iplIntStr(c.tmdbId)
+            if not seen.DoesExist(key)
+                seen[key] = true
+                out.Push(c)
+            end if
+        end if
+    end for
+    return out
+end function
+
+function vdDiscoveryCard(key as string, kind as string, libraryId as integer, tmdbId as integer, title as string, subtitle as string, artwork as string) as object
+    return { key: key, kind: kind, libraryId: libraryId, tmdbId: tmdbId, title: title, subtitle: subtitle, artwork: artwork }
+end function
+
+' The rail builder. catalog is hmDecodeCatalog's output (or
+' invalid), collections hmParseCollections', people an AA
+' keyed by tmdb id string holding vpParsePerson output (or
+' invalid per person), extrasCollection the extras payload's
+' collection (or invalid; shows pass invalid, as Android's
+' show wrapper passes null).
+function vdDiscoveryRails(kind as string, selfId as integer, detail as object, extrasCollection as object, catalog as object, collections as object, people as object, base as string) as object
+    built = []
+    if detail = invalid then return built
+    movies = []
+    shows = []
+    if catalog <> invalid
+        movies = catalog.movies
+        shows = catalog.shows
+    end if
+    movieById = {}
+    showById = {}
+    ownedMovieByTmdb = {}
+    ownedShowByTmdb = {}
+    for each mv in movies
+        movieById[hmIdStr(mv.id)] = mv
+        if mv.tmdbId > 0 then ownedMovieByTmdb[iplIntStr(mv.tmdbId)] = mv.id
+    end for
+    for each sh in shows
+        showById[hmIdStr(sh.id)] = sh
+        if sh.tmdbId > 0 then ownedShowByTmdb[iplIntStr(sh.tmdbId)] = sh.id
+    end for
+    selfTmdbId = 0
+    if kind = "movie"
+        if movieById.DoesExist(hmIdStr(selfId)) then selfTmdbId = movieById[hmIdStr(selfId)].tmdbId
+    else
+        if showById.DoesExist(hmIdStr(selfId)) then selfTmdbId = showById[hmIdStr(selfId)].tmdbId
+    end if
+
+    ' 1. the TMDB franchise collection (movies)
+    if extrasCollection <> invalid and hmTrim(extrasCollection.name) <> ""
+        fname = hmTrim(extrasCollection.name)
+        wrapped = []
+        wi = 0
+        for each t in extrasCollection.items
+            if t.tmdbId <> selfTmdbId
+                yk = t.yearText
+                if yk = "" then yk = "9999"
+                wrapped.Push({ s: yk, idx: wi, item: t })
+                wi = wi + 1
+            end if
+        end for
+        wrapped = vdStableSort(wrapped, "strkey", {})
+        fItems = []
+        have = 0
+        for each wr in wrapped
+            t = wr.item
+            libId = t.libraryId
+            if libId < 0
+                if ownedMovieByTmdb.DoesExist(iplIntStr(t.tmdbId)) then libId = ownedMovieByTmdb[iplIntStr(t.tmdbId)]
+            end if
+            ckind = "movie"
+            if t.kind = "show" or t.kind = "tv" then ckind = "show"
+            art = ""
+            if libId >= 0 then art = hmMoviePosterW(base, libId, 500) else art = hmResolveArtwork(base, t.poster)
+            if libId >= 0 then have = have + 1
+            fItems.Push(vdDiscoveryCard("fr-" + ckind + "-" + iplIntStr(t.tmdbId), ckind, libId, t.tmdbId, t.title, t.yearText, art))
+        end for
+        if fItems.Count() > 0
+            built.Push({ key: "franchise-" + iplIntStr(extrasCollection.id), title: fname + " · " + iplIntStr(have) + " of " + iplIntStr(fItems.Count()) + " more", items: fItems })
+        end if
+    end if
+
+    ' 2. the studio collections containing this title
+    skipName = ""
+    if extrasCollection <> invalid then skipName = lcase(hmTrim(extrasCollection.name))
+    if collections <> invalid
+        for each col in collections
+            if col.mediaType = kind and vdIntInList(col.members, selfId)
+                if skipName = "" or lcase(hmTrim(col.name)) <> skipName
+                    cards = []
+                    for each mid_ in col.members
+                        if mid_ <> selfId
+                            if kind = "movie"
+                                if movieById.DoesExist(hmIdStr(mid_))
+                                    mv = movieById[hmIdStr(mid_)]
+                                    sub_ = ""
+                                    if mv.year > 0 then sub_ = iplIntStr(mv.year)
+                                    cards.Push(vdDiscoveryCard("col-" + iplIntStr(col.id) + "-m-" + iplIntStr(mv.id), "movie", mv.id, mv.tmdbId, mv.title, sub_, hmMoviePosterW(base, mv.id, 500)))
+                                end if
+                            else
+                                if showById.DoesExist(hmIdStr(mid_))
+                                    sh = showById[hmIdStr(mid_)]
+                                    sub_ = ""
+                                    if sh.year > 0 then sub_ = iplIntStr(sh.year)
+                                    cards.Push(vdDiscoveryCard("col-" + iplIntStr(col.id) + "-s-" + iplIntStr(sh.id), "show", sh.id, sh.tmdbId, sh.title, sub_, hmShowPosterW(base, sh.id, 500)))
+                                end if
+                            end if
+                        end if
+                    end for
+                    cards = vdSameTitleOnce(cards, selfTmdbId)
+                    if cards.Count() > 20
+                        trimmed = []
+                        for i = 0 to 19
+                            trimmed.Push(cards[i])
+                        end for
+                        cards = trimmed
+                    end if
+                    if cards.Count() > 0
+                        built.Push({ key: "studio-col-" + iplIntStr(col.id), title: "In " + col.name, items: cards })
+                    end if
+                end if
+            end if
+        end for
+    end if
+
+    ' 3. more from the featured people (owned titles only)
+    jobWord = "Director"
+    if kind = "show" then jobWord = "Creator"
+    featured = vdFeaturedPeople(detail, jobWord)
+    for each ref in featured
+        person = invalid
+        if people <> invalid and people.DoesExist(iplIntStr(ref.tmdbId)) then person = people[iplIntStr(ref.tmdbId)]
+        if person <> invalid
+            cards = []
+            seenKeys = {}
+            for each c in person.credits
+                if not vdIsSelfCredit(c.role)
+                    ckind = "movie"
+                    if c.kind = "show" or c.kind = "tv" then ckind = "show"
+                    libId = c.libraryId
+                    if libId < 0
+                        if ckind = "movie"
+                            if ownedMovieByTmdb.DoesExist(iplIntStr(c.tmdbId)) then libId = ownedMovieByTmdb[iplIntStr(c.tmdbId)]
+                        else
+                            if ownedShowByTmdb.DoesExist(iplIntStr(c.tmdbId)) then libId = ownedShowByTmdb[iplIntStr(c.tmdbId)]
+                        end if
+                    end if
+                    if libId >= 0
+                        isSelf = (ckind = kind and (libId = selfId or (selfTmdbId > 0 and c.tmdbId = selfTmdbId)))
+                        if not isSelf
+                            dkey = ckind + ":"
+                            if c.tmdbId > 0 then dkey = dkey + iplIntStr(c.tmdbId) else dkey = dkey + "lib" + iplIntStr(libId)
+                            if not seenKeys.DoesExist(dkey)
+                                seenKeys[dkey] = true
+                                art = ""
+                                if ckind = "movie" then art = hmMoviePosterW(base, libId, 500) else art = hmShowPosterW(base, libId, 500)
+                                sub_ = c.yearText
+                                if sub_ = "" then sub_ = c.role
+                                cards.Push(vdDiscoveryCard("p-" + iplIntStr(ref.tmdbId) + "-" + dkey, ckind, libId, c.tmdbId, c.title, sub_, art))
+                            end if
+                        end if
+                    end if
+                end if
+            end for
+            if cards.Count() > 18
+                trimmed = []
+                for i = 0 to 17
+                    trimmed.Push(cards[i])
+                end for
+                cards = trimmed
+            end if
+            if cards.Count() > 0
+                built.Push({ key: "person-rail-" + iplIntStr(ref.tmdbId), title: ref.railTitle, items: cards })
+            end if
+        end if
+    end for
+
+    ' 4. more from the studio (movies) / on the network (shows)
+    makerLabel = ""
+    if kind = "movie" then makerLabel = hmTrim(detail.studio) else makerLabel = hmTrim(detail.network)
+    if makerLabel <> ""
+        needle = lcase(makerLabel)
+        pool = movies
+        if kind = "show" then pool = shows
+        wrapped = []
+        wi = 0
+        seenTmdb = {}
+        for each item in pool
+            itemMaker = ""
+            if kind = "movie" then itemMaker = hmTrim(item.studio) else itemMaker = hmTrim(item.network)
+            if item.id <> selfId and (selfTmdbId <= 0 or item.tmdbId <> selfTmdbId) and lcase(itemMaker) = needle
+                dkey = iplIntStr(item.tmdbId)
+                if item.tmdbId <= 0 then dkey = "-" + iplIntStr(item.id)
+                if not seenTmdb.DoesExist(dkey)
+                    seenTmdb[dkey] = true
+                    rscore = item.rating
+                    if rscore < 0 then rscore = 0.0
+                    wrapped.Push({ score: rscore, year: item.year, idx: wi, item: item })
+                    wi = wi + 1
+                end if
+            end if
+        end for
+        wrapped = vdStableSort(wrapped, "maker", {})
+        matches = []
+        for each wr in wrapped
+            item = wr.item
+            sub_ = ""
+            if item.year > 0 then sub_ = iplIntStr(item.year)
+            art = ""
+            key = ""
+            if kind = "movie"
+                art = hmMoviePosterW(base, item.id, 500)
+                key = "studio-m-" + iplIntStr(item.id)
+            else
+                art = hmShowPosterW(base, item.id, 500)
+                key = "network-s-" + iplIntStr(item.id)
+            end if
+            matches.Push(vdDiscoveryCard(key, kind, item.id, item.tmdbId, item.title, sub_, art))
+            if matches.Count() >= 18 then exit for
+        end for
+        if matches.Count() >= 2
+            railTitle = "More from " + makerLabel
+            railKey = "maker-studio"
+            if kind = "show"
+                railTitle = "More on " + makerLabel
+                railKey = "maker-network"
+            end if
+            built.Push({ key: railKey, title: railTitle, items: matches })
+        end if
+    end if
+    return built
+end function
+
+function vdIntInList(list as object, v as integer) as boolean
+    if list = invalid then return false
+    for each el in list
+        if el = v then return true
+    end for
+    return false
+end function
+
+' The detail page's cut of the rails: owned cards only, and
+' a rail survives only with at least two of them
+' (TvCinemaDetailScreens' ownedDiscoveryRails).
+function vdOwnedDiscoveryRails(rails as object) as object
+    out = []
+    if rails = invalid then return out
+    for each rail in rails
+        owned = []
+        for each item in rail.items
+            if item.libraryId >= 0 then owned.Push(item)
+        end for
+        if owned.Count() >= 2 then out.Push({ key: rail.key, title: rail.title, items: owned })
     end for
     return out
 end function

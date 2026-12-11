@@ -149,6 +149,15 @@ MASKS = (
     # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
     # disc (164 dp) — full circles, radius = half the side
     (136, 136, 68), (276, 276, 138), (292, 292, 146), (300, 300, 150), (328, 328, 164),
+    # the cinema detail pages (TvCinemaDetailScreens): cast photo
+    # (86 dp circle), season poster (118x177 dp, r 10), episode still
+    # (208x117 dp, r 10), discovery/franchise poster card (126x188 dp,
+    # r 11), trailer thumb (232x130 dp, r 11), review avatar (30 dp circle)
+    (172, 172, 86), (236, 354, 20), (416, 234, 20), (252, 376, 22),
+    (464, 260, 22), (60, 60, 30),
+    # the rate sheet header art (52 dp, r 10) and the server
+    # review avatars (36 dp circle)
+    (104, 104, 20), (72, 72, 36),
 )
 
 
