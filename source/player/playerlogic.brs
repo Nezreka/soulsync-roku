@@ -655,6 +655,36 @@ function pbIsTokenTranscodeUrl(url as string) as boolean
     return instr(1, url, "/token-transcode/") > 0
 end function
 
+' The cast HLS playlist for a token-transcode address, or ""
+' when it can't be built (no ?ct=). The Video node rejects the
+' converter's fragmented mp4 over plain http ("malformed data",
+' error -5, Boulder's TV Dec 11 2026): roku plays fragmented
+' mp4 only inside HLS/DASH. The server's chromecast route
+' (/api/player/cast-hls/<type>/<id>/index.m3u8?ct=) takes the
+' same cast token and serves VOD HLS of mpeg-ts segments, which
+' seeks natively. STOPGAP: that route converts with its own
+' plan, so audio-track / burn picks don't ride (the player says
+' track switching isn't available) until the server's Roku
+' route grows an HLS mode that keeps them.
+function pbCastHlsFromTranscode(url as string) as string
+    at = instr(1, url, "/api/player/token-transcode/")
+    if at = 0 then return ""
+    origin = left(url, at - 1)
+    rest = mid(url, at + len("/api/player/token-transcode/"))
+    q = instr(1, rest, "?")
+    if q = 0 then return ""
+    itemPath = left(rest, q - 1)
+    if right(itemPath, 6) = "/start" then itemPath = left(itemPath, len(itemPath) - 6)
+    slash = instr(1, itemPath, "/")
+    if slash < 2 or slash = len(itemPath) then return ""
+    ct = ""
+    for each pair in mid(rest, q + 1).Split("&")
+        if left(pair, 3) = "ct=" then ct = mid(pair, 4)
+    end for
+    if ct = "" then return ""
+    return origin + "/api/player/cast-hls/" + itemPath + "/index.m3u8?ct=" + ct
+end function
+
 ' The Video node's StreamFormat from the playable
 ' answer's mime (the server's own word for the file —
 ' Source.public's mime, from mime_for / audio_mime on the

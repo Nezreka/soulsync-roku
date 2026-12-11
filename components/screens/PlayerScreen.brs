@@ -620,6 +620,17 @@ end sub
 ' node starts, as before.
 sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     if pbIsTokenTranscodeUrl(url)
+        ' the node can't play the converter's fragmented mp4: take
+        ' the cast HLS twin (pbCastHlsFromTranscode), which plays and
+        ' seeks as a direct address. no track picks ride it, so the
+        ' track sheet's conversion switch is off for this item
+        hls = pbCastHlsFromTranscode(url)
+        if hls <> ""
+            url = hls
+            m.transcodeUrl = ""
+        end if
+    end if
+    if pbIsTokenTranscodeUrl(url)
         ' a fresh conversion address (the first answer, a
         ' refetch, a fallback switch): the standing track
         ' picks ride again so the panel and the stream
