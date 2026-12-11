@@ -410,7 +410,7 @@ sub tpTestContract()
     tpEq("caps 4k dec h", caps.decH, 2160)
     tpEq("caps 4k codecs", caps.codecs, "h264,hevc,av1")
     tpCheck("caps 4k hdr", caps.hdr)
-    tpEq("caps 4k query", pbCapsQuery(caps), "&max_h=2160&dec_h=2160&codecs=h264%2Chevc%2Cav1&hdr=1")
+    tpEq("caps 4k query", pbCapsQuery(caps), "&max_h=2160&dec_h=2160&codecs=h264%2Chevc%2Cav1&hdr=1&containers=mp4%2Cmkv%2Cmov%2Cts&acodecs=aac%2Cmp3")
     ' a 1080p set: mode and class agree, no Main10
     caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "HDTV", canH264: true, canHevc: true, canAv1: false, canVp9: true, canHevcMain10: false })
     tpEq("caps 1080 max h", caps.maxH, 1080)
@@ -438,8 +438,21 @@ sub tpTestContract()
     ' nothing readable: heights omitted, h264 stands
     caps = pbCapsFromDevice({ videoMode: "", displayW: 0, displayH: 0, displayType: "", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
     tpEq("caps unknown max h", caps.maxH, 0)
-    tpEq("caps unknown query", pbCapsQuery(caps), "&codecs=h264&hdr=0")
-    tpEq("caps invalid raw", pbCapsQuery(pbCapsFromDevice(invalid)), "&codecs=h264&hdr=0")
+    tpEq("caps unknown query", pbCapsQuery(caps), "&codecs=h264&hdr=0&containers=mp4%2Cmkv%2Cmov%2Cts&acodecs=aac%2Cmp3")
+    tpEq("caps invalid raw", pbCapsQuery(pbCapsFromDevice(invalid)), "&codecs=h264&hdr=0&containers=mp4%2Cmkv%2Cmov%2Cts&acodecs=aac%2Cmp3")
+    ' the device declaration: dolby audio when the probes
+    ' say so (the server then plays mkv + ac3 as it is)
+    caps = pbCapsFromDevice({ videoMode: "2160p60", displayW: 3840, displayH: 2160, displayType: "4K/UHD", canH264: true, canHevc: true, canAv1: false, canVp9: false, canHevcMain10: true, canAc3: true, canEac3: true })
+    tpEq("caps dolby audio", caps.acodecs, "aac,mp3,ac3,eac3")
+    tpEq("caps containers", caps.containers, "mp4,mkv,mov,ts")
+    tpCheck("caps query declares", instr(1, pbCapsQuery(caps), "&containers=mp4%2Cmkv%2Cmov%2Cts&acodecs=aac%2Cmp3%2Cac3%2Ceac3") > 0)
+    ' the panel's own hdr answer wins over the decode probe:
+    ' a Main10 stick on an SDR set gets hdr=0 (the server
+    ' tone-maps), and an HDR panel says hdr=1
+    sdr = pbCapsFromDevice({ videoMode: "2160p60", displayW: 3840, displayH: 2160, displayType: "4K/UHD", canH264: true, canHevc: true, canAv1: false, canVp9: false, canHevcMain10: true, displayHdr: false })
+    tpCheck("caps sdr panel no hdr", not sdr.hdr)
+    hdr = pbCapsFromDevice({ videoMode: "2160p60", displayW: 3840, displayH: 2160, displayType: "4K/UHD", canH264: true, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false, displayHdr: true })
+    tpCheck("caps hdr panel", hdr.hdr)
 
     ' playable paths: video takes q=auto + caps, the rest
     ' keeps q=original; confirm4k rides the re-ask

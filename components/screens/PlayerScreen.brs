@@ -291,7 +291,7 @@ end function
 ' CanDecodeVideo takes a codec/profile/level triple and
 ' answers an AA whose "result" says whether it decodes.
 sub buildCaps()
-    raw = { videoMode: "", displayW: 0, displayH: 0, displayType: "", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false }
+    raw = { videoMode: "", displayW: 0, displayH: 0, displayType: "", canH264: false, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false, canAc3: false, canEac3: false }
     di = CreateObject("roDeviceInfo")
     if di <> invalid
         vm = di.GetVideoMode()
@@ -308,11 +308,31 @@ sub buildCaps()
         raw.canHevcMain10 = diCanDecode(di, "h265", "main10", "5.1")
         raw.canAv1 = diCanDecode(di, "av1", "main", "5.1")
         raw.canVp9 = diCanDecode(di, "vp9", "profile 0", "5.1")
+        raw.canAc3 = diCanDecodeAudio(di, "ac3")
+        raw.canEac3 = diCanDecodeAudio(di, "eac3")
+        ' the panel's hdr (Roku OS 9+). no answer: the Main10
+        ' probe stands in (pbCapsFromDevice)
+        props = di.GetDisplayProperties()
+        if props <> invalid and type(props) = "roAssociativeArray"
+            raw.displayHdr = hmBoolOrDef(props.Hdr10, false) or hmBoolOrDef(props.DolbyVision, false) or hmBoolOrDef(props.HLG, false) or hmBoolOrDef(props.Hdr10Plus, false)
+        end if
     end if
     capsAA = pbCapsFromDevice(raw)
     m.caps = capsAA
     m.capsQuery = pbCapsQuery(capsAA)
 end sub
+
+function diCanDecodeAudio(di as object, codec as string) as boolean
+    info = di.CanDecodeAudio({ codec: codec })
+    if info = invalid then return false
+    if type(info) = "roAssociativeArray"
+        r = info.result
+        if r <> invalid then return hmBoolOrDef(r, false)
+        return false
+    end if
+    if type(info) = "Boolean" then return info
+    return false
+end function
 
 function diCanDecode(di as object, codec as string, profile as string, level as string) as boolean
     info = di.CanDecodeVideo({ codec: codec, profile: profile, level: level })

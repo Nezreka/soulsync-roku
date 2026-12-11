@@ -430,14 +430,22 @@ end function
 ' Codecs are the probed set in the server's names; no
 ' positive probe falls back to h264, the one codec every
 ' Roku plays (and the server's own default).
-' DIVERGENCE (marked): hdr is the HEVC Main10 decode
-' probe standing in for panel HDR support — roDeviceInfo
-' offers no panel-HDR reading. A Roku TV that decodes
-' Main10 is an HDR set in practice, and the platform
-' tone-maps at output for an SDR display, so the probe
-' errs on the side the typical 4K Roku wants.
+' hdr is the panel's own answer when the device gives one
+' (GetDisplayProperties: HDR10, Dolby Vision or HLG, read
+' into raw.displayHdr): a stick that decodes Main10 on an
+' SDR set would otherwise be sent HDR as it is and look
+' washed out, where the server tone-maps it. Firmware
+' without the reading (displayHdr absent) falls back to
+' the HEVC Main10 decode probe, as before.
+' acodecs and containers say what the device plays beyond
+' a browser (server: api/player_stream._declared_plays):
+' with both sent the server judges each file for this
+' device, so mkv and ac3 / e-ac3 play as they are instead
+' of being converted by browser rules. aac and mp3 always;
+' ac3 / eac3 when the audio probes (CanDecodeAudio, which
+' counts passthrough to a receiver) say yes.
 function pbCapsFromDevice(raw as dynamic) as object
-    out = { maxH: 0, decH: 0, codecs: "h264", hdr: false }
+    out = { maxH: 0, decH: 0, codecs: "h264", hdr: false, acodecs: "aac,mp3", containers: "mp4,mkv,mov,ts" }
     if raw = invalid or type(raw) <> "roAssociativeArray" then return out
     modeH = 0
     vm = hmPrimStr(raw.videoMode)
@@ -492,7 +500,15 @@ function pbCapsFromDevice(raw as dynamic) as object
         end for
         out.codecs = joined
     end if
-    out.hdr = hmBoolOrDef(raw.canHevcMain10, false)
+    if raw.DoesExist("displayHdr") and type(raw.displayHdr) = "Boolean"
+        out.hdr = raw.displayHdr
+    else
+        out.hdr = hmBoolOrDef(raw.canHevcMain10, false)
+    end if
+    audio = "aac,mp3"
+    if hmBoolOrDef(raw.canAc3, false) then audio = audio + ",ac3"
+    if hmBoolOrDef(raw.canEac3, false) then audio = audio + ",eac3"
+    out.acodecs = audio
     return out
 end function
 
@@ -516,6 +532,10 @@ function pbCapsQuery(caps as object) as string
     if caps.decH > 0 then q = q + "&dec_h=" + iplIntStr(caps.decH)
     q = q + "&codecs=" + hmUrlEncode(caps.codecs)
     if caps.hdr then q = q + "&hdr=1" else q = q + "&hdr=0"
+    ' the device declaration: both or the server keeps the
+    ' browser rules (see pbCapsFromDevice)
+    if caps.DoesExist("containers") and caps.containers <> "" then q = q + "&containers=" + hmUrlEncode(caps.containers)
+    if caps.DoesExist("acodecs") and caps.acodecs <> "" then q = q + "&acodecs=" + hmUrlEncode(caps.acodecs)
     return q
 end function
 

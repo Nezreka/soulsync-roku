@@ -2053,7 +2053,7 @@ sub onPodcastAction(id as string)
             ' the id-only push never resolved its sub:
             ' refire the resolve; the "subs" result runs
             ' the show fetch once a real sub exists
-            fireApi("subs", "get", "/api/podcasts", "")
+            fireApi("subs", "get", "/api/podcasts/watchlist", "")
         else
             fireApi("show", "get", "/api/podcasts/show?url=" + hmUrlEncode(m.sub.feedUrl), "")
         end if
