@@ -319,7 +319,7 @@ sub onApiOutcomeField(event as object)
     if m.taskNodes <> invalid
         kept = []
         for each t in m.taskNodes
-            if t <> task then kept.Push(t)
+            if not rkSameNode(t, task) then kept.Push(t)
         end for
         m.taskNodes = kept
     end if

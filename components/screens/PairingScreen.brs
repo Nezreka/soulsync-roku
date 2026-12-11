@@ -600,7 +600,7 @@ sub onLocalLookupOutcomeField(event as object)
         m.answer = task.answer
     end if
     m.top.removeChild(task)
-    if m.localLookupTask = task then m.localLookupTask = invalid
+    if m.localLookupTask <> invalid and m.localLookupTask.isSameNode(task) then m.localLookupTask = invalid
     if outcome = "verified" and m.answer <> invalid
         onLookupOutcome("verified", 0, "")
     else
@@ -713,7 +713,7 @@ sub onLookupOutcomeField(event as object)
         m.answer = task.answer
     end if
     m.top.removeChild(task)
-    if m.lookupTask = task then m.lookupTask = invalid
+    if m.lookupTask <> invalid and m.lookupTask.isSameNode(task) then m.lookupTask = invalid
     onLookupOutcome(outcome, retry, message)
 end sub
 
@@ -927,7 +927,7 @@ sub onProbeOutcomeField(event as object)
     alive = task.probeAlive
     url = task.baseUrl
     m.top.removeChild(task)
-    if m.probeTask = task then m.probeTask = invalid
+    if m.probeTask <> invalid and m.probeTask.isSameNode(task) then m.probeTask = invalid
     if alive
         m.baseUrl = trimTrailingSlashes(url)
         startRedeem()
@@ -967,7 +967,7 @@ sub onRedeemOutcomeField(event as object)
     token = task.deviceToken
     status = task.httpStatus
     m.top.removeChild(task)
-    if m.redeemTask = task then m.redeemTask = invalid
+    if m.redeemTask <> invalid and m.redeemTask.isSameNode(task) then m.redeemTask = invalid
     if outcome = "success"
         m.unprofiledToken = token
         startProfiles()
@@ -1020,7 +1020,7 @@ sub onProfilesOutcomeField(event as object)
     message = task.message
     if outcome = "success" and task.profiles <> invalid then m.profiles = task.profiles
     m.top.removeChild(task)
-    if m.profilesTask = task then m.profilesTask = invalid
+    if m.profilesTask <> invalid and m.profilesTask.isSameNode(task) then m.profilesTask = invalid
     ' Outcome mapping, AdmitTask "profiles" -> screen admit outcomes:
     '   success             -> "profiles"
     '   expired             -> "expired"
@@ -1300,7 +1300,7 @@ sub onPickOutcomeField(event as object)
     record = invalid
     if outcome = "success" then record = pairedRecordFromPick(task)
     m.top.removeChild(task)
-    if m.pickTask = task then m.pickTask = invalid
+    if m.pickTask <> invalid and m.pickTask.isSameNode(task) then m.pickTask = invalid
     ' Outcome mapping, AdmitTask "pick" -> screen pick outcomes:
     '   success             -> "picked"
     '   expired             -> "expired"

@@ -49,7 +49,16 @@ sub init()
     m.top.functionName = "runTask"
 end sub
 
+' the outcome is published last, once, after every other output field:
+' the screen's observer runs the moment outcome is set and reads the rest
+' (message, reason, data) right then. set first, they read empty.
 sub runTask()
+    m.pendingOutcome = ""
+    runTaskBody()
+    if m.pendingOutcome <> "" then m.top.outcome = m.pendingOutcome
+end sub
+
+sub runTaskBody()
     if m.top.operation = "lookup"
         ltRunLookup()
     else
@@ -66,7 +75,8 @@ sub ltZeroPriv(keyPair as object)
 end sub
 
 sub ltSetUnreachable(message as string, reason as string)
-    m.top.outcome = "unreachable"
+    print "[pairing] local lookup not verified: "; reason
+    m.pendingOutcome = "unreachable"
     m.top.userMessage = message
     m.top.failureReason = reason
 end sub
@@ -76,18 +86,18 @@ sub ltRunHello()
     base = lfHelloBase(m.top.host, lfDefaultPort())
     result = ltHttp("GET", base + "/api/devices/local/hello", "", 1000)
     if result = invalid or result.code < 200 or result.code >= 300
-        m.top.outcome = "not_found"
+        m.pendingOutcome = "not_found"
         return
     end if
     server = lfParseHello(result.body, base)
     if server = invalid
-        m.top.outcome = "not_found"
+        m.pendingOutcome = "not_found"
         return
     end if
     m.top.foundBaseUrl = server.base_url
     m.top.fingerprint = server.fingerprint
     m.top.lookupId = server.lookup_id
-    m.top.outcome = "found"
+    m.pendingOutcome = "found"
 end sub
 
 ' POST /api/devices/local/lookup + full Option B verify,
@@ -115,7 +125,7 @@ sub ltRunLookup()
     if result.code = 429
         ltZeroPriv(keyPair)
         m.top.retryAfterSeconds = 60
-        m.top.outcome = "rate_limited"
+        m.pendingOutcome = "rate_limited"
         m.top.userMessage = pmFallback()
         return
     end if
@@ -140,7 +150,7 @@ sub ltRunLookup()
     end if
 
     m.top.answer = answer
-    m.top.outcome = "verified"
+    m.pendingOutcome = "verified"
     m.top.userMessage = ""
 end sub
 

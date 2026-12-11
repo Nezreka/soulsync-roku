@@ -592,7 +592,7 @@ end sub
 ' (hidden), which is what makes Back land with focus
 ' restored.
 sub activateNode(node as object)
-    if m.activeNode <> invalid and m.activeNode <> node then m.activeNode.visible = false
+    if m.activeNode <> invalid and not m.activeNode.isSameNode(node) then m.activeNode.visible = false
     if node <> invalid then node.visible = true
     m.activeNode = node
 end sub
@@ -919,7 +919,7 @@ end sub
 sub onSettingsChangedEvent(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
-    if node = invalid or node <> m.baseSettings then return
+    if node = invalid or not rkSameNode(node, m.baseSettings) then return
     changed = node.settingsChanged
     if changed = invalid or type(changed) <> "roAssociativeArray" then return
     m.shellSettings = changed
@@ -930,7 +930,7 @@ end sub
 sub onUnpairRequestEvent(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
-    if node = invalid or node <> m.baseSettings then return
+    if node = invalid or not rkSameNode(node, m.baseSettings) then return
     if node.unpairRequest = true then unpairToPairing()
 end sub
 
@@ -1063,8 +1063,8 @@ end sub
 sub onShareCloseRequest(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
-    if node = invalid or node <> m.shareScreen then return
-    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+    if node = invalid or not rkSameNode(node, m.shareScreen) then return
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
 end sub
@@ -1169,7 +1169,7 @@ sub onPartyCreated(event as object)
     else
         m.partyStartPoints.Delete(pid)
     end if
-    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
     pushPartyRoom(pid)
@@ -1205,7 +1205,7 @@ sub onRoomLaunch(event as object)
     if not isLiveScreen(node) then return
     req = node.launchRequest
     if req = invalid then return
-    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
     pushPlayer(req)
@@ -1218,7 +1218,7 @@ sub onPartyCloseRequest(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid then return
-    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
 end sub
@@ -1407,7 +1407,7 @@ sub onProfileTaskState(event as object)
     outcome = task.outcome
     data = task.data
     code = task.httpCode
-    if m.pfTasks[tag] = task then m.pfTasks.Delete(tag)
+    if m.pfTasks[tag] <> invalid and m.pfTasks[tag].isSameNode(task) then m.pfTasks.Delete(tag)
     m.top.removeChild(task)
     if epoch <> m.shellEpoch then return
     if tag = "pfGateList" then settleGateList(outcome, data)
@@ -2200,9 +2200,9 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
-    if node = m.homeScreen or node = m.baseLibrary or node = m.baseMusic or node = m.baseListening or node = m.baseUtility or node = m.baseDownloads or node = m.baseSettings or node = m.baseSearch or node = m.baseVideoPlaylists or node = m.stubScreen then return true
+    if rkSameNode(node, m.homeScreen) or rkSameNode(node, m.baseLibrary) or rkSameNode(node, m.baseMusic) or rkSameNode(node, m.baseListening) or rkSameNode(node, m.baseUtility) or rkSameNode(node, m.baseDownloads) or rkSameNode(node, m.baseSettings) or rkSameNode(node, m.baseSearch) or rkSameNode(node, m.baseVideoPlaylists) or rkSameNode(node, m.stubScreen) then return true
     for each entry in m.screenStack
-        if entry.node = node then return true
+        if rkSameNode(entry.node, node) then return true
     end for
     return false
 end function
@@ -2417,7 +2417,7 @@ sub onNavigateEvent(event as object)
         ' the emitter asked to be replaced (UnownedTitle's
         ' owned redirect: Android's onReplace): pop it
         ' before the destination pushes
-        if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+        if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
             popScreen()
         end if
     end if
@@ -2595,7 +2595,7 @@ end sub
 ' overlay and now-playing surface cover the rail too.
 sub pushPlayer(req as object)
     if m.playerScreen <> invalid and isLiveScreen(m.playerScreen)
-        if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = m.playerScreen
+        if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, m.playerScreen)
             m.playerScreen.playRequest = req
             return
         end if
@@ -2619,9 +2619,9 @@ end sub
 sub onPlayerClosed(event as object)
     node = invalid
     if event <> invalid then node = event.getRoSGNode()
-    if node = invalid or node <> m.playerScreen then return
+    if node = invalid or not rkSameNode(node, m.playerScreen) then return
     if node.playerClosed <> true then return
-    if m.screenStack.Count() > 0 and m.screenStack[m.screenStack.Count() - 1].node = node
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
 end sub

@@ -6,10 +6,19 @@ sub init()
     m.top.functionName = "runTask"
 end sub
 
+' the outcome is published last, once, after every other output field:
+' the screen's observer runs the moment outcome is set and reads the rest
+' (message, reason, data) right then. set first, they read empty.
 sub runTask()
+    m.pendingOutcome = ""
+    runTaskBody()
+    if m.pendingOutcome <> "" then m.top.outcome = m.pendingOutcome
+end sub
+
+sub runTaskBody()
     op = lcase(m.top.operation)
     if op <> "get" and op <> "put" and op <> "post" and op <> "delete"
-        m.top.outcome = "http_error"
+        m.pendingOutcome = "http_error"
         m.top.response = "Unknown Api operation: " + m.top.operation
         return
     end if
@@ -19,7 +28,7 @@ sub runTask()
     if base = "" or token = ""
         record = vaultLoad()
         if record = invalid
-            m.top.outcome = "unreachable"
+            m.pendingOutcome = "unreachable"
             return
         end if
         if base = "" then base = record.last_working_base_url
@@ -27,7 +36,7 @@ sub runTask()
     end if
     base = apiTrimTrailingSlash(base)
     if base = ""
-        m.top.outcome = "unreachable"
+        m.pendingOutcome = "unreachable"
         return
     end if
 
@@ -35,7 +44,7 @@ sub runTask()
     if left(path, 1) <> "/" then path = "/" + path
     result = apiHttp(op, base + path, m.top.body, token)
     if result = invalid
-        m.top.outcome = "unreachable"
+        m.pendingOutcome = "unreachable"
         return
     end if
     m.top.httpCode = result.code
@@ -45,15 +54,15 @@ sub runTask()
         ' marker unpairs (CertPinningOkHttp.isRevocation). A plain
         ' 401 is an ordinary error — the token may be fine and the
         ' endpoint merely refused.
-        m.top.outcome = "unauthorized"
+        m.pendingOutcome = "unauthorized"
     else if result.code >= 200 and result.code < 300
-        m.top.outcome = "success"
+        m.pendingOutcome = "success"
         parsed = ParseJSON(result.body)
         if parsed <> invalid and type(parsed) = "roAssociativeArray"
             m.top.data = parsed
         end if
     else
-        m.top.outcome = "http_error"
+        m.pendingOutcome = "http_error"
     end if
 end sub
 

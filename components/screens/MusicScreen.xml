@@ -64,5 +64,6 @@
   <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
 </component>

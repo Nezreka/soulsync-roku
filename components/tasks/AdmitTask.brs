@@ -83,7 +83,16 @@ sub init()
     m.top.functionName = "runTask"
 end sub
 
+' the outcome is published last, once, after every other output field:
+' the screen's observer runs the moment outcome is set and reads the rest
+' (message, reason, data) right then. set first, they read empty.
 sub runTask()
+    m.pendingOutcome = ""
+    runTaskBody()
+    if m.pendingOutcome <> "" then m.top.outcome = m.pendingOutcome
+end sub
+
+sub runTaskBody()
     op = m.top.operation
     if op = "redeem"
         atRedeem()
@@ -94,7 +103,7 @@ sub runTask()
     else if op = "probe"
         atProbe()
     else
-        m.top.outcome = "failed"
+        m.pendingOutcome = "failed"
         m.top.message = "Unknown Admit operation: " + op
     end if
 end sub
@@ -131,9 +140,9 @@ sub atProbe()
     end if
     m.top.probeAlive = alive
     if alive
-        m.top.outcome = "alive"
+        m.pendingOutcome = "alive"
     else
-        m.top.outcome = "dead"
+        m.pendingOutcome = "dead"
     end if
     m.top.message = ""
 end sub
@@ -145,7 +154,7 @@ end sub
 ' as LOST_SERVER. Report status 0 here, not the 200 the server
 ' actually sent.
 sub atMalformedRedeem()
-    m.top.outcome = "failed"
+    m.pendingOutcome = "failed"
     m.top.message = "Malformed redeem response"
     m.top.httpStatus = 0
 end sub
@@ -204,7 +213,7 @@ sub atRedeem()
             return
         end if
     end if
-    m.top.outcome = "success"
+    m.pendingOutcome = "success"
     m.top.message = ""
 end sub
 
@@ -213,14 +222,14 @@ sub atProfiles()
     if result = invalid then return
     parsed = ParseJSON(result)
     if parsed = invalid or type(parsed) <> "roAssociativeArray"
-        m.top.outcome = "failed"
+        m.pendingOutcome = "failed"
         m.top.message = "Malformed profiles response"
         return
     end if
     profiles = []
     if parsed.DoesExist("profiles")
         if type(parsed.profiles) <> "roArray"
-            m.top.outcome = "failed"
+            m.pendingOutcome = "failed"
             m.top.message = "Malformed profiles response"
             return
         end if
@@ -241,7 +250,7 @@ sub atProfiles()
                 if nameType <> "String" and nameType <> "roString" then badItem = true
             end if
             if badItem
-                m.top.outcome = "failed"
+                m.pendingOutcome = "failed"
                 m.top.message = "Malformed profiles response"
                 return
             end if
@@ -253,7 +262,7 @@ sub atProfiles()
         end for
     end if
     m.top.profiles = profiles
-    m.top.outcome = "success"
+    m.pendingOutcome = "success"
     m.top.message = ""
 end sub
 
@@ -283,7 +292,7 @@ sub atPick()
     if result = invalid then return
     parsed = ParseJSON(result)
     if parsed = invalid or type(parsed) <> "roAssociativeArray" or not parsed.DoesExist("profile")
-        m.top.outcome = "failed"
+        m.pendingOutcome = "failed"
         m.top.message = "Malformed profile pick response"
         return
     end if
@@ -294,7 +303,7 @@ sub atPick()
     m.top.deviceToken = m.top.token
     m.top.pickedProfileId = atIdString(prof.id)
     if prof.DoesExist("name") then m.top.pickedProfileName = prof.name
-    m.top.outcome = "success"
+    m.pendingOutcome = "success"
     m.top.message = ""
 end sub
 
@@ -314,7 +323,7 @@ end function
 function atExecute(method as string, url as string, body as string, token as string) as object
     result = atHttp(method, url, body, token, 10000)
     if result = invalid
-        m.top.outcome = "failed"
+        m.pendingOutcome = "failed"
         m.top.message = "Network error during Admit flow"
         m.top.httpStatus = 0
         return invalid
@@ -323,16 +332,16 @@ function atExecute(method as string, url as string, body as string, token as str
     if result.code >= 200 and result.code < 300
         return result.body
     else if result.code = 401
-        m.top.outcome = "expired"
+        m.pendingOutcome = "expired"
         m.top.message = ""
     else if result.code = 409 and instr(1, result.body, "device_pick_expired") > 0
-        m.top.outcome = "expired"
+        m.pendingOutcome = "expired"
         m.top.message = ""
     else if result.code = 403
-        m.top.outcome = "invalid_credentials"
+        m.pendingOutcome = "invalid_credentials"
         m.top.message = ""
     else
-        m.top.outcome = "failed"
+        m.pendingOutcome = "failed"
         m.top.message = "Admit request failed (HTTP " + vxLongToStr(result.code) + ")"
     end if
     return invalid

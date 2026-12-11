@@ -52,7 +52,8 @@ sub rtSetUnreachable()
 end sub
 
 sub rtSetUnreachableMsg(message as string, reason as string)
-    m.top.outcome = "unreachable"
+    print "[pairing] relay lookup not verified: "; reason
+    m.pendingOutcome = "unreachable"
     m.top.userMessage = message
     m.top.failureReason = reason
 end sub
@@ -79,7 +80,16 @@ sub rtZeroPriv(keyPair as object)
     end for
 end sub
 
+' the outcome is published last, once, after every other output field:
+' the screen's observer runs the moment outcome is set and reads the rest
+' (message, reason, data) right then. set first, they read empty.
 sub runTask()
+    m.pendingOutcome = ""
+    runTaskBody()
+    if m.pendingOutcome <> "" then m.top.outcome = m.pendingOutcome
+end sub
+
+sub runTaskBody()
     baseUrl = rtTrimTrailingSlash(m.top.baseUrl)
     if m.top.mode = "status"
         rtRunStatus(baseUrl)
@@ -115,7 +125,7 @@ sub rtRunStatus(baseUrl as string)
     end if
     m.top.statusOk = true
     m.top.statusVersion = version
-    m.top.outcome = "status_ok"
+    m.pendingOutcome = "status_ok"
     m.top.userMessage = ""
 end sub
 
@@ -207,7 +217,7 @@ sub rtRunLookup(baseUrl as string)
     end if
 
     m.top.answer = answer
-    m.top.outcome = "verified"
+    m.pendingOutcome = "verified"
     m.top.userMessage = ""
 end sub
 
@@ -259,10 +269,10 @@ sub rtMapError(bodyStr as string)
     code = rtCoerceString(errObj.code)
     if code = "rate_limited"
         m.top.retryAfterSeconds = int(retryAfter)
-        m.top.outcome = "rate_limited"
+        m.pendingOutcome = "rate_limited"
         m.top.userMessage = pmFallback()
     else if code = "version_mismatch"
-        m.top.outcome = "version_mismatch"
+        m.pendingOutcome = "version_mismatch"
         m.top.userMessage = "Please update the SoulSync app to pair with this server."
     else if code = "unknown_or_expired_code"
         rtSetUnreachableMsg(pmUnknownCode(), "unknown_code")

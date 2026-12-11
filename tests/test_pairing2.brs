@@ -56,10 +56,24 @@ sub main()
     tpTestSealedEmpty()
     print "== error envelope =="
     tpTestErrorEnvelope()
+    print "== canonical numbers =="
+    tpTestCanonicalNumbers()
     st = tpState()
     print ""
     print "PAIRING2 TESTS: "; st.passed; " passed, "; st.failed; " failed"
     if st.failed = 0 then print "ALL PASS"
+end sub
+
+' ------------------------------------------------------ canonical numbers
+
+sub tpTestCanonicalNumbers()
+    ' a real roku's ParseJSON returns the payload's "v": 1 as a Float;
+    ' this harness's parser keeps an Integer, so build the float by
+    ' hand. the server signed "v":1, so the canonical form must too
+    tpCheck("whole float renders as integer", vxNumberToJson(1.0) = "1")
+    tpCheck("double renders as integer", vxNumberToJson(cdbl(1)) = "1")
+    tpCheck("integer stays", vxNumberToJson(1) = "1")
+    tpCheck("payload with float v", vxCanonicalJson({ v: 1.0, lookup_id: "ab" }) = "{""lookup_id"":""ab"",""v"":1}")
 end sub
 
 ' ------------------------------------------------------------ selector
@@ -329,19 +343,21 @@ sub tpTestErrorEnvelope()
     ' DTO parity: retry_after_seconds is a Long?, decoded with the
     ' whole envelope BEFORE the code is looked at.
     m.top = {}
+    ' the task publishes outcome last (runTask); the mapping writes it here
+    m.pendingOutcome = ""
     rtMapError("{""error"":{""code"":""rate_limited"",""message"":""slow down"",""retry_after_seconds"":45}}")
-    tpCheck("envelope: rate_limited int retry", m.top.outcome = "rate_limited" and m.top.retryAfterSeconds = 45)
+    tpCheck("envelope: rate_limited int retry", m.pendingOutcome = "rate_limited" and m.top.retryAfterSeconds = 45)
     rtMapError("{""error"":{""code"":""rate_limited"",""message"":""slow down""}}")
-    tpCheck("envelope: rate_limited default retry 60", m.top.outcome = "rate_limited" and m.top.retryAfterSeconds = 60)
+    tpCheck("envelope: rate_limited default retry 60", m.pendingOutcome = "rate_limited" and m.top.retryAfterSeconds = 60)
     rtMapError("{""error"":{""code"":""rate_limited"",""message"":""slow down"",""retry_after_seconds"":null}}")
-    tpCheck("envelope: rate_limited null retry 60", m.top.outcome = "rate_limited" and m.top.retryAfterSeconds = 60)
+    tpCheck("envelope: rate_limited null retry 60", m.pendingOutcome = "rate_limited" and m.top.retryAfterSeconds = 60)
     rtMapError("{""error"":{""code"":""rate_limited"",""message"":""slow down"",""retry_after_seconds"":""45""}}")
-    tpCheck("envelope: string retry undecodable", m.top.outcome = "unreachable" and m.top.failureReason = "relay_error")
+    tpCheck("envelope: string retry undecodable", m.pendingOutcome = "unreachable" and m.top.failureReason = "relay_error")
     rtMapError("{""error"":{""code"":""rate_limited"",""message"":""slow down"",""retry_after_seconds"":45.5}}")
-    tpCheck("envelope: float retry undecodable", m.top.outcome = "unreachable" and m.top.failureReason = "relay_error")
+    tpCheck("envelope: float retry undecodable", m.pendingOutcome = "unreachable" and m.top.failureReason = "relay_error")
     rtMapError("{""error"":{""code"":""unknown_or_expired_code"",""message"":""nope"",""retry_after_seconds"":""45""}}")
-    tpCheck("envelope: bad retry poisons any code", m.top.outcome = "unreachable" and m.top.failureReason = "relay_error")
+    tpCheck("envelope: bad retry poisons any code", m.pendingOutcome = "unreachable" and m.top.failureReason = "relay_error")
     rtMapError("{""error"":{""code"":""unknown_or_expired_code"",""message"":""nope""}}")
-    tpCheck("envelope: unknown code still maps", m.top.outcome = "unreachable" and m.top.failureReason = "unknown_code")
+    tpCheck("envelope: unknown code still maps", m.pendingOutcome = "unreachable" and m.top.failureReason = "unknown_code")
     m.top = invalid
 end sub

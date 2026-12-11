@@ -206,12 +206,15 @@ function vxNumberToJson(v as object) as string
         return vxLongToStr(v)
     end if
     ' Float/Double: the Connect payload carries no fractional
-    ' numbers (v is the only numeric field, an integer). Integral
-    ' floats render Python-style ("1.0"); anything else is a
-    ' best-effort rendering that cannot occur in this protocol.
+    ' numbers (v is the only numeric field, an integer the server
+    ' writes as "1"). a real roku's ParseJSON hands that integer
+    ' back as a Float, so a whole float renders as the integer it
+    ' was: "1.0" here made every live answer fail its signature
+    ' on the device while the desktop harness (whose parser keeps
+    ' integers) passed. anything fractional cannot occur here.
     fv = v
     if fv = int(fv)
-        return vxLongToStr(int(fv)) + ".0"
+        return vxLongToStr(int(fv))
     end if
     return pcTrim(str(fv))
 end function
