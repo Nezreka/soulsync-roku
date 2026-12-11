@@ -11,13 +11,8 @@
      only renders it and owns the focus/scroll model.
      Static containers only: every row is built by Sidebar.brs.
 
-     DIVERGENCE (shell geometry): Android's pill floats over
-     full-bleed content and non-spotlight pages inset 68 dp for
-     it; the Roku shell keeps the 300 px sidebar zone the Home
-     screen was built against (contentRoot at x=300), so the
-     pill rests in that zone and the expanded drawer (396 px,
-     Android's 264 dp) overlays the content's first 96 px
-     behind the same full-screen dim Android draws. -->
+     Geometry is android's own: 2 px per dp on the 1920x1080 frame,
+     the pill and drawer floating over full-bleed pages. -->
 <component name="Sidebar" extends="Group">
   <interface>
     <!-- the shell's sidebar inputs (one AA, replaced whole):
@@ -36,14 +31,13 @@
     <function name="collapseSidebar" />
   </interface>
   <children>
-    <Rectangle id="scrim" width="1920" height="1080" color="0x000000AD" visible="false" />
+    <Rectangle id="scrim" width="1920" height="1080" color="0x00000085" visible="false" />
     <Group id="pillGroup" />
     <Group id="drawerGroup" visible="false">
-      <!-- Android's drawer carries a 1 dp white @0.14 border;
-           drawn the way Sidebar.brs draws the pill's: a
-           border-color rect 1 px proud of the ground rect -->
-      <Rectangle id="drawerBorder" translation="[20,20]" width="398" height="1040" color="0xFFFFFF24" />
-      <Rectangle id="drawerBg" translation="[21,21]" width="396" height="1038" color="0x0A0C15F6" />
+      <!-- the floating drawer: 14 dp in, 264 dp wide, r 22 dp, the near-black
+           glass with a 1 dp white 14% border (Sidebar.brs tints these) -->
+      <Poster id="drawerBg" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/r44.9.png" blendColor="0x0B0D18FF" opacity="0.965" />
+      <Poster id="drawerBorder" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/ring44_2.9.png" blendColor="0xFFFFFFFF" opacity="0.14" />
       <Group id="headerGroup" />
       <Group id="profileGroup" />
       <Group id="listGroup" />
@@ -62,4 +56,6 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
 </component>

@@ -64,7 +64,7 @@ end sub
 
 sub onThemeData()
     td = m.top.themeData
-    if td <> invalid and type(td) = "roAssociativeArray" and td.Count() > 0
+    if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
         applyTheme()
     end if
@@ -1634,7 +1634,7 @@ end sub
 ' ------------------------------------------------------------ focus + keys
 
 sub applyDetailFocus(prevRow as dynamic)
-    if prevRow <> invalid and type(prevRow) = "roAssociativeArray"
+    if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
         styleDetailRow(prevRow, false)
     end if
     if m.rows.Count() = 0 then return

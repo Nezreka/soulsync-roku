@@ -76,38 +76,47 @@
 ' default containerColor), emerald until a theme lands.
 
 ' ------------------------------------------------------------ geometry
+' PlayerSidebar's TV form at android's own scale (2 px per dp): the drawer
+' floats 14 dp in from the left, top and bottom, 264 dp wide, r 22 dp; its
+' column pads 8 dp; rows pad 7 dp around a 19 dp icon and 14 sp label
+
+function sbDrawerX() as integer
+    return 28
+end function
 
 function sbDrawerW() as integer
-    return 396
+    return 528
 end function
 
 function sbColX() as integer
-    return 33
-end function
-
-function sbColW() as integer
-    return 372
-end function
-
-function sbRowH() as integer
-    return 50
-end function
-
-function sbSectionH() as integer
     return 44
 end function
 
+function sbColW() as integer
+    return 496
+end function
+
+function sbRowH() as integer
+    return 68
+end function
+
+function sbSectionH() as integer
+    return 62
+end function
+
 function sbDividerH() as integer
-    return 25
+    return 34
 end function
 
 function sbListTop(hasProfile as boolean) as integer
-    if hasProfile then return 189
-    return 126
+    ' header 76 + 20 spacer below the 44 px column top; the profile row
+    ' 80 + 12 under it
+    if hasProfile then return 44 + 76 + 20 + 80 + 12
+    return 44 + 76 + 20
 end function
 
 function sbListBottom() as integer
-    return 1047
+    return 1080 - 28 - 16
 end function
 
 ' ------------------------------------------------------------ lifecycle
@@ -142,7 +151,7 @@ end sub
 
 sub onModelData()
     input = m.top.modelData
-    if input = invalid or type(input) <> "roAssociativeArray" then return
+    if input = invalid or rkType(input) <> "roAssociativeArray" then return
     ' capture the drawer's focus + scroll before the
     ' rebuild (see the header: a data landing moves
     ' neither); restored at the end of this sub
@@ -156,10 +165,10 @@ sub onModelData()
     watchingCount = 0
     notifyCount = 0
     current = { dest: "", id: "", mediaType: "" }
-    if input.DoesExist("settings") and type(input.settings) = "roAssociativeArray" then settings = input.settings
-    if input.DoesExist("theme") and type(input.theme) = "roAssociativeArray" then m.theme = input.theme
-    if input.DoesExist("serverPrefs") and type(input.serverPrefs) = "roAssociativeArray" then serverPrefs = input.serverPrefs
-    if input.DoesExist("libraries") and type(input.libraries) = "roArray" then libraries = input.libraries
+    if input.DoesExist("settings") and rkType(input.settings) = "roAssociativeArray" then settings = input.settings
+    if input.DoesExist("theme") and rkType(input.theme) = "roAssociativeArray" then m.theme = input.theme
+    if input.DoesExist("serverPrefs") and rkType(input.serverPrefs) = "roAssociativeArray" then serverPrefs = input.serverPrefs
+    if input.DoesExist("libraries") and rkType(input.libraries) = "roArray" then libraries = input.libraries
     if input.DoesExist("isAdmin") then isAdmin = input.isAdmin = true
     if input.DoesExist("isGuest") then isGuest = input.isGuest = true
     if input.DoesExist("watchingCount") then watchingCount = input.watchingCount
@@ -169,7 +178,7 @@ sub onModelData()
     if input.DoesExist("serverName") and hmPrimStr(input.serverName) <> "" then m.serverName = hmPrimStr(input.serverName)
     if input.DoesExist("weatherLabel") then m.weatherLabel = hmPrimStr(input.weatherLabel)
     if input.DoesExist("railHidden") then m.railHidden = input.railHidden = true
-    if input.DoesExist("current") and type(input.current) = "roAssociativeArray" then current = input.current
+    if input.DoesExist("current") and rkType(input.current) = "roAssociativeArray" then current = input.current
     m.hasProfile = m.profileName <> ""
     m.avatarColor = m.theme.accent
 
@@ -234,23 +243,28 @@ end sub
 
 sub buildHeader()
     clearGroup(m.headerGroup)
+    ' SoulSyncAnimatedBrandMark(28 dp) stands still on tv: its picture in a
+    ' 4 dp pad, then the server's name (18 sp extrabold) over the 44x2 dp
+    ' rose / accent / sky bar
     brand = CreateObject("roSGNode", "Poster")
-    brand.translation = [42, 36]
-    brand.width = 42
-    brand.height = 42
-    brand.loadWidth = 84
-    brand.loadHeight = 84
+    brand.translation = [sbColX() + 12 + 8, 44 + 4 + 8]
+    brand.width = 56
+    brand.height = 56
+    brand.loadWidth = 112
+    brand.loadHeight = 112
     brand.loadDisplayMode = "scaleToFit"
     brand.uri = "pkg:/images/logo_mark.png"
     m.headerGroup.appendChild(brand)
-    name = makeLabel(96, 34, 230, 38, m.serverName, "font:MediumBoldSystemFont", "0xFFFFFFFF")
-    m.headerGroup.appendChild(name)
-    bar = makeRect(96, 76, 66, 3, m.theme.accent_light)
+    nameX = sbColX() + 12 + 72 + 16
+    m.headerGroup.appendChild(uiLabel(m.serverName, nameX, 44 + 14, 300, 44, 18, "extrabold", "0xFFFFFFFF", "left"))
+    bar = CreateObject("roSGNode", "Group")
+    bar.translation = [nameX, 44 + 14 + 44 + 6]
+    bar.appendChild(uiRound(0, 0, 30, 4, 2, "0xF43F5EFF"))
+    bar.appendChild(uiRound(29, 0, 30, 4, 0, m.theme.accent_light))
+    bar.appendChild(uiRound(58, 0, 30, 4, 2, "0x38BDF8FF"))
     m.headerGroup.appendChild(bar)
     if m.weatherLabel <> ""
-        weather = makeLabel(187, 36, 210, 24, m.weatherLabel, "font:SmallSystemFont", "0xFFFFFF9E")
-        weather.horizAlign = "right"
-        m.headerGroup.appendChild(weather)
+        m.headerGroup.appendChild(uiLabel(m.weatherLabel, sbColX() + sbColW() - 12 - 220, 44 + 4, 220, 28, 10.5, "medium", "0xFFFFFF9E", "right"))
     end if
 end sub
 
@@ -258,36 +272,34 @@ sub buildProfileRow()
     clearGroup(m.profileGroup)
     m.profileNodes = invalid
     if not m.hasProfile then return
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [sbColX(), 120]
-    bg = makeRect(0, 0, sbColW(), 60, "0xFFFFFF0D")
+    ' a pill: white 5% (white when focused), 10 dp x 7 dp padding, the
+    ' 26 dp avatar, 13.5 sp bold name, a 16 dp chevron
+    g = uiGroup(sbColX(), 44 + 76 + 20)
+    bg = uiRound(0, 0, sbColW(), 80, 40, "0xFFFFFF0D")
     g.appendChild(bg)
-    avatarBg = makeRect(15, 11, 39, 39, m.avatarColor)
-    g.appendChild(avatarBg)
-    initial = makeLabel(15, 11, 39, 39, profileInitial(m.profileName), "font:MediumBoldSystemFont", "0x000000FF")
-    initial.horizAlign = "center"
-    initial.vertAlign = "center"
-    g.appendChild(initial)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.translation = [15, 11]
-    poster.width = 39
-    poster.height = 39
-    poster.loadWidth = 78
-    poster.loadHeight = 78
-    poster.loadDisplayMode = "scaleToFill"
-    rkArt(poster, m.avatarUrl)
-    poster.visible = m.avatarUrl <> ""
-    g.appendChild(poster)
-    name = makeLabel(69, 0, 240, 60, m.profileName, "font:SmallBoldSystemFont", "0xFFFFFFFF")
-    name.vertAlign = "center"
+    g.appendChild(sbAvatar(20, 14, 52))
+    name = uiLabel(m.profileName, 92, 0, sbColW() - 92 - 60, 80, 13.5, "bold", "0xFFFFFFFF", "left")
     g.appendChild(name)
-    chevron = makeLabel(330, 0, 30, 60, "›", "font:MediumSystemFont", m.theme.text_secondary)
-    chevron.horizAlign = "center"
-    chevron.vertAlign = "center"
+    chevron = uiIcon("chevron_right", sbColW() - 20 - 32, 24, 32, m.theme.text_secondary)
     g.appendChild(chevron)
     m.profileGroup.appendChild(g)
     m.profileNodes = { bg: bg, name: name, chevron: chevron }
 end sub
+
+' ProfileAvatarCircle: the accent circle with the initial (extrabold, ink)
+' under the avatar picture, clipped round
+function sbAvatar(x as integer, y as integer, size as integer) as object
+    g = uiGroup(x, y)
+    g.appendChild(uiRound(0, 0, size, size, size \ 2, m.avatarColor))
+    sp = 11.0
+    if size > 60 then sp = size / 4.5
+    g.appendChild(uiLabel(profileInitial(m.profileName), 0, 0, size, size, sp, "extrabold", "0x000000FF", "center"))
+    if m.avatarUrl <> ""
+        art = uiArt(m.avatarUrl, 0, 0, size, size, size \ 2, "")
+        g.appendChild(art.group)
+    end if
+    return g
+end function
 
 function profileInitial(name as string) as string
     n = name
@@ -354,81 +366,84 @@ sub buildList()
     applyScroll()
 end sub
 
+' "WATCH" with android's 1.4 sp tracking: hair spaces between the letters
+function sbTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
 function buildRow(row as object, y as integer) as dynamic
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [sbColX(), y]
+    g = uiGroup(sbColX(), y)
     m.listGroup.appendChild(g)
     if row.kind = "section"
-        lbl = makeLabel(18, 16, 340, 22, row.label, "font:SmallBoldSystemFont", thAlpha(m.theme.text_secondary, "C7"))
-        g.appendChild(lbl)
+        ' SidebarSectionBreak: 10 sp extrabold, 14 dp above, 12 dp in
+        g.appendChild(uiLabel(sbTracked(row.label), 24, 28, 400, 24, 10, "extrabold", thAlpha(m.theme.text_secondary, "C7"), "left"))
         return { }
     end if
     if row.kind = "divider"
-        g.appendChild(makeRect(6, 12, 360, 2, m.theme.line))
+        g.appendChild(uiRect(8, 16, sbColW() - 16, 2, "0xFFFFFF14"))
         return { }
     end if
-    bg = makeRect(0, 0, sbColW(), sbRowH(), "0x00000000")
+    bg = uiRound(0, 0, sbColW(), sbRowH(), sbRowH() \ 2, "0xFFFFFFFF")
+    bg.visible = false
     g.appendChild(bg)
-    bar = makeRect(12, 11, 5, 27, "0x00000000")
+    ' the selected place's 3x18 dp accent bar, 8 dp in
+    bar = uiRound(16, (sbRowH() - 36) \ 2, 6, 36, 3, m.theme.accent_light)
+    bar.visible = false
     g.appendChild(bar)
-    glyph = makeLabel(31, 0, 30, sbRowH(), row.glyph, "font:MediumSystemFont", m.theme.text_soft)
-    glyph.horizAlign = "center"
-    glyph.vertAlign = "center"
-    g.appendChild(glyph)
-    lbl = makeLabel(79, 0, 275, sbRowH(), row.label, "font:SmallSystemFont", m.theme.text_soft)
-    lbl.vertAlign = "center"
-    g.appendChild(lbl)
+    glyph = invalid
+    if row.glyph <> ""
+        glyph = uiIcon(row.glyph, 16 + 6 + 18, (sbRowH() - 38) \ 2, 38, m.theme.text_soft)
+        g.appendChild(glyph)
+    end if
+    labelX = 16 + 6 + 18 + 38 + 24
+    badgeW = 0
     badgeBg = invalid
     badgeLbl = invalid
     if row.badge > 0
         text = iplIntStr(row.badge)
-        bw = 24 + 11 * len(text)
-        badgeBg = makeRect(sbColW() - 18 - bw, 12, bw, 26, "0x10B98138")
+        badgeW = uiTextWidth(text, 10.5, "extrabold") + 28
+        badgeBg = uiRound(sbColW() - 24 - badgeW, (sbRowH() - 34) \ 2, badgeW, 34, 17, "0x10B98138")
         g.appendChild(badgeBg)
-        badgeLbl = makeLabel(sbColW() - 18 - bw, 12, bw, 26, text, "font:SmallBoldSystemFont", "0x6EE7B7FF")
-        badgeLbl.horizAlign = "center"
-        badgeLbl.vertAlign = "center"
+        badgeLbl = uiLabel(text, sbColW() - 24 - badgeW, (sbRowH() - 34) \ 2, badgeW, 34, 10.5, "extrabold", "0x6EE7B7FF", "center")
         g.appendChild(badgeLbl)
     end if
-    return { group: g, bg: bg, bar: bar, glyph: glyph, label: lbl, y: y, h: sbRowH() }
+    lbl = uiLabel(row.label, labelX, 0, sbColW() - labelX - 24 - badgeW, sbRowH(), 14, "medium", m.theme.text_soft, "left")
+    g.appendChild(lbl)
+    return { group: g, bg: bg, bar: bar, glyph: glyph, label: lbl, y: y, h: sbRowH(), state: "" }
 end function
 
 sub buildPill()
     clearGroup(m.pillGroup)
+    ' the collapsed glass pill: 46 dp wide, 12 dp from the edge, centred;
+    ' 12 dp padding, 14 dp between the mark (24 dp in a 4 dp pad), the
+    ' 26 dp avatar and the three 18 dp icons
     hasAvatar = m.hasProfile
-    height = 234
-    if hasAvatar then height = 294
+    height = 24 + 64 + 28 + 36 + 28 + 36 + 28 + 36 + 24
+    if hasAvatar then height = height + 52 + 28
     y0 = (1080 - height) \ 2
-    m.pillGroup.appendChild(makeRectAt(18, y0, 71, height, "0xFFFFFF24"))
-    m.pillGroup.appendChild(makeRectAt(19, y0 + 1, 69, height - 2, "0x0A0C16C4"))
-    y = y0 + 18
+    x0 = 24
+    w = 92
+    m.pillGroup.appendChild(uiRound(x0, y0, w, height, w \ 2, "0x0A0C16C4"))
+    m.pillGroup.appendChild(uiRing(x0, y0, w, height, w \ 2, 2, "0xFFFFFF24"))
+    y = y0 + 24
     brand = CreateObject("roSGNode", "Poster")
-    brand.translation = [35, y]
-    brand.width = 36
-    brand.height = 36
-    brand.loadWidth = 72
-    brand.loadHeight = 72
+    brand.translation = [x0 + (w - 48) \ 2, y + 8]
+    brand.width = 48
+    brand.height = 48
+    brand.loadWidth = 96
+    brand.loadHeight = 96
     brand.loadDisplayMode = "scaleToFit"
     brand.uri = "pkg:/images/logo_mark.png"
     m.pillGroup.appendChild(brand)
-    y = y + 36 + 21
+    y = y + 64 + 28
     if hasAvatar
-        m.pillGroup.appendChild(makeRectAt(34, y, 39, 39, m.avatarColor))
-        initial = makeLabel(34, y, 39, 39, profileInitial(m.profileName), "font:MediumBoldSystemFont", "0x000000FF")
-        initial.horizAlign = "center"
-        initial.vertAlign = "center"
-        m.pillGroup.appendChild(initial)
-        poster = CreateObject("roSGNode", "Poster")
-        poster.translation = [34, y]
-        poster.width = 39
-        poster.height = 39
-        poster.loadWidth = 78
-        poster.loadHeight = 78
-        poster.loadDisplayMode = "scaleToFill"
-        rkArt(poster, m.avatarUrl)
-        poster.visible = m.avatarUrl <> ""
-        m.pillGroup.appendChild(poster)
-        y = y + 39 + 21
+        m.pillGroup.appendChild(sbAvatar(x0 + (w - 52) \ 2, y, 52))
+        y = y + 52 + 28
     end if
     searchTint = "0xFFFFFFC7"
     homeTint = "0xFFFFFFC7"
@@ -436,20 +451,12 @@ sub buildPill()
     if m.top.modelData <> invalid and m.top.modelData.DoesExist("current") then cur = m.top.modelData.current
     if sbIsSelected("search", "", cur, false) then searchTint = m.theme.accent_light
     if sbIsSelected("/player", "", cur, false) then homeTint = m.theme.accent_light
-    search = makeLabel(19, y, 69, 27, "⌕", "font:MediumSystemFont", searchTint)
-    search.horizAlign = "center"
-    search.vertAlign = "center"
-    m.pillGroup.appendChild(search)
-    y = y + 27 + 21
-    home = makeLabel(19, y, 69, 27, "⌂", "font:MediumSystemFont", homeTint)
-    home.horizAlign = "center"
-    home.vertAlign = "center"
-    m.pillGroup.appendChild(home)
-    y = y + 27 + 21
-    menu = makeLabel(19, y, 69, 27, "≡", "font:MediumSystemFont", "0xFFFFFFB8")
-    menu.horizAlign = "center"
-    menu.vertAlign = "center"
-    m.pillGroup.appendChild(menu)
+    ix = x0 + (w - 36) \ 2
+    m.pillGroup.appendChild(uiIcon("search", ix, y, 36, searchTint))
+    y = y + 36 + 28
+    m.pillGroup.appendChild(uiIcon("home", ix, y, 36, homeTint))
+    y = y + 36 + 28
+    m.pillGroup.appendChild(uiIcon("menu", ix, y, 36, "0xFFFFFFB8"))
 end sub
 
 ' ------------------------------------------------------------ focus
@@ -522,44 +529,51 @@ sub applyFocusStyles()
     m.focusIsProfile = focusedIsProfile
     if m.profileNodes <> invalid
         if focusedIsProfile
-            m.profileNodes.bg.color = "0xFFFFFFFF"
+            uiTint(m.profileNodes.bg, "0xFFFFFFFF")
             m.profileNodes.name.color = m.theme.ink
-            m.profileNodes.chevron.color = m.theme.ink
+            uiTint(m.profileNodes.chevron, m.theme.ink)
         else
-            m.profileNodes.bg.color = "0xFFFFFF0D"
+            uiTint(m.profileNodes.bg, "0xFFFFFF0D")
             m.profileNodes.name.color = "0xFFFFFFFF"
-            m.profileNodes.chevron.color = m.theme.text_secondary
+            uiTint(m.profileNodes.chevron, m.theme.text_secondary)
         end if
     end if
     for i = 0 to m.listRows.Count() - 1
         nodes = m.rowNodes[i]
         if nodes <> invalid and nodes.DoesExist("bg")
             row = m.listRows[i]
+            ' SidebarItem on tv: focused is the white pill with ink; selected
+            ' an accent wash (0.24 -> 0.06, its mean here), white label, accent
+            ' icon; else soft. bold when selected, medium otherwise
+            state = "idle"
             if i = focusedRow
-                nodes.bg.color = "0xFFFFFFFF"
-                nodes.label.color = m.theme.ink
-                nodes.glyph.color = m.theme.ink
-                nodes.label.font = "font:SmallBoldSystemFont"
+                state = "focus"
             else if row.selected
-                ' Android's selected wash is an accent
-                ' gradient (0.24 -> 0.06); the flat stand-in
-                ' uses the gradient's mean alpha, 0x26, over
-                ' the theme accent; the label is Android's
-                ' pure Color.White, not the theme text color
-                nodes.bg.color = thAlpha(m.theme.accent, "26")
-                nodes.label.color = "0xFFFFFFFF"
-                nodes.glyph.color = m.theme.accent_light
-                nodes.label.font = "font:SmallBoldSystemFont"
-            else
-                nodes.bg.color = "0x00000000"
-                nodes.label.color = m.theme.text_soft
-                nodes.glyph.color = m.theme.text_soft
-                nodes.label.font = "font:SmallSystemFont"
+                state = "selected"
             end if
-            if row.selected
-                nodes.bar.color = m.theme.accent_light
-            else
-                nodes.bar.color = "0x00000000"
+            if nodes.state <> state
+                nodes.state = state
+                fg = m.theme.text_soft
+                iconTint = m.theme.text_soft
+                if state = "focus"
+                    nodes.bg.visible = true
+                    uiTint(nodes.bg, "0xFFFFFFFF")
+                    fg = m.theme.ink
+                    iconTint = m.theme.ink
+                else if state = "selected"
+                    nodes.bg.visible = true
+                    uiTint(nodes.bg, thAlpha(m.theme.accent, "26"))
+                    fg = "0xFFFFFFFF"
+                    iconTint = m.theme.accent_light
+                else
+                    nodes.bg.visible = false
+                end if
+                nodes.label.color = fg
+                if nodes.glyph <> invalid then uiTint(nodes.glyph, iconTint)
+                weight = "medium"
+                if row.selected then weight = "bold"
+                nodes.label.font = uiFont(14, weight)
+                nodes.bar.visible = row.selected
             end if
         end if
     end for
@@ -591,7 +605,7 @@ sub applyScroll()
     top = sbListTop(m.hasProfile)
     viewportH = sbListBottom() - top
     m.listGroup.translation = [0, top - m.scrollOffset]
-    m.listGroup.clippingRect = [0, m.scrollOffset, 440, viewportH]
+    m.listGroup.clippingRect = [0, m.scrollOffset, sbDrawerX() + sbDrawerW(), viewportH]
 end sub
 
 ' ------------------------------------------------------------ keys

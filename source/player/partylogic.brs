@@ -47,7 +47,7 @@
 function wpParseMember(raw as dynamic) as object
     ' WatchPartyMember {profile_id 0, profile null,
     ' status "joined", ready false, is_host false, you false}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     pidF = lnIntField(raw, "profile_id")
     statusF = lnStrField(raw, "status")
     readyF = lnBoolField(raw, "ready")
@@ -71,7 +71,7 @@ end function
 function wpParseMessage(raw as dynamic) as object
     ' WatchPartyMessage {id 0, profile_id 0, profile null,
     ' kind "chat", body "", created_at 0.0, you false}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnIntField(raw, "id")
     pidF = lnIntField(raw, "profile_id")
     kindF = lnStrField(raw, "kind")
@@ -101,7 +101,7 @@ function wpParseParty(raw as dynamic) as object
     ' members, messages, can_control, majority_ready,
     ' control_mode, the pee break and the full lobby track.
     ' id is the one required field; everything else defaults.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     if not idF.present then return invalid
     hostPidF = lnIntField(raw, "host_profile_id")
@@ -174,7 +174,7 @@ function wpParseParty(raw as dynamic) as object
     if rcF.present then out.readyCount = rcF.value
     if raw.DoesExist("pee_break") and raw.pee_break <> invalid
         pb = raw.pee_break
-        if type(pb) <> "roAssociativeArray" then return invalid
+        if rkType(pb) <> "roAssociativeArray" then return invalid
         pbPid = lnIntField(pb, "profile_id")
         pbStart = lnDoubleField(pb, "started_at")
         pbEnd = lnDoubleField(pb, "ends_at")
@@ -190,7 +190,7 @@ function wpParseParty(raw as dynamic) as object
     end if
     if raw.DoesExist("lobby_track") and raw.lobby_track <> invalid
         lt = raw.lobby_track
-        if type(lt) <> "roAssociativeArray" then return invalid
+        if rkType(lt) <> "roAssociativeArray" then return invalid
         ltId = lnStrField(lt, "track_id")
         ltTitle = lnStrField(lt, "title")
         ltArtist = lnStrField(lt, "artist")
@@ -202,7 +202,7 @@ function wpParseParty(raw as dynamic) as object
         hasDur = false
         if lt.DoesExist("duration_ms") and lt.duration_ms <> invalid
             dv = lt.duration_ms
-            dt = type(dv)
+            dt = rkType(dv)
             if dt = "Integer"
                 durMs = dv * 1&
                 hasDur = true
@@ -227,7 +227,7 @@ function wpParseParty(raw as dynamic) as object
         if ltLive.present then out.lobbyTrack.livePosition = ltLive.value
     end if
     if raw.DoesExist("members") and raw.members <> invalid
-        if type(raw.members) <> "roArray" then return invalid
+        if rkType(raw.members) <> "roArray" then return invalid
         for each mraw in raw.members
             mem = wpParseMember(mraw)
             if mem = invalid then return invalid
@@ -235,7 +235,7 @@ function wpParseParty(raw as dynamic) as object
         end for
     end if
     if raw.DoesExist("messages") and raw.messages <> invalid
-        if type(raw.messages) <> "roArray" then return invalid
+        if rkType(raw.messages) <> "roArray" then return invalid
         for each graw in raw.messages
             msg = wpParseMessage(graw)
             if msg = invalid then return invalid
@@ -248,14 +248,14 @@ end function
 function wpParsePartyEnvelope(data as dynamic) as object
     ' fetchWatchParty / the state calls decode the {party}
     ' envelope; a missing party fails the decode.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("party") then return invalid
     return wpParseParty(data.party)
 end function
 
 function wpParseMessageEnvelope(data as dynamic) as object
     ' postWatchPartyChat decodes {message}.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("message") then return invalid
     return wpParseMessage(data.message)
 end function

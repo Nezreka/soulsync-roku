@@ -165,7 +165,7 @@ function edSha512Bytes(parts as object) as object
             digest.Update(part)
         end for
         hex = digest.Final()
-        if type(hex) <> "String" and type(hex) <> "roString" then return invalid
+        if rkType(hex) <> "String" and rkType(hex) <> "roString" then return invalid
         out = cxNewByteArray()
         out.FromHexString(lcase(hex))
         return out

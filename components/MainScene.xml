@@ -17,7 +17,7 @@
   </interface>
   <children>
     <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />
-    <Group id="contentRoot" translation="[300,0]" />
+    <Group id="contentRoot" />
     <!-- the sidebar renders after the content: its expanded
          drawer (and the dim under it) overlay the page, as
          on Android TV -->

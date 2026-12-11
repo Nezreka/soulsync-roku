@@ -33,7 +33,7 @@
 ' skipped; hmIntOrInvalid would truncate it instead.
 function pfIdOrInvalid(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return int(v)
     if t = "String" or t = "roString"
         if hmIsIntText(v) then return int(val(v))
@@ -45,12 +45,12 @@ function pfParseOneProfile(v as dynamic) as object
     ' -> the profile AA, or invalid when the element lacks
     ' an Int-parseable id or a string name (Android skips
     ' the element).
-    if type(v) <> "roAssociativeArray" then return invalid
+    if rkType(v) <> "roAssociativeArray" then return invalid
     idv = pfIdOrInvalid(v.id)
     if idv = invalid then return invalid
     nameEl = v.name
     if nameEl = invalid then return invalid
-    nt = type(nameEl)
+    nt = rkType(nameEl)
     if nt = "roAssociativeArray" or nt = "roArray" then return invalid
     out = {
         id: int(idv), idStr: iplIntStr(int(idv)), name: hmPrimStr(nameEl),
@@ -58,15 +58,15 @@ function pfParseOneProfile(v as dynamic) as object
         needs: "", active: false, guest: false
     }
     ac = v.avatar_color
-    if ac <> invalid and type(ac) <> "roAssociativeArray" and type(ac) <> "roArray"
+    if ac <> invalid and rkType(ac) <> "roAssociativeArray" and rkType(ac) <> "roArray"
         out.avatarColor = hmPrimStr(ac)
     end if
     au = v.avatar_url
-    if au <> invalid and type(au) <> "roAssociativeArray" and type(au) <> "roArray"
+    if au <> invalid and rkType(au) <> "roAssociativeArray" and rkType(au) <> "roArray"
         out.avatarUrl = hmPrimStr(au)
     end if
     nd = v.needs
-    if nd <> invalid and type(nd) <> "roAssociativeArray" and type(nd) <> "roArray"
+    if nd <> invalid and rkType(nd) <> "roAssociativeArray" and rkType(nd) <> "roArray"
         out.needs = hmPrimStr(nd)
     end if
     out.active = hmBoolStrict(v.active)
@@ -78,8 +78,8 @@ end function
 ' non-array "profiles" is an EMPTY list, not an error.
 function pfParseSwitchProfiles(data as dynamic) as object
     out = []
-    if type(data) <> "roAssociativeArray" then return out
-    if type(data.profiles) <> "roArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
+    if rkType(data.profiles) <> "roArray" then return out
     for each el in data.profiles
         p = pfParseOneProfile(el)
         if p <> invalid then out.Push(p)
@@ -142,7 +142,7 @@ end function
 ' name to ""), active = true. Returns the profile AA, or
 ' invalid when the body does not carry success.
 function pfParseSwitchResult(data as dynamic, requestedId as integer) as object
-    if type(data) <> "roAssociativeArray" then return invalid
+    if rkType(data) <> "roAssociativeArray" then return invalid
     if hmPrimStr(data.success) <> "true" then return invalid
     out = {
         id: requestedId, idStr: iplIntStr(requestedId), name: "",
@@ -150,7 +150,7 @@ function pfParseSwitchResult(data as dynamic, requestedId as integer) as object
         needs: "", active: true, guest: false
     }
     p = data.profile
-    if type(p) = "roAssociativeArray"
+    if rkType(p) = "roAssociativeArray"
         idv = pfIdOrInvalid(p.id)
         if idv <> invalid
             out.id = int(idv)
@@ -167,7 +167,7 @@ end function
 ' switchProfile's failure read: the body's message, else
 ' its error, else "Could not switch profile (HTTP n)".
 function pfSwitchError(data as dynamic, code as integer) as string
-    if type(data) = "roAssociativeArray"
+    if rkType(data) = "roAssociativeArray"
         msg = hmStrOrNull(data.message)
         if msg <> "" then return msg
         errText = hmStrOrNull(data.error)

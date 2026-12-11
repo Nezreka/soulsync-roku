@@ -87,7 +87,7 @@ end function
 ' standard): only a real JSON string reads as a string.
 function lfCoerceString(v as dynamic) as string
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     return ""
 end function
@@ -97,7 +97,7 @@ end function
 ' the whole hello when it arrives as anything else.)
 function lfIsString(v as dynamic) as boolean
     if v = invalid then return false
-    t = type(v)
+    t = rkType(v)
     return t = "String" or t = "roString"
 end function
 
@@ -108,9 +108,9 @@ end function
 ' AA or invalid.
 function lfParseHello(body as string, baseUrl as string) as object
     parsed = ParseJSON(body)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray" then return invalid
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" then return invalid
     soulsync = false
-    if parsed.DoesExist("soulsync") and type(parsed.soulsync) = "Boolean" then soulsync = parsed.soulsync
+    if parsed.DoesExist("soulsync") and rkType(parsed.soulsync) = "Boolean" then soulsync = parsed.soulsync
     if not soulsync then return invalid
     ' LocalHello decode strictness: lookup_id and fingerprint are
     ' declared String in the Kotlin model, so a present non-string
@@ -144,7 +144,7 @@ end function
 ' Returns the sealed bytes or invalid.
 function lfDecodeLocalSealed(body as string) as object
     parsed = ParseJSON(body)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray" then return invalid
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" then return invalid
     sealedStr = ""
     if parsed.DoesExist("sealed") then sealedStr = lfCoerceString(parsed.sealed)
     if sealedStr = "" then return invalid

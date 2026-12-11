@@ -51,9 +51,9 @@
 
 function vdParseCast(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each el in raw
-        if type(el) = "roAssociativeArray"
+        if rkType(el) = "roAssociativeArray"
             nm = hmPrimStr(el.name)
             if nm <> ""
                 out.Push({
@@ -70,9 +70,9 @@ end function
 
 function vdParseCrew(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each el in raw
-        if type(el) = "roAssociativeArray"
+        if rkType(el) = "roAssociativeArray"
             nm = hmPrimStr(el.name)
             if nm <> ""
                 out.Push({
@@ -93,7 +93,7 @@ function vdParseMediaFile(raw as dynamic) as object
         audioChannels: -1, dynamicRange: "", atmos: 0,
         audioLanguages: "", sizeBytes: 0.0
     }
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return f
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return f
     f.resolution = hmPrimStr(raw.resolution)
     f.videoCodec = hmPrimStr(raw.video_codec)
     f.audioCodec = hmPrimStr(raw.audio_codec)
@@ -108,9 +108,9 @@ end function
 
 function vdParseFiles(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each el in raw
-        if type(el) = "roAssociativeArray" then out.Push(vdParseMediaFile(el))
+        if rkType(el) = "roAssociativeArray" then out.Push(vdParseMediaFile(el))
     end for
     return out
 end function
@@ -122,7 +122,7 @@ end function
 ' replace it afterwards.
 function vdHasStringTitle(data as object) as boolean
     if not data.DoesExist("title") then return false
-    t = type(data.title)
+    t = rkType(data.title)
     return t = "String" or t = "roString"
 end function
 
@@ -141,7 +141,7 @@ function vdRatingOrSentinel(v as dynamic) as float
 end function
 
 function vdParseMovieDetail(data as dynamic) as object
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(data.id)
     if id = invalid then return invalid
     if not vdHasStringTitle(data) then return invalid
@@ -173,7 +173,7 @@ function vdParseMovieDetail(data as dynamic) as object
 end function
 
 function vdParseEpisode(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(raw.id)
     if id = invalid then return invalid
     epNum = hmIntOrInvalid(raw.episode_number)
@@ -208,11 +208,11 @@ function vdParseEpisode(raw as dynamic) as object
 end function
 
 function vdParseSeason(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     sNum = hmIntOrInvalid(raw.season_number)
     if sNum = invalid then return invalid
     eps = []
-    if raw.DoesExist("episodes") and type(raw.episodes) = "roArray"
+    if raw.DoesExist("episodes") and rkType(raw.episodes) = "roArray"
         for each el in raw.episodes
             ep = vdParseEpisode(el)
             if ep <> invalid then eps.Push(ep)
@@ -230,7 +230,7 @@ function vdParseSeason(raw as dynamic) as object
 end function
 
 function vdParseNextUp(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     sNum = hmIntOrInvalid(raw.season_number)
     nextEpNum = hmIntOrInvalid(raw.episode_number)
     if sNum = invalid or nextEpNum = invalid then return invalid
@@ -241,7 +241,7 @@ function vdParseNextUp(raw as dynamic) as object
     offMs = 0&
     if raw.DoesExist("view_offset_ms")
         ov = raw.view_offset_ms
-        ot = type(ov)
+        ot = rkType(ov)
         if ot = "Integer"
             offMs = ov * 1&
         else if ot = "LongInteger"
@@ -260,7 +260,7 @@ function vdParseNextUp(raw as dynamic) as object
 end function
 
 function vdParseShowDetail(data as dynamic) as object
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(data.id)
     if id = invalid then return invalid
     if not vdHasStringTitle(data) then return invalid
@@ -272,7 +272,7 @@ function vdParseShowDetail(data as dynamic) as object
         if nextUp = invalid then return invalid
     end if
     seasons = []
-    if data.DoesExist("seasons") and type(data.seasons) = "roArray"
+    if data.DoesExist("seasons") and rkType(data.seasons) = "roArray"
         for each el in data.seasons
             s = vdParseSeason(el)
             if s <> invalid then seasons.Push(s)
@@ -308,10 +308,10 @@ end function
 ' progress at all. Returns {has, positionSeconds, finished}.
 function vdParseProgress(data as dynamic) as object
     out = { has: false, positionSeconds: 0.0, finished: false }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("progress") then return out
     row = data.progress
-    if row = invalid or type(row) <> "roAssociativeArray" then return out
+    if row = invalid or rkType(row) <> "roAssociativeArray" then return out
     posVal = hmFloatOrInvalid(row.position_seconds)
     if posVal <> invalid then out.positionSeconds = posVal
     ' fetchProgress reads finished as the primitive's
@@ -996,7 +996,7 @@ function vdMarkWatchedBody(itemType as string, itemId as string, watchedFlag as 
     w = "false"
     if watchedFlag then w = "true"
     body = "{""item_type"":" + vxEscapeJsonString(itemType) + ",""item_id"":" + vxEscapeJsonString(itemId) + ",""watched"":" + w
-    if itemIds <> invalid and type(itemIds) = "roArray" and itemIds.Count() > 0
+    if itemIds <> invalid and rkType(itemIds) = "roArray" and itemIds.Count() > 0
         ids = []
         for each i in itemIds
             ids.Push(vxEscapeJsonString(i))
@@ -2423,7 +2423,7 @@ function vpParseWatch(raw as dynamic) as object
     ' fails (invalid return), which fails the owning credit.
     out = { state: "new", progress: 0.0, playable: false, episodes: -1, episodesWatched: -1 }
     if raw = invalid then return out
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     f = lnStrField(raw, "state")
     if not f.ok then return invalid
     if f.present then out.state = f.value
@@ -2443,7 +2443,7 @@ function vpParseWatch(raw as dynamic) as object
 end function
 
 function vpParseJob(raw as dynamic) as object
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     out = { department: "", role: "" }
     f = lnStrField(raw, "department")
     if not f.ok then return invalid
@@ -2455,7 +2455,7 @@ function vpParseJob(raw as dynamic) as object
 end function
 
 function vpParseCredit(raw as dynamic) as object
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     out = { kind: "movie", tmdbId: 0, title: "", role: "", department: "", jobs: [], yearText: "", date: "", poster: "", popularity: 0.0, rating: -1.0, votes: 0, upcoming: false, libraryId: -1, watch: invalid }
     f = lnStrField(raw, "kind")
     if not f.ok then return invalid
@@ -2473,7 +2473,7 @@ function vpParseCredit(raw as dynamic) as object
     if not dp.ok then return invalid
     if dp.present then out.department = dp.value
     if raw.DoesExist("jobs") and raw.jobs <> invalid
-        if type(raw.jobs) <> "roArray" then return invalid
+        if rkType(raw.jobs) <> "roArray" then return invalid
         for each jel in raw.jobs
             job = vpParseJob(jel)
             if job = invalid then return invalid
@@ -2512,7 +2512,7 @@ end function
 
 function vpParseImage(raw as dynamic) as object
     ' PersonImage: thumb and full are required strings.
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     th = lnStrField(raw, "thumb")
     if not th.ok or not th.present then return invalid
     fu = lnStrField(raw, "full")
@@ -2526,7 +2526,7 @@ end function
 
 function vpParseTitle(raw as dynamic) as object
     ' PersonTitle: library_id is a required Int.
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     li = lnIntField(raw, "library_id")
     if not li.ok or not li.present then return invalid
     out = { kind: "movie", libraryId: li.value, title: "", yearText: "", rating: -1.0, poster: "", roles: [], watch: invalid }
@@ -2544,7 +2544,7 @@ function vpParseTitle(raw as dynamic) as object
     if not po.ok then return invalid
     if po.present then out.poster = po.value
     if raw.DoesExist("roles") and raw.roles <> invalid
-        if type(raw.roles) <> "roArray" then return invalid
+        if rkType(raw.roles) <> "roArray" then return invalid
         for each rel in raw.roles
             if not lnIsStr(rel) then return invalid
             out.roles.Push(rel)
@@ -2561,7 +2561,7 @@ end function
 function vpParseTitleList(raw as dynamic) as object
     out = []
     if raw = invalid then return out
-    if type(raw) <> "roArray" then return invalid
+    if rkType(raw) <> "roArray" then return invalid
     for each el in raw
         t = vpParseTitle(el)
         if t = invalid then return invalid
@@ -2573,7 +2573,7 @@ end function
 function vpParseImageList(raw as dynamic) as object
     out = []
     if raw = invalid then return out
-    if type(raw) <> "roArray" then return invalid
+    if rkType(raw) <> "roArray" then return invalid
     for each el in raw
         im = vpParseImage(el)
         if im = invalid then return invalid
@@ -2584,7 +2584,7 @@ end function
 
 function vpParsePerson(data as dynamic) as object
     ' PersonDetail: name is required; the rest default.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     nm = lnStrField(data, "name")
     if not nm.ok or not nm.present then return invalid
     out = { name: nm.value, biography: "", birthday: "", deathday: "", placeOfBirth: "", knownFor: "", photo: "", photos: [], stills: [], links: [], alsoKnownAs: [], credits: [], upNext: [] }
@@ -2607,9 +2607,9 @@ function vpParsePerson(data as dynamic) as object
     if st = invalid then return invalid
     out.stills = st
     if data.DoesExist("links") and data.links <> invalid
-        if type(data.links) <> "roArray" then return invalid
+        if rkType(data.links) <> "roArray" then return invalid
         for each lel in data.links
-            if type(lel) <> "roAssociativeArray" then return invalid
+            if rkType(lel) <> "roAssociativeArray" then return invalid
             site = lnStrField(lel, "site")
             lab = lnStrField(lel, "label")
             url = lnStrField(lel, "url")
@@ -2620,14 +2620,14 @@ function vpParsePerson(data as dynamic) as object
         end for
     end if
     if data.DoesExist("also_known_as") and data.also_known_as <> invalid
-        if type(data.also_known_as) <> "roArray" then return invalid
+        if rkType(data.also_known_as) <> "roArray" then return invalid
         for each ael in data.also_known_as
             if not lnIsStr(ael) then return invalid
             out.alsoKnownAs.Push(ael)
         end for
     end if
     if data.DoesExist("credits") and data.credits <> invalid
-        if type(data.credits) <> "roArray" then return invalid
+        if rkType(data.credits) <> "roArray" then return invalid
         for each cel in data.credits
             c = vpParseCredit(cel)
             if c = invalid then return invalid
@@ -2642,7 +2642,7 @@ end function
 
 function vpParseCollaborator(raw as dynamic) as object
     ' PersonCollaborator: tmdb_id and name are required.
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     ti = lnIntField(raw, "tmdb_id")
     if not ti.ok or not ti.present then return invalid
     nm = lnStrField(raw, "name")
@@ -2662,7 +2662,7 @@ end function
 
 function vpParsePersonLibrary(data as dynamic) as object
     ' PersonLibrary: every field defaulted.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = { name: "", hasName: false, photo: "", titles: [], upNext: [], collaborators: [], following: false, canFollow: false }
     nm = lnStrField(data, "name")
     if not nm.ok then return invalid
@@ -2680,7 +2680,7 @@ function vpParsePersonLibrary(data as dynamic) as object
     if un = invalid then return invalid
     out.upNext = un
     if data.DoesExist("collaborators") and data.collaborators <> invalid
-        if type(data.collaborators) <> "roArray" then return invalid
+        if rkType(data.collaborators) <> "roArray" then return invalid
         for each cel in data.collaborators
             c = vpParseCollaborator(cel)
             if c = invalid then return invalid
@@ -3229,10 +3229,10 @@ function vpParseFollowResult(data as dynamic, requested as boolean) as boolean
     ' the answer is the response's "following" read
     ' strictly (toBooleanStrictOrNull), falling back to
     ' the requested state.
-    if data <> invalid and type(data) = "roAssociativeArray" and data.DoesExist("following")
+    if data <> invalid and rkType(data) = "roAssociativeArray" and data.DoesExist("following")
         v = data.following
-        if type(v) = "Boolean" then return v
-        if type(v) = "String" or type(v) = "roString"
+        if rkType(v) = "Boolean" then return v
+        if rkType(v) = "String" or rkType(v) = "roString"
             if v = "true" then return true
             if v = "false" then return false
         end if
@@ -3256,7 +3256,7 @@ function vlParsePlaylistSummary(raw as dynamic) as object
     ' item_count 0, total_duration_s 0.0, cover_artwork null,
     ' updated_at 0.0}. A bad field fails the element's decode,
     ' as in kotlinx.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnIntField(raw, "id")
     nameF = lnStrField(raw, "name")
     descF = lnStrField(raw, "description")
@@ -3287,10 +3287,10 @@ function vlParsePlaylists(data as dynamic) as object
     ' summaries, or invalid when the body fails its decode
     ' (one bad element fails the whole list in kotlinx).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("playlists") then return out
     arr = data.playlists
-    if arr = invalid or type(arr) <> "roArray" then return invalid
+    if arr = invalid or rkType(arr) <> "roArray" then return invalid
     for each raw in arr
         s = vlParsePlaylistSummary(raw)
         if s = invalid then return invalid
@@ -3303,7 +3303,7 @@ function vlParsePlaylistEntry(raw as dynamic) as object
     ' VideoPlaylistEntry {id null, position null, item_type,
     ' item_id required; title "", subtitle "", artwork null,
     ' duration_s 0.0, parent_id null}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnIntField(raw, "id")
     posF = lnIntField(raw, "position")
     typeF = lnStrField(raw, "item_type")
@@ -3335,15 +3335,15 @@ end function
 function vlParsePlaylistDetail(data as dynamic) as object
     ' The detail envelope {success, playlist}: the summary
     ' fields plus items. Returns invalid on a failed decode.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("playlist") then return invalid
     raw = data.playlist
     base = vlParsePlaylistSummary(raw)
     if base = invalid then return invalid
     base.items = []
     base.itemCount = 0
-    if type(raw) = "roAssociativeArray" and raw.DoesExist("items") and raw.items <> invalid
-        if type(raw.items) <> "roArray" then return invalid
+    if rkType(raw) = "roAssociativeArray" and raw.DoesExist("items") and raw.items <> invalid
+        if rkType(raw.items) <> "roArray" then return invalid
         for each eraw in raw.items
             e = vlParsePlaylistEntry(eraw)
             if e = invalid then return invalid

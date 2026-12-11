@@ -159,7 +159,7 @@ function muLenientLong(v as dynamic) as dynamic
     ' LenientLongSerializer: a LongInteger, or invalid when the
     ' wire value carries no readable number.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v + 0&
     if t = "Float" or t = "Double" then return muToLong(v)
@@ -181,7 +181,7 @@ function muPlainLong(v as dynamic) as dynamic
     ' else — a fractional value above all — fails the read
     ' instead of truncating.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v + 0&
     if t = "Float" or t = "Double"
@@ -201,7 +201,7 @@ function muContentLong(v as dynamic) as dynamic
     ' always carries a fraction or exponent and fails, as
     ' does any junk text.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v + 0&
     if t = "String" or t = "roString"
@@ -221,7 +221,7 @@ end function
 
 function muStrList(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each e in raw
         out.Push(hmPrimStr(e))
     end for
@@ -234,7 +234,7 @@ function muParseAlbum(raw as dynamic, untitled as boolean) as object
     ' LibAlbum. id has no Kotlin default: an album without one
     ' cannot be keyed and is dropped by the caller. The id is
     ' a plain Int: a fractional value fails the read.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = muStrictInt(raw.id)
     if id = invalid then return invalid
     title = hmPrimStr(raw.title)
@@ -269,14 +269,14 @@ function muParseAlbumsPage(data as dynamic) as object
     ' ?: (items.size >= limit) — the caller passes its limit
     ' through muAlbumsHasNext.
     out = { items: [], hasNextRaw: invalid }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("albums") and type(data.albums) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("albums") and rkType(data.albums) = "roArray"
         for each raw in data.albums
             a = muParseAlbum(raw, true)
             if a <> invalid then out.items.Push(a)
         end for
     end if
-    if data.DoesExist("pagination") and type(data.pagination) = "roAssociativeArray"
+    if data.DoesExist("pagination") and rkType(data.pagination) = "roAssociativeArray"
         out.hasNextRaw = hmBoolOrInvalid(data.pagination.has_next)
     end if
     return out
@@ -290,7 +290,7 @@ end function
 function muParseArtist(raw as dynamic) as object
     ' LibArtist. id has no Kotlin default, and is a plain
     ' Int (fractional fails).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = muStrictInt(raw.id)
     if id = invalid then return invalid
     return {
@@ -307,14 +307,14 @@ end function
 
 function muParseArtistsPage(data as dynamic) as object
     out = { items: [], hasNextRaw: invalid }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("artists") and type(data.artists) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("artists") and rkType(data.artists) = "roArray"
         for each raw in data.artists
             a = muParseArtist(raw)
             if a <> invalid then out.items.Push(a)
         end for
     end if
-    if data.DoesExist("pagination") and type(data.pagination) = "roAssociativeArray"
+    if data.DoesExist("pagination") and rkType(data.pagination) = "roAssociativeArray"
         out.hasNextRaw = hmBoolOrInvalid(data.pagination.has_next)
     end if
     return out
@@ -323,7 +323,7 @@ end function
 function muParseSong(raw as dynamic) as object
     ' LibSong. id has no Kotlin default, and is a plain
     ' Int (fractional fails).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = muStrictInt(raw.id)
     if id = invalid then return invalid
     albumId = hmIntOrInvalid(raw.album_id)
@@ -351,14 +351,14 @@ end function
 
 function muParseSongsPage(data as dynamic) as object
     out = { items: [], hasNextRaw: invalid }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("songs") and type(data.songs) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("songs") and rkType(data.songs) = "roArray"
         for each raw in data.songs
             s = muParseSong(raw)
             if s <> invalid then out.items.Push(s)
         end for
     end if
-    if data.DoesExist("pagination") and type(data.pagination) = "roAssociativeArray"
+    if data.DoesExist("pagination") and rkType(data.pagination) = "roAssociativeArray"
         out.hasNextRaw = hmBoolOrInvalid(data.pagination.has_next)
     end if
     return out
@@ -369,7 +369,7 @@ end function
 function muParseTrack(raw as dynamic) as object
     ' LibTrack. Every field has a default except none; the id
     ' itself is nullable.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(raw.id)
     idVal = -1
     idStr = ""
@@ -384,7 +384,7 @@ function muParseTrack(raw as dynamic) as object
     dnVal = -1
     if dn <> invalid then dnVal = dn
     fileAA = invalid
-    if raw.DoesExist("file") and type(raw.file) = "roAssociativeArray"
+    if raw.DoesExist("file") and rkType(raw.file) = "roAssociativeArray"
         br = muLenientLong(raw.file.bitrate)
         brVal = -1&
         if br <> invalid then brVal = br
@@ -448,7 +448,7 @@ end function
 
 function muParseAlbumList(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each e in raw
         a = muParseAlbum(e, false)
         if a <> invalid then out.Push(a)
@@ -459,14 +459,14 @@ end function
 function muParseArtistDetail(data as dynamic) as object
     ' ArtistDetailEnvelope{artist}: a null artist is an error
     ' on Android ("Artist not found"); invalid here.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     raw = data.artist
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(raw.id)
     if id = invalid then return invalid
     aboutBio = ""
     aboutTags = []
-    if raw.DoesExist("about") and type(raw.about) = "roAssociativeArray"
+    if raw.DoesExist("about") and rkType(raw.about) = "roAssociativeArray"
         aboutBio = hmStrOrNull(raw.about.bio)
         aboutTags = muStrList(raw.about.tags)
     end if
@@ -504,9 +504,9 @@ function muParseAlbumDetail(data as dynamic) as object
     ' AlbumDetailEnvelope{album}: a null album is an error on
     ' Android ("Album not found"); invalid here. A blank title
     ' becomes UNTITLED_ALBUM.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     raw = data.album
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(raw.id)
     if id = invalid then return invalid
     title = hmPrimStr(raw.title)
@@ -516,20 +516,20 @@ function muParseAlbumDetail(data as dynamic) as object
     if yr <> invalid then yrVal = yr
     paId = -1
     paName = ""
-    if raw.DoesExist("primary_artist") and type(raw.primary_artist) = "roAssociativeArray"
+    if raw.DoesExist("primary_artist") and rkType(raw.primary_artist) = "roAssociativeArray"
         pai = hmIntOrInvalid(raw.primary_artist.id)
         if pai <> invalid then paId = pai
         paName = hmStrOrNull(raw.primary_artist.name)
     end if
     tracks = []
-    if raw.DoesExist("tracks") and type(raw.tracks) = "roArray"
+    if raw.DoesExist("tracks") and rkType(raw.tracks) = "roArray"
         for each e in raw.tracks
             t = muParseTrack(e)
             if t <> invalid then tracks.Push(t)
         end for
     end if
     syncStatus = ""
-    if raw.DoesExist("tracklist_sync") and type(raw.tracklist_sync) = "roAssociativeArray"
+    if raw.DoesExist("tracklist_sync") and rkType(raw.tracklist_sync) = "roAssociativeArray"
         syncStatus = hmPrimStr(raw.tracklist_sync.status)
     end if
     ' total_size_bytes is a plain Long: a present value
@@ -604,7 +604,7 @@ function muStatImage(raw as object) as string
 end function
 
 function muParseStatArtist(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' parseArtists: the name is o["name"] alone — no album
     ' or title fallback — and a blank name drops the entry.
     name = muStatChain(raw, ["name"])
@@ -627,7 +627,7 @@ function muStatIdStr(idVal as integer) as string
 end function
 
 function muParseStatAlbum(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' parseAlbums: name ?: album ?: title, blank drops.
     name = muStatChain(raw, ["name", "album", "title"])
     if name = invalid or hmTrim(name) = "" then return invalid
@@ -650,7 +650,7 @@ function muParseStatAlbum(raw as dynamic) as object
 end function
 
 function muParseStatTrack(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' parseTracks: name ?: title (no album), blank drops.
     name = muStatChain(raw, ["name", "title"])
     if name = invalid or hmTrim(name) = "" then return invalid
@@ -674,7 +674,7 @@ function muParseStatTrack(raw as dynamic) as object
 end function
 
 function muParseStatRecent(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' parseRecent: title ?: name, and a blank title drops
     ' the entry like every other stats list.
     title = muStatChain(raw, ["title", "name"])
@@ -694,7 +694,7 @@ function muParseStatRecent(raw as dynamic) as object
 end function
 
 function muParseStatGenre(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' parseGenres: genre ?: name, and a blank genre drops
     ' the entry.
     g = muStatChain(raw, ["genre", "name"])
@@ -709,7 +709,7 @@ end function
 
 function muStatList(raw as dynamic, kind as string) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each e in raw
         item = invalid
         if kind = "artist" then item = muParseStatArtist(e)
@@ -730,7 +730,7 @@ function muParseStatsCached(data as dynamic) as object
     ' fetchListeningStats' cached parse: the five lists off
     ' one root object.
     st = muEmptyStats()
-    if data = invalid or type(data) <> "roAssociativeArray" then return st
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return st
     st.topArtists = muStatList(data.top_artists, "artist")
     st.topAlbums = muStatList(data.top_albums, "album")
     st.topTracks = muStatList(data.top_tracks, "track")
@@ -746,7 +746,7 @@ function muStatsNeedsLive(st as object) as boolean
 end function
 
 function muParseStatsLive(data as dynamic, rootKey as string, kind as string) as object
-    if data = invalid or type(data) <> "roAssociativeArray" then return []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return []
     if not data.DoesExist(rootKey) then return []
     return muStatList(data[rootKey], kind)
 end function
@@ -770,7 +770,7 @@ end function
 
 function muParseRecentTracks(data as dynamic) as object
     ' fetchRecentStatsTracks: the root "tracks" list.
-    if data = invalid or type(data) <> "roAssociativeArray" then return []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return []
     return muStatList(data.tracks, "recent")
 end function
 
@@ -793,9 +793,9 @@ function muParseResolveTrack(data as dynamic, qTitle as string, qArtist as strin
     ' resolveStatsTrack: the answer's "track" object, else the
     ' root itself; the id is lib2_track_id ?: id and is
     ' required. Returns invalid when there is no track id.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     o = data
-    if data.DoesExist("track") and type(data.track) = "roAssociativeArray" then o = data.track
+    if data.DoesExist("track") and rkType(data.track) = "roAssociativeArray" then o = data.track
     id = hmIntOrInvalid(o.lib2_track_id)
     if id = invalid then id = hmIntOrInvalid(o.id)
     if id = invalid then return invalid
@@ -835,10 +835,10 @@ function muParseTopTracks(data as dynamic) as object
     ' needing an id (track_id ?: id) and a non-blank title
     ' (title ?: name).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("tracks") or type(data.tracks) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("tracks") or rkType(data.tracks) <> "roArray" then return out
     for each raw in data.tracks
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             id = hmIntOrInvalid(raw.track_id)
             if id = invalid then id = hmIntOrInvalid(raw.id)
             ' topTrackFrom: title is (title ?: name) read as
@@ -900,24 +900,24 @@ function muParseYourPlays(data as dynamic) as object
     ' fetchArtistYourPlays: the root "listening" object;
     ' absent (or not an object) reads as invalid, Android's
     ' null.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
-    if not data.DoesExist("listening") or type(data.listening) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("listening") or rkType(data.listening) <> "roAssociativeArray" then return invalid
     o = data.listening
     rank = hmIntOrInvalid(o.rank)
     rankVal = -1
     if rank <> invalid then rankVal = rank
     months = []
-    if o.DoesExist("months") and type(o.months) = "roArray"
+    if o.DoesExist("months") and rkType(o.months) = "roArray"
         for each mv in o.months
-            if type(mv) = "roAssociativeArray"
+            if rkType(mv) = "roAssociativeArray"
                 months.Push({ month: hmPrimStr(mv.month), plays: hmIntOrDef(mv.plays, 0) })
             end if
         end for
     end if
     tops = []
-    if o.DoesExist("top_tracks") and type(o.top_tracks) = "roArray"
+    if o.DoesExist("top_tracks") and rkType(o.top_tracks) = "roArray"
         for each tv in o.top_tracks
-            if type(tv) = "roAssociativeArray"
+            if rkType(tv) = "roAssociativeArray"
                 tid = hmIntOrInvalid(tv.track_id)
                 tidVal = -1
                 if tid <> invalid then tidVal = tid
@@ -957,10 +957,10 @@ function muParseAlbumMore(data as dynamic) as object
     ' fetchAlbumMore: {featured_on, similar_albums}, both
     ' defaulting to empty.
     out = { featuredOn: [], similarAlbums: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("featured_on") and type(data.featured_on) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("featured_on") and rkType(data.featured_on) = "roArray"
         for each raw in data.featured_on
-            if type(raw) = "roAssociativeArray"
+            if rkType(raw) = "roAssociativeArray"
                 id = hmIntOrInvalid(raw.id)
                 if id <> invalid
                     out.featuredOn.Push({
@@ -975,9 +975,9 @@ function muParseAlbumMore(data as dynamic) as object
             end if
         end for
     end if
-    if data.DoesExist("similar_albums") and type(data.similar_albums) = "roArray"
+    if data.DoesExist("similar_albums") and rkType(data.similar_albums) = "roArray"
         for each raw in data.similar_albums
-            if type(raw) = "roAssociativeArray"
+            if rkType(raw) = "roAssociativeArray"
                 id = hmIntOrInvalid(raw.id)
                 if id <> invalid
                     yr = hmIntOrInvalid(raw.year)
@@ -1027,10 +1027,10 @@ end function
 function muParsePlaylist(raw as dynamic) as object
     ' MusicPlaylist: the id is a JsonPrimitive whose content
     ' is the id string; name has no default.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     if not raw.DoesExist("name") or raw.name = invalid then return invalid
     tiles = []
-    if raw.DoesExist("cover_tiles") and type(raw.cover_tiles) = "roArray"
+    if raw.DoesExist("cover_tiles") and rkType(raw.cover_tiles) = "roArray"
         for each e in raw.cover_tiles
             tiles.Push(hmPrimStr(e))
         end for
@@ -1052,14 +1052,14 @@ function muParsePlaylists(data as dynamic) as object
     ' fetchPlaylists (PlayerApiClient): the envelope's yours
     ' then mirrored, concatenated.
     out = { yours: [], mirrored: [], all: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("yours") and type(data.yours) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("yours") and rkType(data.yours) = "roArray"
         for each raw in data.yours
             p = muParsePlaylist(raw)
             if p <> invalid then out.yours.Push(p)
         end for
     end if
-    if data.DoesExist("mirrored") and type(data.mirrored) = "roArray"
+    if data.DoesExist("mirrored") and rkType(data.mirrored) = "roArray"
         for each raw in data.mirrored
             p = muParsePlaylist(raw)
             if p <> invalid then out.mirrored.Push(p)
@@ -1077,7 +1077,7 @@ end function
 function muParsePlaylistTrackItem(raw as dynamic) as object
     ' PlaylistTrackItem: title/artist default "", the rest
     ' nullable.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     tid = hmIntOrInvalid(raw.track_id)
     tidVal = -1
     if tid <> invalid then tidVal = tid
@@ -1102,7 +1102,7 @@ end function
 
 function muParsePlaylistSongs(raw as dynamic) as object
     out = []
-    if raw = invalid or type(raw) <> "roArray" then return out
+    if raw = invalid or rkType(raw) <> "roArray" then return out
     for each e in raw
         it = muParsePlaylistTrackItem(e)
         if it <> invalid then out.Push(it)
@@ -1113,9 +1113,9 @@ end function
 function muParsePlaylistDetail(data as dynamic) as object
     ' PlaylistDetailEnvelope{playlist}: null is an error on
     ' Android ("Playlist not found"); invalid here.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     raw = data.playlist
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     if not raw.DoesExist("name") or raw.name = invalid then return invalid
     ' PlaylistDetail.id is a required Int: a missing or
     ' non-numeric id fails the decode (PlayerModels.kt).
@@ -1137,9 +1137,9 @@ end function
 function muParseDiscoverDetail(data as dynamic) as object
     ' DiscoverPlaylistDetailEnvelope{playlist}: null is an
     ' error on Android; invalid here.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     raw = data.playlist
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     return {
         key: hmPrimStr(raw.key),
         name: hmPrimStr(raw.name),
@@ -1156,7 +1156,7 @@ function muParseDiscoverItem(raw as dynamic, sectionLabel as string) as object
     ' wholly absent name AND title drops the item). The
     ' subtitle is blurb ?: subtitle with the same shape.
     ' The cover falls back to the first tile.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     key = hmStrOrNull(raw.key)
     if key = "" then return invalid
     title = muContentChain(raw, ["name", "title"])
@@ -1164,7 +1164,7 @@ function muParseDiscoverItem(raw as dynamic, sectionLabel as string) as object
     subtitle = muContentChain(raw, ["blurb", "subtitle"])
     if subtitle = invalid then subtitle = ""
     tiles = []
-    if raw.DoesExist("cover_tiles") and type(raw.cover_tiles) = "roArray"
+    if raw.DoesExist("cover_tiles") and rkType(raw.cover_tiles) = "roArray"
         for each e in raw.cover_tiles
             s = hmPrimStr(e)
             if hmTrim(s) <> "" and s <> "null" then tiles.Push(s)
@@ -1188,12 +1188,12 @@ function muParseDiscoverPlaylists(data as dynamic) as object
     ' label and its playlists) wins; else the flat root
     ' "playlists" with an empty label.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("sections") and type(data.sections) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("sections") and rkType(data.sections) = "roArray"
         for each sec in data.sections
-            if type(sec) = "roAssociativeArray"
+            if rkType(sec) = "roAssociativeArray"
                 label = hmStrOrNull(sec.label)
-                if sec.DoesExist("playlists") and type(sec.playlists) = "roArray"
+                if sec.DoesExist("playlists") and rkType(sec.playlists) = "roArray"
                     for each raw in sec.playlists
                         it = muParseDiscoverItem(raw, label)
                         if it <> invalid then out.Push(it)
@@ -1203,7 +1203,7 @@ function muParseDiscoverPlaylists(data as dynamic) as object
         end for
         return out
     end if
-    if data.DoesExist("playlists") and type(data.playlists) = "roArray"
+    if data.DoesExist("playlists") and rkType(data.playlists) = "roArray"
         for each raw in data.playlists
             it = muParseDiscoverItem(raw, "")
             if it <> invalid then out.Push(it)
@@ -1277,10 +1277,10 @@ function muParseMusicChannels(data as dynamic) as object
     ' channel needs an id; its count is count ?:
     ' track_count, falling back to the id list's size.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("channels") or type(data.channels) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("channels") or rkType(data.channels) <> "roArray" then return out
     for each raw in data.channels
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             cid = hmStrOrNull(raw.id)
             if cid <> ""
                 name = hmStrOrNull(raw.name)
@@ -1289,15 +1289,15 @@ function muParseMusicChannels(data as dynamic) as object
                 if kind = "" then kind = "genre"
                 ids = []
                 items = []
-                if raw.DoesExist("tracks") and type(raw.tracks) = "roArray"
+                if raw.DoesExist("tracks") and rkType(raw.tracks) = "roArray"
                     for each e in raw.tracks
-                        if type(e) = "roArray"
+                        if rkType(e) = "roArray"
                             tr = muChannelTrackFromTuple(e)
                             if tr <> invalid
                                 ids.Push(tr.id)
                                 items.Push(tr)
                             end if
-                        else if type(e) = "roAssociativeArray"
+                        else if rkType(e) = "roAssociativeArray"
                             ' the jsonPrimitive path throws:
                             ' the whole fetch fails
                             return []
@@ -1666,7 +1666,7 @@ function muParseRequestResult(data as dynamic) as object
     ' -> Owned; success -> Requested when mode == "ask" else
     ' Wishlist; else Error with message ?: error.
     out = { state: "error", message: "" }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     success = hmBoolOrDef(data.success, false)
     if success
         if hmBoolOrDef(data.skipped, false)

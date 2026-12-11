@@ -299,10 +299,10 @@ end function
 ' manually by fetchGuideCatalog before the decode.
 function utParseGuideClock(data as dynamic) as object
     out = { has: false, offsetMin: invalid }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("clock") then return out
     clk = data.clock
-    if clk = invalid or type(clk) <> "roAssociativeArray" then return out
+    if clk = invalid or rkType(clk) <> "roAssociativeArray" then return out
     out.has = true
     if clk.DoesExist("offset_minutes")
         om = lnStrictInt(clk.offset_minutes)
@@ -317,9 +317,9 @@ function utParsePremieres(data as dynamic) as object
     ' typed field fails the element's decode (kotlinx), so
     ' the whole list fails — invalid here.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("premieres") or data.premieres = invalid then return out
-    if type(data.premieres) <> "roArray" then return invalid
+    if rkType(data.premieres) <> "roArray" then return invalid
     for each raw in data.premieres
         p = utParsePremiere(raw)
         if p = invalid then return invalid
@@ -329,7 +329,7 @@ function utParsePremieres(data as dynamic) as object
 end function
 
 function utParsePremiere(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     keyF = lnStrField(raw, "key")
     kindF = lnStrField(raw, "kind")
     titleF = lnStrField(raw, "title")
@@ -342,7 +342,7 @@ function utParsePremiere(raw as dynamic) as dynamic
     if not keyF.ok or not kindF.ok or not titleF.ok or not subF.ok or not idF.ok or not showF.ok or not secF.ok or not atF.ok or not postF.ok then return invalid
     homes = []
     if raw.DoesExist("homes") and raw.homes <> invalid
-        if type(raw.homes) <> "roArray" then return invalid
+        if rkType(raw.homes) <> "roArray" then return invalid
         for each h in raw.homes
             if not lnIsStr(h) then return invalid
             homes.Push(h)
@@ -391,7 +391,7 @@ function utParseGuideSpec(raw as dynamic) as dynamic
         order: "shuffle"
     }
     if raw = invalid then return spec
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     nameF = lnStrField(raw, "name")
     collF = lnStrField(raw, "collection")
     ordF = lnStrField(raw, "order")
@@ -429,7 +429,7 @@ function utParseGuideSpec(raw as dynamic) as dynamic
     for each pair in strLists
         wire = pair[0]
         if raw.DoesExist(wire) and raw[wire] <> invalid
-            if type(raw[wire]) <> "roArray" then return invalid
+            if rkType(raw[wire]) <> "roArray" then return invalid
             vals = []
             for each v in raw[wire]
                 if not lnIsStr(v) then return invalid
@@ -439,7 +439,7 @@ function utParseGuideSpec(raw as dynamic) as dynamic
         end if
     end for
     if raw.DoesExist("decades") and raw.decades <> invalid
-        if type(raw.decades) <> "roArray" then return invalid
+        if rkType(raw.decades) <> "roArray" then return invalid
         vals = []
         for each v in raw.decades
             iv = lnStrictInt(v)
@@ -449,9 +449,9 @@ function utParseGuideSpec(raw as dynamic) as dynamic
         spec.decades = vals
     end if
     if raw.DoesExist("people") and raw.people <> invalid
-        if type(raw.people) <> "roArray" then return invalid
+        if rkType(raw.people) <> "roArray" then return invalid
         for each praw in raw.people
-            if praw = invalid or type(praw) <> "roAssociativeArray" then return invalid
+            if praw = invalid or rkType(praw) <> "roAssociativeArray" then return invalid
             pidF = lnIntField(praw, "id")
             pnameF = lnStrField(praw, "name")
             if not pidF.present or not pnameF.ok then return invalid
@@ -467,15 +467,15 @@ function utParseSavedChannels(data as dynamic) as object
     ' with an undecodable spec object is skipped; scope
     ' falls back to the array's own default.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     for each bucket in ["server", "mine"]
         for __once1 = 0 to 0
         if not data.DoesExist(bucket) then exit for
         arr = data[bucket]
-        if arr = invalid or type(arr) <> "roArray" then exit for
+        if arr = invalid or rkType(arr) <> "roArray" then exit for
         for each raw in arr
             for __once2 = 0 to 0
-            if raw = invalid or type(raw) <> "roAssociativeArray" then exit for
+            if raw = invalid or rkType(raw) <> "roAssociativeArray" then exit for
             idF = lnStrField(raw, "id")
             if not idF.present then exit for
             spec = utParseGuideSpec(raw.spec)
@@ -496,13 +496,13 @@ function utParseLineup(data as dynamic) as object
     ' name=null}; undecodable elements are skipped, a
     ' missing/non-array "entries" yields an empty lineup.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("entries") then return out
     arr = data.entries
-    if arr = invalid or type(arr) <> "roArray" then return out
+    if arr = invalid or rkType(arr) <> "roArray" then return out
     for each raw in arr
         for __once3 = 0 to 0
-        if raw = invalid or type(raw) <> "roAssociativeArray" then exit for
+        if raw = invalid or rkType(raw) <> "roAssociativeArray" then exit for
         idF = lnStrField(raw, "channel_id")
         hidF = lnBoolField(raw, "hidden")
         nameF = lnStrField(raw, "name")
@@ -520,10 +520,10 @@ function utParseFavoritesList(data as dynamic) as object
     ' non-string element fails the whole decode, and
     ' the caller reads the failure as no favourites.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("channels") then return out
     arr = data.channels
-    if arr = invalid or type(arr) <> "roArray" then return out
+    if arr = invalid or rkType(arr) <> "roArray" then return out
     for each v in arr
         if not lnIsStr(v) then return []
         out.Push(v)
@@ -551,7 +551,7 @@ function utParseCommercials(data as dynamic) as object
     ' stream_path=""}. A clip without an id fails its
     ' decode (kotlinx) — the whole config parse follows.
     cfg = { enabled: false, era: "auto", mode: "cable", clips: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return cfg
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return cfg
     enF = lnBoolField(data, "enabled")
     eraF = lnStrField(data, "era")
     modeF = lnStrField(data, "mode")
@@ -560,7 +560,7 @@ function utParseCommercials(data as dynamic) as object
     if eraF.present then cfg.era = eraF.value
     if modeF.present then cfg.mode = modeF.value
     if data.DoesExist("clips") and data.clips <> invalid
-        if type(data.clips) <> "roArray" then return cfg
+        if rkType(data.clips) <> "roArray" then return cfg
         for each raw in data.clips
             clip = utParseCommercialClip(raw)
             if clip = invalid then return { enabled: false, era: "auto", mode: "cable", clips: [] }
@@ -571,7 +571,7 @@ function utParseCommercials(data as dynamic) as object
 end function
 
 function utParseCommercialClip(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     titleF = lnStrField(raw, "title")
     eraF = lnStrField(raw, "era")
@@ -597,9 +597,9 @@ function utParseMusicChannels(data as dynamic) as object
     ' array [trackId, title, artist, seconds, albumId?]
     ' (→ a track item) or a bare integer (id only).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("channels") or data.channels = invalid then return out
-    if type(data.channels) <> "roArray" then return out
+    if rkType(data.channels) <> "roArray" then return out
     for each raw in data.channels
         ch = utParseMusicChannel(raw)
         if ch <> invalid then out.Push(ch)
@@ -608,7 +608,7 @@ function utParseMusicChannels(data as dynamic) as object
 end function
 
 function utParseMusicChannel(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     nameF = lnStrField(raw, "name")
     kindF = lnStrField(raw, "kind")
@@ -618,10 +618,10 @@ function utParseMusicChannel(raw as dynamic) as dynamic
     tracks = []
     ids = []
     if raw.DoesExist("tracks") and raw.tracks <> invalid
-        if type(raw.tracks) <> "roArray" then return invalid
+        if rkType(raw.tracks) <> "roArray" then return invalid
         for each el in raw.tracks
             for __once4 = 0 to 0
-            if type(el) = "roArray"
+            if rkType(el) = "roArray"
                 if el.Count() = 0 then exit for
                 tid = lnStrictInt(el[0])
                 if tid = invalid then exit for
@@ -664,12 +664,12 @@ function utParseLiveChannels(data as dynamic) as object
     ' nullable; enabled=true}. The guide maps every
     ' returned channel (no enabled filter).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("channels") or data.channels = invalid then return out
-    if type(data.channels) <> "roArray" then return out
+    if rkType(data.channels) <> "roArray" then return out
     for each raw in data.channels
         for __once5 = 0 to 0
-        if raw = invalid or type(raw) <> "roAssociativeArray" then exit for
+        if raw = invalid or rkType(raw) <> "roAssociativeArray" then exit for
         idF = lnStrField(raw, "id")
         nameF = lnStrField(raw, "name")
         gnF = lnStrField(raw, "guide_number")
@@ -692,16 +692,16 @@ function utParseLivePrograms(data as dynamic) as object
     ' [LiveTvProgram {title="", subtitle=null,
     ' description=null, start_ts=0.0, end_ts=0.0}]}.
     out = {}
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("programs") or data.programs = invalid then return out
-    if type(data.programs) <> "roAssociativeArray" then return out
+    if rkType(data.programs) <> "roAssociativeArray" then return out
     for each cid in data.programs.Keys()
         arr = data.programs[cid]
         list = []
-        if arr <> invalid and type(arr) = "roArray"
+        if arr <> invalid and rkType(arr) = "roArray"
             for each raw in arr
                 for __once6 = 0 to 0
-                if raw = invalid or type(raw) <> "roAssociativeArray" then exit for
+                if raw = invalid or rkType(raw) <> "roAssociativeArray" then exit for
                 titleF = lnStrField(raw, "title")
                 subF = lnStrField(raw, "subtitle")
                 sF = lnDoubleField(raw, "start_ts")
@@ -772,7 +772,7 @@ function utPrimInt(v as dynamic) as dynamic
     ' with no fraction, or a string whose whole text is
     ' an integer.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return int(v)
     if t = "Float" or t = "Double"
         if v = int(v) then return int(v)
@@ -824,7 +824,7 @@ function utShowEpisodes(show as object) as object
     out = []
     for each el in show.episodes
         for __once7 = 0 to 0
-        if type(el) <> "roArray" or el.Count() = 0 then exit for
+        if rkType(el) <> "roArray" or el.Count() = 0 then exit for
         eid = utPrimInt(el[0])
         if eid = invalid then exit for
         season = 1
@@ -940,12 +940,12 @@ function utParseGuideHome(data as dynamic) as object
     ' guide catalogue's root "home" list (hmDecodeCatalog
     ' does not decode it).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("home") or data.home = invalid then return out
-    if type(data.home) <> "roArray" then return out
+    if rkType(data.home) <> "roArray" then return out
     for each raw in data.home
         for __once8 = 0 to 0
-        if raw = invalid or type(raw) <> "roAssociativeArray" then exit for
+        if raw = invalid or rkType(raw) <> "roAssociativeArray" then exit for
         idF = lnStrField(raw, "id")
         if not idF.present then exit for
         titleF = lnStrField(raw, "title")
@@ -1231,16 +1231,16 @@ function utParseGuideCollections(data as dynamic) as object
     ' fields plus the guide switch (guide ?: pinned —
     ' hmParseCollections drops it).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("collections") or type(data.collections) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("collections") or rkType(data.collections) <> "roArray" then return out
     for each el in data.collections
         for __once12 = 0 to 0
-        if el = invalid or type(el) <> "roAssociativeArray" then exit for
+        if el = invalid or rkType(el) <> "roAssociativeArray" then exit for
         cid = hmIntOrInvalid(el.id)
         name = hmPrimStr(el.name)
         if cid = invalid or name = "" then exit for
         members = []
-        if el.DoesExist("members") and type(el.members) = "roArray"
+        if el.DoesExist("members") and rkType(el.members) = "roArray"
             for each mid_ in el.members
                 mv = hmIntOrInvalid(mid_)
                 if mv <> invalid then members.Push(mv)
@@ -2564,10 +2564,10 @@ function utParseTuneSession(data as dynamic) as object
     ' null session throws, so the hand-off reads Error
     ' and nothing plays. {ok, playlistUrl} here.
     out = { ok: false, playlistUrl: "" }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     if not data.DoesExist("session") then return out
     sess = data.session
-    if sess = invalid or type(sess) <> "roAssociativeArray" then return out
+    if sess = invalid or rkType(sess) <> "roAssociativeArray" then return out
     urlF = lnStrField(sess, "playlist_url")
     if not urlF.ok or not urlF.present then return out
     out.ok = true
@@ -2790,7 +2790,7 @@ function utParseMetaStrict(raw as dynamic) as dynamic
     ' wrong type fails the decode (kotlinx).
     meta = { title: "", subtitle: "", artwork: "", backdrop: "", href: "", parentId: "", parentTitle: "", hasStartAt: false, startAt: 0.0 }
     if raw = invalid then return meta
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     for each key in ["title", "subtitle", "artwork", "backdrop", "href", "parent_id", "parent_title"]
         f = lnStrField(raw, key)
         if not f.ok then return invalid
@@ -2820,10 +2820,10 @@ function utParseWatchlist(data as dynamic) as dynamic
     ' decode (kotlinx) — invalid here, and the screen
     ' treats it like Android's Error: swallowed, the
     ' empty page when nothing was loaded.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = []
     if not data.DoesExist("items") or data.items = invalid then return out
-    if type(data.items) <> "roArray" then return invalid
+    if rkType(data.items) <> "roArray" then return invalid
     for each raw in data.items
         item = utParseWatchlistItem(raw)
         if item = invalid then return invalid
@@ -2833,7 +2833,7 @@ function utParseWatchlist(data as dynamic) as dynamic
 end function
 
 function utParseWatchlistItem(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     typeF = lnStrField(raw, "item_type")
     idF = lnStrField(raw, "item_id")
     addF = lnDoubleField(raw, "added_at")
@@ -2927,7 +2927,7 @@ function utParseProfileRef(raw as dynamic) as dynamic
     ' avatar_url=null}.
     ref = { name: "Someone", avatarColor: "", avatarUrl: "" }
     if raw = invalid then return ref
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     nameF = lnStrField(raw, "name")
     colF = lnStrField(raw, "avatar_color")
     urlF = lnStrField(raw, "avatar_url")
@@ -2942,7 +2942,7 @@ function utParseSession(raw as dynamic) as dynamic
     ' WatchingSession (PlayerModels.kt:1437): almost
     ' every field defaulted; a mistyped typed field
     ' fails the decode.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     pidF = lnIntField(raw, "profile_id")
     nameF = lnStrField(raw, "profile_name")
     colF = lnStrField(raw, "avatar_color")
@@ -2967,7 +2967,7 @@ function utParseSession(raw as dynamic) as dynamic
     channel = { has: false, id: "", name: "", hasNumber: false, number: 0 }
     if raw.DoesExist("channel") and raw.channel <> invalid
         ch = raw.channel
-        if type(ch) <> "roAssociativeArray" then return invalid
+        if rkType(ch) <> "roAssociativeArray" then return invalid
         cidF = lnStrField(ch, "id")
         cnameF = lnStrField(ch, "name")
         cnumF = lnIntField(ch, "number")
@@ -3034,14 +3034,14 @@ function utParsePresence(data as dynamic) as dynamic
     ' mistyped session fails the whole decode (the shell
     ' badge parser sbParsePresenceCount decodes the same
     ' way).
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     shareF = lnBoolField(data, "sharing")
     if not shareF.ok then return invalid
     sharing = true
     if shareF.present then sharing = shareF.value
     sessions = []
     if data.DoesExist("sessions") and data.sessions <> invalid
-        if type(data.sessions) <> "roArray" then return invalid
+        if rkType(data.sessions) <> "roArray" then return invalid
         for each raw in data.sessions
             s = utParseSession(raw)
             if s = invalid then return invalid
@@ -3054,7 +3054,7 @@ end function
 function utParseParty(raw as dynamic) as dynamic
     ' WatchParty: id required; everything this page
     ' reads is defaulted.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     if not idF.present then return invalid
     hostF = lnIntField(raw, "host_profile_id")
@@ -3078,7 +3078,7 @@ function utParseParty(raw as dynamic) as dynamic
     lobbyTrack = { has: false, title: "", artist: "" }
     if raw.DoesExist("lobby_track") and raw.lobby_track <> invalid
         lt = raw.lobby_track
-        if type(lt) <> "roAssociativeArray" then return invalid
+        if rkType(lt) <> "roAssociativeArray" then return invalid
         ltTitle = lnStrField(lt, "title")
         ltArtist = lnStrField(lt, "artist")
         if not ltTitle.ok or not ltArtist.ok then return invalid
@@ -3113,10 +3113,10 @@ function utParseParty(raw as dynamic) as dynamic
 end function
 
 function utParseParties(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = []
     if not data.DoesExist("parties") or data.parties = invalid then return out
-    if type(data.parties) <> "roArray" then return invalid
+    if rkType(data.parties) <> "roArray" then return invalid
     for each raw in data.parties
         p = utParseParty(raw)
         if p = invalid then return invalid
@@ -3126,7 +3126,7 @@ function utParseParties(data as dynamic) as dynamic
 end function
 
 function utParseTogetherPlace(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     typeF = lnStrField(raw, "item_type")
     idF = lnStrField(raw, "item_id")
     posF = lnDoubleField(raw, "position")
@@ -3146,12 +3146,12 @@ function utParseTogetherPlace(raw as dynamic) as dynamic
 end function
 
 function utParseTogether(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = []
     if not data.DoesExist("titles") or data.titles = invalid then return out
-    if type(data.titles) <> "roArray" then return invalid
+    if rkType(data.titles) <> "roArray" then return invalid
     for each raw in data.titles
-        if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+        if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
         keyF = lnStrField(raw, "key")
         typeF = lnStrField(raw, "item_type")
         idF = lnStrField(raw, "item_id")
@@ -3165,7 +3165,7 @@ function utParseTogether(data as dynamic) as dynamic
         end if
         others = []
         if raw.DoesExist("others") and raw.others <> invalid
-            if type(raw.others) <> "roArray" then return invalid
+            if rkType(raw.others) <> "roArray" then return invalid
             for each oraw in raw.others
                 place = utParseTogetherPlace(oraw)
                 if place = invalid then return invalid
@@ -3174,7 +3174,7 @@ function utParseTogether(data as dynamic) as dynamic
         end if
         profiles = []
         if raw.DoesExist("profiles") and raw.profiles <> invalid
-            if type(raw.profiles) <> "roArray" then return invalid
+            if rkType(raw.profiles) <> "roArray" then return invalid
             for each pv in raw.profiles
                 if not lnIsStr(pv) then return invalid
                 profiles.Push(pv)
@@ -3399,9 +3399,9 @@ function utParseNotifyFeed(data as dynamic) as object
     ' kind defaults "admin_message" (blank counts as
     ' missing); read = bool(read) ?: (read_at non-blank).
     feed = { items: [], unread: 0, latestId: 0& }
-    if data = invalid or type(data) <> "roAssociativeArray" then return feed
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return feed
     items = []
-    if data.DoesExist("notifications") and type(data.notifications) = "roArray"
+    if data.DoesExist("notifications") and rkType(data.notifications) = "roArray"
         for each raw in data.notifications
             item = utParseNotification(raw)
             if item <> invalid then items.Push(item)
@@ -3435,7 +3435,7 @@ function utParseNotifyFeed(data as dynamic) as object
 end function
 
 function utParseNotification(raw as dynamic) as dynamic
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = sbNotifyLong(raw.id)
     if id = invalid then return invalid
     kind = hmPrimStr(raw.kind)
@@ -3969,7 +3969,7 @@ function utStrictNumVal(v as dynamic) as object
     ' else fails the decode.
     out = { ok: false, value: 0.0 }
     if v = invalid then return out
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger"
         out.ok = true
         out.value = v * 1.0
@@ -4010,7 +4010,7 @@ function utParseRatingsPage(data as dynamic) as dynamic
     ' page (invalid here), and the screen reads that
     ' as a failed fetch. Absent / null fields still
     ' take their defaults (coerceInputValues).
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     page = { total: 0, counts: {}, ratings: [] }
     if data.DoesExist("total") and data.total <> invalid
         tv = utStrictIntVal(data.total)
@@ -4018,7 +4018,7 @@ function utParseRatingsPage(data as dynamic) as dynamic
         page.total = tv.value
     end if
     if data.DoesExist("counts") and data.counts <> invalid
-        if type(data.counts) <> "roAssociativeArray" then return invalid
+        if rkType(data.counts) <> "roAssociativeArray" then return invalid
         for each k in data.counts.Keys()
             cv = utStrictIntVal(data.counts[k])
             if not cv.ok then return invalid
@@ -4026,7 +4026,7 @@ function utParseRatingsPage(data as dynamic) as dynamic
         end for
     end if
     if data.DoesExist("ratings") and data.ratings <> invalid
-        if type(data.ratings) <> "roArray" then return invalid
+        if rkType(data.ratings) <> "roArray" then return invalid
         for each raw in data.ratings
             row = utParseRatingRow(raw)
             if row = invalid then return invalid
@@ -4040,7 +4040,7 @@ function utParseRatingRow(raw as dynamic) as dynamic
     ' MyRating, field by field under the same decode:
     ' every field defaulted, but a present field of
     ' the wrong type fails the row (and so the page).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     row = {
         itemType: "", itemId: "", rating: 0.0, ratedAt: 0.0,
         title: "", subtitle: "", hasSubtitle: false,
@@ -4092,14 +4092,14 @@ function utParseRatingRow(raw as dynamic) as dynamic
         row.parentId = f.value
     end if
     if raw.DoesExist("review") and raw.review <> invalid
-        if type(raw.review) <> "roAssociativeArray" then return invalid
+        if rkType(raw.review) <> "roAssociativeArray" then return invalid
         row.hasReview = true
         bf = lnStrField(raw.review, "body")
         if not bf.ok then return invalid
         if bf.present then row.reviewBody = bf.value
         if raw.review.DoesExist("spoiler") and raw.review.spoiler <> invalid
             bv = raw.review.spoiler
-            if type(bv) = "Boolean"
+            if rkType(bv) = "Boolean"
                 row.reviewSpoiler = bv
             else if lnIsStr(bv) and (bv = "true" or bv = "false")
                 row.reviewSpoiler = bv = "true"
@@ -4184,7 +4184,7 @@ function utCalPrimBool(raw as dynamic) as boolean
     ' content is "true" or "1".
     if raw = invalid then return false
     c = hmPrimStr(raw)
-    if type(raw) = "Boolean"
+    if rkType(raw) = "Boolean"
         if raw then return true
         return false
     end if
@@ -4196,7 +4196,7 @@ function utParseCalEpisode(raw as dynamic) as dynamic
     ' fields are strict (kotlinx) except
     ' runtime_minutes (lenient-int) and the JsonPrimitive
     ' fields (id, has_still, show_has_backdrop).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     showIdF = lnIntField(raw, "show_id")
     showTitleF = lnStrField(raw, "show_title")
     showTmdbF = lnIntField(raw, "show_tmdb_id")
@@ -4268,7 +4268,7 @@ end function
 
 function utParseCalMovie(raw as dynamic) as dynamic
     ' CalendarMovie: every field defaulted.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnIntField(raw, "id")
     movieIdF = lnIntField(raw, "movie_id")
     tmdbF = lnIntField(raw, "tmdb_id")
@@ -4319,12 +4319,12 @@ end function
 function utParseCalendar(data as dynamic) as dynamic
     ' VideoCalendarResponse {today="", start="", end="",
     ' days=14, episodes=[], movies=[]}.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     todayF = lnStrField(data, "today")
     if not todayF.ok then return invalid
     out = { today: todayF.value, episodes: [], movies: [] }
     if data.DoesExist("episodes") and data.episodes <> invalid
-        if type(data.episodes) <> "roArray" then return invalid
+        if rkType(data.episodes) <> "roArray" then return invalid
         for each raw in data.episodes
             ep = utParseCalEpisode(raw)
             if ep = invalid then return invalid
@@ -4332,7 +4332,7 @@ function utParseCalendar(data as dynamic) as dynamic
         end for
     end if
     if data.DoesExist("movies") and data.movies <> invalid
-        if type(data.movies) <> "roArray" then return invalid
+        if rkType(data.movies) <> "roArray" then return invalid
         for each raw in data.movies
             mv = utParseCalMovie(raw)
             if mv = invalid then return invalid
@@ -4343,10 +4343,10 @@ function utParseCalendar(data as dynamic) as dynamic
 end function
 
 function utParseCalendarFollowed(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = []
     if data.DoesExist("episodes") and data.episodes <> invalid
-        if type(data.episodes) <> "roArray" then return invalid
+        if rkType(data.episodes) <> "roArray" then return invalid
         for each raw in data.episodes
             ep = utParseCalEpisode(raw)
             if ep = invalid then return invalid
@@ -4930,10 +4930,10 @@ function utParseCreatedChannel(data as dynamic, sentSpec as object) as object
     ' back to the sent scope ("mine"); a present spec must
     ' decode (utParseGuideSpec), an absent one falls back
     ' to the spec that was sent.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("channel") then return invalid
     ch = data.channel
-    if ch = invalid or type(ch) <> "roAssociativeArray" then return invalid
+    if ch = invalid or rkType(ch) <> "roAssociativeArray" then return invalid
     id = hmPrimStr(ch.id)
     scope = "mine"
     scopeF = lnStrField(ch, "scope")

@@ -33,10 +33,10 @@ function seParseVideoPlaylists(data as dynamic) as object
     ' rest defaulted; a bad element fails the decode and
     ' the source reads empty (the screen's runCatching).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("playlists") or type(data.playlists) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("playlists") or rkType(data.playlists) <> "roArray" then return out
     for each raw in data.playlists
-        if type(raw) <> "roAssociativeArray" then return []
+        if rkType(raw) <> "roAssociativeArray" then return []
         idF = lnIntField(raw, "id")
         if not idF.ok or not idF.present then return []
         item = { id: idF.value, idStr: iplIntStr(idF.value), name: "", description: "", itemCount: 0, totalDurationS: 0, coverArtwork: "", updatedAt: "" }
@@ -456,7 +456,7 @@ function seParseExtraTitle(raw as dynamic) as object
     ' ExtraTitle: title is required; a bad element fails
     ' the whole results decode (the screen's caller
     ' reads that as no missing results)
-    if type(raw) <> "roAssociativeArray" then return invalid
+    if rkType(raw) <> "roAssociativeArray" then return invalid
     t = lnStrField(raw, "title")
     if not t.ok or not t.present then return invalid
     out = { title: t.value, tmdbId: 0, kind: "movie", poster: "", yearText: "", libraryId: -1 }
@@ -478,8 +478,8 @@ end function
 
 function seParseMissing(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("results") or type(data.results) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("results") or rkType(data.results) <> "roArray" then return out
     for each raw in data.results
         e = seParseExtraTitle(raw)
         if e = invalid then return []
@@ -630,7 +630,7 @@ function seParseResolvedLink(data as dynamic) as object
     ' ResolvedLink: everything defaulted; the nested
     ' library/actions likewise. Nullable strings ride
     ' "", the nullable ids -1.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     out = { available: false, error: "", kind: "", source: "", resolvedVia: "", title: "", artist: "", album: "", imageUrl: "", releaseDate: "", totalTracks: 0, library: { inLibrary: false, playable: false, trackId: -1, albumId: -1, artistId: -1, ownedTracks: 0, totalTracks: 0 }, actions: { playNow: false, openAlbum: false, openArtist: false, wishlist: false, downloadNow: false } }
     out.available = hmBoolOrDef(data.available, false)
     out.error = hmStrOrNull(data.error)
@@ -643,7 +643,7 @@ function seParseResolvedLink(data as dynamic) as object
     out.imageUrl = hmStrOrNull(data.image_url)
     out.releaseDate = hmStrOrNull(data.release_date)
     out.totalTracks = hmIntOrDef(data.total_tracks, 0)
-    if type(data.library) = "roAssociativeArray"
+    if rkType(data.library) = "roAssociativeArray"
         lib = data.library
         out.library.inLibrary = hmBoolOrDef(lib.in_library, false)
         out.library.playable = hmBoolOrDef(lib.playable, false)
@@ -653,7 +653,7 @@ function seParseResolvedLink(data as dynamic) as object
         out.library.ownedTracks = hmIntOrDef(lib.owned_tracks, 0)
         out.library.totalTracks = hmIntOrDef(lib.total_tracks, 0)
     end if
-    if type(data.actions) = "roAssociativeArray"
+    if rkType(data.actions) = "roAssociativeArray"
         act = data.actions
         out.actions.playNow = hmBoolOrDef(act.play_now, false)
         out.actions.openAlbum = hmBoolOrDef(act.open_album, false)
@@ -705,7 +705,7 @@ end function
 
 function seParseLinkActionResult(data as dynamic) as object
     out = { success: false, added: 0, updated: 0, total: 0 }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.success = hmBoolOrDef(data.success, false)
     out.added = hmIntOrDef(data.added, 0)
     out.updated = hmIntOrDef(data.updated, 0)
@@ -761,16 +761,16 @@ function seHttpErrorText(httpCode as integer, responseBody as string) as string
     ' "Server returned HTTP <code>"
     if responseBody <> ""
         parsed = ParseJson(responseBody)
-        if parsed <> invalid and type(parsed) = "roAssociativeArray"
+        if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
             e = parsed.error
-            if type(e) = "String" or type(e) = "roString"
+            if rkType(e) = "String" or rkType(e) = "roString"
                 if e <> "" then return e
-            else if type(e) = "roAssociativeArray"
-                if type(e.message) = "String" or type(e.message) = "roString"
+            else if rkType(e) = "roAssociativeArray"
+                if rkType(e.message) = "String" or rkType(e.message) = "roString"
                     if e.message <> "" then return e.message
                 end if
             end if
-            if type(parsed.message) = "String" or type(parsed.message) = "roString"
+            if rkType(parsed.message) = "String" or rkType(parsed.message) = "roString"
                 if parsed.message <> "" then return parsed.message
             end if
         end if

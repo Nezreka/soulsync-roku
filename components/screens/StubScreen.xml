@@ -29,4 +29,5 @@
            font="font:SmallSystemFont" text="This screen is a later milestone." />
   </children>
   <script type="text/brightscript" uri="StubScreen.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
 </component>

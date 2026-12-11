@@ -69,7 +69,7 @@ end function
 
 function lnIsStr(v as dynamic) as boolean
     if v = invalid then return false
-    t = type(v)
+    t = rkType(v)
     return t = "String" or t = "roString"
 end function
 
@@ -79,7 +79,7 @@ function lnStrictInt(v as dynamic) as dynamic
     ' fails instead of truncating (muStrictInt's shape,
     ' minus its numeric-text pass).
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" then return v
     if t = "LongInteger" then return int(v)
     if t = "Float" or t = "Double"
@@ -93,7 +93,7 @@ function lnStrictDouble(v as dynamic) as dynamic
     ' A plain kotlinx Double / Long read: JSON numbers
     ' only; numeric text and booleans fail.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return v * 1.0
     if t = "Float" or t = "Double" then return v
     return invalid
@@ -158,7 +158,7 @@ function lnBoolField(raw as object, key as string) as object
     if not raw.DoesExist(key) then return out
     v = raw[key]
     if v = invalid then return out
-    if type(v) = "Boolean"
+    if rkType(v) = "Boolean"
         out.present = true
         out.value = v
         return out
@@ -172,7 +172,7 @@ function lnLenientDouble(v as dynamic) as dynamic
     ' or a string whose whole text is a number, else whose
     ' leading number reads. Returns a Double or invalid.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return v * 1.0
     if t = "Float" or t = "Double" then return v
     if t = "Boolean" then return invalid
@@ -218,7 +218,7 @@ function lnDoubleOrInvalid(v as dynamic) as dynamic
     ' start / end read): a number, or numeric text in Kotlin's
     ' full Double grammar. Returns a Double or invalid.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return v * 1.0
     if t = "Float" or t = "Double" then return v
     if t = "String" or t = "roString" then return muKotlinDouble(hmTrim(v))
@@ -371,7 +371,7 @@ function lnParseYtChannel(raw as dynamic) as object
     ' present-but-empty one survives; absent / null /
     ' wrong-typed fails, as kotlinx's decode does). The
     ' typed fields read strictly (lnIntField / lnBoolField).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     titleF = lnStrField(raw, "title")
     if not idF.ok or not idF.present or not titleF.ok or not titleF.present then return invalid
@@ -426,7 +426,7 @@ function lnParseYtVideo(raw as dynamic) as object
     ' present-but-empty id is a value Kotlin's ?: keeps,
     ' an absent one is null (the video-request wire reads
     ' the distinction).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnStrField(raw, "id")
     titleF = lnStrField(raw, "title")
     if not idF.ok or not idF.present or not titleF.ok or not titleF.present then return invalid
@@ -473,7 +473,7 @@ function lnParseYtVideoList(raw as dynamic) as object
     ' the model's empty default.
     out = []
     if raw = invalid then return out
-    if type(raw) <> "roArray" then return invalid
+    if rkType(raw) <> "roArray" then return invalid
     for each el in raw
         v = lnParseYtVideo(el)
         if v = invalid then return invalid
@@ -488,12 +488,12 @@ function lnParseYtOverview(data as dynamic) as object
     ' list's downloaded -> the legacy list whole; the screen's
     ' videos are (downloadedVideos + latest) by id.
     out = { channels: [], downloads: [], latest: [], legacy: [], downloadedVideos: [], allVideos: [], videos: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     ' every list in the response decodes all-or-nothing:
     ' one malformed channel or video fails the whole
     ' overview (invalid), as decodeFromString would
     if data.DoesExist("channels") and data.channels <> invalid
-        if type(data.channels) <> "roArray" then return invalid
+        if rkType(data.channels) <> "roArray" then return invalid
         for each raw in data.channels
             ch = lnParseYtChannel(raw)
             if ch = invalid then return invalid
@@ -541,7 +541,7 @@ function lnParseYtChannelPage(data as dynamic) as object
     ' YtChannelDetailResponse: the channel may be absent
     ' (invalid here); the videos decode on their own.
     out = { channel: invalid, videos: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     ' a present channel that fails its decode, or one
     ' malformed video, fails the whole response (invalid)
     if data.DoesExist("channel") and data.channel <> invalid
@@ -561,7 +561,7 @@ function lnParsePodcastSub(raw as dynamic) as object
     ' strictly). author carries hasAuthor: the detail
     ' hero's (sub.author ?: show.author) chain reads the
     ' distinction.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     idF = lnIntField(raw, "id")
     if not idF.ok or not idF.present then return invalid
     feedF = lnStrField(raw, "feed_url")
@@ -593,9 +593,9 @@ function lnParsePodcastSubs(data as dynamic) as object
     ' list decodes all-or-nothing: one malformed sub
     ' fails the whole fetch (invalid).
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not data.DoesExist("podcasts") or data.podcasts = invalid then return out
-    if type(data.podcasts) <> "roArray" then return invalid
+    if rkType(data.podcasts) <> "roArray" then return invalid
     for each raw in data.podcasts
         s = lnParsePodcastSub(raw)
         if s = invalid then return invalid
@@ -611,7 +611,7 @@ function lnParsePodcastEpisode(raw as dynamic) as object
     ' present-but-empty guid IS the key, so the port must
     ' remember the distinction (artworkUrl rides the same
     ' way for episodePlayable's ?:).
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     titleF = lnStrField(raw, "title")
     if not titleF.ok or not titleF.present then return invalid
     guidF = lnStrField(raw, "guid")
@@ -643,8 +643,8 @@ end function
 function lnParsePodcastShow(data as dynamic) as object
     ' fetchPodcastShow's envelope: {show: {...}}. A missing
     ' show is an error on Android (it throws), so invalid.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
-    if not data.DoesExist("show") or type(data.show) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("show") or rkType(data.show) <> "roAssociativeArray" then return invalid
     raw = data.show
     ' PodcastShow's fields read strictly; author /
     ' description / artworkUrl also carry has* flags —
@@ -658,7 +658,7 @@ function lnParsePodcastShow(data as dynamic) as object
     if not titleF.ok or not authorF.ok or not descF.ok or not artF.ok or not feedF.ok then return invalid
     eps = []
     if raw.DoesExist("episodes") and raw.episodes <> invalid
-        if type(raw.episodes) <> "roArray" then return invalid
+        if rkType(raw.episodes) <> "roArray" then return invalid
         for each el in raw.episodes
             ep = lnParsePodcastEpisode(el)
             if ep = invalid then return invalid
@@ -683,7 +683,7 @@ end function
 function lnParseBook(raw as dynamic) as object
     ' OwnedBook: asin and title are required.
     ' runtime_minutes is a LenientInt on the wire.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     asinF = lnStrField(raw, "asin")
     titleF = lnStrField(raw, "title")
     if not asinF.ok or not asinF.present or not titleF.ok or not titleF.present then return invalid
@@ -730,7 +730,7 @@ function lnParseBookList(raw as dynamic) as object
     ' absent list is the model's empty default.
     out = []
     if raw = invalid then return out
-    if type(raw) <> "roArray" then return invalid
+    if rkType(raw) <> "roArray" then return invalid
     for each el in raw
         b = lnParseBook(el)
         if b = invalid then return invalid
@@ -741,7 +741,7 @@ end function
 
 function lnParseBooks(data as dynamic) as object
     ' fetchAudiobooks' envelope: {books: [...]}.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     return lnParseBookList(data.books)
 end function
 
@@ -758,7 +758,7 @@ function lnParseBookAbout(data as dynamic) as object
         series: [],
         byAuthor: []
     }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     ' a present book / story / list that fails its own
     ' decode fails the whole BookAbout (invalid), as
     ' decodeFromString would; absent pieces keep their
@@ -769,7 +769,7 @@ function lnParseBookAbout(data as dynamic) as object
         if out.book = invalid then return invalid
     end if
     if data.DoesExist("about") and data.about <> invalid
-        if type(data.about) <> "roAssociativeArray" then return invalid
+        if rkType(data.about) <> "roAssociativeArray" then return invalid
         a = data.about
         sumF = lnStrField(a, "summary")
         subF = lnStrField(a, "subtitle")
@@ -783,7 +783,7 @@ function lnParseBookAbout(data as dynamic) as object
         out.about.releaseDate = relF.value
         out.about.language = langF.value
         if a.DoesExist("genres") and a.genres <> invalid
-            if type(a.genres) <> "roArray" then return invalid
+            if rkType(a.genres) <> "roArray" then return invalid
             genres = []
             for each g in a.genres
                 if not lnIsStr(g) then return invalid
@@ -792,7 +792,7 @@ function lnParseBookAbout(data as dynamic) as object
             out.about.genres = genres
         end if
         if a.DoesExist("rating") and a.rating <> invalid
-            if type(a.rating) <> "roAssociativeArray" then return invalid
+            if rkType(a.rating) <> "roAssociativeArray" then return invalid
             avg = lnLenientDouble(a.rating.average)
             if avg <> invalid then out.about.ratingAvg = avg
             countF = lnIntField(a.rating, "count")
@@ -815,12 +815,12 @@ function lnParseBookChapters(base as string, data as dynamic) as object
     ' startMs, stable. endMs is -1 when absent (Android's
     ' null); a present end is NOT clamped, Android's isn't.
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("chapters") or type(data.chapters) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("chapters") or rkType(data.chapters) <> "roArray" then return out
     src = data.chapters
     for i = 0 to src.Count() - 1
         el = src[i]
-        if type(el) = "roAssociativeArray"
+        if rkType(el) = "roAssociativeArray"
             start = lnDoubleOrInvalid(el.start)
             if start <> invalid
                 startMs = lnMsFromSeconds(start)
@@ -847,10 +847,10 @@ end function
 function lnParseWatchedSet(data as dynamic) as object
     ' fetchWatchedIds: {ids: [...]} as a set AA.
     out = {}
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("ids") or type(data.ids) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("ids") or rkType(data.ids) <> "roArray" then return out
     for each el in data.ids
-        t = type(el)
+        t = rkType(el)
         if t = "String" or t = "roString" or t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double" or t = "Boolean"
             out[hmPrimStr(el)] = true
         end if
@@ -861,18 +861,18 @@ end function
 function lnModeValue(modes as dynamic, key as string) as string
     ' fetchVideoRequestOptions' per-mode read: a primitive's
     ' content, else "none".
-    if modes = invalid or type(modes) <> "roAssociativeArray" then return "none"
+    if modes = invalid or rkType(modes) <> "roAssociativeArray" then return "none"
     if not modes.DoesExist(key) then return "none"
     v = modes[key]
     if v = invalid then return "none"
-    t = type(v)
+    t = rkType(v)
     if t = "roAssociativeArray" or t = "roArray" then return "none"
     return hmPrimStr(v)
 end function
 
 function lnParseRequestModes(data as dynamic) as object
     modes = invalid
-    if data <> invalid and type(data) = "roAssociativeArray" then modes = data.modes
+    if data <> invalid and rkType(data) = "roAssociativeArray" then modes = data.modes
     return {
         movie: lnModeValue(modes, "movie"),
         show: lnModeValue(modes, "show"),
@@ -893,7 +893,7 @@ function lnParseVideoRequestResult(data as dynamic, httpCode as integer) as obje
     hasMessage = false
     errorText = ""
     messageText = ""
-    if data <> invalid and type(data) = "roAssociativeArray"
+    if data <> invalid and rkType(data) = "roAssociativeArray"
         success = hmBoolStrict(data.success)
         got = hmBoolStrict(data.got)
         already = hmBoolStrict(data.already)
@@ -946,11 +946,11 @@ function lnParsePageLayoutResponse(data as dynamic) as object
     ' and PageRows.take replaces the page's rows only
     ' when it is non-empty.
     fail = { ok: false, rows: [], hasRows: false }
-    if data = invalid or type(data) <> "roAssociativeArray" then return fail
-    if not data.DoesExist("layout") or type(data.layout) <> "roAssociativeArray" then return fail
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return fail
+    if not data.DoesExist("layout") or rkType(data.layout) <> "roAssociativeArray" then return fail
     rawLayout = data.layout
     if not rawLayout.DoesExist("rows") or rawLayout.rows = invalid then return { ok: true, rows: [], hasRows: false }
-    if type(rawLayout.rows) <> "roArray" then return fail
+    if rkType(rawLayout.rows) <> "roArray" then return fail
     rows = []
     for each rawRow in rawLayout.rows
         row = hmParseLayoutRow(rawRow)

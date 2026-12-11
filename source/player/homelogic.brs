@@ -39,7 +39,7 @@ function hmPrimStr(v as dynamic) as string
     ' JsonPrimitive.content parity: strings pass through, numbers
     ' render as their literal text, booleans as "true"/"false".
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     if t = "Integer" or t = "LongInteger" then return hmIdStr(v)
     if t = "Float" or t = "Double"
@@ -64,7 +64,7 @@ end function
 function hmIntOrInvalid(v as dynamic) as dynamic
     ' Kotlin intOrNullSafe(): intOrNull, else doubleOrNull -> Int.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return int(v)
     if t = "Float" or t = "Double" then return int(v)
     if t = "String" or t = "roString"
@@ -79,7 +79,7 @@ function hmIdStr(v as dynamic) as string
     ' yields invalid when handed a plain Integer, so ids are
     ' formatted here instead.)
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return vxLongToStr(v)
     if t = "Integer" then return iplIntStr(v)
     if t = "String" or t = "roString" then return v
@@ -95,7 +95,7 @@ end function
 function hmFloatOrInvalid(v as dynamic) as dynamic
     ' Kotlin doubleOrNullSafe().
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return v * 1.0
     if t = "Float" or t = "Double" then return v
     if t = "String" or t = "roString"
@@ -107,7 +107,7 @@ end function
 function hmBoolOrInvalid(v as dynamic) as dynamic
     ' Kotlin boolOrNull(): toBooleanStrictOrNull, else int != 0.
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Boolean" then return v
     if t = "Integer" or t = "LongInteger" then return v <> 0
     if t = "Float" or t = "Double" then return v <> 0.0
@@ -129,7 +129,7 @@ function hmBoolStrict(v as dynamic) as boolean
     ' OrNull() ?: false — a JSON number 1 reads as content "1",
     ' which is not strict boolean text, so it is false.
     if v = invalid then return false
-    t = type(v)
+    t = rkType(v)
     if t = "Boolean" then return v
     if t = "String" or t = "roString" then return v = "true"
     return false
@@ -419,7 +419,7 @@ end function
 
 function hmFieldIndexMap(list as dynamic) as object
     out = {}
-    if list = invalid or type(list) <> "roArray" then return out
+    if list = invalid or rkType(list) <> "roArray" then return out
     for i = 0 to list.Count() - 1
         name = hmStrOrNull(list[i])
         if name <> "" then out[name] = i
@@ -428,12 +428,12 @@ function hmFieldIndexMap(list as dynamic) as object
 end function
 
 function hmCell(row as object, fields as object, name as string) as dynamic
-    if type(row) = "roArray"
+    if rkType(row) = "roArray"
         if fields = invalid or not fields.DoesExist(name) then return invalid
         idx = fields[name]
         if idx < 0 or idx >= row.Count() then return invalid
         return row[idx]
-    else if type(row) = "roAssociativeArray"
+    else if rkType(row) = "roAssociativeArray"
         if row.DoesExist(name) then return row[name]
     end if
     return invalid
@@ -444,7 +444,7 @@ function hmGenreNames(cell as dynamic, genreMap as object) as object
     ' an unmapped cell survives only when it is not itself an
     ' integer (a literal genre name riding in the id slot).
     out = []
-    if cell = invalid or type(cell) <> "roArray" then return out
+    if cell = invalid or rkType(cell) <> "roArray" then return out
     for each g in cell
         key = hmPrimStr(g)
         if key <> ""
@@ -462,7 +462,7 @@ function hmGenresForRow(row as object, fields as object, genreMap as object) as 
     ' Field preference differs by row shape in the Kotlin decoder
     ' (see the header note): positional rows read genre_ids
     ' first, object rows read genres first.
-    if type(row) = "roArray"
+    if rkType(row) = "roArray"
         cell = hmCell(row, fields, "genre_ids")
         if cell = invalid then cell = hmCell(row, fields, "genres")
     else
@@ -518,9 +518,9 @@ function hmDecodeShow(row as object, fields as object, genreMap as object) as ob
     if rating <> invalid then ratingVal = rating
     rawEps = []
     epsCell = hmCell(row, fields, "episodes")
-    if epsCell <> invalid and type(epsCell) = "roArray"
+    if epsCell <> invalid and rkType(epsCell) = "roArray"
         for each e in epsCell
-            if type(e) = "roArray" then rawEps.Push(e)
+            if rkType(e) = "roArray" then rawEps.Push(e)
         end for
     end if
     epCount = hmIntOrInvalid(hmCell(row, fields, "episode_count"))
@@ -572,60 +572,60 @@ function hmDecodeCatalog(root as dynamic) as object
         kinds: { movies: false, shows: false, youtube: false },
         libraries: [], watched: { movie: {}, episode: {}, youtube: {} }
     }
-    if root = invalid or type(root) <> "roAssociativeArray" then return empty
+    if root = invalid or rkType(root) <> "roAssociativeArray" then return empty
 
     movieFields = {}
     showFields = {}
-    if root.DoesExist("fields") and type(root.fields) = "roAssociativeArray"
+    if root.DoesExist("fields") and rkType(root.fields) = "roAssociativeArray"
         movieFields = hmFieldIndexMap(root.fields.movie)
         showFields = hmFieldIndexMap(root.fields.show)
     end if
     genreMap = {}
-    if root.DoesExist("genres") and type(root.genres) = "roAssociativeArray"
+    if root.DoesExist("genres") and rkType(root.genres) = "roAssociativeArray"
         for each k in root.genres
             genreMap[k] = hmPrimStr(root.genres[k])
         end for
     end if
 
     movies = []
-    if root.DoesExist("movies") and type(root.movies) = "roArray"
+    if root.DoesExist("movies") and rkType(root.movies) = "roArray"
         for each row in root.movies
             mv = hmDecodeMovie(row, movieFields, genreMap)
             if mv <> invalid then movies.Push(mv)
         end for
     end if
     shows = []
-    if root.DoesExist("shows") and type(root.shows) = "roArray"
+    if root.DoesExist("shows") and rkType(root.shows) = "roArray"
         for each row in root.shows
             s = hmDecodeShow(row, showFields, genreMap)
             if s <> invalid then shows.Push(s)
         end for
     end if
     recent = []
-    if root.DoesExist("recent_episodes") and type(root.recent_episodes) = "roArray"
+    if root.DoesExist("recent_episodes") and rkType(root.recent_episodes) = "roArray"
         for each item in root.recent_episodes
             ep = hmDecodeRecentEpisode(item)
             if ep <> invalid then recent.Push(ep)
         end for
     end if
     yt = []
-    if root.DoesExist("youtube") and type(root.youtube) = "roArray"
+    if root.DoesExist("youtube") and rkType(root.youtube) = "roArray"
         for each item in root.youtube
             v = hmDecodeYoutube(item)
             if v <> invalid then yt.Push(v)
         end for
     end if
     kinds = { movies: movies.Count() > 0, shows: shows.Count() > 0, youtube: yt.Count() > 0 }
-    if root.DoesExist("kinds") and type(root.kinds) = "roAssociativeArray"
+    if root.DoesExist("kinds") and rkType(root.kinds) = "roAssociativeArray"
         kinds.movies = hmBoolOrDef(root.kinds.movies, kinds.movies)
         kinds.shows = hmBoolOrDef(root.kinds.shows, kinds.shows)
         kinds.youtube = hmBoolOrDef(root.kinds.youtube, kinds.youtube)
     end if
     ' libraries (PlayerLibrary): id required; kind defaults "movie"
     libraries = []
-    if root.DoesExist("libraries") and type(root.libraries) = "roArray"
+    if root.DoesExist("libraries") and rkType(root.libraries) = "roArray"
         for each el in root.libraries
-            if type(el) = "roAssociativeArray"
+            if rkType(el) = "roAssociativeArray"
                 lid = hmIntOrInvalid(el.id)
                 if lid <> invalid
                     kind = hmPrimStr(el.kind)
@@ -652,16 +652,16 @@ function hmDecodeCatalog(root as dynamic) as object
     ' the profile's place in each movie rides a root progress map
     ' (withMoviePlaces): {progress: {movie: {"<id>": {position_seconds,
     ' duration_seconds, watched}}}}
-    if root.DoesExist("progress") and type(root.progress) = "roAssociativeArray"
-        if root.progress.DoesExist("movie") and type(root.progress.movie) = "roAssociativeArray"
+    if root.DoesExist("progress") and rkType(root.progress) = "roAssociativeArray"
+        if root.progress.DoesExist("movie") and rkType(root.progress.movie) = "roAssociativeArray"
             movies = hmApplyMoviePlaces(movies, root.progress.movie)
         end if
     end if
     ' what this profile has watched, for the cards' check marks
     watched = { movie: {}, episode: {}, youtube: {} }
-    if root.DoesExist("watched") and type(root.watched) = "roAssociativeArray"
+    if root.DoesExist("watched") and rkType(root.watched) = "roAssociativeArray"
         for each kindKey in ["movie", "episode", "youtube"]
-            if root.watched.DoesExist(kindKey) and type(root.watched[kindKey]) = "roArray"
+            if root.watched.DoesExist(kindKey) and rkType(root.watched[kindKey]) = "roArray"
                 set = {}
                 for each wid in root.watched[kindKey]
                     s = hmPrimStr(wid)
@@ -680,11 +680,11 @@ end function
 ' none, watched = its "watched" or FALSE. A field the entry
 ' lacks RESETS; it never keeps a value from anywhere else.
 function hmApplyMoviePlaces(movies as object, places as dynamic) as object
-    if places = invalid or type(places) <> "roAssociativeArray" then return movies
+    if places = invalid or rkType(places) <> "roAssociativeArray" then return movies
     for each mv in movies
         if places.DoesExist(mv.idStr)
             place = places[mv.idStr]
-            if type(place) = "roAssociativeArray"
+            if rkType(place) = "roAssociativeArray"
                 pPos = hmFloatOrInvalid(place.position_seconds)
                 if pPos = invalid then pPos = 0.0
                 mv.positionSeconds = pPos
@@ -713,7 +713,7 @@ function hmYtProgress(positionSeconds as float, durationSeconds as integer, watc
 end function
 
 function hmDecodeRecentEpisode(item as dynamic) as object
-    if item = invalid or type(item) <> "roAssociativeArray" then return invalid
+    if item = invalid or rkType(item) <> "roAssociativeArray" then return invalid
     id = hmIntOrInvalid(item.id)
     if id = invalid then return invalid
     posS = hmFloatOrInvalid(item.position_seconds)
@@ -742,7 +742,7 @@ function hmDecodeRecentEpisode(item as dynamic) as object
 end function
 
 function hmDecodeYoutube(item as dynamic) as object
-    if item = invalid or type(item) <> "roAssociativeArray" then return invalid
+    if item = invalid or rkType(item) <> "roAssociativeArray" then return invalid
     id = hmPrimStr(item.id)
     if id = "" then id = hmPrimStr(item.youtube_id)
     if id = "" then return invalid
@@ -790,7 +790,7 @@ end function
 ' missing -> the item is dropped; defaulted fields -> defaults.
 
 function hmParseMeta(raw as dynamic) as object
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     ' backdropPresent / artworkPresent record "key present with a
     ' non-null value": Kotlin's backdrop ?: artwork falls through
     ' on null but NOT on "", and the continue card's art choice
@@ -820,10 +820,10 @@ end function
 
 function hmParseContinueItems(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("items") or type(data.items) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("items") or rkType(data.items) <> "roArray" then return out
     for each raw in data.items
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             itemType = hmPrimStr(raw.item_type)
             itemId = hmPrimStr(raw.item_id)
             if itemType <> "" and itemId <> ""
@@ -850,10 +850,10 @@ end function
 
 function hmParseWatchlistItems(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("items") or type(data.items) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("items") or rkType(data.items) <> "roArray" then return out
     for each raw in data.items
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             itemType = hmPrimStr(raw.item_type)
             itemId = hmPrimStr(raw.item_id)
             if itemType <> "" and itemId <> ""
@@ -871,10 +871,10 @@ end function
 
 function hmParseAlbums(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("albums") or type(data.albums) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("albums") or rkType(data.albums) <> "roArray" then return out
     for each raw in data.albums
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             id = hmIntOrInvalid(raw.id)
             title = hmPrimStr(raw.title)
             if id <> invalid and title <> ""
@@ -895,10 +895,10 @@ end function
 
 function hmParsePodcasts(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("podcasts") or type(data.podcasts) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("podcasts") or rkType(data.podcasts) <> "roArray" then return out
     for each raw in data.podcasts
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             id = hmIntOrInvalid(raw.id)
             feedUrl = hmPrimStr(raw.feed_url)
             title = hmPrimStr(raw.title)
@@ -919,10 +919,10 @@ end function
 
 function hmParseBooks(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if not data.DoesExist("books") or type(data.books) <> "roArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("books") or rkType(data.books) <> "roArray" then return out
     for each raw in data.books
-        if type(raw) = "roAssociativeArray"
+        if rkType(raw) = "roAssociativeArray"
             asin = hmPrimStr(raw.asin)
             title = hmPrimStr(raw.title)
             if asin <> "" and title <> ""
@@ -962,9 +962,9 @@ end function
 
 function hmParseSettings(data as dynamic) as object
     out = hmDefaultSettings()
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     s = data
-    if data.DoesExist("settings") and type(data.settings) = "roAssociativeArray" then s = data.settings
+    if data.DoesExist("settings") and rkType(data.settings) = "roAssociativeArray" then s = data.settings
     out.share_activity = hmBoolOrDef(s.share_activity, true)
     out.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     out.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
@@ -992,9 +992,9 @@ end function
 ' kotlinx would fail the whole list on a mistyped element).
 function hmStringList(v as dynamic) as object
     out = []
-    if v = invalid or type(v) <> "roArray" then return out
+    if v = invalid or rkType(v) <> "roArray" then return out
     for each el in v
-        t = type(el)
+        t = rkType(el)
         if t = "String" or t = "roString" then out.Push(el)
     end for
     return out
@@ -1079,7 +1079,7 @@ function hmParseLayoutRow(raw as dynamic) as object
     ' LayoutRow{id, style = "standard", on = true}. id has no
     ' Kotlin default: a row without one fails the whole decode,
     ' so the caller treats invalid here as a failed response.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmPrimStr(raw.id)
     if id = "" then return invalid
     style = hmPrimStr(raw.style)
@@ -1092,8 +1092,8 @@ function hmParseHomeLayoutResponse(data as dynamic) as object
     ' kotlinx decode failure: Home keeps its current/default
     ' layout and the initial shared flag.
     fail = { ok: false, layout: hmDefaultLayout(), catalog: { version: 1, rows: [] }, scope: "" }
-    if data = invalid or type(data) <> "roAssociativeArray" then return fail
-    if not data.DoesExist("layout") or type(data.layout) <> "roAssociativeArray" then return fail
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return fail
+    if not data.DoesExist("layout") or rkType(data.layout) <> "roAssociativeArray" then return fail
     rawLayout = data.layout
     layout = {
         version: hmIntOrDef(rawLayout.version, 1),
@@ -1101,7 +1101,7 @@ function hmParseHomeLayoutResponse(data as dynamic) as object
         rows: hmDefaultLayoutRows()
     }
     if rawLayout.DoesExist("rows")
-        if type(rawLayout.rows) <> "roArray" then return fail
+        if rkType(rawLayout.rows) <> "roArray" then return fail
         rows = []
         for each rawRow in rawLayout.rows
             row = hmParseLayoutRow(rawRow)
@@ -1111,10 +1111,10 @@ function hmParseHomeLayoutResponse(data as dynamic) as object
         layout.rows = rows
     end if
     catalog = { version: 1, rows: [] }
-    if data.DoesExist("catalog") and type(data.catalog) = "roAssociativeArray"
+    if data.DoesExist("catalog") and rkType(data.catalog) = "roAssociativeArray"
         catalog.version = hmIntOrDef(data.catalog.version, 1)
         if data.catalog.DoesExist("rows")
-            if type(data.catalog.rows) <> "roArray" then return fail
+            if rkType(data.catalog.rows) <> "roArray" then return fail
             for each rawDef in data.catalog.rows
                 def = hmParseRowDef(rawDef)
                 if def = invalid then return fail
@@ -1131,12 +1131,12 @@ function hmParseRowDef(raw as dynamic) as object
     ' RowDef{id, label, hint = "", styles = all four,
     ' style = "standard", on = true}. id and label have no Kotlin
     ' defaults.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     id = hmPrimStr(raw.id)
     label = hmPrimStr(raw.label)
     if id = "" or label = "" then return invalid
     styles = ["standard", "large", "wide", "ranked"]
-    if raw.DoesExist("styles") and type(raw.styles) = "roArray"
+    if raw.DoesExist("styles") and rkType(raw.styles) = "roArray"
         styles = []
         for each s in raw.styles
             styles.Push(hmPrimStr(s))
@@ -1341,26 +1341,26 @@ end function
 function hmParseCollections(data as dynamic) as object
     out = []
     list = invalid
-    if data <> invalid and type(data) = "roAssociativeArray"
-        if data.DoesExist("collections") and type(data.collections) = "roArray" then list = data.collections
-    else if data <> invalid and type(data) = "roArray"
+    if data <> invalid and rkType(data) = "roAssociativeArray"
+        if data.DoesExist("collections") and rkType(data.collections) = "roArray" then list = data.collections
+    else if data <> invalid and rkType(data) = "roArray"
         list = data
     end if
     if list = invalid then return out
     for each el in list
-        if type(el) = "roAssociativeArray"
+        if rkType(el) = "roAssociativeArray"
             cid = hmIntOrInvalid(el.id)
             name = hmPrimStr(el.name)
             if cid <> invalid and name <> ""
                 members = []
-                if el.DoesExist("members") and type(el.members) = "roArray"
+                if el.DoesExist("members") and rkType(el.members) = "roArray"
                     for each mid_ in el.members
                         mv = hmIntOrInvalid(mid_)
                         if mv <> invalid then members.Push(mv)
                     end for
                 end if
                 posters = []
-                if el.DoesExist("member_posters") and type(el.member_posters) = "roArray"
+                if el.DoesExist("member_posters") and rkType(el.member_posters) = "roArray"
                     for each p in el.member_posters
                         ps = hmPrimStr(p)
                         if ps <> "" then posters.Push(ps)
@@ -1383,7 +1383,7 @@ function hmParseCollections(data as dynamic) as object
 end function
 
 function hmParseDiscoverItem(el as dynamic, sectionLabel as string) as object
-    if el = invalid or type(el) <> "roAssociativeArray" then return invalid
+    if el = invalid or rkType(el) <> "roAssociativeArray" then return invalid
     key = hmPrimStr(el.key)
     if key = "" then return invalid
     title = hmPrimStr(el.name)
@@ -1392,7 +1392,7 @@ function hmParseDiscoverItem(el as dynamic, sectionLabel as string) as object
     subtitle = hmPrimStr(el.blurb)
     if subtitle = "" then subtitle = hmPrimStr(el.subtitle)
     tiles = []
-    if el.DoesExist("cover_tiles") and type(el.cover_tiles) = "roArray"
+    if el.DoesExist("cover_tiles") and rkType(el.cover_tiles) = "roArray"
         for each t in el.cover_tiles
             ts = hmPrimStr(t)
             if ts <> "" and ts <> "null" then tiles.Push(ts)
@@ -1409,12 +1409,12 @@ end function
 
 function hmParseDiscoverPlaylists(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
-    if data.DoesExist("sections") and type(data.sections) = "roArray"
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if data.DoesExist("sections") and rkType(data.sections) = "roArray"
         for each sec in data.sections
-            if type(sec) = "roAssociativeArray"
+            if rkType(sec) = "roAssociativeArray"
                 secLabel = hmPrimStr(sec.label)
-                if sec.DoesExist("playlists") and type(sec.playlists) = "roArray"
+                if sec.DoesExist("playlists") and rkType(sec.playlists) = "roArray"
                     for each p in sec.playlists
                         item = hmParseDiscoverItem(p, secLabel)
                         if item <> invalid then out.Push(item)
@@ -1422,7 +1422,7 @@ function hmParseDiscoverPlaylists(data as dynamic) as object
                 end if
             end if
         end for
-    else if data.DoesExist("playlists") and type(data.playlists) = "roArray"
+    else if data.DoesExist("playlists") and rkType(data.playlists) = "roArray"
         for each p in data.playlists
             item = hmParseDiscoverItem(p, "")
             if item <> invalid then out.Push(item)

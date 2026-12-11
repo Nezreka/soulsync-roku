@@ -54,7 +54,7 @@ function openEditor(args as object) as boolean
     ' args = {layout, sharedFlag, movieGenres, showGenres,
     ' catalog, libraries, theme} — the draft starts as a COPY:
     ' dismissing discards it untouched.
-    if args.DoesExist("theme") and type(args.theme) = "roAssociativeArray" then m.theme = args.theme
+    if args.DoesExist("theme") and rkType(args.theme) = "roAssociativeArray" then m.theme = args.theme
     applyTheme()
     m.draft = hmCopyLayout(args.layout)
     m.sharedFlag = args.sharedFlag

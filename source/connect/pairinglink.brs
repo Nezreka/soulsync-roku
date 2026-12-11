@@ -58,7 +58,7 @@ end function
 ' whatever its contents.
 function plIsPairingLink(raw as dynamic) as boolean
     if raw = invalid then return false
-    if type(raw) <> "String" and type(raw) <> "roString" then return false
+    if rkType(raw) <> "String" and rkType(raw) <> "roString" then return false
     text = pcTrim(raw)
     head = lcase(plBefore(plBefore(text, "?"), "#"))
     return head = "soulsync://pair" or head = "soulsync://pair/"
@@ -70,7 +70,7 @@ end function
 function plJsonString(obj as object, key as string) as string
     if not obj.DoesExist(key) then return ""
     v = obj[key]
-    if type(v) = "String" or type(v) = "roString" then return v
+    if rkType(v) = "String" or rkType(v) = "roString" then return v
     return ""
 end function
 
@@ -92,7 +92,7 @@ function plFormatFingerprint(fp as string) as string
 end function
 
 function plParse(raw as dynamic) as object
-    if raw = invalid or (type(raw) <> "String" and type(raw) <> "roString")
+    if raw = invalid or (rkType(raw) <> "String" and rkType(raw) <> "roString")
         return plFail(plBadLink())
     end if
     text = pcTrim(raw)
@@ -125,7 +125,7 @@ function plParse(raw as dynamic) as object
     if bytes.Count() > plMaxJsonBytes() then return plFail(plBadLink())
 
     obj = ParseJSON(vxUtf8Decode(bytes))
-    if obj = invalid or type(obj) <> "roAssociativeArray"
+    if obj = invalid or rkType(obj) <> "roAssociativeArray"
         return plFail(plBadLink())
     end if
 
@@ -135,7 +135,7 @@ function plParse(raw as dynamic) as object
     ' LongInteger past them.
     if not obj.DoesExist("v") then return plFail(plBadLink())
     v = obj.v
-    vType = type(v)
+    vType = rkType(v)
     version = 0
     if vType = "Integer" or vType = "roInteger"
         version = v

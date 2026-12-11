@@ -80,13 +80,15 @@ sub init()
     m.pageGroup = m.top.findNode("pageGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.editor = m.top.findNode("editor")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.hudGroup = m.top.findNode("hudGroup")
+    m.bellFocused = false
+    m.ambient = "0x161326FF"
     m.canvasRect = m.top.findNode("canvasRect")
     m.skeletonRects = []
     for i = 0 to m.loadingGroup.getChildCount() - 1
         m.skeletonRects.Push(m.loadingGroup.getChild(i))
     end for
-    m.pageGroup.clippingRect = [0, 0, 1620, 1080]
+    m.pageGroup.clippingRect = [0, 0, 1920, 1080]
 
     m.editor.observeField("saveEvent", "onEditorSave")
     m.editor.observeField("resetEvent", "onEditorReset")
@@ -124,11 +126,10 @@ end sub
 ' surfaces (stage, shelves, tiles) read m.theme as
 ' buildContent builds them.
 sub applyTheme()
-    if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
-    for each r in m.skeletonRects
-        r.color = m.theme.card
-    end for
-    if m.clockLabel <> invalid then m.clockLabel.color = "0xFFFFFFEB"
+    ' the canvas is the ambient the backdrop feathers into (android's
+    ' fallback hue: roku can't sample the art)
+    if m.canvasRect <> invalid then m.canvasRect.color = m.ambient
+    updateClock()
 end sub
 
 sub resetState()
@@ -343,7 +344,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         return
     end if
     if tag = "logos"
-        if outcome = "success" and data <> invalid and type(data) = "roAssociativeArray" and data.DoesExist("logos") and type(data.logos) = "roAssociativeArray"
+        if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray" and data.DoesExist("logos") and rkType(data.logos) = "roAssociativeArray"
             for each k in data.logos
                 v = hmResolveArtwork(m.baseUrl, hmPrimStr(data.logos[k]))
                 if v <> "" then m.logos[k] = v
@@ -357,12 +358,12 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         m.enrichPending = ""
         if outcome = "success" and key <> ""
             entry = { overview: "", castLine: "" }
-            if data <> invalid and type(data) = "roAssociativeArray"
+            if data <> invalid and rkType(data) = "roAssociativeArray"
                 entry.overview = hmPrimStr(data.overview)
                 names = []
-                if data.DoesExist("cast") and type(data.cast) = "roArray"
+                if data.DoesExist("cast") and rkType(data.cast) = "roArray"
                     for each person in data.cast
-                        if type(person) = "roAssociativeArray"
+                        if rkType(person) = "roAssociativeArray"
                             nm = hmPrimStr(person.name)
                             if nm <> "" then names.Push(nm)
                         end if
@@ -590,7 +591,7 @@ sub onClockTimer()
 end sub
 
 sub updateClock()
-    if m.clockLabel = invalid then return
+    if m.hudGroup = invalid then return
     dt = CreateObject("roDateTime")
     dt.ToLocalTime()
     h = dt.GetHours()
@@ -601,7 +602,54 @@ sub updateClock()
     if h12 = 0 then h12 = 12
     minText = iplIntStr(mins)
     if mins < 10 then minText = "0" + minText
-    m.clockLabel.text = iplIntStr(h12) + ":" + minText + " " + ampm
+    m.clockText = iplIntStr(h12) + ":" + minText + " " + ampm
+    drawHud()
+end sub
+
+' the top-right hud, right to left from 24 dp in, 18 dp down: the clock
+' pill (black 34%, white 10% ring, 12 x 5 dp padding, 13 sp semibold),
+' 10 dp, the 32 dp bell with its unread badge
+sub drawHud()
+    while m.hudGroup.getChildCount() > 0
+        m.hudGroup.removeChildIndex(0)
+    end while
+    if m.clockText = invalid then m.clockText = ""
+    right = 1920 - 48
+    top = 36
+    pillH = 64
+    if m.clockText <> ""
+        tw = uiTextWidth(m.clockText, 13, "semibold")
+        pw = tw + 48
+        x = right - pw
+        m.hudGroup.appendChild(uiRound(x, top, pw, pillH, pillH \ 2, "0x00000057"))
+        m.hudGroup.appendChild(uiRing(x, top, pw, pillH, pillH \ 2, 2, "0xFFFFFF1A"))
+        m.hudGroup.appendChild(uiLabel(m.clockText, x, top, pw, pillH, 13, "semibold", "0xFFFFFFEB", "center"))
+        right = x - 20
+    end if
+    ' NotificationBellButton: a 32 dp circle, black glass; white when focused
+    bs = 64
+    bx = right - bs
+    by = top + (pillH - bs) \ 2
+    if m.bellFocused
+        m.hudGroup.appendChild(uiRound(bx, by, bs, bs, bs \ 2, "0xFFFFFFFF"))
+        m.hudGroup.appendChild(uiIcon("notifications", bx + 14, by + 14, 36, "0x0A0C16FF"))
+    else
+        m.hudGroup.appendChild(uiRound(bx, by, bs, bs, bs \ 2, "0x00000057"))
+        m.hudGroup.appendChild(uiIcon("notifications", bx + 14, by + 14, 36, "0xFFFFFFEB"))
+    end if
+    n = m.top.notifyCount
+    if n > 0
+        t = iplIntStr(n)
+        if n > 99 then t = "99+"
+        bw = uiTextWidth(t, 10, "extrabold") + 16
+        if bw < 32 then bw = 32
+        m.hudGroup.appendChild(uiRound(bx + bs - bw + 8, by - 6, bw, 32, 16, "0x10B981FF"))
+        m.hudGroup.appendChild(uiLabel(t, bx + bs - bw + 8, by - 6, bw, 32, 10, "extrabold", "0xFFFFFFFF", "center"))
+    end if
+end sub
+
+sub onNotifyCount()
+    drawHud()
 end sub
 
 ' ------------------------------------------------------------ content
@@ -636,16 +684,22 @@ sub buildContent(preserveFocus as boolean)
     end while
 
     buildStage()
+    ' the shelf band: the bottom 55%, clipped (with room for a focused
+    ' tile's 6% grow above the first row)
+    band = uiGroup(0, 486)
+    band.clippingRect = [0, -24, 1920, 1080 - 486 + 24]
+    m.pageGroup.appendChild(band)
     m.shelvesGroup = CreateObject("roSGNode", "Group")
-    m.pageGroup.appendChild(m.shelvesGroup)
+    band.appendChild(m.shelvesGroup)
+    m.focusedTile = invalid
 
     m.sections = []
-    y = 0
+    y = 8
     for si = 0 to m.shelves.Count() - 1
         shelf = m.shelves[si]
         section = buildShelf(shelf, si, y)
         m.sections.Push(section)
-        y = y + section.height
+        y = y + section.height + 36
     end for
     m.shelvesTotalH = y
     m.top.hasHero = m.shelves.Count() > 0
@@ -681,236 +735,141 @@ end sub
 sub buildStage()
     m.stageGroup = CreateObject("roSGNode", "Group")
     m.pageGroup.appendChild(m.stageGroup)
-    ' the focused card's backdrop, anchored top-right (76% x 68%)
+    ' 1. the focused card's backdrop, top-right, 76% x 68% of the frame,
+    ' cropped from its top centre
     m.stageBackdrop = CreateObject("roSGNode", "Poster")
-    m.stageBackdrop.translation = [389, 0]
-    m.stageBackdrop.width = 1231
+    m.stageBackdrop.translation = [1920 - 1459, 0]
+    m.stageBackdrop.width = 1459
     m.stageBackdrop.height = 734
-    m.stageBackdrop.loadDisplayMode = "scaleToFill"
+    m.stageBackdrop.loadWidth = 1280
+    m.stageBackdrop.loadHeight = 720
+    m.stageBackdrop.loadDisplayMode = "scaleToZoom"
     m.stageGroup.appendChild(m.stageBackdrop)
-    ' feathering into the ambient canvas: three strips of
-    ' decreasing opacity stand in for the gradient brush —
-    ' the canvas color is the theme's bg, at the strips'
-    ' own alphas
-    strips = [[389, 150, "FF"], [539, 130, "B0"], [669, 130, "5C"]]
-    for each st in strips
-        r = CreateObject("roSGNode", "Rectangle")
-        r.translation = [st[0], 0]
-        r.width = st[1]
-        r.height = 734
-        r.color = thAlpha(m.theme.bg, st[2])
-        m.stageGroup.appendChild(r)
-    end for
-    bottom = CreateObject("roSGNode", "Rectangle")
-    bottom.translation = [0, 560]
-    bottom.width = 1620
-    bottom.height = 174
-    bottom.color = thAlpha(m.theme.bg, "73")
-    m.stageGroup.appendChild(bottom)
+    ' feathered into the ambient from the left and the bottom: android's
+    ' two brushes, at their own stops, over the whole frame
+    m.stageGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))
+    m.stageGroup.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    m.stageGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.ambient))
     m.stageInfo = CreateObject("roSGNode", "Group")
     m.stageGroup.appendChild(m.stageInfo)
 end sub
 
+' TvCinemaPosterTile: poster 131x196, wide 224x126, square 148x148 dp
 function tileSize(form as string) as object
-    ' TvCinemaPosterTile sizes, dp x 1.5
-    if form = "wide" then return [336, 189]
-    if form = "square" then return [222, 222]
-    return [197, 294]
+    if form = "wide" then return [448, 252]
+    if form = "square" then return [296, 296]
+    return [262, 392]
+end function
+
+' shelves: the bottom 55% (from y 486), 4 dp top padding, 18 dp between;
+' a 14.5 sp bold title 76 dp in, 10 dp, the row 78 dp in with 14 dp gaps
+function shelfGap() as integer
+    return 28
 end function
 
 function buildShelf(shelf as object, shelfIdx as integer, topY as integer) as object
-    group = CreateObject("roSGNode", "Group")
-    group.translation = [0, topY]
+    group = uiGroup(0, topY)
     m.shelvesGroup.appendChild(group)
-
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [114, 0]
-    title.width = 1200
-    title.height = 36
-    title.text = shelf.title
-    title.font = "font:MediumBoldSystemFont"
-    title.color = "0xFFFFFFFF"
-    group.appendChild(title)
+    group.appendChild(uiLabel(shelf.title, 152, 0, 1100, 40, 14.5, "bold", "0xFFFFFFFF", "left"))
     if shelf.subtitle <> ""
-        subLabel = CreateObject("roSGNode", "Label")
-        subLabel.translation = [114 + len(shelf.title) * 15 + 12, 4]
-        subLabel.width = 600
-        subLabel.height = 32
-        subLabel.text = "· " + shelf.subtitle
-        subLabel.font = "font:SmallSystemFont"
-        subLabel.color = "0xFFFFFF85"
-        group.appendChild(subLabel)
+        tw = uiTextWidth(shelf.title, 14.5, "bold")
+        group.appendChild(uiLabel("· " + shelf.subtitle, 152 + tw + 16, 0, 700, 40, 12, "medium", "0xFFFFFF85", "left"))
     end if
-
     size = tileSize(shelf.form)
     tileW = size[0]
     tileH = size[1]
-    ' the clip lives on the section group (which never moves
-    ' horizontally) so the sliding row clips at the screen edge
-    group.clippingRect = [0, 40, 1620, tileH + 48]
-    rowGroup = CreateObject("roSGNode", "Group")
-    rowGroup.translation = [0, 51]
+    rowGroup = uiGroup(0, 60)
     group.appendChild(rowGroup)
-
-    tiles = []
-    x = 114
-    for each card in shelf.cards
-        tile = buildTile(card, tileW, tileH)
-        tile.group.translation = [x, 6]
-        rowGroup.appendChild(tile.group)
-        tiles.Push(tile)
-        x = x + tileW + 21
-    end for
-
     return {
         shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
-        top: topY, height: 51 + tileH + 12 + 27,
-        tileW: tileW, tileH: tileH, tiles: tiles,
+        top: topY, height: 60 + tileH,
+        tileW: tileW, tileH: tileH, tiles: {},
         cards: shelf.cards, focusIdx: 0, rowTx: 0
     }
 end function
 
+' build the tiles near the focus, drop the rest: 50 cards a row on ten
+' shelves would be hundreds of decoded posters, past a roku's texture
+' memory (android's rows are lazy for the same reason)
+sub windowTiles(si as integer, live as boolean)
+    sec = m.sections[si]
+    lo = 0
+    hi = -1
+    if live
+        perScreen = int(1920 / (sec.tileW + shelfGap())) + 1
+        lo = sec.focusIdx - 2
+        if lo < 0 then lo = 0
+        hi = sec.focusIdx + perScreen + 1
+        if hi > sec.cards.Count() - 1 then hi = sec.cards.Count() - 1
+    end if
+    for each k in sec.tiles.Keys()
+        idx = val(k)
+        if idx < lo or idx > hi
+            sec.rowGroup.removeChild(sec.tiles[k].group)
+            sec.tiles.Delete(k)
+        end if
+    end for
+    for i = lo to hi
+        k = i.toStr()
+        if not sec.tiles.DoesExist(k)
+            tile = buildTile(sec.cards[i], sec.tileW, sec.tileH)
+            tile.group.translation = [156 + i * (sec.tileW + shelfGap()), 0]
+            sec.rowGroup.appendChild(tile.group)
+            sec.tiles[k] = tile
+        end if
+    end for
+end sub
+
 function buildTile(card as object, tileW as integer, tileH as integer) as object
     group = CreateObject("roSGNode", "Group")
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = tileW
-    bg.height = tileH
-    bg.color = m.theme.panel2
-    group.appendChild(bg)
-    if card.posterUrl <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.width = tileW
-        poster.height = tileH
-        poster.loadDisplayMode = "scaleToFill"
-        rkArt(poster, card.posterUrl)
-        group.appendChild(poster)
-    else
-        initial = CreateObject("roSGNode", "Label")
-        initial.width = tileW
-        initial.height = tileH
-        initial.horizAlign = "center"
-        initial.vertAlign = "center"
-        initial.font = "font:LargeBoldSystemFont"
-        initial.color = m.theme.text_secondary
-        initial.text = ucase(left(card.title, 1))
-        group.appendChild(initial)
+    group.scaleRotateCenter = [tileW / 2, tileH / 2]
+    ' the focused tile's soft shadow (16 dp elevation)
+    shadow = uiRound(-10, 0, tileW + 20, tileH + 24, 32, "0x00000066")
+    shadow.visible = false
+    group.appendChild(shadow)
+    art = uiArt(card.posterUrl, 0, 0, tileW, tileH, 22, m.theme.panel2)
+    group.appendChild(art.group)
+    if card.posterUrl = ""
+        art.group.appendChild(uiLabel(ucase(left(card.title, 1)), 0, 0, tileW, tileH, 30, "extrabold", m.theme.text_secondary, "center"))
     end if
-    ' unfocused chrome: a 1 dp border in the theme's Line
-    ' token (white 8%) — four thin rects
-    border = buildTileBorder(tileW, tileH, m.theme.line, 2)
-    group.appendChild(border)
+    ' over the art, inside the corners
+    over = art.group
+    if card.progress > 0 or (card.DoesExist("isLive") and card.isLive = true)
+        over.appendChild(uiGradient("grad_v", 0, tileH - 68, tileW, 68, "0x000000B8"))
+    end if
     if card.badge <> ""
-        badgeGroup = CreateObject("roSGNode", "Group")
-        badgeGroup.translation = [11, 11]
-        badgeBg = CreateObject("roSGNode", "Rectangle")
-        badgeBg.width = len(card.badge) * 11 + 18
-        badgeBg.height = 30
-        badgeBg.color = "0x000000B8"
-        badgeGroup.appendChild(badgeBg)
-        badgeLabel = CreateObject("roSGNode", "Label")
-        badgeLabel.width = badgeBg.width
-        badgeLabel.height = 30
-        badgeLabel.horizAlign = "center"
-        badgeLabel.vertAlign = "center"
-        badgeLabel.font = "font:SmallSystemFont"
-        badgeLabel.color = "0xFFFFFFFF"
-        badgeLabel.text = card.badge
-        badgeGroup.appendChild(badgeLabel)
-        group.appendChild(badgeGroup)
+        bw = uiTextWidth(card.badge, 10, "bold") + 24
+        over.appendChild(uiRound(14, 14, bw, 32, 10, "0x000000B8"))
+        over.appendChild(uiLabel(card.badge, 14, 14, bw, 32, 10, "bold", "0xFFFFFFFF", "center"))
     end if
     if card.watched
-        checkBg = CreateObject("roSGNode", "Rectangle")
-        checkBg.translation = [tileW - 38, 9]
-        checkBg.width = 27
-        checkBg.height = 27
-        checkBg.color = "0x000000A8"
-        group.appendChild(checkBg)
-        checkLabel = CreateObject("roSGNode", "Label")
-        checkLabel.translation = [tileW - 38, 9]
-        checkLabel.width = 27
-        checkLabel.height = 27
-        checkLabel.horizAlign = "center"
-        checkLabel.vertAlign = "center"
-        checkLabel.font = "font:SmallSystemFont"
-        checkLabel.color = "0xFFFFFFFF"
-        checkLabel.text = "✓"
-        group.appendChild(checkLabel)
+        over.appendChild(uiRound(tileW - 12 - 36, 12, 36, 36, 18, "0x000000A8"))
+        over.appendChild(uiIcon("check", tileW - 12 - 36 + 6, 18, 24, "0xFFFFFFFF"))
     end if
     if card.captionShow <> "" and card.captionTitle <> ""
-        ' TODO(unknown): Android gates the YouTube caption
-        ' overlay on youtubeTitlesOn(), a device setting whose
-        ' default this build does not read; captions render.
-        capGroup = CreateObject("roSGNode", "Group")
-        capGroup.translation = [12, tileH - 64]
-        capShow = CreateObject("roSGNode", "Label")
-        capShow.width = tileW - 24
-        capShow.height = 26
-        capShow.font = "font:SmallBoldSystemFont"
-        capShow.color = "0xFFFFFFFF"
-        capShow.text = card.captionShow
-        capGroup.appendChild(capShow)
-        capTitle = CreateObject("roSGNode", "Label")
-        capTitle.translation = [0, 26]
-        capTitle.width = tileW - 24
-        capTitle.height = 26
-        capTitle.font = "font:SmallSystemFont"
-        capTitle.color = "0xFFFFFFD9"
-        capTitle.text = card.captionTitle
-        capGroup.appendChild(capTitle)
-        group.appendChild(capGroup)
+        ' CardCaption: the show (bold) over the episode title on a scrim
+        capY = tileH - 92
+        if card.progress > 0 then capY = capY - 18
+        over.appendChild(uiGradient("grad_v_ease", 0, capY - 40, tileW, tileH - capY + 40, "0x000000C8"))
+        over.appendChild(uiLabel(card.captionShow, 16, capY, tileW - 32, 34, 12, "bold", "0xFFFFFFFF", "left"))
+        over.appendChild(uiLabel(card.captionTitle, 16, capY + 34, tileW - 32, 30, 10.5, "regular", "0xFFFFFFD9", "left"))
     end if
     if card.progress > 0
-        track = CreateObject("roSGNode", "Rectangle")
-        track.translation = [12, tileH - 17]
-        track.width = tileW - 24
-        track.height = 6
-        track.color = "0xFFFFFF47"
-        group.appendChild(track)
+        ' the bottom bar: 8 x 7 dp in, 4 dp, white 28% under the accent
         frac = card.progress
         if frac < 0.04 then frac = 0.04
         if frac > 1.0 then frac = 1.0
-        fill = CreateObject("roSGNode", "Rectangle")
-        fill.translation = [12, tileH - 17]
-        fill.width = int((tileW - 24) * frac)
-        fill.height = 6
-        fill.color = m.theme.accent_light
-        group.appendChild(fill)
+        tw = tileW - 32
+        over.appendChild(uiRound(16, tileH - 14 - 8, tw, 8, 4, "0xFFFFFF47"))
+        over.appendChild(uiRound(16, tileH - 14 - 8, int(tw * frac), 8, 4, m.theme.accent_light))
     end if
-    ring = buildTileBorder(tileW, tileH, "0xFFFFFFFF", 4)
-    ring.translation = [-4, -4]
+    ' unfocused: a 1 dp white 8% edge; focused: 2.5 dp white
+    edge = uiRing(0, 0, tileW, tileH, 22, 2, "0xFFFFFF14")
+    group.appendChild(edge)
+    ring = uiRing(0, 0, tileW, tileH, 22, 5, "0xFFFFFFFF")
     ring.visible = false
     group.appendChild(ring)
-    return { group: group, ring: ring, card: card }
-end function
-
-function buildTileBorder(tileW as integer, tileH as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    w = tileW + (t * 2)
-    h = tileH + (t * 2)
-    top = CreateObject("roSGNode", "Rectangle")
-    top.width = w
-    top.height = t
-    top.color = color
-    g.appendChild(top)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, h - t]
-    bottomR.width = w
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = h
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [w - t, 0]
-    rightR.width = t
-    rightR.height = h
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
+    return { group: group, ring: ring, edge: edge, shadow: shadow, card: card }
 end function
 
 ' ------------------------------------------------------------ spotlight
@@ -963,118 +922,90 @@ sub updateSpotlight()
         end if
     end if
 
-    ' the info column, stacked from the stage's bottom-left
-    heights = []
-    if logoUrl <> "" or card.title <> "" then heights.Push(102)
-    if card.subtitle <> "" then heights.Push(49)
-    chipsText = hmJoinParts(card.chips, "  ·  ")
-    if chipsText <> "" or card.ratingText <> "" or card.contentRating <> "" then heights.Push(39)
-    if overview <> "" then heights.Push(62)
-    if castLine <> "" then heights.Push(32)
-    totalH = 0
-    for each h in heights
-        totalH = totalH + h
-    end for
-    y = 486 - 18 - totalH
-
+    ' the info column, stacked up from the stage's bottom (y 474) 76 dp in,
+    ' 56% of the stage wide, 6 dp between: logo (66 dp, 86% wide) or the
+    ' 26 sp extrabold title, the 15 sp semibold subtitle, the meta line,
+    ' the 13 sp overview (two lines), the 12 sp cast
+    infoW = 959
+    blocks = []
     if logoUrl <> ""
-        logo = CreateObject("roSGNode", "Poster")
-        logo.translation = [114, y]
-        logo.width = 780
-        logo.height = 99
-        logo.loadDisplayMode = "scaleToFit"
-        rkArt(logo, logoUrl)
-        m.stageInfo.appendChild(logo)
-    else
-        title = CreateObject("roSGNode", "Label")
-        title.translation = [114, y]
-        title.width = 850
-        title.height = 102
-        title.vertAlign = "bottom"
-        title.font = "font:LargeBoldSystemFont"
-        title.color = "0xFFFFFFFF"
-        title.text = card.title
-        title.wrap = true
-        m.stageInfo.appendChild(title)
+        blocks.Push({ kind: "logo", h: 132 })
+    else if card.title <> ""
+        th = 72
+        if uiTextWidth(card.title, 26, "extrabold") > infoW then th = 144
+        blocks.Push({ kind: "title", h: th })
     end if
-    y = y + 102
-    if card.subtitle <> ""
-        subLabel = CreateObject("roSGNode", "Label")
-        subLabel.translation = [114, y]
-        subLabel.width = 850
-        subLabel.height = 40
-        subLabel.font = "font:MediumSystemFont"
-        subLabel.color = "0xFFFFFFEB"
-        subLabel.text = card.subtitle
-        m.stageInfo.appendChild(subLabel)
-        y = y + 49
-    end if
-    if chipsText <> "" or card.ratingText <> "" or card.contentRating <> ""
-        x = 114
-        if chipsText <> ""
-            chipsLabel = CreateObject("roSGNode", "Label")
-            chipsLabel.translation = [x, y]
-            chipsLabel.width = 700
-            chipsLabel.height = 30
-            chipsLabel.font = "font:SmallSystemFont"
-            chipsLabel.color = "0xFFFFFFC7"
-            chipsLabel.text = chipsText
-            m.stageInfo.appendChild(chipsLabel)
-            x = x + len(chipsText) * 12 + 16
-        end if
-        if card.ratingText <> ""
-            ratingLabel = CreateObject("roSGNode", "Label")
-            ratingLabel.translation = [x, y]
-            ratingLabel.width = 120
-            ratingLabel.height = 30
-            ratingLabel.font = "font:SmallBoldSystemFont"
-            ratingLabel.color = m.theme.warning
-            ratingLabel.text = card.ratingText
-            m.stageInfo.appendChild(ratingLabel)
-            x = x + len(card.ratingText) * 13 + 16
-        end if
-        if card.contentRating <> ""
-            ' Android's pill is border-only: a 1 dp white
-            ' @0.42 outline, NO fill, white @0.88 text
-            pillW = len(card.contentRating) * 12 + 16
-            pillBorder = buildTileBorder(pillW, 27, "0xFFFFFF6B", 2)
-            pillBorder.translation = [x, y + 2]
-            m.stageInfo.appendChild(pillBorder)
-            pillLabel = CreateObject("roSGNode", "Label")
-            pillLabel.translation = [x, y + 2]
-            pillLabel.width = pillW
-            pillLabel.height = 27
-            pillLabel.horizAlign = "center"
-            pillLabel.vertAlign = "center"
-            pillLabel.font = "font:SmallSystemFont"
-            pillLabel.color = "0xFFFFFFE0"
-            pillLabel.text = card.contentRating
-            m.stageInfo.appendChild(pillLabel)
-        end if
-        y = y + 39
-    end if
+    if card.subtitle <> "" then blocks.Push({ kind: "subtitle", h: 40 })
+    chipsText = hmJoinParts(card.chips, "  ·  ")
+    if chipsText <> "" or card.ratingText <> "" or card.contentRating <> "" then blocks.Push({ kind: "meta", h: 36 })
     if overview <> ""
-        ov = CreateObject("roSGNode", "Label")
-        ov.translation = [114, y]
-        ov.width = 850
-        ov.height = 56
-        ov.font = "font:SmallSystemFont"
-        ov.color = "0xFFFFFFD6"
-        ov.text = overview
-        ov.wrap = true
-        m.stageInfo.appendChild(ov)
-        y = y + 62
+        oh = 36
+        if uiTextWidth(overview, 13, "regular") > infoW then oh = 72
+        blocks.Push({ kind: "overview", h: oh })
     end if
-    if castLine <> ""
-        cast = CreateObject("roSGNode", "Label")
-        cast.translation = [114, y]
-        cast.width = 850
-        cast.height = 26
-        cast.font = "font:SmallSystemFont"
-        cast.color = "0xFFFFFF8F"
-        cast.text = castLine
-        m.stageInfo.appendChild(cast)
-    end if
+    if castLine <> "" then blocks.Push({ kind: "cast", h: 32 })
+    totalH = 0
+    for each bl in blocks
+        totalH = totalH + bl.h + 12
+    end for
+    y = 474 - totalH + 12
+    x0 = 152
+    for each bl in blocks
+        if bl.kind = "logo"
+            logo = CreateObject("roSGNode", "Poster")
+            logo.translation = [x0, y]
+            logo.width = 825
+            logo.height = 132
+            logo.loadWidth = 900
+            logo.loadHeight = 144
+            logo.loadDisplayMode = "scaleToFit"
+            ' ContentScale.Fit, aligned bottom-start
+            logo.loadingBitmapUri = ""
+            rkArt(logo, logoUrl)
+            logo.observeField("loadStatus", "onLogoLoaded")
+            m.stageInfo.appendChild(logo)
+        else if bl.kind = "title"
+            t = uiParagraph(card.title, x0, y, infoW, 26, 36, 2, "extrabold", "0xFFFFFFFF")
+            m.stageInfo.appendChild(t)
+        else if bl.kind = "subtitle"
+            m.stageInfo.appendChild(uiLabel(card.subtitle, x0, y, infoW, 40, 15, "semibold", "0xFFFFFFEB", "left"))
+        else if bl.kind = "meta"
+            x = x0
+            if chipsText <> ""
+                w = uiTextWidth(chipsText, 12.5, "medium")
+                if w > infoW - 200 then w = infoW - 200
+                m.stageInfo.appendChild(uiLabel(chipsText, x, y, w, 36, 12.5, "medium", "0xFFFFFFC7", "left"))
+                x = x + w + 16
+            end if
+            if card.ratingText <> ""
+                w = uiTextWidth(card.ratingText, 12.5, "bold")
+                m.stageInfo.appendChild(uiLabel(card.ratingText, x, y, w + 4, 36, 12.5, "bold", "0xFBBF24FF", "left"))
+                x = x + w + 16
+            end if
+            if card.contentRating <> ""
+                ' border only: 1 dp white 42%, r 4 dp, 5 x 1 dp padding, 10 sp bold
+                pw = uiTextWidth(card.contentRating, 10, "bold") + 20
+                m.stageInfo.appendChild(uiRing(x, y + 4, pw, 28, 8, 2, "0xFFFFFF6B"))
+                m.stageInfo.appendChild(uiLabel(card.contentRating, x, y + 4, pw, 28, 10, "bold", "0xFFFFFFE0", "center"))
+            end if
+        else if bl.kind = "overview"
+            m.stageInfo.appendChild(uiParagraph(overview, x0, y, infoW, 13, 18, 2, "regular", "0xFFFFFFD6"))
+        else if bl.kind = "cast"
+            m.stageInfo.appendChild(uiLabel(castLine, x0, y, infoW, 32, 12, "regular", "0xFFFFFF8F", "left"))
+        end if
+        y = y + bl.h + 12
+    end for
+end sub
+
+' a logo that fails to load falls back to the title (android's error slot)
+sub onLogoLoaded(event as object)
+    logo = event.getRoSGNode()
+    if logo.loadStatus <> "failed" then return
+    card = activeCard()
+    if card = invalid then return
+    t = uiParagraph(card.title, 152, logo.translation[1] + 132 - 72, 959, 26, 36, 2, "extrabold", "0xFFFFFFFF")
+    logo.visible = false
+    m.stageInfo.appendChild(t)
 end sub
 
 sub prefetchLogos()
@@ -1117,36 +1048,40 @@ end sub
 
 sub applyFocus()
     if m.sections.Count() = 0 or m.focusSection < 0
-        m.shelvesGroup.translation = [0, 486]
+        m.shelvesGroup.translation = [0, 0]
         return
     end if
-    for si = 0 to m.sections.Count() - 1
-        sec = m.sections[si]
-        for ti = 0 to sec.tiles.Count() - 1
-            sec.tiles[ti].ring.visible = (si = m.focusSection and ti = sec.focusIdx)
-        end for
-    end for
+    ' the focused shelf rides to the top of the shelf area, the focused
+    ' tile to the row's start (the one before it peeks in from the edge)
     sec = m.sections[m.focusSection]
-    ' vertical: keep the focused shelf in the 594 px window
-    viewH = 594
-    top = sec.top
-    bottom = sec.top + sec.height
-    if top - m.scrollY < 0 then m.scrollY = top
-    if bottom - m.scrollY > viewH then m.scrollY = bottom - viewH
-    maxScroll = m.shelvesTotalH - viewH
-    if maxScroll < 0 then maxScroll = 0
-    if m.scrollY > maxScroll then m.scrollY = maxScroll
+    m.scrollY = sec.top - 8
     if m.scrollY < 0 then m.scrollY = 0
-    m.shelvesGroup.translation = [0, 486 - m.scrollY]
+    m.shelvesGroup.translation = [0, -m.scrollY]
     m.top.scrolled = m.scrollY > 36
-    ' horizontal: keep the focused tile in view with the 114 px
-    ' left clearance the shelves draw at
-    tileLeft = 114 + sec.focusIdx * (sec.tileW + 21)
-    tileRight = tileLeft + sec.tileW
-    if tileLeft + sec.rowTx < 114 then sec.rowTx = 114 - tileLeft
-    if tileRight + sec.rowTx > 1620 - 48 then sec.rowTx = 1620 - 48 - tileRight
-    if sec.rowTx > 0 then sec.rowTx = 0
-    sec.rowGroup.translation = [sec.rowTx, 51]
+    for si = 0 to m.sections.Count() - 1
+        live = si >= m.focusSection - 1 and si <= m.focusSection + 2
+        windowTiles(si, live)
+        s2 = m.sections[si]
+        s2.rowTx = -s2.focusIdx * (s2.tileW + shelfGap())
+        s2.rowGroup.translation = [s2.rowTx, 60]
+    end for
+    ' the focused tile: 1.06x, white 2.5 dp ring, shadow
+    if m.focusedTile <> invalid
+        m.focusedTile.group.scale = [1.0, 1.0]
+        m.focusedTile.ring.visible = false
+        m.focusedTile.edge.visible = true
+        m.focusedTile.shadow.visible = false
+        m.focusedTile = invalid
+    end if
+    k = sec.focusIdx.toStr()
+    if not m.bellFocused and sec.tiles.DoesExist(k)
+        t = sec.tiles[k]
+        t.group.scale = [1.06, 1.06]
+        t.ring.visible = true
+        t.edge.visible = false
+        t.shadow.visible = true
+        m.focusedTile = t
+    end if
     ' focus memory (TvFocusMemory "home")
     card = activeCard()
     if card <> invalid
@@ -1173,6 +1108,16 @@ function onKeyEvent(key as string, press as boolean) as boolean
         ' TODO(milestone: context menu): open the focused card's
         ' menu here (Android's long-press), once the shared
         ' context-menu component exists.
+        return true
+    end if
+    if m.bellFocused
+        if key = "OK"
+            m.top.navigateRequest = { destination: "Notifications" }
+        else if key = "down" or key = "left"
+            m.bellFocused = false
+            drawHud()
+            applyFocus()
+        end if
         return true
     end if
     if m.sections.Count() = 0 then return true
@@ -1212,9 +1157,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
             updateSpotlight()
             return true
         end if
-        ' up from the top shelf goes to the shell's HUD on
-        ' Android (the bell); Roku's shell owns that shuttle
-        return false
+        ' up from the top shelf: the bell (android's focusProperties up)
+        m.bellFocused = true
+        drawHud()
+        applyFocus()
+        return true
     end if
     return true
 end function

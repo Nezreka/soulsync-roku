@@ -1097,7 +1097,7 @@ sub settleNotifSave(task as object)
         return
     end if
     if task.outcome = "success"
-        if type(task.data) = "roAssociativeArray" and task.data.prefs <> invalid
+        if rkType(task.data) = "roAssociativeArray" and task.data.prefs <> invalid
             env = stParseNotifEnvelope(task.data)
             m.notifPrefs = env.prefs
         end if

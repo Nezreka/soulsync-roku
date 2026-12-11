@@ -67,7 +67,7 @@ end sub
 ' matching the kotlinx decode.)
 function rtCoerceString(v as dynamic) as string
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     return ""
 end function
@@ -106,7 +106,7 @@ sub rtRunStatus(baseUrl as string)
         return
     end if
     body = ParseJSON(result.body)
-    if body = invalid or type(body) <> "roAssociativeArray"
+    if body = invalid or rkType(body) <> "roAssociativeArray"
         rtSetUnreachable()
         return
     end if
@@ -115,7 +115,7 @@ sub rtRunStatus(baseUrl as string)
     ' body without ok=true and a version string is not a status
     ' response at all — treat it as unreachable, never status_ok.
     okVal = false
-    if body.DoesExist("ok") and type(body.ok) = "Boolean" then okVal = body.ok
+    if body.DoesExist("ok") and rkType(body.ok) = "Boolean" then okVal = body.ok
     version = rtCoerceString(body.version)
     if not okVal or version = ""
         m.top.statusOk = false
@@ -160,7 +160,7 @@ sub rtRunLookup(baseUrl as string)
     ' answer, is the relay's failure, not the code's
     ' (RendezvousClient relayError()).
     parsed = ParseJSON(result.body)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray"
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray"
         rtZeroPriv(keyPair)
         rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
@@ -178,7 +178,7 @@ sub rtRunLookup(baseUrl as string)
     sealedBadType = false
     for each fieldName in ["sealed_answer", "sealed"]
         if parsed.DoesExist(fieldName) and parsed[fieldName] <> invalid
-            ft = type(parsed[fieldName])
+            ft = rkType(parsed[fieldName])
             if ft <> "String" and ft <> "roString" then sealedBadType = true
         end if
     end for
@@ -227,12 +227,12 @@ end sub
 ' doesn't decode, and any other code, is the relay's error.
 sub rtMapError(bodyStr as string)
     parsed = ParseJSON(bodyStr)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray" or not parsed.DoesExist("error")
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" or not parsed.DoesExist("error")
         rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
     errObj = parsed.error
-    if type(errObj) <> "roAssociativeArray"
+    if rkType(errObj) <> "roAssociativeArray"
         rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
@@ -245,7 +245,7 @@ sub rtMapError(bodyStr as string)
         rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
     end if
-    msgType = type(errObj.message)
+    msgType = rkType(errObj.message)
     if msgType <> "String" and msgType <> "roString"
         rtSetUnreachableMsg(pmRelayError(), "relay_error")
         return
@@ -258,7 +258,7 @@ sub rtMapError(bodyStr as string)
     ' or null keeps the Kotlin default (?: 60).
     retryAfter = 60&
     if errObj.DoesExist("retry_after_seconds") and errObj.retry_after_seconds <> invalid
-        rtType = type(errObj.retry_after_seconds)
+        rtType = rkType(errObj.retry_after_seconds)
         if rtType = "Integer" or rtType = "LongInteger"
             retryAfter = errObj.retry_after_seconds
         else
@@ -308,7 +308,7 @@ function rtHttp(method as string, url as string, body as string) as object
     span = CreateObject("roTimespan")
     while span.TotalMilliseconds() < 10000
         msg = wait(250, port)
-        if msg <> invalid and type(msg) = "roUrlEvent"
+        if msg <> invalid and rkType(msg) = "roUrlEvent"
             if msg.GetResponseCode() < 0 then return invalid
             return { code: msg.GetResponseCode(), body: msg.GetString() }
         end if

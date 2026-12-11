@@ -448,6 +448,7 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
             if unread <> invalid
                 m.notifyCount = unread
                 applySidebarModel()
+                if m.homeScreen <> invalid then m.homeScreen.notifyCount = unread
             end if
         end if
         return
@@ -570,6 +571,7 @@ sub ensureHome()
     if m.homeScreen <> invalid then return
     home = CreateObject("roSGNode", "HomeScreen")
     if home = invalid then return
+    msPlaceScreen(home)
     m.contentRoot.appendChild(home)
     home.observeField("deviceRevoked", "onHomeRevoked")
     home.observeField("navigateRequest", "onNavigateEvent")
@@ -584,6 +586,7 @@ sub ensureStub()
     if stub = invalid then return
     stub.visible = false
     stub.themeData = m.theme
+    msPlaceScreen(stub)
     m.contentRoot.appendChild(stub)
     m.stubScreen = stub
 end sub
@@ -699,6 +702,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
             return
         end if
         lib.visible = false
+        msPlaceScreen(lib)
         m.contentRoot.appendChild(lib)
         lib.observeField("deviceRevoked", "onScreenRevoked")
         lib.observeField("navigateRequest", "onNavigateEvent")
@@ -737,6 +741,7 @@ sub showMusicBase(startOnPlaylists as boolean)
             return
         end if
         mus.visible = false
+        msPlaceScreen(mus)
         m.contentRoot.appendChild(mus)
         mus.observeField("deviceRevoked", "onScreenRevoked")
         mus.observeField("navigateRequest", "onNavigateEvent")
@@ -775,6 +780,7 @@ sub showListeningBase(kind as string)
             return
         end if
         lst.visible = false
+        msPlaceScreen(lst)
         m.contentRoot.appendChild(lst)
         lst.observeField("deviceRevoked", "onScreenRevoked")
         lst.observeField("navigateRequest", "onNavigateEvent")
@@ -815,6 +821,7 @@ sub showUtilityBase(mode as string)
             return
         end if
         utl.visible = false
+        msPlaceScreen(utl)
         m.contentRoot.appendChild(utl)
         utl.observeField("deviceRevoked", "onScreenRevoked")
         utl.observeField("navigateRequest", "onNavigateEvent")
@@ -852,6 +859,7 @@ sub showDownloadsBase(mode as string)
             return
         end if
         dl.visible = false
+        msPlaceScreen(dl)
         m.contentRoot.appendChild(dl)
         dl.observeField("deviceRevoked", "onScreenRevoked")
         dl.observeField("navigateRequest", "onNavigateEvent")
@@ -889,6 +897,7 @@ sub showSettingsBase(category as string)
             return
         end if
         st.visible = false
+        msPlaceScreen(st)
         m.contentRoot.appendChild(st)
         st.observeField("deviceRevoked", "onScreenRevoked")
         st.observeField("navigateRequest", "onNavigateEvent")
@@ -922,7 +931,7 @@ sub onSettingsChangedEvent(event as object)
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid or not rkSameNode(node, m.baseSettings) then return
     changed = node.settingsChanged
-    if changed = invalid or type(changed) <> "roAssociativeArray" then return
+    if changed = invalid or rkType(changed) <> "roAssociativeArray" then return
     m.shellSettings = changed
     applyShellTheme()
     applySidebarModel()
@@ -949,6 +958,7 @@ sub pushMusicDetail(kind as string, req as object)
     if req.DoesExist("seedArt") then det.seedArt = req.seedArt
     if req.DoesExist("highlightTrackId") then det.highlightTrackId = req.highlightTrackId
     det.themeData = m.theme
+    msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
     det.observeField("navigateRequest", "onNavigateEvent")
@@ -983,6 +993,7 @@ sub pushListeningDetail(kind as string, req as object)
     end if
     det.themeData = m.theme
     det.guestFlag = m.isGuest
+    msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
     det.observeField("navigateRequest", "onNavigateEvent")
@@ -1005,6 +1016,7 @@ sub pushDetail(kind as string, itemId as string, initialSeason as integer, highl
     det.themeData = m.theme
     det.guestFlag = m.isGuest
     det.episodeBadges = m.shellSettings.show_episode_badges
+    msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
     det.observeField("navigateRequest", "onNavigateEvent")
@@ -1028,6 +1040,7 @@ sub pushPerson(req as object)
     scr.personId = idStr
     scr.personName = nm
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("navigateRequest", "onNavigateEvent")
@@ -1047,6 +1060,7 @@ sub pushShare(req as object)
     if req.DoesExist("id") then idStr = req.id
     scr.shareId = idStr
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("navigateRequest", "onNavigateEvent")
@@ -1082,6 +1096,7 @@ sub showVideoPlaylistsBase()
             return
         end if
         scr.visible = false
+        msPlaceScreen(scr)
         m.contentRoot.appendChild(scr)
         scr.observeField("deviceRevoked", "onScreenRevoked")
         scr.observeField("playRequest", "onPlayEvent")
@@ -1115,6 +1130,7 @@ sub pushCollection(req as object)
     if req.DoesExist("id") then idStr = req.id
     scr.collectionId = idStr
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("navigateRequest", "onNavigateEvent")
@@ -1143,6 +1159,7 @@ sub pushPartyStart(req as object)
         if req.DoesExist("seedStartAt") then scr.seedStartAt = req.seedStartAt
     end if
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("createdParty", "onPartyCreated")
@@ -1161,7 +1178,7 @@ sub onPartyCreated(event as object)
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid then return
     data = node.createdParty
-    if data = invalid or type(data) <> "roAssociativeArray" then return
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return
     pid = ""
     if data.DoesExist("id") then pid = data.id
     if pid = "" then return
@@ -1186,6 +1203,7 @@ sub pushPartyRoom(idStr as string)
     scr.partyId = idStr
     if m.partyStartPoints.DoesExist(idStr) then scr.startAtSec = m.partyStartPoints[idStr]
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("launchRequest", "onRoomLaunch")
@@ -1248,6 +1266,7 @@ sub pushUnowned(req as object)
     if req.DoesExist("title") then scr.title = req.title
     if req.DoesExist("poster") then scr.poster = req.poster
     scr.themeData = m.theme
+    msPlaceScreen(scr)
     m.contentRoot.appendChild(scr)
     scr.observeField("deviceRevoked", "onScreenRevoked")
     scr.observeField("navigateRequest", "onNavigateEvent")
@@ -1271,6 +1290,7 @@ sub showSearchBase(handedQuery = "" as string)
             return
         end if
         scr.visible = false
+        msPlaceScreen(scr)
         m.contentRoot.appendChild(scr)
         scr.observeField("deviceRevoked", "onScreenRevoked")
         scr.observeField("navigateRequest", "onNavigateEvent")
@@ -1302,6 +1322,7 @@ sub pushStubScreen(label as string)
     stub.visible = false
     stub.themeData = m.theme
     stub.labelText = label
+    msPlaceScreen(stub)
     m.contentRoot.appendChild(stub)
     pushScreen(stub, "stub")
     focusContent()
@@ -2295,7 +2316,7 @@ end sub
 
 sub onDestinationSelected()
     sel = m.sidebar.selectedDestination
-    if sel = invalid or type(sel) <> "roAssociativeArray" then return
+    if sel = invalid or rkType(sel) <> "roAssociativeArray" then return
     dest = ""
     if sel.DoesExist("dest") then dest = sel.dest
     if dest = "Profile"
@@ -2412,7 +2433,7 @@ sub onNavigateEvent(event as object)
     ' the same liveness guard as revocation
     if not isLiveScreen(node) then return
     req = node.navigateRequest
-    if req = invalid or type(req) <> "roAssociativeArray" then return
+    if req = invalid or rkType(req) <> "roAssociativeArray" then return
     dest = ""
     if req.DoesExist("destination") then dest = req.destination
     idStr = ""
@@ -2610,6 +2631,7 @@ sub pushPlayer(req as object)
     ply.themeData = m.theme
     ply.settingsData = m.shellSettings
     ply.playRequest = req
+    msPlaceScreen(ply)
     m.contentRoot.appendChild(ply)
     ply.observeField("deviceRevoked", "onScreenRevoked")
     ply.observeField("playerClosed", "onPlayerClosed")
@@ -2637,11 +2659,11 @@ sub handleDeepLink(args as dynamic)
     ' standard deep-link slot (contentId) or a "pair" launch
     ' parameter (an ECP launch can carry either).
     raw = ""
-    if type(args) = "roAssociativeArray"
-        if args.DoesExist("pair") and (type(args.pair) = "String" or type(args.pair) = "roString")
+    if rkType(args) = "roAssociativeArray"
+        if args.DoesExist("pair") and (rkType(args.pair) = "String" or rkType(args.pair) = "roString")
             raw = args.pair
         end if
-        if raw = "" and args.DoesExist("contentId") and (type(args.contentId) = "String" or type(args.contentId) = "roString")
+        if raw = "" and args.DoesExist("contentId") and (rkType(args.contentId) = "String" or rkType(args.contentId) = "roString")
             raw = args.contentId
         end if
     end if
@@ -2685,11 +2707,11 @@ end sub
 ' each passed through pbScrubCt (playerlogic) so any
 ' token an address carries is cut before it prints.
 function msScrubbedArgs(args as dynamic) as string
-    if type(args) <> "roAssociativeArray" then return ""
+    if rkType(args) <> "roAssociativeArray" then return ""
     out = ""
     for each k in args
         v = args[k]
-        if type(v) = "String" or type(v) = "roString"
+        if rkType(v) = "String" or rkType(v) = "roString"
             if out <> "" then out = out + " "
             out = out + k + "=" + pbScrubCt(v)
         end if
@@ -2820,4 +2842,17 @@ sub rkPublishArtAccess(base as string, token as string)
     if not m.global.hasField("rkBase") then m.global.addFields({ rkBase: "", rkToken: "" })
     m.global.rkToken = token
     m.global.rkBase = base
+end sub
+
+' a screen redrawn at android's own geometry (2 px per dp, full bleed under
+' the floating sidebar) sits at the frame's origin; the rest keep the old
+' 300 px sidebar zone until their own pass
+sub msPlaceScreen(node as object)
+    if node = invalid then return
+    full = { HomeScreen: true }
+    if full.DoesExist(node.subtype())
+        node.translation = [0, 0]
+    else
+        node.translation = [300, 0]
+    end if
 end sub

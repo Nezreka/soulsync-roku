@@ -50,7 +50,7 @@ end sub
 
 sub onThemeData()
     td = m.top.themeData
-    if td <> invalid and type(td) = "roAssociativeArray" and td.Count() > 0
+    if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
         if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     end if

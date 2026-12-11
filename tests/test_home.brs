@@ -5,6 +5,7 @@
 '
 ' Run from the harness directory:
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/player/nodeutil.brs \
 '            ~/workspace/soulsync-roku/source/connect/x25519.brs \
 '            ~/workspace/soulsync-roku/source/connect/chacha.brs \
 '            ~/workspace/soulsync-roku/source/connect/hpke.brs \
@@ -40,6 +41,8 @@ end sub
 sub main()
     print "== screen id =="
     tpTestScreenId()
+    print "== boxed json types =="
+    tpTestBoxedTypes()
     print "== catalog decoder =="
     fixture = tpCatalogFixture()
     tpTestDecoder(fixture)
@@ -118,6 +121,23 @@ function tpCatalogFixture() as object
 end function
 
 ' ------------------------------------------------------------ screen id
+
+' a real roku hands values out of parsed json boxed: rkType folds those onto
+' the names every decoder checks (the catalog decoded to nothing without it)
+sub tpTestBoxedTypes()
+    i = CreateObject("roInt")
+    i.SetInt(7)
+    f = CreateObject("roFloat")
+    f.SetFloat(2.5)
+    bo = CreateObject("roBoolean")
+    bo.SetBoolean(true)
+    tpCheck("boxed int is Integer", rkType(i) = "Integer")
+    tpCheck("boxed float is Float", rkType(f) = "Float")
+    tpCheck("boxed boolean is Boolean", rkType(bo) = "Boolean")
+    tpCheck("plain int stays Integer", rkType(3) = "Integer")
+    tpCheck("an array stays roArray", rkType([]) = "roArray")
+    tpCheck("a string stays String", rkType("x") = "String")
+end sub
 
 sub tpTestScreenId()
     id = vaultScreenId()

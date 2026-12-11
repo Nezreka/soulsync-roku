@@ -201,7 +201,7 @@ function vxLongToStr(v as longinteger) as string
 end function
 
 function vxNumberToJson(v as object) as string
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" or t = "roInteger" or t = "roLongInteger"
         return vxLongToStr(v)
     end if
@@ -229,7 +229,7 @@ function vxJoin(parts as object, sep as string) as string
 end function
 
 function vxCanonicalJson(el as object) as string
-    t = type(el)
+    t = rkType(el)
     if t = "roAssociativeArray"
         parts = []
         keys = vxSortedKeys(el)
@@ -268,21 +268,21 @@ function vxPayloadShapesOk(p as object) as boolean
     reqStrings = ["lookup_id", "code_hash", "server_pubkey", "cert_fingerprint"]
     for each k in reqStrings
         if not p.DoesExist(k) then return false
-        if type(p[k]) <> "String" and type(p[k]) <> "roString" then return false
+        if rkType(p[k]) <> "String" and rkType(p[k]) <> "roString" then return false
     end for
     if not p.DoesExist("addresses") then return false
-    if type(p.addresses) <> "roArray" then return false
+    if rkType(p.addresses) <> "roArray" then return false
     for each a in p.addresses
-        if type(a) <> "String" and type(a) <> "roString" then return false
+        if rkType(a) <> "String" and rkType(a) <> "roString" then return false
     end for
     if p.DoesExist("fingerprint") and p.fingerprint <> invalid
-        if type(p.fingerprint) <> "String" and type(p.fingerprint) <> "roString" then return false
+        if rkType(p.fingerprint) <> "String" and rkType(p.fingerprint) <> "roString" then return false
     end if
     if p.DoesExist("server_name") and p.server_name <> invalid
-        if type(p.server_name) <> "String" and type(p.server_name) <> "roString" then return false
+        if rkType(p.server_name) <> "String" and rkType(p.server_name) <> "roString" then return false
     end if
     if p.DoesExist("v") and p.v <> invalid
-        vt = type(p.v)
+        vt = rkType(p.v)
         if vt <> "Integer" and vt <> "LongInteger" and vt <> "roInteger" and vt <> "roLongInteger" and vt <> "Float" and vt <> "Double" then return false
     end if
     return true
@@ -312,14 +312,14 @@ function verifySealedAnswer(ephemeralPrivateKey as object, sealedBytes as object
 
     ' Step 3: envelope decode (JsonSealedPayloadCodec).
     root = ParseJSON(vxUtf8Decode(plaintext))
-    if root = invalid or type(root) <> "roAssociativeArray"
+    if root = invalid or rkType(root) <> "roAssociativeArray"
         return vxError("malformed_envelope", "Sealed answer is not a JSON object")
     end if
-    if not root.DoesExist("payload") or type(root.payload) <> "roAssociativeArray"
+    if not root.DoesExist("payload") or rkType(root.payload) <> "roAssociativeArray"
         return vxError("missing_payload", "Missing 'payload' object in sealed answer")
     end if
     payload = root.payload
-    if not root.DoesExist("signature") or (type(root.signature) <> "String" and type(root.signature) <> "roString")
+    if not root.DoesExist("signature") or (rkType(root.signature) <> "String" and rkType(root.signature) <> "roString")
         return vxError("missing_signature", "Missing 'signature' field in sealed answer")
     end if
     signatureBytes = cxB64UrlDecode(root.signature)

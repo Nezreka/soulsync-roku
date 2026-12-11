@@ -497,7 +497,7 @@ function ownIpAddresses() as object
     if addrs = invalid then return out
     for each iface in addrs
         v = addrs[iface]
-        if type(v) = "String" or type(v) = "roString" then out.Push(v)
+        if rkType(v) = "String" or rkType(v) = "roString" then out.Push(v)
     end for
     return out
 end function
@@ -1286,7 +1286,7 @@ end sub
 function idToString(value as dynamic) as string
     ' Profile ids arrive as JSON primitives: string or number.
     if value = invalid then return ""
-    if type(value) = "String" or type(value) = "roString" then return value
+    if rkType(value) = "String" or rkType(value) = "roString" then return value
     return stri(value)
 end function
 

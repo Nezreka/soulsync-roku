@@ -5,6 +5,7 @@
 ' field library):
 '
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/player/nodeutil.brs \
 '            ~/workspace/soulsync-roku/source/connect/x25519.brs \
 '            ~/workspace/soulsync-roku/source/connect/ed25519.brs \
 '            ~/workspace/soulsync-roku/tests/test_ed25519.brs

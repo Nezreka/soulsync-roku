@@ -163,7 +163,7 @@ end function
 
 function stFlexLong(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v + 0&
     if t = "Float" then return muToLong(v * 1.0)
@@ -209,7 +209,7 @@ end function
 
 function stStrOrDefault(v as dynamic, def as string) as string
     if v = invalid then return def
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     if t = "roAssociativeArray" or t = "roArray" then return def
     return hmPrimStr(v)
@@ -217,7 +217,7 @@ end function
 
 function stStrArray(v as dynamic) as object
     out = []
-    if type(v) <> "roArray" then return out
+    if rkType(v) <> "roArray" then return out
     for each e in v
         out.Push(hmPrimStr(e))
     end for
@@ -229,7 +229,7 @@ end function
 ' Nullable fields appear only when the wire carries them.
 function stParseSettingsObj(v as dynamic) as object
     out = stDefaultSettings()
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.share_activity = hmBoolOrDef(v.share_activity, true)
     out.autoplay_next = hmBoolOrDef(v.autoplay_next, true)
     out.skip_intro = stStrOrDefault(v.skip_intro, "ask")
@@ -268,8 +268,8 @@ end function
 function stParseSettingsEnvelope(data as dynamic) as object
     server = {}
     settings = stDefaultSettings()
-    if type(data) = "roAssociativeArray"
-        if type(data.server) = "roAssociativeArray" then server = data.server
+    if rkType(data) = "roAssociativeArray"
+        if rkType(data.server) = "roAssociativeArray" then server = data.server
         settings = stParseSettingsObj(data.settings)
     end if
     return { server: server, settings: settings }
@@ -341,7 +341,7 @@ function stParseCommercialsStatus(v as dynamic) as object
         localCount: 0, cacheMb: 0.0, maxCacheMb: 500, warming: false,
         error: "", started: false, hasStarted: false
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.present = true
     out.ready = hmBoolOrDef(v.ready, false)
     out.totalCount = hmIntOrDef(v.total_count, 0)
@@ -364,7 +364,7 @@ function stParseCommercialsConfig(data as dynamic) as object
         present: false, enabled: false, era: "auto", mode: "cable",
         canEdit: false, status: stParseCommercialsStatus(invalid)
     }
-    if type(data) <> "roAssociativeArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
     out.present = true
     out.enabled = hmBoolOrDef(data.enabled, false)
     out.era = stStrOrDefault(data.era, "auto")
@@ -441,7 +441,7 @@ function stParseIssue(v as dynamic) as object
         category: "playback", note: "", positionSec: 0,
         status: "open", adminNote: "", createdAt: 0&
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.id = stLongOr(v.id, 0&)
     out.profileId = hmIntOrDef(v.profile_id, 0)
     out.profileName = hmPrimStr(v.profile_name)
@@ -463,11 +463,11 @@ end function
 
 function stParseIssues(data as dynamic) as object
     out = { present: false, canManage: false, openCount: 0, issues: [] }
-    if type(data) <> "roAssociativeArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
     out.present = true
     out.canManage = hmBoolOrDef(data.can_manage, false)
     out.openCount = hmIntOrDef(data.open_count, 0)
-    if type(data.issues) = "roArray"
+    if rkType(data.issues) = "roArray"
         for each i in data.issues
             out.issues.Push(stParseIssue(i))
         end for
@@ -497,7 +497,7 @@ end function
 
 function stNotifBool(v as dynamic, def as boolean) as boolean
     if v = invalid then return def
-    t = type(v)
+    t = rkType(v)
     if t = "Boolean" then return v
     if t = "Integer" or t = "LongInteger" then return v <> 0
     if t = "Float" or t = "Double" then return v <> 0.0
@@ -511,7 +511,7 @@ end function
 
 function stNotifStr(v as dynamic, def as string) as string
     if v = invalid then return def
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     if t = "roAssociativeArray" or t = "roArray" then return def
     return hmPrimStr(v)
@@ -555,7 +555,7 @@ end function
 
 function stParseKind(v as dynamic) as object
     out = { id: "", label: "", help: "", def: true, locked: false }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.id = stNotifStr(v.id, "")
     out.label = stNotifStr(v.label, out.id)
     out.help = stNotifStr(v.help, "")
@@ -580,8 +580,8 @@ end function
 
 function stParseNotifPrefs(v as dynamic) as object
     out = stDefaultNotifPrefs()
-    if type(v) <> "roAssociativeArray" then return out
-    if type(v.kinds) = "roAssociativeArray"
+    if rkType(v) <> "roAssociativeArray" then return out
+    if rkType(v.kinds) = "roAssociativeArray"
         for each k in v.kinds
             out.kinds[k] = stNotifBool(v.kinds[k], false)
         end for
@@ -602,9 +602,9 @@ end function
 function stParseNotifEnvelope(data as dynamic) as object
     prefs = stDefaultNotifPrefs()
     kinds = stKnownKinds()
-    if type(data) = "roAssociativeArray"
+    if rkType(data) = "roAssociativeArray"
         prefs = stParseNotifPrefs(data.prefs)
-        if type(data.kinds) = "roArray" and data.kinds.count() > 0
+        if rkType(data.kinds) = "roArray" and data.kinds.count() > 0
             kinds = []
             for each k in data.kinds
                 kinds.Push(stParseKind(k))
@@ -682,11 +682,11 @@ function stParseSocial(data as dynamic) as object
         present: false, enabled: false,
         prefs: { see: "everyone", tell_sender: true, rate_prompt: true }
     }
-    if type(data) <> "roAssociativeArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
     out.present = true
     out.enabled = hmBoolOrDef(data.enabled, false)
     p = data.prefs
-    if type(p) = "roAssociativeArray"
+    if rkType(p) = "roAssociativeArray"
         see = stNotifStr(p.see, "everyone")
         if see = "everyone" or see = "mine" or see = "off"
             out.prefs.see = see

@@ -179,7 +179,7 @@ function ltHttp(method as string, url as string, body as string, timeoutMs as in
     span = CreateObject("roTimespan")
     while span.TotalMilliseconds() < timeoutMs
         msg = wait(200, port)
-        if msg <> invalid and type(msg) = "roUrlEvent"
+        if msg <> invalid and rkType(msg) = "roUrlEvent"
             if msg.GetResponseCode() < 0 then return invalid
             return { code: msg.GetResponseCode(), body: msg.GetString() }
         end if

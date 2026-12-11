@@ -66,7 +66,7 @@ end sub
 
 sub onThemeData()
     td = m.top.themeData
-    if td <> invalid and type(td) = "roAssociativeArray" and td.Count() > 0
+    if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
         applyTheme()
     end if
@@ -228,7 +228,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         return
     end if
     if tag = "logos"
-        if outcome = "success" and data <> invalid and type(data) = "roAssociativeArray" and data.DoesExist("logos") and type(data.logos) = "roAssociativeArray"
+        if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray" and data.DoesExist("logos") and rkType(data.logos) = "roAssociativeArray"
             for each k in data.logos
                 v = hmResolveArtwork(m.baseUrl, hmPrimStr(data.logos[k]))
                 if v <> "" then m.logos[k] = v
@@ -264,9 +264,9 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             if outcome = "success" and data <> invalid
                 if data.DoesExist("overview") then entry.overview = hmPrimStr(data.overview)
                 names = []
-                if data.DoesExist("cast") and type(data.cast) = "roArray"
+                if data.DoesExist("cast") and rkType(data.cast) = "roArray"
                     for each c in data.cast
-                        if type(c) = "roAssociativeArray" and c.DoesExist("name")
+                        if rkType(c) = "roAssociativeArray" and c.DoesExist("name")
                             nm = hmPrimStr(c.name)
                             if nm <> "" then names.Push(nm)
                         end if

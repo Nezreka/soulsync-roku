@@ -62,7 +62,7 @@ end function
 
 function dlFlexLong(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v + 0&
     if t = "Float" then return muToLong(v * 1.0)
@@ -88,7 +88,7 @@ end function
 function dlParseGroup(v as dynamic) as object
     out = { present: false, type: "", id: "", title: "", artwork: "" }
     if v = invalid then return out
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString"
         out.present = true
         out.id = v
@@ -98,7 +98,7 @@ function dlParseGroup(v as dynamic) as object
     if t <> "roAssociativeArray" then return out
     ' parseGroupRef: an object with no id is no group at all.
     if v.id = invalid then return out
-    idType = type(v.id)
+    idType = rkType(v.id)
     if idType = "roAssociativeArray" or idType = "roArray" then return out
     out.present = true
     out.type = hmPrimStr(v.type)
@@ -119,7 +119,7 @@ function dlParseItem(v as dynamic) as object
         positionS: 0.0, durationS: 0.0, kind: "", downloadedAt: "",
         group: dlParseGroup(invalid)
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.itemType = hmPrimStr(v.item_type)
     out.itemId = hmIdStr(v.item_id)
     q = hmPrimStr(v.quality)
@@ -149,7 +149,7 @@ function dlParseRule(v as dynamic) as object
         keepNext: -1, deleteWatched: false, follow: false,
         title: "", artwork: ""
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.ruleId = hmIdStr(v.rule_id)
     out.deviceId = hmPrimStr(v.device_id)
     out.type = hmPrimStr(v.type)
@@ -170,7 +170,7 @@ function dlParseWish(v as dynamic) as object
         wishId: "", action: "add", type: "", id: "",
         quality: "original", title: "", subtitle: "", artwork: ""
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.wishId = hmIdStr(v.wish_id)
     a = hmPrimStr(v.action)
     if a <> "" then out.action = a
@@ -190,7 +190,7 @@ function dlParseDevice(v as dynamic) as object
         lastSeen: "", freeBytes: 0&, limitBytes: 0&, usedBytes: 0&,
         wifiOnly: true, items: [], rules: [], wishes: []
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.deviceId = hmPrimStr(v.device_id)
     out.deviceName = hmPrimStr(v.device_name)
     p = hmPrimStr(v.platform)
@@ -200,17 +200,17 @@ function dlParseDevice(v as dynamic) as object
     out.limitBytes = dlLongOr(v.limit_bytes, 0&)
     out.usedBytes = dlLongOr(v.used_bytes, 0&)
     out.wifiOnly = hmBoolOrDef(v.wifi_only, true)
-    if type(v.items) = "roArray"
+    if rkType(v.items) = "roArray"
         for each it in v.items
             out.items.Push(dlParseItem(it))
         end for
     end if
-    if type(v.rules) = "roArray"
+    if rkType(v.rules) = "roArray"
         for each r in v.rules
             out.rules.Push(dlParseRule(r))
         end for
     end if
-    if type(v.wishes) = "roArray"
+    if rkType(v.wishes) = "roArray"
         for each w in v.wishes
             out.wishes.Push(dlParseWish(w))
         end for
@@ -222,8 +222,8 @@ end function
 ' rows (DownloadsScreen's platform != "web" filter).
 function dlParseDevices(data as dynamic) as object
     out = []
-    if type(data) <> "roAssociativeArray" then return out
-    if type(data.devices) <> "roArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
+    if rkType(data.devices) <> "roArray" then return out
     for each d in data.devices
         dev = dlParseDevice(d)
         if dev.platform <> "web" then out.Push(dev)
@@ -660,14 +660,14 @@ function dlServerMessage(code as integer, data as dynamic, rawBody as string) as
     msg = ""
     errText = ""
     detail = ""
-    if type(data) = "roAssociativeArray"
+    if rkType(data) = "roAssociativeArray"
         msg = dlNonBlank(data.message)
         errText = dlNonBlank(data.error)
         detail = dlNonBlank(data.detail)
     end if
     if msg = "" and rawBody <> ""
         parsed = ParseJSON(rawBody)
-        if type(parsed) = "roAssociativeArray"
+        if rkType(parsed) = "roAssociativeArray"
             if msg = "" then msg = dlNonBlank(parsed.message)
             if errText = "" then errText = dlNonBlank(parsed.error)
             if detail = "" then detail = dlNonBlank(parsed.detail)
@@ -711,7 +711,7 @@ function dlParsePlanItem(v as dynamic) as object
         sizeBytes: 0&, durationS: 0.0, onDevice: false, deviceState: "",
         watched: false, positionS: 0.0
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.itemType = hmPrimStr(v.item_type)
     out.itemId = hmIdStr(v.item_id)
     out.title = hmPrimStr(v.title)
@@ -733,12 +733,12 @@ end function
 ' not on the plan or its items.
 function dlParseQuality(v as dynamic) as object
     out = { id: "", label: "", sub: "", totalBytes: 0&, perItemBytes: {} }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.id = hmPrimStr(v.id)
     out.label = hmStrOrNull(v.label)
     out.sub = hmStrOrNull(v.sub)
     out.totalBytes = dlLongOr(v.total_bytes, 0&)
-    if type(v.per_item_bytes) = "roAssociativeArray"
+    if rkType(v.per_item_bytes) = "roAssociativeArray"
         for each k in v.per_item_bytes
             out.perItemBytes[k] = dlLongOr(v.per_item_bytes[k], 0&)
         end for
@@ -752,24 +752,24 @@ function dlParsePlan(data as dynamic) as object
         items: [], qualities: [], conversionOff: false,
         rule: invalid, freeBytes: 0&, limitBytes: 0&
     }
-    if type(data) <> "roAssociativeArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
     out.present = true
     out.kind = hmPrimStr(data.kind)
     out.title = hmPrimStr(data.title)
     out.subtitle = hmStrOrNull(data.subtitle)
     out.artwork = hmStrOrNull(data.artwork)
-    if type(data.items) = "roArray"
+    if rkType(data.items) = "roArray"
         for each it in data.items
             out.items.Push(dlParsePlanItem(it))
         end for
     end if
-    if type(data.qualities) = "roArray"
+    if rkType(data.qualities) = "roArray"
         for each q in data.qualities
             out.qualities.Push(dlParseQuality(q))
         end for
     end if
     out.conversionOff = hmBoolOrDef(data.conversion_off, false)
-    if type(data.rule) = "roAssociativeArray"
+    if rkType(data.rule) = "roAssociativeArray"
         out.rule = dlParseRule(data.rule)
     end if
     out.freeBytes = dlLongOr(data.free_bytes, 0&)
@@ -1060,7 +1060,7 @@ function dlParseAdminUser(v as dynamic) as object
         removedDownloads: 0, activeBytes: 0&, activeDevices: 0,
         lastDownloadAt: ""
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.id = hmIntOrDef(v.id, 0)
     out.name = hmPrimStr(v.name)
     out.isAdmin = hmBoolOrDef(v.is_admin, false)
@@ -1082,7 +1082,7 @@ function dlParseAdminDownload(v as dynamic) as object
         subtitle: "", artwork: "", quality: "", sizeBytes: 0&,
         status: "downloaded", downloadedAt: "", removedAt: ""
     }
-    if type(v) <> "roAssociativeArray" then return out
+    if rkType(v) <> "roAssociativeArray" then return out
     out.id = dlLongOr(v.id, 0&)
     out.profileId = hmIntOrDef(v.profile_id, 0)
     out.profileName = hmStrOrNull(v.profile_name)
@@ -1107,19 +1107,19 @@ function dlParseAdminOverview(data as dynamic) as object
         present: false, users: [], downloads: [],
         totalActive: 0, totalRemoved: 0, totalBytes: 0&
     }
-    if type(data) <> "roAssociativeArray" then return out
+    if rkType(data) <> "roAssociativeArray" then return out
     out.present = true
-    if type(data.users) = "roArray"
+    if rkType(data.users) = "roArray"
         for each u in data.users
             out.users.Push(dlParseAdminUser(u))
         end for
     end if
-    if type(data.downloads) = "roArray"
+    if rkType(data.downloads) = "roArray"
         for each d in data.downloads
             out.downloads.Push(dlParseAdminDownload(d))
         end for
     end if
-    if type(data.totals) = "roAssociativeArray"
+    if rkType(data.totals) = "roAssociativeArray"
         out.totalActive = hmIntOrDef(data.totals.active_downloads, 0)
         out.totalRemoved = hmIntOrDef(data.totals.removed_downloads, 0)
         out.totalBytes = dlLongOr(data.totals.active_bytes, 0&)

@@ -35,7 +35,7 @@
 function uoParseCastMember(raw as dynamic) as object
     ' CastMember {name required; character, photo,
     ' tmdb_id nullable}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     nameF = lnStrField(raw, "name")
     charF = lnStrField(raw, "character")
     photoF = lnStrField(raw, "photo")
@@ -51,7 +51,7 @@ end function
 function uoParseTmdbSeason(raw as dynamic) as object
     ' TmdbSeason {season_number required; title, poster_url
     ' nullable; episode_total 0}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     numF = lnIntField(raw, "season_number")
     titleF = lnStrField(raw, "title")
     posterF = lnStrField(raw, "poster_url")
@@ -68,7 +68,7 @@ function uoParseExtraTitle(raw as dynamic) as object
     ' ExtraTitle {title required; tmdb_id 0; kind "movie";
     ' poster nullable; year a JsonPrimitive (its text rides
     ' when non-blank and not "null"); library_id nullable}.
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return invalid
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
     titleF = lnStrField(raw, "title")
     idF = lnIntField(raw, "tmdb_id")
     kindF = lnStrField(raw, "kind")
@@ -78,7 +78,7 @@ function uoParseExtraTitle(raw as dynamic) as object
     yearText = ""
     if raw.DoesExist("year") and raw.year <> invalid
         yv = raw.year
-        yt = type(yv)
+        yt = rkType(yv)
         if yt = "String" or yt = "roString"
             yearText = yv
         else if yt = "Integer" or yt = "LongInteger"
@@ -107,7 +107,7 @@ function uoParseExtraList(raw as dynamic) as object
     ' element fails the whole decode, as in kotlinx.
     out = []
     if raw = invalid then return out
-    if type(raw) <> "roArray" then return invalid
+    if rkType(raw) <> "roArray" then return invalid
     for each el in raw
         x = uoParseExtraTitle(el)
         if x = invalid then return invalid
@@ -136,7 +136,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     ' number, a bad extra) fails the whole thing. Returns
     ' {title fields..., recommendations, similar,
     ' hasTrailer} or invalid.
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     kindF = lnStrField(data, "kind")
     idF = lnIntField(data, "tmdb_id")
     titleF = lnStrField(data, "title")
@@ -154,7 +154,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     if not kindF.ok or not idF.ok or not titleF.ok or not overF.ok or not tagF.ok or not yearF.ok or not ratingF.ok or not crF.ok or not posterF.ok or not backF.ok or not logoF.ok or not statusF.ok or not netF.ok or not studioF.ok then return invalid
     genres = []
     if data.DoesExist("genres") and data.genres <> invalid
-        if type(data.genres) <> "roArray" then return invalid
+        if rkType(data.genres) <> "roArray" then return invalid
         for each g in data.genres
             if not lnIsStr(g) then return invalid
             genres.Push(g)
@@ -180,7 +180,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     end if
     cast = []
     if data.DoesExist("cast") and data.cast <> invalid
-        if type(data.cast) <> "roArray" then return invalid
+        if rkType(data.cast) <> "roArray" then return invalid
         for each craw in data.cast
             cm = uoParseCastMember(craw)
             if cm = invalid then return invalid
@@ -189,7 +189,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     end if
     seasons = []
     if data.DoesExist("seasons") and data.seasons <> invalid
-        if type(data.seasons) <> "roArray" then return invalid
+        if rkType(data.seasons) <> "roArray" then return invalid
         for each sraw in data.seasons
             ts = uoParseTmdbSeason(sraw)
             if ts = invalid then return invalid
@@ -201,7 +201,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     redirectKind = "movie"
     if data.DoesExist("redirect") and data.redirect <> invalid
         rd = data.redirect
-        if type(rd) <> "roAssociativeArray" then return invalid
+        if rkType(rd) <> "roAssociativeArray" then return invalid
         rdId = lnIntField(rd, "id")
         rdKind = lnStrField(rd, "kind")
         rdSrc = lnStrField(rd, "source")
@@ -217,7 +217,7 @@ function uoParseTmdbTitle(data as dynamic) as object
     hasTrailer = false
     if data.DoesExist("trailer") and data.trailer <> invalid
         tr = data.trailer
-        if type(tr) <> "roAssociativeArray" then return invalid
+        if rkType(tr) <> "roAssociativeArray" then return invalid
         keyF = lnStrField(tr, "key")
         nameF2 = lnStrField(tr, "name")
         if not keyF.present or not nameF2.ok then return invalid
@@ -265,7 +265,7 @@ function uoParseTmdbSeasonDetail(data as dynamic) as object
     ' rating nullable; still_url nullable}. Episode ids
     ' synthesize as seasonNumber * 10000 + episodeNumber
     ' (asDetailSeason).
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     numF = lnIntField(data, "season_number")
     overF = lnStrField(data, "overview")
     posterF = lnStrField(data, "poster_url")
@@ -274,9 +274,9 @@ function uoParseTmdbSeasonDetail(data as dynamic) as object
     if numF.present then seasonNumber = numF.value
     episodes = []
     if data.DoesExist("episodes") and data.episodes <> invalid
-        if type(data.episodes) <> "roArray" then return invalid
+        if rkType(data.episodes) <> "roArray" then return invalid
         for each eraw in data.episodes
-            if eraw = invalid or type(eraw) <> "roAssociativeArray" then return invalid
+            if eraw = invalid or rkType(eraw) <> "roAssociativeArray" then return invalid
             epNum = lnIntField(eraw, "episode_number")
             epTitle = lnStrField(eraw, "title")
             epOver = lnStrField(eraw, "overview")
@@ -345,9 +345,9 @@ function uoParseModes(data as dynamic) as object
     ' is uoErrorModes). The same nesting lnParseRequestModes
     ' reads for the listening pages.
     out = { movie: "none", show: "none", youtube: "none" }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     modes = data.modes
-    if modes = invalid or type(modes) <> "roAssociativeArray" then return out
+    if modes = invalid or rkType(modes) <> "roAssociativeArray" then return out
     out.movie = lnModeValue(modes, "movie")
     out.show = lnModeValue(modes, "show")
     out.youtube = lnModeValue(modes, "youtube")
@@ -384,7 +384,7 @@ function uoParseRequestResult(data as dynamic, httpCode as integer) as object
     ' booleans (JsonPrimitive.content.toBooleanStrictOrNull
     ' — the port's quoted-"true" read, like vdParseProgress's
     ' finished). The Owned check reads the ERROR text only.
-    if data = invalid or type(data) <> "roAssociativeArray" then data = {}
+    if data = invalid or rkType(data) <> "roAssociativeArray" then data = {}
     success = hmBoolStrict(data.success)
     got = hmBoolStrict(data.got)
     already = hmBoolStrict(data.already)

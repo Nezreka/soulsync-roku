@@ -270,7 +270,7 @@ end sub
 
 sub applySettings()
     s = m.top.settingsData
-    if s = invalid or type(s) <> "roAssociativeArray" then return
+    if s = invalid or rkType(s) <> "roAssociativeArray" then return
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
@@ -295,14 +295,14 @@ sub buildCaps()
     di = CreateObject("roDeviceInfo")
     if di <> invalid
         vm = di.GetVideoMode()
-        if vm <> invalid and (type(vm) = "String" or type(vm) = "roString") then raw.videoMode = vm
+        if vm <> invalid and (rkType(vm) = "String" or rkType(vm) = "roString") then raw.videoMode = vm
         ds = di.GetDisplaySize()
-        if ds <> invalid and type(ds) = "roAssociativeArray"
+        if ds <> invalid and rkType(ds) = "roAssociativeArray"
             raw.displayW = hmIntOrDef(ds.w, 0)
             raw.displayH = hmIntOrDef(ds.h, 0)
         end if
         dt = di.GetDisplayType()
-        if dt <> invalid and (type(dt) = "String" or type(dt) = "roString") then raw.displayType = dt
+        if dt <> invalid and (rkType(dt) = "String" or rkType(dt) = "roString") then raw.displayType = dt
         raw.canH264 = diCanDecode(di, "h264", "high", "5.1")
         raw.canHevc = diCanDecode(di, "h265", "main", "5.1")
         raw.canHevcMain10 = diCanDecode(di, "h265", "main10", "5.1")
@@ -313,7 +313,7 @@ sub buildCaps()
         ' the panel's hdr (Roku OS 9+). no answer: the Main10
         ' probe stands in (pbCapsFromDevice)
         props = di.GetDisplayProperties()
-        if props <> invalid and type(props) = "roAssociativeArray"
+        if props <> invalid and rkType(props) = "roAssociativeArray"
             raw.displayHdr = hmBoolOrDef(props.Hdr10, false) or hmBoolOrDef(props.DolbyVision, false) or hmBoolOrDef(props.HLG, false) or hmBoolOrDef(props.Hdr10Plus, false)
         end if
     end if
@@ -325,24 +325,24 @@ end sub
 function diCanDecodeAudio(di as object, codec as string) as boolean
     info = di.CanDecodeAudio({ codec: codec })
     if info = invalid then return false
-    if type(info) = "roAssociativeArray"
+    if rkType(info) = "roAssociativeArray"
         r = info.result
         if r <> invalid then return hmBoolOrDef(r, false)
         return false
     end if
-    if type(info) = "Boolean" then return info
+    if rkType(info) = "Boolean" then return info
     return false
 end function
 
 function diCanDecode(di as object, codec as string, profile as string, level as string) as boolean
     info = di.CanDecodeVideo({ codec: codec, profile: profile, level: level })
     if info = invalid then return false
-    if type(info) = "roAssociativeArray"
+    if rkType(info) = "roAssociativeArray"
         r = info.result
         if r <> invalid then return hmBoolOrDef(r, false)
         return false
     end if
-    if type(info) = "Boolean" then return info
+    if rkType(info) = "Boolean" then return info
     return false
 end function
 
@@ -947,7 +947,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
             if outcome = "success"
                 lib = ""
                 cp = ch.asked.copy
-                if cp <> invalid and type(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
+                if cp <> invalid and rkType(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
                 note = "Asked for a copy"
                 if lib <> "" then note = note + " in " + lib
                 note = note + ". Next time it plays without converting."
@@ -1013,15 +1013,15 @@ end sub
 ' the admin's message; {"message": {"text": ...}} shows.
 sub handleServerOrder(response as string)
     parsed = ParseJSON(response)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray" then return
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" then return
     if parsed.DoesExist("stop") and parsed.stop <> invalid
         msg = "The server administrator ended this stream."
-        if type(parsed.stop) = "roAssociativeArray" and hmPrimStr(parsed.stop.message) <> "" then msg = hmPrimStr(parsed.stop.message)
+        if rkType(parsed.stop) = "roAssociativeArray" and hmPrimStr(parsed.stop.message) <> "" then msg = hmPrimStr(parsed.stop.message)
         stopPlayback()
         showCenter(msg)
         return
     end if
-    if parsed.DoesExist("message") and type(parsed.message) = "roAssociativeArray"
+    if parsed.DoesExist("message") and rkType(parsed.message) = "roAssociativeArray"
         txt = hmPrimStr(parsed.message.text)
         if txt <> "" then showCenter(txt)
     end if
@@ -2209,13 +2209,13 @@ sub refreshTracks()
     m.audioTracks = []
     m.subTracks = []
     at = m.video.availableAudioTracks
-    if at <> invalid and type(at) = "roArray" then m.audioTracks = at
+    if at <> invalid and rkType(at) = "roArray" then m.audioTracks = at
     st = m.video.availableSubtitleTracks
-    if st <> invalid and type(st) = "roArray" then m.subTracks = st
+    if st <> invalid and rkType(st) = "roArray" then m.subTracks = st
 end sub
 
 function trackLabel(t as dynamic, n as integer) as string
-    if t <> invalid and type(t) = "roAssociativeArray"
+    if t <> invalid and rkType(t) = "roAssociativeArray"
         nm = hmPrimStr(t.Name)
         if nm = "" then nm = hmPrimStr(t.Language)
         if nm <> "" then return nm

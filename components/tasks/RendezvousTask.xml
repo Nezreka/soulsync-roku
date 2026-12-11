@@ -25,4 +25,5 @@
   <script type="text/brightscript" uri="pkg:/source/connect/pairingmessages.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
 </component>

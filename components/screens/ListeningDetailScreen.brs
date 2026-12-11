@@ -68,7 +68,7 @@ end sub
 
 sub onThemeData()
     td = m.top.themeData
-    if td <> invalid and type(td) = "roAssociativeArray" and td.Count() > 0
+    if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
         applyTheme()
     end if
@@ -206,7 +206,7 @@ sub startDetail()
         fireApi("channel", "get", "/api/player/youtube/channel/" + m.top.channelId, "")
         fireApi("ytwatched", "get", "/api/player/watched?item_type=youtube", "")
     else if m.kind = "podcast"
-        if subData <> invalid and type(subData) = "roAssociativeArray"
+        if subData <> invalid and rkType(subData) = "roAssociativeArray"
             m.sub = subData
             firePodcastLoads()
         else
@@ -216,7 +216,7 @@ sub startDetail()
             fireApi("subs", "get", "/api/podcasts/watchlist", "")
         end if
     else if m.kind = "audiobook"
-        if bookData <> invalid and type(bookData) = "roAssociativeArray"
+        if bookData <> invalid and rkType(bookData) = "roAssociativeArray"
             m.book = bookData
             m.bookResolved = true
             fireBookLoads()
@@ -826,7 +826,7 @@ sub rebuildRows()
 end sub
 
 sub applyDetailFocus(prevRow as dynamic)
-    if prevRow <> invalid and type(prevRow) = "roAssociativeArray"
+    if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
         styleDetailRow(prevRow, false)
     end if
     if m.rows.Count() = 0 then return

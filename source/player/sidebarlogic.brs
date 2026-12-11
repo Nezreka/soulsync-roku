@@ -24,7 +24,7 @@
 ' The component (components/widgets/Sidebar.brs) renders the
 ' model built here; MainScene owns the fetches.
 '
-' DIVERGENCE: Material icons become text glyphs (sbGlyphFor) —
+' Material icons by name (sbGlyphFor), as android draws them —
 ' the port's standing treatment (HomeScreen's header note);
 ' the label text is Android's everywhere.
 ' DIVERGENCE: the animated sky canvas and the holiday props
@@ -109,9 +109,9 @@ end function
 ' settings response AA ({settings, server}).
 function sbParseServerPrefs(data as dynamic) as object
     out = { name: "", sidebar_order: [], sidebar_hidden: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     srv = data.server
-    if srv = invalid or type(srv) <> "roAssociativeArray" then return out
+    if srv = invalid or rkType(srv) <> "roAssociativeArray" then return out
     out.name = hmPrimStr(srv.name)
     out.sidebar_order = hmStringList(srv.sidebar_order)
     out.sidebar_hidden = hmStringList(srv.sidebar_hidden)
@@ -121,7 +121,7 @@ end function
 ' PlayerSettings.effectiveSidebarOrder: this profile's own
 ' order, else the server's. settings is hmParseSettings' AA.
 function sbEffectiveOrder(settings as object, serverPrefs as object) as object
-    if settings <> invalid and settings.DoesExist("sidebar_order") and type(settings.sidebar_order) = "roArray" and settings.sidebar_order.Count() > 0
+    if settings <> invalid and settings.DoesExist("sidebar_order") and rkType(settings.sidebar_order) = "roArray" and settings.sidebar_order.Count() > 0
         return settings.sidebar_order
     end if
     if serverPrefs <> invalid and serverPrefs.DoesExist("sidebar_order") then return serverPrefs.sidebar_order
@@ -132,12 +132,12 @@ end function
 ' hides for everyone, plus what this profile hid, as a set AA.
 function sbEffectiveHiddenSet(settings as object, serverPrefs as object) as object
     set = {}
-    if serverPrefs <> invalid and serverPrefs.DoesExist("sidebar_hidden") and type(serverPrefs.sidebar_hidden) = "roArray"
+    if serverPrefs <> invalid and serverPrefs.DoesExist("sidebar_hidden") and rkType(serverPrefs.sidebar_hidden) = "roArray"
         for each id in serverPrefs.sidebar_hidden
             set[id] = true
         end for
     end if
-    if settings <> invalid and settings.DoesExist("sidebar_hidden") and type(settings.sidebar_hidden) = "roArray"
+    if settings <> invalid and settings.DoesExist("sidebar_hidden") and rkType(settings.sidebar_hidden) = "roArray"
         for each id in settings.sidebar_hidden
             set[id] = true
         end for
@@ -288,35 +288,33 @@ end function
 
 ' ------------------------------------------------------------ glyphs
 
-' DIVERGENCE: Android draws Material icons (SidebarPlace.icon
-' / the fixed items' Icons.Default.*); SceneGraph has no icon
-' font, so a text glyph stands in, the port's standing
-' treatment. The labels are the content; the glyph is a mark.
+' the material icon android draws for each place (SidebarPlace.icon and
+' the fixed items' Icons.Default.*), by its pkg:/images/icons name
 function sbGlyphFor(placeId as string, placeKind as string) as string
-    if placeId = "search" then return "⌕"
-    if placeId = "/player" then return "⌂"
-    if placeId = "/player/guide" then return "▦"
-    if placeId = "/player/calendar" then return "▩"
-    if placeId = "/player/watchlist" then return "⚑"
-    if placeId = "/player/ratings" then return "★"
-    if placeId = "/player/watching" then return "◉"
-    if placeId = "/player/movies" then return "▣"
-    if placeId = "/player/tv" then return "▤"
-    if placeId = "/player/youtube" then return "►"
-    if placeId = "/player/video-playlists" then return "♫"
-    if placeId = "/player/music" then return "♪"
-    if placeId = "/player/music/playlists" then return "☰"
-    if placeId = "/player/podcasts" then return "◎"
-    if placeId = "/player/audiobooks" then return "♩"
+    if placeId = "search" then return "search"
+    if placeId = "/player" then return "home"
+    if placeId = "/player/guide" then return "live_tv"
+    if placeId = "/player/calendar" then return "calendar_month"
+    if placeId = "/player/watchlist" then return "bookmark"
+    if placeId = "/player/ratings" then return "star_border"
+    if placeId = "/player/watching" then return "group"
+    if placeId = "/player/movies" then return "movie"
+    if placeId = "/player/tv" then return "tv"
+    if placeId = "/player/youtube" then return "smart_display"
+    if placeId = "/player/video-playlists" then return "queue_music"
+    if placeId = "/player/music" then return "music_note"
+    if placeId = "/player/music/playlists" then return "queue_music"
+    if placeId = "/player/podcasts" then return "podcasts"
+    if placeId = "/player/audiobooks" then return "headphones"
     if left(placeId, 4) = "lib:"
-        if placeKind = "home" then return "▥"
-        if placeKind = "show" then return "▤"
-        return "▣"
+        if placeKind = "home" then return "video_library"
+        if placeKind = "show" then return "tv"
+        return "movie"
     end if
-    if placeId = "admin" then return "✚"
-    if placeId = "downloads" then return "↓"
-    if placeId = "notifications" then return "✦"
-    if placeId = "settings" then return "⚙"
+    if placeId = "admin" then return "admin_panel_settings"
+    if placeId = "downloads" then return "download"
+    if placeId = "notifications" then return "notifications"
+    if placeId = "settings" then return "settings"
     return ""
 end function
 
@@ -357,9 +355,9 @@ function sbBuildModel(input as object) as object
     railHidden = false
     current = { dest: "", id: "", mediaType: "" }
     if input <> invalid
-        if input.DoesExist("order") and type(input.order) = "roArray" then order = input.order
-        if input.DoesExist("hiddenSet") and type(input.hiddenSet) = "roAssociativeArray" then hiddenSet = input.hiddenSet
-        if input.DoesExist("libraries") and type(input.libraries) = "roArray" then libraries = input.libraries
+        if input.DoesExist("order") and rkType(input.order) = "roArray" then order = input.order
+        if input.DoesExist("hiddenSet") and rkType(input.hiddenSet) = "roAssociativeArray" then hiddenSet = input.hiddenSet
+        if input.DoesExist("libraries") and rkType(input.libraries) = "roArray" then libraries = input.libraries
         if input.DoesExist("isAdmin") then isAdmin = input.isAdmin = true
         if input.DoesExist("isGuest") then isGuest = input.isGuest = true
         if input.DoesExist("watchingCount") then watchingCount = input.watchingCount
@@ -367,7 +365,7 @@ function sbBuildModel(input as object) as object
         if input.DoesExist("hasProfile") then hasProfile = input.hasProfile = true
         if input.DoesExist("profileName") then profileName = hmPrimStr(input.profileName)
         if input.DoesExist("railHidden") then railHidden = input.railHidden = true
-        if input.DoesExist("current") and type(input.current) = "roAssociativeArray" then current = input.current
+        if input.DoesExist("current") and rkType(input.current) = "roAssociativeArray" then current = input.current
     end if
 
     rows = []
@@ -429,7 +427,7 @@ function sbBuildModel(input as object) as object
     rows.Push(sbItemRow(sbFixedPlace("settings", "Player Settings", "Settings"), current, isAdmin, 0))
     toggleLabel = "Hide Sidebar"
     if railHidden then toggleLabel = "Pin Sidebar Rail"
-    rows.Push({ kind: "toggle", id: "collapse", label: toggleLabel, glyph: "‹", badge: 0, selected: false, focusable: true, dest: "", destId: "", mediaType: "" })
+    rows.Push({ kind: "toggle", id: "collapse", label: toggleLabel, glyph: "chevron_left", badge: 0, selected: false, focusable: true, dest: "", destId: "", mediaType: "" })
 
     ' where focus lands when the drawer opens: the active
     ' item's row (Android's activeItemFocusRequester rides the
@@ -488,7 +486,7 @@ end function
 '     array fails.
 function sbDecBool(v as dynamic) as boolean
     if v = invalid then return true
-    t = type(v)
+    t = rkType(v)
     if t = "Boolean" then return true
     if t = "String" or t = "roString" then return v = "true" or v = "false"
     return false
@@ -497,14 +495,14 @@ end function
 ' The decoded value of a Boolean field sbDecBool passed
 ' (absent / null read as the model's default, false).
 function sbBoolValue(v as dynamic) as boolean
-    if type(v) = "Boolean" then return v
-    if type(v) = "String" or type(v) = "roString" then return v = "true"
+    if rkType(v) = "Boolean" then return v
+    if rkType(v) = "String" or rkType(v) = "roString" then return v = "true"
     return false
 end function
 
 function sbDecInt(v as dynamic) as boolean
     if v = invalid then return true
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return true
     if t = "String" or t = "roString" then return hmIsIntText(v)
     return false
@@ -512,7 +510,7 @@ end function
 
 function sbDecDouble(v as dynamic) as boolean
     if v = invalid then return true
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double" then return true
     if t = "String" or t = "roString" then return hmIsNumberText(v)
     return false
@@ -520,7 +518,7 @@ end function
 
 function sbDecString(v as dynamic) as boolean
     if v = invalid then return true
-    t = type(v)
+    t = rkType(v)
     if t = "roAssociativeArray" or t = "roArray" then return false
     return true
 end function
@@ -529,7 +527,7 @@ end function
 ' field, nested models included — one mistype anywhere
 ' fails the session, and with it the whole response.
 function sbDecSession(s as dynamic) as boolean
-    if type(s) <> "roAssociativeArray" then return false
+    if rkType(s) <> "roAssociativeArray" then return false
     if not sbDecInt(s.profile_id) then return false
     if not sbDecString(s.profile_name) then return false
     if not sbDecString(s.avatar_color) then return false
@@ -549,7 +547,7 @@ function sbDecSession(s as dynamic) as boolean
     prof = s.profile
     if prof <> invalid
         ' SocialProfileRef?
-        if type(prof) <> "roAssociativeArray" then return false
+        if rkType(prof) <> "roAssociativeArray" then return false
         if not sbDecString(prof.name) then return false
         if not sbDecString(prof.avatar_color) then return false
         if not sbDecString(prof.avatar_url) then return false
@@ -557,7 +555,7 @@ function sbDecSession(s as dynamic) as boolean
     meta = s.meta
     if meta <> invalid
         ' ProgressMeta?
-        if type(meta) <> "roAssociativeArray" then return false
+        if rkType(meta) <> "roAssociativeArray" then return false
         for each k in ["title", "subtitle", "artwork", "backdrop", "href", "parent_id", "parent_title"]
             if not sbDecString(meta[k]) then return false
         end for
@@ -566,7 +564,7 @@ function sbDecSession(s as dynamic) as boolean
     ch = s.channel
     if ch <> invalid
         ' PresenceChannelRef?
-        if type(ch) <> "roAssociativeArray" then return false
+        if rkType(ch) <> "roAssociativeArray" then return false
         if not sbDecString(ch.id) then return false
         if not sbDecString(ch.name) then return false
         if not sbDecInt(ch.number) then return false
@@ -582,12 +580,12 @@ end function
 ' the fetch fail — invalid here, and the shell keeps its
 ' last count.
 function sbParsePresenceCount(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not sbDecBool(data.sharing) then return invalid
     count = 0
     sessions = data.sessions
     if sessions <> invalid
-        if type(sessions) <> "roArray" then return invalid
+        if rkType(sessions) <> "roArray" then return invalid
         for each s in sessions
             if not sbDecSession(s) then return invalid
             if not sbBoolValue(s.you) then count = count + 1
@@ -605,7 +603,7 @@ end function
 function sbParseNotifyUnread(data as dynamic) as dynamic
     ' PlayerNotifications.parseFeed: a body that isn't a
     ' JSON object is an empty feed (unread 0), not an error.
-    if data = invalid or type(data) <> "roAssociativeArray" then return 0
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return 0
     if data.DoesExist("unread")
         n = sbNotifyLong(data.unread)
         if n <> invalid
@@ -614,9 +612,9 @@ function sbParseNotifyUnread(data as dynamic) as dynamic
         end if
     end if
     count = 0
-    if data.DoesExist("notifications") and type(data.notifications) = "roArray"
+    if data.DoesExist("notifications") and rkType(data.notifications) = "roArray"
         for each item in data.notifications
-            if type(item) = "roAssociativeArray"
+            if rkType(item) = "roAssociativeArray"
                 ' parseFeed maps parseNotification over the
                 ' items first: an item whose id doesn't read
                 ' via long() is DROPPED before any counting,
@@ -635,7 +633,7 @@ end function
 ' fractional number, or a numeric string, still reads.
 function sbNotifyLong(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return int(v)
     if t = "Float" or t = "Double" then return int(v)
     if t = "String" or t = "roString"
@@ -651,7 +649,7 @@ function sbNotifyItemRead(item as object) as boolean
     b = sbNotifyBool(item.read)
     if b <> invalid then return b
     ra = item.read_at
-    if (type(ra) = "String" or type(ra) = "roString") and ra.Trim() <> "" then return true
+    if (rkType(ra) = "String" or rkType(ra) = "roString") and ra.Trim() <> "" then return true
     return false
 end function
 
@@ -661,7 +659,7 @@ end function
 ' neither reads.
 function sbNotifyBool(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Boolean" then return v
     s = ""
     if t = "String" or t = "roString"
@@ -680,7 +678,7 @@ end function
 ' One downloads row's decode (PlayerDownloadRow): every
 ' typed field; a mistype anywhere fails the whole body.
 function sbDecDownloadRow(r as dynamic) as boolean
-    if type(r) <> "roAssociativeArray" then return false
+    if rkType(r) <> "roAssociativeArray" then return false
     if not sbDecInt(r.id) then return false
     if not sbDecInt(r.profile_id) then return false
     if not sbDecString(r.profile_name) then return false
@@ -706,14 +704,14 @@ end function
 ' row must decode, or the fetch fails — invalid here, and
 ' the shell's isAdmin stays as it was.
 function sbParseDownloadsAdmin(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     if not sbDecBool(data.success) then return invalid
     if not sbDecBool(data.allow_downloads) then return invalid
     if not sbDecInt(data.max_items) then return invalid
     if not sbDecBool(data.is_admin) then return invalid
     dls = data.downloads
     if dls <> invalid
-        if type(dls) <> "roArray" then return invalid
+        if rkType(dls) <> "roArray" then return invalid
         for each r in dls
             if not sbDecDownloadRow(r) then return invalid
         end for
@@ -728,9 +726,9 @@ end function
 ' as false). guest is a strict boolean read
 ' (toBooleanStrictOrNull ?: false), as in the Kotlin.
 function sbParseActiveProfile(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     prof = data.profile
-    if prof = invalid or type(prof) <> "roAssociativeArray" then return invalid
+    if prof = invalid or rkType(prof) <> "roAssociativeArray" then return invalid
     idVal = hmIntOrInvalid(prof.id)
     if idVal = invalid then return invalid
     ' Android reads the id through JsonPrimitive.content ->
@@ -738,7 +736,7 @@ function sbParseActiveProfile(data as dynamic) as dynamic
     ' ("5.5", and even "5.0") doesn't parse, where a
     ' truncating read would succeed — so any float-typed id
     ' fails outright, exactly as the content read does.
-    if type(prof.id) = "Float" or type(prof.id) = "Double" then return invalid
+    if rkType(prof.id) = "Float" or rkType(prof.id) = "Double" then return invalid
     return {
         id: hmIdStr(idVal),
         name: hmPrimStr(prof.name),
@@ -757,10 +755,10 @@ end function
 ' can't be the match. (The list's guest flags are NOT read
 ' here: Android takes guest only from fetchActiveDeviceProfile.)
 function sbParseProfileListAvatar(data as dynamic, profileId as string) as string
-    if data = invalid or type(data) <> "roAssociativeArray" then return ""
-    if not data.DoesExist("profiles") or type(data.profiles) <> "roArray" then return ""
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return ""
+    if not data.DoesExist("profiles") or rkType(data.profiles) <> "roArray" then return ""
     for each p in data.profiles
-        if type(p) = "roAssociativeArray"
+        if rkType(p) = "roAssociativeArray"
             pid = sbProfileListId(p.id)
             if pid <> invalid and pid = profileId and sbProfileListNameOk(p)
                 return hmPrimStr(p.avatar_url)
@@ -775,7 +773,7 @@ end function
 ' reads (its text is "4.0", not integer text).
 function sbProfileListId(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return hmIdStr(v)
     if t = "String" or t = "roString"
         if hmIsIntText(v) then return hmIdStr(int(val(v)))
@@ -789,7 +787,7 @@ end function
 ' the entry.
 function sbProfileListNameOk(p as object) as boolean
     if not p.DoesExist("name") then return false
-    t = type(p.name)
+    t = rkType(p.name)
     return t = "String" or t = "roString" or t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double" or t = "Boolean"
 end function
 
@@ -800,7 +798,7 @@ end function
 ' "true" and the number 1 are NOT booleans here, so they
 ' read as the ?: false default.
 function sbBooleanOrNull(v as dynamic) as boolean
-    if type(v) = "Boolean" then return v
+    if rkType(v) = "Boolean" then return v
     return false
 end function
 
@@ -809,7 +807,7 @@ end function
 ' read as null, never truncated.
 function sbIntOrNull(v as dynamic) as dynamic
     if v = invalid then return invalid
-    t = type(v)
+    t = rkType(v)
     if t = "Integer" or t = "LongInteger" then return v
     if t = "String" or t = "roString"
         if hmIsIntText(v) then return int(val(v))
@@ -826,13 +824,13 @@ end function
 ' there, scene a string; condition stays invalid (the
 ' Kotlin's null) when it isn't a string.
 function sbParseWeather(data as dynamic) as dynamic
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     scene = data.scene
-    if scene = invalid or (type(scene) <> "String" and type(scene) <> "roString") then return invalid
+    if scene = invalid or (rkType(scene) <> "String" and rkType(scene) <> "roString") then return invalid
     snap = data.snapshot
-    if snap = invalid or type(snap) <> "roAssociativeArray" then return invalid
+    if snap = invalid or rkType(snap) <> "roAssociativeArray" then return invalid
     cur = snap.current
-    if cur = invalid or type(cur) <> "roAssociativeArray" then return invalid
+    if cur = invalid or rkType(cur) <> "roAssociativeArray" then return invalid
     out = {
         scene: scene,
         temp: hmFloatOrInvalid(cur.temp),
@@ -841,14 +839,14 @@ function sbParseWeather(data as dynamic) as dynamic
         utcOffsetSeconds: 0,
         countryCode: ""
     }
-    if cur.DoesExist("condition") and (type(cur.condition) = "String" or type(cur.condition) = "roString")
+    if cur.DoesExist("condition") and (rkType(cur.condition) = "String" or rkType(cur.condition) = "roString")
         out.condition = cur.condition
     end if
     if data.DoesExist("holidays") then out.holidaysOn = sbBooleanOrNull(data.holidays)
     off = sbIntOrNull(snap.utc_offset_seconds)
     if off <> invalid then out.utcOffsetSeconds = int(off)
     loc = data.location
-    if loc <> invalid and type(loc) = "roAssociativeArray" and loc.DoesExist("country_code") and (type(loc.country_code) = "String" or type(loc.country_code) = "roString")
+    if loc <> invalid and rkType(loc) = "roAssociativeArray" and loc.DoesExist("country_code") and (rkType(loc.country_code) = "String" or rkType(loc.country_code) = "roString")
         out.countryCode = loc.country_code
     end if
     return out

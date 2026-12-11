@@ -15,7 +15,7 @@ end sub
 
 sub onThemeData()
     theme = m.top.themeData
-    if theme = invalid or type(theme) <> "roAssociativeArray" then return
+    if theme = invalid or rkType(theme) <> "roAssociativeArray" then return
     if theme.DoesExist("bg") then m.bgRect.color = theme.bg
     if theme.DoesExist("text_primary") then m.titleLabel.color = theme.text_primary
     if theme.DoesExist("text_secondary") then m.subLabel.color = theme.text_secondary

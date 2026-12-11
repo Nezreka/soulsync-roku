@@ -27,28 +27,35 @@
     <!-- the shell (profile sheet) opens the layout editor by
          setting this once Home is up -->
     <field id="openEditorInitially" type="boolean" value="false" onChange="onOpenEditorInitially" />
+    <!-- the unread notifications: the bell's badge (the shell sets it) -->
+    <field id="notifyCount" type="integer" value="0" onChange="onNotifyCount" />
     <function name="startHome" />
     <function name="reloadHome" />
     <function name="openEditor" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <!-- android's px: 2 per dp on the 1920x1080 frame, full bleed under the
+         floating sidebar. the canvas is the ambient (TvSpotlightHome's
+         animatedAmbient; roku can't read the art's pixels, so its fallback) -->
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x161326FF" />
     <Group id="pageGroup" visible="false" />
+    <!-- the cold-start skeleton: the stage's text blocks and two shelves of
+         poster tiles where they will land -->
     <Group id="loadingGroup">
-      <Rectangle translation="[48,36]" width="1524" height="390" color="0x14141CFF" />
-      <Rectangle translation="[48,462]" width="210" height="24" color="0x14141CFF" />
-      <Rectangle translation="[48,502]" width="174" height="258" color="0x14141CFF" />
-      <Rectangle translation="[240,502]" width="174" height="258" color="0x14141CFF" />
-      <Rectangle translation="[432,502]" width="174" height="258" color="0x14141CFF" />
-      <Rectangle translation="[48,796]" width="210" height="24" color="0x14141CFF" />
-      <Rectangle translation="[48,836]" width="174" height="258" color="0x14141CFF" />
-      <Rectangle translation="[240,836]" width="174" height="258" color="0x14141CFF" />
-      <Rectangle translation="[432,836]" width="174" height="258" color="0x14141CFF" />
+      <Poster translation="[152,236]" width="700" height="110" uri="pkg:/images/ui/r16.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[152,366]" width="520" height="30" uri="pkg:/images/ui/r12.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[152,414]" width="820" height="50" uri="pkg:/images/ui/r12.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[152,502]" width="300" height="34" uri="pkg:/images/ui/r12.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[156,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[446,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[736,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[1026,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[1316,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
+      <Poster translation="[1606,560]" width="262" height="392" uri="pkg:/images/ui/r22.9.png" blendColor="0xFFFFFFFF" opacity="0.06" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <!-- the top-right hud: the bell (32 dp) and the clock pill, 18 dp down,
+         24 dp in; HomeScreen.brs lays them out right to left -->
+    <Group id="hudGroup" />
     <HomeEditor id="editor" visible="false" />
   </children>
   <script type="text/brightscript" uri="HomeScreen.brs" />
@@ -65,4 +72,6 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
 </component>

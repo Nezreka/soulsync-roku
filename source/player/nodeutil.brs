@@ -3,7 +3,7 @@
 ' isSameNode is the comparison, and either side may be invalid here.
 
 function rkSameNode(a as dynamic, b as dynamic) as boolean
-    if type(a) <> "roSGNode" or type(b) <> "roSGNode" then return false
+    if rkType(a) <> "roSGNode" or rkType(b) <> "roSGNode" then return false
     return a.isSameNode(b)
 end function
 
@@ -13,7 +13,7 @@ end function
 ' or an avatar on another host must never see the token). the shell
 ' publishes the base url and token on m.global (rkBase / rkToken)
 sub rkArt(node as dynamic, url as dynamic)
-    if type(node) <> "roSGNode" then return
+    if rkType(node) <> "roSGNode" then return
     u = ""
     if url <> invalid then u = url
     if u <> "" and rkIsOwnServer(u)
@@ -50,4 +50,21 @@ function rkArtAgent() as dynamic
         m.rkArtAgentToken = token
     end if
     return m.rkArtAgentObj
+end function
+
+' rkType(), with the boxed names a real roku gives values read out of parsed
+' json (an array cell is "roInt", "roFloat", "roBoolean", not "Integer",
+' "Float", "Boolean") folded onto the intrinsic names every check here
+' compares against. the desktop interpreter only ever says the intrinsic
+' name, which is how a whole catalog decoded to nothing on the tv
+function rkType(v as dynamic) as string
+    t = type(v)
+    if left(t, 2) <> "ro" then return t
+    if t = "roInt" or t = "roInteger" then return "Integer"
+    if t = "roFloat" then return "Float"
+    if t = "roDouble" or t = "roIntrinsicDouble" then return "Double"
+    if t = "roLongInteger" then return "LongInteger"
+    if t = "roBoolean" then return "Boolean"
+    if t = "roInvalid" then return "Invalid"
+    return t
 end function

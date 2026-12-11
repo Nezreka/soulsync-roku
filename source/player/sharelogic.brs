@@ -27,7 +27,7 @@
 
 function shParsePerson(raw as dynamic) as object
     out = { name: "", avatarColor: "", avatarUrl: "" }
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return out
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     nm = lnStrField(raw, "name")
     if not nm.ok then return invalid
     if nm.present then out.name = nm.value
@@ -44,7 +44,7 @@ function shParseShare(data as dynamic) as object
     ' Share: id is required; everything else defaults.
     ' A bad typed field fails the decode (invalid), and
     ' the screen reads that as "isn't here any more".
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     idF = lnIntField(data, "id")
     if not idF.ok or not idF.present then return invalid
     out = { id: idF.value, fromProfile: 0, toProfile: 0, itemType: "", itemId: "", parentId: "", title: "", subtitle: "", artwork: "", hasAt: false, at: -1.0, message: "", emoji: "", createdAt: 0.0, seen: false, opened: false, finished: false, replyEmoji: "", fromP: { name: "", avatarColor: "", avatarUrl: "" }, toP: { name: "", avatarColor: "", avatarUrl: "" }, link: "" }
@@ -99,7 +99,7 @@ end function
 
 function shParseShareEnvelope(data as dynamic) as object
     ' ShareEnvelope {share, mine}: the share is required
-    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
     share = shParseShare(data.share)
     if share = invalid then return invalid
     mine = false
@@ -112,7 +112,7 @@ end function
 function shParseSocialEnabled(data as dynamic) as boolean
     ' SocialHome.enabled (SocialHub's gate for the reply
     ' tray); an unreadable home reads as disabled
-    if data = invalid or type(data) <> "roAssociativeArray" then return false
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return false
     return hmBoolOrDef(data.enabled, false)
 end function
 

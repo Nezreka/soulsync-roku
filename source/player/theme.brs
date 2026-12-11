@@ -71,7 +71,7 @@ end function
 
 function thKeyStr(v as dynamic) as string
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t <> "String" and t <> "roString" then return ""
     s = v
     while thIsSpace(left(s, 1))
@@ -121,7 +121,7 @@ end function
 function thThemeFor(settings as dynamic) as object
     accentKey = invalid
     canvasKey = invalid
-    if settings <> invalid and type(settings) = "roAssociativeArray"
+    if settings <> invalid and rkType(settings) = "roAssociativeArray"
         if settings.DoesExist("accent_color") then accentKey = settings.accent_color
         if settings.DoesExist("canvas_theme") then canvasKey = settings.canvas_theme
     end if

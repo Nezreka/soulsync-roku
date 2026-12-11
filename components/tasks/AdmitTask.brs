@@ -115,7 +115,7 @@ end sub
 ' mistype is a malformed body, matching the kotlinx decode.)
 function atCoerceString(v as dynamic) as string
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     return ""
 end function
@@ -172,7 +172,7 @@ sub atRedeem()
     result = atExecute("POST", atBase() + "/api/devices/redeem", body, "")
     if result = invalid then return
     parsed = ParseJSON(result)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray"
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray"
         atMalformedRedeem()
         return
     end if
@@ -195,7 +195,7 @@ sub atRedeem()
     ' defaults (0 / 900).
     m.top.deviceId = 0
     if parsed.DoesExist("device_id")
-        idType = type(parsed.device_id)
+        idType = rkType(parsed.device_id)
         if idType = "Integer" or idType = "LongInteger"
             m.top.deviceId = int(parsed.device_id)
         else
@@ -205,7 +205,7 @@ sub atRedeem()
     end if
     m.top.pickSeconds = 900
     if parsed.DoesExist("pick_seconds")
-        psType = type(parsed.pick_seconds)
+        psType = rkType(parsed.pick_seconds)
         if psType = "Integer" or psType = "LongInteger"
             m.top.pickSeconds = int(parsed.pick_seconds)
         else
@@ -221,14 +221,14 @@ sub atProfiles()
     result = atExecute("GET", atBase() + "/api/devices/me/profiles", "", m.top.token)
     if result = invalid then return
     parsed = ParseJSON(result)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray"
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray"
         m.pendingOutcome = "failed"
         m.top.message = "Malformed profiles response"
         return
     end if
     profiles = []
     if parsed.DoesExist("profiles")
-        if type(parsed.profiles) <> "roArray"
+        if rkType(parsed.profiles) <> "roArray"
             m.pendingOutcome = "failed"
             m.top.message = "Malformed profiles response"
             return
@@ -239,14 +239,14 @@ sub atProfiles()
             ' the WHOLE list decode on Android, so it fails the
             ' whole fetch here too (never a silently shorter list).
             badItem = false
-            if type(p) <> "roAssociativeArray"
+            if rkType(p) <> "roAssociativeArray"
                 badItem = true
             else if not p.DoesExist("id") or p.id = invalid
                 badItem = true
             else if not p.DoesExist("name")
                 badItem = true
             else
-                nameType = type(p.name)
+                nameType = rkType(p.name)
                 if nameType <> "String" and nameType <> "roString" then badItem = true
             end if
             if badItem
@@ -291,7 +291,7 @@ sub atPick()
     result = atExecute("POST", atBase() + "/api/devices/me/profile", body, m.top.token)
     if result = invalid then return
     parsed = ParseJSON(result)
-    if parsed = invalid or type(parsed) <> "roAssociativeArray" or not parsed.DoesExist("profile")
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" or not parsed.DoesExist("profile")
         m.pendingOutcome = "failed"
         m.top.message = "Malformed profile pick response"
         return
@@ -310,7 +310,7 @@ end sub
 ' MusicProfile.id is a JsonPrimitive: number or string on the wire.
 function atIdString(v as dynamic) as string
     if v = invalid then return ""
-    t = type(v)
+    t = rkType(v)
     if t = "String" or t = "roString" then return v
     if t = "Integer" or t = "LongInteger" then return vxLongToStr(v)
     if t = "Float" or t = "Double" then return vxLongToStr(int(v))
@@ -390,7 +390,7 @@ function atHttp(method as string, url as string, body as string, token as string
     span = CreateObject("roTimespan")
     while span.TotalMilliseconds() < timeoutMs
         msg = wait(200, port)
-        if msg <> invalid and type(msg) = "roUrlEvent"
+        if msg <> invalid and rkType(msg) = "roUrlEvent"
             if msg.GetResponseCode() < 0 then return invalid
             return { code: msg.GetResponseCode(), body: msg.GetString() }
         end if

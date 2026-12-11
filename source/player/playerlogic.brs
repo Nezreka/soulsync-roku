@@ -69,7 +69,7 @@ end function
 
 function pbLongOf(v as dynamic) as longinteger
     if v = invalid then return 0&
-    t = type(v)
+    t = rkType(v)
     if t = "LongInteger" then return v
     if t = "Integer" then return v * 1&
     if t = "Float" or t = "Double"
@@ -99,7 +99,7 @@ function pbNormalizePlayable(raw as dynamic) as object
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
         isVideo: false
     }
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return out
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     out.itemType = pbStrOf(raw.itemType)
     out.itemId = pbStrOf(raw.itemId)
     out.title = pbStrOf(raw.title)
@@ -137,10 +137,10 @@ end function
 function pbQueueFromRequest(req as dynamic) as object
     first = pbNormalizePlayable(req)
     queue = [first]
-    if req <> invalid and type(req) = "roAssociativeArray"
+    if req <> invalid and rkType(req) = "roAssociativeArray"
         if req.DoesExist("startIntent") then first.startIntent = pbIntentOf(req.startIntent)
         rest = req.queue
-        if rest <> invalid and type(rest) = "roArray"
+        if rest <> invalid and rkType(rest) = "roArray"
             for each entry in rest
                 queue.Push(pbNormalizePlayable(entry))
             end for
@@ -271,9 +271,9 @@ end function
 ' (PlayerApiClient.fetchProgress): the {progress: {...}} row
 ' through resumePointMs; no row (or no answer) is 0.
 function pbSavedFromProgress(data as dynamic) as longinteger
-    if data = invalid or type(data) <> "roAssociativeArray" then return 0&
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return 0&
     row = data.progress
-    if row = invalid or type(row) <> "roAssociativeArray" then return 0&
+    if row = invalid or rkType(row) <> "roAssociativeArray" then return 0&
     posS = hmFloatOrInvalid(row.position_seconds)
     if posS = invalid then return 0&
     fin = hmBoolStrict(row.finished)
@@ -323,7 +323,7 @@ end function
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
     out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
     out.url = hmPrimStr(data.url)
@@ -331,8 +331,8 @@ function pbParsePlayable(data as dynamic) as object
     out.streamFallbackUrl = hmPrimStr(data.stream_fallback_url)
     out.streamTranscodeUrl = hmPrimStr(data.stream_transcode_url)
     out.mime = hmPrimStr(data.mime)
-    if data.DoesExist("transcode") and data.transcode <> invalid and type(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
-    if data.DoesExist("needs_choice") and data.needs_choice <> invalid and type(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
+    if data.DoesExist("transcode") and data.transcode <> invalid and rkType(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
+    if data.DoesExist("needs_choice") and data.needs_choice <> invalid and rkType(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
     durS = hmFloatOrInvalid(data.duration)
     if durS <> invalid then out.durationMs = pbLongOf(durS * 1000.0)
     out.fileId = hmPrimStr(data.file_id)
@@ -446,7 +446,7 @@ end function
 ' counts passthrough to a receiver) say yes.
 function pbCapsFromDevice(raw as dynamic) as object
     out = { maxH: 0, decH: 0, codecs: "h264", hdr: false, acodecs: "aac,mp3", containers: "mp4,mkv,mov,ts" }
-    if raw = invalid or type(raw) <> "roAssociativeArray" then return out
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     modeH = 0
     vm = hmPrimStr(raw.videoMode)
     i = 1
@@ -500,7 +500,7 @@ function pbCapsFromDevice(raw as dynamic) as object
         end for
         out.codecs = joined
     end if
-    if raw.DoesExist("displayHdr") and type(raw.displayHdr) = "Boolean"
+    if raw.DoesExist("displayHdr") and rkType(raw.displayHdr) = "Boolean"
         out.hdr = raw.displayHdr
     else
         out.hdr = hmBoolOrDef(raw.canHevcMain10, false)
@@ -564,9 +564,9 @@ end function
 ' when offered, else "" — nothing playable is on offer and
 ' the caller shows the server's message.
 function pbNeedsChoiceDefault(needsChoice as dynamic, caps as dynamic) as string
-    if needsChoice = invalid or type(needsChoice) <> "roAssociativeArray" then return ""
+    if needsChoice = invalid or rkType(needsChoice) <> "roAssociativeArray" then return ""
     opts = needsChoice.options
-    if opts = invalid or type(opts) <> "roArray" then return ""
+    if opts = invalid or rkType(opts) <> "roArray" then return ""
     hasOriginal = false
     hasConvert = false
     for each o in opts
@@ -575,7 +575,7 @@ function pbNeedsChoiceDefault(needsChoice as dynamic, caps as dynamic) as string
     end for
     if hasOriginal
         decH = 0
-        if caps <> invalid and type(caps) = "roAssociativeArray" then decH = hmIntOrDef(caps.decH, 0)
+        if caps <> invalid and rkType(caps) = "roAssociativeArray" then decH = hmIntOrDef(caps.decH, 0)
         height = hmIntOrDef(needsChoice.height, 0)
         heightOk = true
         if height > 0 and decH > 0 and height > decH + 40 then heightOk = false
@@ -598,9 +598,9 @@ end function
 ' asked item_id), as Android gates it.
 function pbChoiceButtons(needsChoice as dynamic) as object
     rows = []
-    if needsChoice <> invalid and type(needsChoice) = "roAssociativeArray"
+    if needsChoice <> invalid and rkType(needsChoice) = "roAssociativeArray"
         opts = needsChoice.options
-        if opts = invalid or type(opts) <> "roArray" then opts = []
+        if opts = invalid or rkType(opts) <> "roArray" then opts = []
         hasOpt = { convert: false, original: false, getCopy: false }
         for each o in opts
             if o = "convert" then hasOpt.convert = true
@@ -617,7 +617,7 @@ function pbChoiceButtons(needsChoice as dynamic) as object
         if hasOpt.getCopy and pbCopyRequestBody(needsChoice) <> ""
             lib = ""
             cp = needsChoice.copy
-            if cp <> invalid and type(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
+            if cp <> invalid and rkType(cp) = "roAssociativeArray" then lib = hmPrimStr(cp.library)
             label = "Get a copy"
             if lib <> "" then label = "Get a copy in " + lib
             rows.Push({ id: "get_copy", label: label })
@@ -635,9 +635,9 @@ end function
 ' when the answer carries no usable offer (no copy, no
 ' library_id, no item_id).
 function pbCopyRequestBody(needsChoice as dynamic) as string
-    if needsChoice = invalid or type(needsChoice) <> "roAssociativeArray" then return ""
+    if needsChoice = invalid or rkType(needsChoice) <> "roAssociativeArray" then return ""
     cp = needsChoice.copy
-    if cp = invalid or type(cp) <> "roAssociativeArray" then return ""
+    if cp = invalid or rkType(cp) <> "roAssociativeArray" then return ""
     libId = hmIntOrDef(cp.library_id, 0)
     itemId = hmIntOrDef(needsChoice.item_id, 0)
     if libId <= 0 or itemId <= 0 then return ""
@@ -756,7 +756,7 @@ end function
 ' neither number.
 function pbParseStartAnswer(data as dynamic) as object
     out = { has: false, startSec: 0.0, seekSec: 0.0 }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     s = hmFloatOrInvalid(data.start)
     k = hmFloatOrInvalid(data.seek)
     if s = invalid and k = invalid then return out
@@ -915,12 +915,12 @@ end function
 ' the node's own lists and says so on the sheet.
 function pbParseServerTracks(data as dynamic) as object
     out = { has: false, audio: [], subs: [] }
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     aud = data.audio
-    if aud <> invalid and type(aud) = "roArray"
+    if aud <> invalid and rkType(aud) = "roArray"
         apos = 0
         for each t in aud
-            if t <> invalid and type(t) = "roAssociativeArray"
+            if t <> invalid and rkType(t) = "roAssociativeArray"
                 idx = hmIntOrDef(t.index, -1)
                 if idx < 0 then idx = apos
                 norm = { index: idx, language: hmPrimStr(t.language), title: hmPrimStr(t.title), channels: hmIntOrDef(t.channels, 0), codec: hmPrimStr(t.codec) }
@@ -930,9 +930,9 @@ function pbParseServerTracks(data as dynamic) as object
         end for
     end if
     subs = data.subtitles
-    if subs <> invalid and type(subs) = "roArray"
+    if subs <> invalid and rkType(subs) = "roArray"
         for each t in subs
-            if t <> invalid and type(t) = "roAssociativeArray"
+            if t <> invalid and rkType(t) = "roAssociativeArray"
                 out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t) })
             end if
         end for
@@ -1037,11 +1037,11 @@ end function
 ' fallback differs, the card looks the same when art exists).
 function pbParseUpNext(data as dynamic) as object
     out = []
-    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     items = data.items
-    if items = invalid or type(items) <> "roArray" then return out
+    if items = invalid or rkType(items) <> "roArray" then return out
     for each entry in items
-        if type(entry) = "roAssociativeArray"
+        if rkType(entry) = "roAssociativeArray"
             p = pbNormalizePlayable(entry)
             if p.title = "" then p.title = "Untitled"
             durS = hmFloatOrInvalid(entry.duration_s)
@@ -1098,12 +1098,12 @@ end function
 ' newest last, capped at 30.
 function pbPushHistory(history as object, played as dynamic) as object
     out = []
-    if history <> invalid and type(history) = "roArray"
+    if history <> invalid and rkType(history) = "roArray"
         for each h in history
             out.Push(h)
         end for
     end if
-    if played = invalid or type(played) <> "roAssociativeArray" then return out
+    if played = invalid or rkType(played) <> "roAssociativeArray" then return out
     if not played.isVideo or played.isLiveGuide or played.partyId <> "" then return out
     kept = []
     for each h in out
@@ -1120,7 +1120,7 @@ end function
 function pbHasPrevious(item as object, history as object) as boolean
     if item = invalid then return false
     if item.isLiveGuide or item.partyId <> "" then return false
-    if history <> invalid and type(history) = "roArray" and history.Count() > 0 then return true
+    if history <> invalid and rkType(history) = "roArray" and history.Count() > 0 then return true
     return item.itemType = "episode"
 end function
 
@@ -1130,9 +1130,9 @@ end function
 ' Returns the ref AA or invalid.
 function pbEpisodeBefore(owned as object, season as integer, episode as integer) as dynamic
     best = invalid
-    if owned = invalid or type(owned) <> "roArray" then return invalid
+    if owned = invalid or rkType(owned) <> "roArray" then return invalid
     for each ref in owned
-        if type(ref) = "roAssociativeArray"
+        if rkType(ref) = "roAssociativeArray"
             if not (season <> 0 and ref.season = 0)
                 if ref.season < season or (ref.season = season and ref.episode < episode)
                     if best = invalid or ref.season > best.season or (ref.season = best.season and ref.episode > best.episode)
@@ -1150,15 +1150,15 @@ end function
 ' seasonNumber + episodes with id / episodeNumber / owned).
 function pbOwnedEpisodes(detail as object) as object
     out = []
-    if detail = invalid or type(detail) <> "roAssociativeArray" then return out
+    if detail = invalid or rkType(detail) <> "roAssociativeArray" then return out
     seasons = detail.seasons
-    if seasons = invalid or type(seasons) <> "roArray" then return out
+    if seasons = invalid or rkType(seasons) <> "roArray" then return out
     for each s in seasons
-        if type(s) = "roAssociativeArray"
+        if rkType(s) = "roAssociativeArray"
             eps = s.episodes
-            if eps <> invalid and type(eps) = "roArray"
+            if eps <> invalid and rkType(eps) = "roArray"
                 for each ep in eps
-                    if type(ep) = "roAssociativeArray" and hmBoolOrDef(ep.owned, false)
+                    if rkType(ep) = "roAssociativeArray" and hmBoolOrDef(ep.owned, false)
                         out.Push({ id: ep.id, season: s.seasonNumber, episode: ep.episodeNumber })
                     end if
                 end for

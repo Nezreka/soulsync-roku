@@ -23,7 +23,7 @@ sub Main(args as dynamic)
 
     while true
         msg = wait(0, m.port)
-        msgType = type(msg)
+        msgType = rkType(msg)
         if msgType = "roSGScreenEvent"
             if msg.isScreenClosed() then return
         else if msgType = "roSGNodeEvent"

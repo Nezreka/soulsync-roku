@@ -10,6 +10,7 @@
 '
 ' Run from the harness directory:
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/player/nodeutil.brs \
 '            ~/workspace/soulsync-roku/source/connect/x25519.brs \
 '            ~/workspace/soulsync-roku/source/connect/chacha.brs \
 '            ~/workspace/soulsync-roku/source/connect/hpke.brs \
