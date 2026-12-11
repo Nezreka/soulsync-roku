@@ -1790,7 +1790,7 @@ function hmSpotCard() as object
         key: "", title: "", subtitle: "", chips: [],
         ratingText: "", contentRating: "", overview: "",
         posterUrl: "", backdropUrl: "", progress: -1.0,
-        badge: "", watched: false, form: "poster",
+        badge: "", watched: false, form: "poster", rank: 0,
         detailKind: "", detailId: 0, tmdbId: 0,
         captionShow: "", captionTitle: "",
         action: { kind: "none" }
