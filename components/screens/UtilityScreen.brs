@@ -258,6 +258,7 @@ sub resetUtilityState()
     m.gdProgGroups = []
     m.gdNeedles = []
     m.gdNowRows = []
+    m.gdOnNowCards = []
     m.gdRulerStrip = invalid
     m.gdNowPill = invalid
     m.gdClockLabel = invalid
@@ -1625,7 +1626,7 @@ sub gdPaintFocus(desc as dynamic, on as boolean)
     if desc = invalid then return
     desc.wash.visible = on
     desc.ring.visible = on
-    if desc.kind = "header"
+    if desc.kind = "header" or desc.kind = "card"
         if on then desc.node.scale = [1.028, 1.028] else desc.node.scale = [1.0, 1.0]
     end if
 end sub
@@ -1773,7 +1774,25 @@ function gdOnKey(key as string) as boolean
     if key = "left" or key = "right" or key = "up" or key = "down"
         list = m.gdChromeF
         if cur.zone = "grid" then list = m.gdFocusables
-        nxt = gdFindDir(list, cur, key)
+        nxt = invalid
+        if key = "left" and cur.kind = "cell"
+            ' spec §2.1: Left from a row's first programme
+            ' cell reaches the channel header — the pure
+            ' nearest-centre search would land on the star
+            ' (nearer centre, same band), so a first cell
+            ' targets its row's header explicitly. The star
+            ' stays a stop from every other direction.
+            isFirst = true
+            for each d in m.gdFocusables
+                if d.kind = "cell" and d.y = cur.y and d.x < cur.x - 0.5 then isFirst = false
+            end for
+            if isFirst
+                for each d in m.gdFocusables
+                    if d.kind = "header" and d.y = cur.y then nxt = d
+                end for
+            end if
+        end if
+        if nxt = invalid then nxt = gdFindDir(list, cur, key)
         if nxt <> invalid
             gdSetFocus(nxt, true)
             return true
@@ -1996,7 +2015,7 @@ sub gdBuildView()
         m.gdProgGroups = []
         m.gdNeedles = []
         m.gdNowRows = []
-        m.gdNowBars = []
+        m.gdOnNowCards = []
         m.gdRulerStrip = invalid
         m.gdNowPill = invalid
         m.gdBuilt = false
@@ -2015,7 +2034,7 @@ sub gdBuildView()
     m.gdProgGroups = []
     m.gdNeedles = []
     m.gdNowRows = []
-    m.gdNowBars = []
+    m.gdOnNowCards = []
     m.gdRulerStrip = invalid
     m.gdNowPill = invalid
     m.gdClockLabel = invalid
@@ -2211,23 +2230,35 @@ sub gdBuildRuler(y as integer)
         pillX = nowX - 56
         if pillX < 0 then pillX = 0
     end if
+    slots = []
     for s = 0 to 7
         slotX = s * 216
-        suppressed = false
-        if nowIn and slotX < pillX + pillW and pillX < slotX + 216 then suppressed = true
-        if not suppressed
-            lbl = uiLabel(fmtClockSec(winStart + s * 1800&), slotX + 12, 0, 200, 64, 11, "medium", th.text_secondary, "left")
-            strip.appendChild(lbl)
-        end if
+        lbl = uiLabel(fmtClockSec(winStart + s * 1800&), slotX + 12, 0, 200, 64, 11, "medium", th.text_secondary, "left")
+        if nowIn and slotX < pillX + pillW and pillX < slotX + 216 then lbl.visible = false
+        strip.appendChild(lbl)
+        slots.Push({ lbl: lbl, slotX: slotX })
     end for
     if nowIn
         pill = uiGroup(pillX, 16)
-        pill.appendChild(uiRound(0, 0, pillW, 32, 16, th.accent))
+        pbg = uiRound(0, 0, pillW, 32, 16, th.accent)
+        pill.appendChild(pbg)
         plbl = uiLabel(gdClockText(), 0, 0, pillW, 32, 10, "extrabold", th.on_accent, "center")
         pill.appendChild(plbl)
         strip.appendChild(pill)
-        m.gdNowPill = { group: pill, label: plbl }
+        m.gdNowPill = { group: pill, label: plbl, bg: pbg, pillW: pillW, pillX: pillX, text: gdClockText(), slots: slots }
     end if
+end sub
+
+' the ruler pill's slot-label suppression for its
+' current span: a slot label the pill overlaps hides,
+' and un-hides when the pill moves or re-widths away
+sub gdPillSuppress()
+    pill = m.gdNowPill
+    if pill = invalid then return
+    for each sl in pill.slots
+        overlapped = sl.slotX < pill.pillX + pill.pillW and pill.pillX < sl.slotX + 216
+        sl.lbl.visible = not overlapped
+    end for
 end sub
 
 ' the scrolling column under the ruler: section
@@ -2298,6 +2329,11 @@ end sub
 ' for scaled groups holding a MaskGroup).
 sub gdBuildChannelRow(ch as object, rowY as integer, favSet as object, winStart as longinteger, winEnd as longinteger, nowX as integer)
     th = m.theme
+    ' a channel can appear twice (Favorites + its kind
+    ' section): focus keys carry this row occurrence's
+    ' tag so a key-based restore returns to the twin
+    ' the user was actually on, not the first twin
+    rowTag = ch.id + "@" + iplIntStr(rowY)
     row = uiGroup(0, rowY)
     m.gdColumnGroup.appendChild(row)
     clipG = uiGroup(0, 0)
@@ -2309,9 +2345,17 @@ sub gdBuildChannelRow(ch as object, rowY as integer, favSet as object, winStart 
     for s = 0 to 8
         progGroup.appendChild(uiRect(s * 216 - 1, 0, 2, 136, "0xFFFFFF0D"))
     end for
+    nowBefore = m.gdNowRows.Count()
     for each p in ch.programs
-        gdBuildCell(progGroup, ch, p, rowY, winStart, winEnd)
+        gdBuildCell(progGroup, ch, p, rowY, rowTag, winStart, winEnd)
     end for
+    if m.gdNowRows.Count() = nowBefore
+        ' nothing on this row is current at build (a
+        ' lineup gap): the row still gets a now entry,
+        ' empty, so the tick can adopt a programme that
+        ' becomes current mid-window (gdRetargetNowRow)
+        m.gdNowRows.Push({ chId: ch.id, rowY: rowY, key: "", desc: invalid, prog: invalid, clipStart: 0&, clipEnd: 0&, visW: 0 })
+    end if
     if nowX >= 0
         needle = uiRect(nowX - 2, 0, 4, 136, th.accent_light)
         progGroup.appendChild(needle)
@@ -2330,7 +2374,7 @@ sub gdBuildChannelRow(ch as object, rowY as integer, favSet as object, winStart 
     nameLbl = gdWrapLabel(ch.name, 102, 53, 146, 11, "semibold", th.text_primary, 2, 13)
     content.appendChild(nameLbl)
     shell.group.insertChild(content, 1)
-    gdReg(m.gdFocusables, shell, "header:" + ch.id, "header", "grid", 0, rowY, 256, 136, ch)
+    gdReg(m.gdFocusables, shell, "header:" + rowTag, "header", "grid", 0, rowY, 256, 136, ch)
     isFav = favSet.DoesExist(ch.id)
     sShell = gdShell(shell.group, 204, 14, 44, 44, 22, 3)
     if isFav
@@ -2339,7 +2383,7 @@ sub gdBuildChannelRow(ch as object, rowY as integer, favSet as object, winStart 
         sIcon = uiIcon("star_border", 9, 9, 26, "0x9AA0AA59")
     end if
     sShell.group.insertChild(sIcon, 0)
-    gdReg(m.gdFocusables, sShell, "star:" + ch.id, "star", "grid", 204, rowY + 14, 44, 44, ch)
+    gdReg(m.gdFocusables, sShell, "star:" + rowTag, "star", "grid", 204, rowY + 14, 44, 44, ch)
 end sub
 
 ' the 72px mosaic tile: a 2x2 poster mosaic when the
@@ -2398,7 +2442,7 @@ end function
 ' (never focusable, no text). Text rides only on
 ' cells at least 52px wide; the now cell carries its
 ' progress bar (grown by gdTick from there).
-sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer, winStart as longinteger, winEnd as longinteger)
+sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer, rowTag as string, winStart as longinteger, winEnd as longinteger)
     if p.endSec <= winStart or p.startSec >= winEnd then return
     clipStart = p.startSec
     if clipStart < winStart then clipStart = winStart
@@ -2415,7 +2459,7 @@ sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer,
     end if
     ns = nowSec()
     isNow = ns >= p.startSec and ns < p.endSec
-    key = "cell:" + ch.id + ":" + vxLongToStr(p.startSec)
+    key = "cell:" + rowTag + ":" + vxLongToStr(p.startSec)
     isPicked = m.gdPick <> invalid and m.gdPickKey = key
     shell = gdShell(progGroup, cellX + 3, 8, cellW - 6, 120, 16, 3)
     fillColor = "0xFFFFFF08"
@@ -2469,7 +2513,7 @@ sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer,
     desc.titleLbl = titleLbl
     if isNow
         desc.nowAdopted = true
-        m.gdNowRows.Push({ chId: ch.id, key: key, desc: desc, prog: p, clipStart: clipStart, clipEnd: clipEnd, visW: cellW - 6 })
+        m.gdNowRows.Push({ chId: ch.id, rowY: rowY, key: key, desc: desc, prog: p, clipStart: clipStart, clipEnd: clipEnd, visW: cellW - 6 })
     end if
 end sub
 
@@ -2500,10 +2544,18 @@ end sub
 
 sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     th = m.theme
+    rowTag = ch.id + "@" + iplIntStr(cardY)
     cur = utGuideCurrentProgram(ch, ns)
     disp = cur
     if disp = invalid and ch.programs.Count() > 0 then disp = ch.programs[0]
-    shell = gdShell(m.gdColumnGroup, 32, cardY, 1856, 144, 24, 4)
+    ' spec §1.5: art cards take the same focus treatment
+    ' as channel headers — 6px ring + the 1.028 lift in
+    ' gdPaintFocus. The shell scales and holds the
+    ' mosaic's MaskGroup, so it rides at 0.99 (the
+    ' device rule for scaled groups holding a MaskGroup)
+    shell = gdShell(m.gdColumnGroup, 32, cardY, 1856, 144, 24, 6)
+    shell.group.scaleRotateCenter = [928, 72]
+    shell.group.opacity = 0.99
     fill = uiRound(0, 0, 1856, 144, 24, th.card)
     shell.group.insertChild(fill, 0)
     border = uiRing(0, 0, 1856, 144, 24, 2, th.line)
@@ -2512,6 +2564,8 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     content.appendChild(gdMosaicTile(ch, 24, 24))
     eyebrow = uiLabel("CH " + iplIntStr(ch.number) + " · " + ch.name, 120, 24, 1500, 26, 10, "extrabold", th.accent_light, "left")
     content.appendChild(eyebrow)
+    titleLbl = invalid
+    nextLbl = invalid
     if disp <> invalid
         titleLbl = gdTextLabel(utGuideProgramLabel(disp), 120, 52, 1560, 34, 14, "bold", th.text_primary)
         content.appendChild(titleLbl)
@@ -2522,6 +2576,8 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
         end if
     end if
     shell.group.insertChild(content, 2)
+    track = invalid
+    bar = invalid
     if cur <> invalid
         track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
         shell.group.appendChild(track)
@@ -2531,15 +2587,20 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
         if barW > 1808 then barW = 1808
         bar = uiRect(24, 120, barW, 5, th.accent)
         shell.group.appendChild(bar)
-        m.gdNowBars.Push({ bar: bar, prog: cur })
     end if
-    gdReg(m.gdFocusables, shell, "card:" + ch.id, "card", "grid", 32, cardY, 1856, 144, { ch: ch, prog: disp })
+    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, 1856, 144, { ch: ch, prog: disp })
+    cardDesc = m.gdFocusables[m.gdFocusables.Count() - 1]
+    ' the tick rolls this card over in place when its
+    ' current programme ends (gdTickOnNowCard): title,
+    ' Next line, bar and the pick payload all follow
+    ' the live clock, like Android's On-now derivation
+    m.gdOnNowCards.Push({ ch: ch, desc: cardDesc, content: content, titleLbl: titleLbl, nextLbl: nextLbl, track: track, bar: bar, prog: cur })
     pShell = gdShell(shell.group, 1760, 36, 72, 72, 36, 3)
     pFill = uiRound(0, 0, 72, 72, 36, "0xFFFFFF14")
     pShell.group.insertChild(pFill, 0)
     pIcon = uiIcon("play_arrow", 18, 18, 36, th.accent_light)
     pShell.group.insertChild(pIcon, 1)
-    gdReg(m.gdFocusables, pShell, "cardplay:" + ch.id, "cardplay", "grid", 1792, cardY + 36, 72, 72, ch)
+    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 1792, cardY + 36, 72, 72, ch)
 end sub
 
 ' ------------------------------------------------ the preview panel
@@ -2662,25 +2723,109 @@ sub gdTick()
         if nowIn
             pillX = nowX - 56
             if pillX < 0 then pillX = 0
+            spanChanged = pillX <> m.gdNowPill.pillX
+            m.gdNowPill.pillX = pillX
             m.gdNowPill.group.translation = [pillX, 16]
-            m.gdNowPill.label.text = gdClockText()
+            ctext = gdClockText()
+            if ctext <> m.gdNowPill.text
+                ' the clock text changed (a minute rolled,
+                ' or the hour gained/lost a digit): the
+                ' pill re-widths to fit it, or the label
+                ' outgrows the pill built for an earlier
+                ' clock
+                m.gdNowPill.text = ctext
+                m.gdNowPill.label.text = ctext
+                pillW = uiTextWidth(ctext, 10, "extrabold") + 28
+                if pillW <> m.gdNowPill.pillW
+                    m.gdNowPill.pillW = pillW
+                    m.gdNowPill.bg.width = pillW
+                    m.gdNowPill.label.width = pillW
+                    spanChanged = true
+                end if
+            end if
+            if spanChanged then gdPillSuppress()
         end if
     end if
     if m.gdClockLabel <> invalid then m.gdClockLabel.text = gdClockText()
     for each nr in m.gdNowRows
         gdTickNowRow(nr, ns)
     end for
-    if m.gdNowBars <> invalid
-        for each nb in m.gdNowBars
-            if ns >= nb.prog.startSec and ns < nb.prog.endSec
-                frac = (ns - nb.prog.startSec) / (nb.prog.endSec - nb.prog.startSec)
-                barW = int(frac * 1808 + 0.5)
-                if barW < 0 then barW = 0
-                if barW > 1808 then barW = 1808
-                nb.bar.width = barW
-            end if
+    if m.gdOnNowCards <> invalid
+        for each oc in m.gdOnNowCards
+            gdTickOnNowCard(oc, ns)
         end for
     end if
+end sub
+
+' one On-now card against the live clock: while its
+' programme is still current only the bar grows; at
+' a boundary the card rolls over in place — new
+' current title, new Next line, bar reset (created
+' here when the card was built in a gap, hidden when
+' the channel falls into one) — and the card's pick
+' payload follows, so OK never picks the programme
+' that just ended
+sub gdTickOnNowCard(oc as object, ns as longinteger)
+    cur = utGuideCurrentProgram(oc.ch, ns)
+    same = false
+    if cur = invalid and oc.prog = invalid
+        same = true
+    else if cur <> invalid and oc.prog <> invalid
+        if cur.startSec = oc.prog.startSec and cur.endSec = oc.prog.endSec then same = true
+    end if
+    if same
+        if cur <> invalid and oc.bar <> invalid
+            frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
+            barW = int(frac * 1808 + 0.5)
+            if barW < 0 then barW = 0
+            if barW > 1808 then barW = 1808
+            oc.bar.width = barW
+        end if
+        return
+    end if
+    oc.prog = cur
+    th = m.theme
+    disp = cur
+    if disp = invalid and oc.ch.programs.Count() > 0 then disp = oc.ch.programs[0]
+    if disp <> invalid
+        if oc.titleLbl = invalid
+            oc.titleLbl = gdTextLabel(utGuideProgramLabel(disp), 120, 52, 1560, 34, 14, "bold", th.text_primary)
+            oc.content.appendChild(oc.titleLbl)
+        else
+            oc.titleLbl.text = utGuideProgramLabel(disp)
+        end if
+        nxt = utGuideNextProgram(oc.ch, ns)
+        if nxt <> invalid
+            if oc.nextLbl = invalid
+                oc.nextLbl = uiLabel("Next: " + utGuideProgramLabel(nxt), 120, 92, 1560, 28, 11, "medium", th.text_secondary, "left")
+                oc.content.appendChild(oc.nextLbl)
+            else
+                oc.nextLbl.text = "Next: " + utGuideProgramLabel(nxt)
+                oc.nextLbl.visible = true
+            end if
+        else if oc.nextLbl <> invalid
+            oc.nextLbl.visible = false
+        end if
+    end if
+    if cur <> invalid
+        if oc.bar = invalid
+            oc.track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+            oc.desc.node.appendChild(oc.track)
+            oc.bar = uiRect(24, 120, 0, 5, th.accent)
+            oc.desc.node.appendChild(oc.bar)
+        end if
+        oc.track.visible = true
+        oc.bar.visible = true
+        frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
+        barW = int(frac * 1808 + 0.5)
+        if barW < 0 then barW = 0
+        if barW > 1808 then barW = 1808
+        oc.bar.width = barW
+    else if oc.bar <> invalid
+        oc.track.visible = false
+        oc.bar.visible = false
+    end if
+    oc.desc.data = { ch: oc.ch, prog: disp }
 end sub
 
 sub gdTickNowRow(nr as object, ns as longinteger)
@@ -2707,7 +2852,7 @@ sub gdRetargetNowRow(nr as object, ns as longinteger)
     end if
     nr.prog = invalid
     for each d in m.gdFocusables
-        if d.kind = "cell" and d.data.ch.id = nr.chId
+        if d.kind = "cell" and d.data.ch.id = nr.chId and d.y = nr.rowY
             p = d.data.prog
             if ns >= p.startSec and ns < p.endSec
                 adopted = false
