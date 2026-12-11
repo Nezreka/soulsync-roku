@@ -322,7 +322,7 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
@@ -330,6 +330,8 @@ function pbParsePlayable(data as dynamic) as object
     out.streamUrl = hmPrimStr(data.stream_url)
     out.streamFallbackUrl = hmPrimStr(data.stream_fallback_url)
     out.streamTranscodeUrl = hmPrimStr(data.stream_transcode_url)
+    ' the server's converter also answers as VOD HLS (/index.m3u8)
+    if rkType(data.token_transcode_hls) = "Boolean" then out.tokenHls = data.token_transcode_hls
     out.mime = hmPrimStr(data.mime)
     if data.DoesExist("transcode") and data.transcode <> invalid and rkType(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
     if data.DoesExist("needs_choice") and data.needs_choice <> invalid and rkType(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
@@ -652,7 +654,25 @@ end function
 ' route)? Its bytes are fragmented mp4 and it cannot be
 ' sought inside — the /start flow below is how it seeks.
 function pbIsTokenTranscodeUrl(url as string) as boolean
-    return instr(1, url, "/token-transcode/") > 0
+    ' the converter's HLS (/index.m3u8) is not this: it seeks natively
+    return instr(1, url, "/token-transcode/") > 0 and not pbIsHlsUrl(url)
+end function
+
+' The converter's own VOD HLS for a token-transcode address: the
+' same path and query (token and picks) with /index.m3u8 before
+' the query; a /start twin's suffix goes. "" when not a converter
+' address. Servers that offer it say token_transcode_hls: true.
+function pbTokenHlsUrl(url as string) as string
+    if not pbIsTokenTranscodeUrl(url) then return ""
+    q = instr(1, url, "?")
+    path = url
+    query = ""
+    if q > 0
+        path = left(url, q - 1)
+        query = mid(url, q)
+    end if
+    if right(path, 6) = "/start" then path = left(path, len(path) - 6)
+    return path + "/index.m3u8" + query
 end function
 
 ' The cast HLS playlist for a token-transcode address, or ""

@@ -168,6 +168,8 @@ sub init()
     m.streamBaseUrl = "" ' the loaded token address, no &t=
     m.transStartSec = 0.0 ' a conversion's clock offset
     m.transcodeUrl = "" ' stream_transcode_url, resolved
+    m.serverHls = false ' playable said token_transcode_hls
+    m.convHls = false ' the loaded address is the converter's HLS
     m.fallbackUrl = "" ' stream_fallback_url, resolved
     m.fallbackUsed = false
     m.playableFetchedMs = 0& ' when the answer in hand arrived
@@ -470,6 +472,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.streamBaseUrl = ""
     m.transStartSec = 0.0
     m.transcodeUrl = ""
+    m.serverHls = false
     m.fallbackUrl = ""
     m.fallbackUsed = false
     m.playableFetchedMs = 0&
@@ -594,6 +597,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
         end if
         if decision.streamFallbackUrl <> "" then m.fallbackUrl = pbResolveStreamUrl(m.baseUrl, decision.streamFallbackUrl)
         if decision.streamTranscodeUrl <> "" then m.transcodeUrl = pbResolveStreamUrl(m.baseUrl, decision.streamTranscodeUrl)
+        m.serverHls = decision.tokenHls
     end if
     if url = ""
         if item.streamUrl <> "" and not pbIsHeaderStreamUrl(m.baseUrl, item.streamUrl)
@@ -619,15 +623,23 @@ end sub
 ' setContent's pending seek lands the position when the
 ' node starts, as before.
 sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
+    m.convHls = false
     if pbIsTokenTranscodeUrl(url)
-        ' the node can't play the converter's fragmented mp4: take
-        ' the cast HLS twin (pbCastHlsFromTranscode), which plays and
-        ' seeks as a direct address. no track picks ride it, so the
-        ' track sheet's conversion switch is off for this item
-        hls = pbCastHlsFromTranscode(url)
-        if hls <> ""
-            url = hls
-            m.transcodeUrl = ""
+        ' the node can't play the converter's fragmented mp4. a server
+        ' that offers it: the converter's own HLS, the standing track
+        ' picks riding (it plays and seeks as a direct address). an
+        ' older one: the cast HLS twin (pbCastHlsFromTranscode), where
+        ' no picks ride, so the track sheet's conversion switch is off
+        if m.serverHls = true
+            url = pbTokenHlsUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn))
+            m.convHls = true
+            fetchServerTracks(item)
+        else
+            hls = pbCastHlsFromTranscode(url)
+            if hls <> ""
+                url = hls
+                m.transcodeUrl = ""
+            end if
         end if
     end if
     if pbIsTokenTranscodeUrl(url)
@@ -774,9 +786,24 @@ end sub
 ' stream_transcode_url in the answer: the pick can't be
 ' honored — the panel says so instead of faking a node
 ' track change the conversion wouldn't hear.
+' A conversion the track sheet treats as one: the server's file
+' tracks, picks reloading the converter. The converter's HLS is
+' one too, though it plays (and seeks) as a direct address.
+function onConversion() as boolean
+    return m.playKind = "transcode" or m.convHls = true
+end function
+
 sub applyTranscodeTracks()
     if m.transcodeUrl = ""
         showCenter("Track switching isn't available for this stream.")
+        return
+    end if
+    if m.serverHls = true
+        ' the converter's HLS with the new picks, at the position
+        ' reached (a new pick is a new conversion on the server)
+        showLoading(true)
+        loadPlayableUrl(m.cur, m.transcodeUrl, m.posMs)
+        keepPausedIfPaused()
         return
     end if
     m.streamBaseUrl = pbTranscodeTrackUrl(m.transcodeUrl, m.tcAudio, m.tcBurn)
@@ -1992,7 +2019,7 @@ function currentButtons() as object
             out.Push({ id: "next", label: "Next" })
         end if
         if canStartOver then out.Push({ id: "startover", label: "Start over" })
-        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (m.playKind = "transcode" and m.serverTracksLoaded)
+        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded)
             out.Push({ id: "tracks", label: "Audio & Subtitles" })
         end if
         return out
@@ -2286,7 +2313,7 @@ sub buildPanelRows()
     rows = []
     if m.panel = "tracks"
         m.panelTitle.text = "Audio & Subtitles"
-        if m.playKind = "transcode" and m.serverTracksLoaded
+        if onConversion() and m.serverTracksLoaded
             ' a conversion's sheet: the FILE's tracks from
             ' the server, rows carrying the server indices
             ' the picks reload with (&audio= / &burn=).
@@ -2321,7 +2348,7 @@ sub buildPanelRows()
                 end if
             end for
         else
-            if m.playKind = "transcode"
+            if onConversion()
                 ' the server's track list didn't load (or
                 ' hasn't yet): the node's own lists stand,
                 ' and the sheet says so
@@ -2510,7 +2537,7 @@ sub panelActivate()
     r = m.panelRowsData[m.panelIdx]
     if r.kind = "audio"
         m.audioSel = r.idx
-        if m.playKind = "transcode"
+        if onConversion()
             ' a conversion bakes its audio in: the pick
             ' reloads through stream_transcode_url with
             ' &audio= (the default row writes no param)
@@ -2523,7 +2550,7 @@ sub panelActivate()
         paintPanel()
     else if r.kind = "sub"
         m.subSel = r.idx
-        if m.playKind = "transcode"
+        if onConversion()
             ' on a conversion a subtitle is burned in:
             ' &burn= through the same reload (Off writes
             ' no param)
