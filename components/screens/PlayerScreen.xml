@@ -95,6 +95,7 @@
       <Timer id="tickTimer" repeat="true" duration="0.4" />
       <Timer id="hudTimer" repeat="false" duration="5" />
     </Group>
+  </children>
 
   <script type="text/brightscript" uri="pkg:/components/screens/PlayerScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />

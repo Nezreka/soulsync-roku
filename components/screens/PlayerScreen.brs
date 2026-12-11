@@ -202,7 +202,7 @@ sub init()
     m.serverTracksLoaded = false
     m.tracksKey = "" ' the item the server tracks in hand belong to
     m.startAuto = false ' the current launch came from autoplay
-    m.directUrl = "" ' the address playable chose, for a quality pick back to direct
+    m.chosenUrl = "" ' the address the current non-session playback came from (playable's pick, a fallback switch, a track-pick reload): what the quality sheet's Direct row returns to. For a conversion this is the conversion address itself — the direct-equivalent, there being no direct file stream behind it
     m.hdrSupported = false ' the caps' hdr flag, for HLS starts
 
     ' the design pass's per-item state (reset in launch):
@@ -221,8 +221,9 @@ sub init()
     m.hlsCapsLoaded = false
     m.hls = invalid ' a running quality session { sessionId, quality }
     m.hlsStartSec = 0.0 ' a quality session's clock offset
-    m.hlsPending = invalid ' an hls/start in flight { atMs, quality }
-    m.hlsProbe = invalid ' the playlist probe wait { path, absUrl, tries, inFlight, nextMs }
+    m.hlsPending = invalid ' an hls/start in flight { atMs, quality, seq }
+    m.hlsStartSeq = 0 ' hls/start calls carry their own seq, not m.attempt (see startHlsAt)
+    m.hlsProbe = invalid ' the playlist probe wait { path, absUrl, tries, inFlight, nextMs, firedMs }
     m.versions = []
     m.versionsLoaded = false
     m.versionsLoading = false
@@ -235,6 +236,15 @@ sub init()
     m.chipShown = false ' the video resume chip's painted state
     m.audioChipShown = false ' the audio resume chip's painted state
     m.bufSpinner = invalid ' the buffering card's spinner node, built once
+    ' the per-tick painters' change gates (the buffering
+    ' card's bufKey pattern): a painter rebuilds only
+    ' when its key moves
+    m.upNextKey = ""
+    m.chipKey = ""
+    m.skipKey = ""
+    m.deckKey = ""
+    m.timelineKey = ""
+    m.sleepChipKey = "" ' the audio face's sleep chip text as last painted
     m.panelScroll = 0 ' the panel's first painted row
     m.chapIdx = 0 ' the chapters sheet's focused card
 
@@ -551,7 +561,12 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     ' disposes the session with the item), and so do the
     ' skip session rules, the chapters and the preview
     stopHlsSession()
-    m.directUrl = ""
+    m.chosenUrl = ""
+    m.upNextKey = ""
+    m.chipKey = ""
+    m.skipKey = ""
+    m.deckKey = ""
+    m.timelineKey = ""
     m.markers = []
     m.skipDeclined = {}
     m.skippedSpans = {}
@@ -741,6 +756,10 @@ end sub
 ' node starts, as before.
 sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     m.convHls = false
+    ' the Direct row's way back: the address as it
+    ' arrived, before any converter-HLS rewrite — a
+    ' reload re-derives the playable form from it
+    m.chosenUrl = url
     if pbIsTokenTranscodeUrl(url)
         ' the node can't play the converter's fragmented mp4. a server
         ' that offers it: the converter's own HLS, the standing track
@@ -768,7 +787,6 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
         url = pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn)
     end if
     m.streamBaseUrl = url
-    if not pbIsTokenTranscodeUrl(url) then m.directUrl = url
     if pbIsTokenTranscodeUrl(url)
         m.playKind = "transcode"
         ' no real duration in hand for this conversion:
@@ -952,6 +970,16 @@ end sub
 ' subtitles can't ride an HLS start (no burn parameter
 ' exists), so a burn pick leaves the session for the
 ' converter instead.
+'
+' Session-leak invariant: every start carries its own
+' seq (m.hlsStartSeq), NOT m.attempt, and onHlsStart
+' answers for EVERY response — the current pending one
+' is adopted; a superseded one (a newer pick or seek
+' restart replaced it, or the item changed under it)
+' is never loaded, and the session it created is
+' DELETE'd the moment its response lands. No start
+' response is ever dropped on the floor, so no session
+' is ever created server-side without an owner here.
 
 sub startHlsAt(atMs as longinteger, quality as string)
     item = m.cur
@@ -960,18 +988,26 @@ sub startHlsAt(atMs as longinteger, quality as string)
     if audioIdx < 0 then audioIdx = 0
     replaceId = ""
     if m.hls <> invalid then replaceId = m.hls.sessionId
-    m.hlsPending = { atMs: atMs, quality: quality }
+    m.hlsStartSeq = m.hlsStartSeq + 1
+    m.hlsPending = { atMs: atMs, quality: quality, seq: m.hlsStartSeq }
     showLoading(true)
-    fireApi("hlsstart", "post", "/api/player/hls/start", pbHlsStartBody(item.itemType, item.itemId, quality, atMs, audioIdx, replaceId, m.hdrSupported), m.attempt)
+    fireApi("hlsstart", "post", "/api/player/hls/start", pbHlsStartBody(item.itemType, item.itemId, quality, atMs, audioIdx, replaceId, m.hdrSupported), m.hlsStartSeq)
 end sub
 
-sub onHlsStart(outcome as string, data as dynamic)
+sub onHlsStart(outcome as string, data as dynamic, seq as integer)
     pend = m.hlsPending
-    m.hlsPending = invalid
-    showLoading(false)
-    if pend = invalid then return
     st = { ok: false, error: "" }
     if outcome = "success" then st = pbParseHlsStart(data)
+    if pend = invalid or seq <> pend.seq
+        ' a superseded start: its session exists on the
+        ' server but will never play — delete it here,
+        ' the only place its id is ever learned. The
+        ' pending start (if any) owns the loading face.
+        if st.ok and st.sessionId <> "" then fireApi("hlsstop", "delete", pbHlsSessionPath(st.sessionId), "", m.attempt)
+        return
+    end if
+    m.hlsPending = invalid
+    showLoading(false)
     if not st.ok
         msg = "Couldn't start that quality."
         if st.error <> "" then msg = st.error
@@ -1002,7 +1038,7 @@ sub onHlsStart(outcome as string, data as dynamic)
         loadHlsPlaylist(absUrl)
         return
     end if
-    m.hlsProbe = { path: path, absUrl: absUrl, tries: 0, inFlight: false, nextMs: 0&, seq: m.attempt }
+    m.hlsProbe = { path: path, absUrl: absUrl, tries: 0, inFlight: false, nextMs: 0&, firedMs: 0&, seq: m.attempt }
     fireHlsProbe()
 end sub
 
@@ -1010,6 +1046,7 @@ sub fireHlsProbe()
     w = m.hlsProbe
     if w = invalid or w.inFlight then return
     w.inFlight = true
+    w.firedMs = psNowMs()
     w.tries = w.tries + 1
     fireApi("hlsprobe", "get", w.path, "", w.seq)
 end sub
@@ -1047,18 +1084,26 @@ sub stopHlsSession()
     if m.playKind = "hls" then m.playKind = "direct"
 end sub
 
-' A VIDEO QUALITY row's pick.
+' A VIDEO QUALITY row's pick. "Direct" leaves the
+' session for the address the current playback came
+' from (m.chosenUrl): playable's own pick — for a
+' conversion, the conversion address itself, reloaded
+' the way playable chose it. The session is stopped
+' only when there is somewhere to go: a pick never
+' leaves the node streaming a deleted session.
 sub pickQuality(qid as string)
     item = m.cur
     if item = invalid then return
     if qid = "direct"
         if m.hls = invalid then return
-        stopHlsSession()
-        if m.directUrl <> ""
-            showLoading(true)
-            loadPlayableUrl(item, m.directUrl, m.posMs)
-            keepPausedIfPaused()
+        if m.chosenUrl = ""
+            showCenter("There's no original stream to return to.")
+            return
         end if
+        stopHlsSession()
+        showLoading(true)
+        loadPlayableUrl(item, m.chosenUrl, m.posMs)
+        keepPausedIfPaused()
     else
         startHlsAt(m.posMs, qid)
     end if
@@ -1083,6 +1128,18 @@ sub pickVersion(fileId as string)
     m.pendingStart = { item: it, seq: m.attempt, resumeAtMs: m.posMs }
     showLoading(true)
     fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
+    ' the picked copy's own per-item extras replace the
+    ' old copy's (launch's fetches, minus the
+    ' once-per-player pieces): its markers, trickplay
+    ' and chapters
+    m.markers = []
+    m.chapters = []
+    m.trickplay = invalid
+    if it.itemType = "movie" or it.itemType = "episode"
+        fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
+        if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
+    end if
+    fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
     closePanel()
 end sub
 
@@ -1422,8 +1479,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
     if tag = "hlscaps"
         ' once per player (the fetch is gated in
         ' fetchPlayerExtras); the sheet section appears
-        ' when the answer lands
-        if outcome = "success" then m.hlsCaps = pbParseHlsCaps(data)
+        ' when the answer lands. A failure clears the
+        ' gate, so the next sheet open asks again instead
+        ' of the section vanishing for the player's life.
+        if outcome = "success"
+            m.hlsCaps = pbParseHlsCaps(data)
+        else
+            m.hlsCapsLoaded = false
+        end if
         if m.panel = "tracks"
             buildPanelRows()
             paintPanel()
@@ -1444,8 +1507,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         return
     end if
     if tag = "hlsstart"
-        if seq <> m.attempt then return
-        onHlsStart(outcome, data)
+        ' no m.attempt gate: the call carries its own
+        ' seq, and a start the player has moved past
+        ' still has to be answered for — its session
+        ' exists server-side (onHlsStart deletes it)
+        onHlsStart(outcome, data, seq)
         return
     end if
     if tag = "hlsprobe"
@@ -1661,8 +1727,21 @@ sub onTick()
     ' the live playlist wait's next probe, on its spacing
     lw = m.liveWait
     if lw <> invalid and not lw.inFlight and now >= lw.nextMs then fireLiveProbe()
-    ' an HLS quality playlist's next probe, on its spacing
+    ' an HLS quality playlist's next probe, on its
+    ' spacing; a probe whose ApiTask never answers
+    ' counts as a failed try after 4 s, so the sequence
+    ' can never stick on inFlight forever
     hp = m.hlsProbe
+    if hp <> invalid and hp.inFlight and now - hp.firedMs > 4000&
+        hp.inFlight = false
+        if hp.tries >= 20
+            m.hlsProbe = invalid
+            loadHlsPlaylist(hp.absUrl)
+            hp = invalid
+        else
+            hp.nextMs = now + 200&
+        end if
+    end if
     if hp <> invalid and not hp.inFlight and now >= hp.nextMs then fireHlsProbe()
     ' a scrub preview commits once, 750 ms after the
     ' last press
@@ -1740,6 +1819,10 @@ sub onTick()
         updateSkipState(now)
     else
         paintAudioChip()
+        ' the sleep chip's countdown text moves once a
+        ' second; the face repaints when it does (the
+        ' chip rides paintAudioFace)
+        if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
     end if
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
         m.centerLabel.visible = false
@@ -2419,15 +2502,17 @@ end sub
 sub showHud(b as boolean)
     if not b and m.preview <> invalid then commitPreview()
     if not b then m.popup = ""
+    wasHud = m.hud
     m.hud = b
     m.hudGroup.visible = b
     if b
         m.hudTimer.control = "stop"
         m.hudTimer.control = "start"
-        ' the deck's first focus is play/pause (the
-        ' overlay's initial focus), not wherever the
-        ' buttons were left
-        if m.zone = "buttons"
+        ' a reopen always lands the deck's focus on
+        ' play/pause (the overlay's initial focus),
+        ' whatever zone it hid in; a poke while the deck
+        ' is already up leaves the focus where it is
+        if not wasHud
             btns = currentButtons()
             for i = 0 to btns.Count() - 1
                 if btns[i].id = "playpause" then m.btnIdx = i
@@ -2470,6 +2555,22 @@ end sub
 ' and "Ends at". The timeline and transport paint into
 ' their own groups over it.
 sub paintHudBase()
+    ' change gate (the bufKey pattern): the deck's
+    ' fixed chrome is decided by the item, its live /
+    ' conversion badges, the next item's pill and the
+    ' Ends-at minute — none of which move per tick
+    key = ""
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        key = gateItem.itemType + ":" + gateItem.itemId
+        if gateItem.isLiveGuide or gateItem.itemType = "live_tv" then key = key + "|live" + iplIntStr(gateItem.channelNumber)
+        if onConversion() or m.playKind = "hls" then key = key + "|tc"
+        gnxt = nextVideoItem()
+        if gnxt <> invalid and not gateItem.isLiveGuide then key = key + "|next:" + gnxt.title
+        if m.durMs > 0& and not gateItem.isLiveGuide then key = key + "|" + endsAtText()
+    end if
+    if key = m.deckKey then return
+    m.deckKey = key
     group = m.deckBase
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
@@ -2524,6 +2625,7 @@ function endsAtText() as string
     dt = CreateObject("roDateTime")
     target = CreateObject("roDateTime")
     target.fromSeconds(dt.asSeconds() + int(remainMs \ 1000&))
+    target.toLocalTime()
     h = target.getHours()
     ampm = "AM"
     if h >= 12 then ampm = "PM"
@@ -2548,6 +2650,38 @@ end function
 ' over it carries the trickplay tile (or just the time
 ' chip when the server has no trickplay).
 sub paintTimeline()
+    ' change gate (the bufKey pattern): rebuild only
+    ' when a painted input moves — the position or
+    ' buffered second, the chapter / marker sets, the
+    ' preview target, the focus ring, or the wave's
+    ' phase (bucketed at 350 ms, so the wave still
+    ' animates); paused and still, it paints once
+    key = ""
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        focBit = "0"
+        if m.zone = "seek" then focBit = "1"
+        playBit = "0"
+        if m.playing then playBit = "1"
+        bufSec = -1
+        if m.video.hasField("bufferedPosition")
+            bpv = m.video.bufferedPosition
+            if bpv <> invalid then bufSec = int(bpv)
+        end if
+        chapSig = iplIntStr(m.chapters.Count())
+        if m.chapters.Count() > 0 then chapSig = chapSig + ":" + iplIntStr(int(m.chapters[0].startMs)) + ":" + iplIntStr(int(m.chapters[m.chapters.Count() - 1].startMs))
+        markSig = iplIntStr(m.markers.Count())
+        if m.markers.Count() > 0 then markSig = markSig + ":" + iplIntStr(int(m.markers[0].startMs)) + ":" + iplIntStr(int(m.markers[m.markers.Count() - 1].startMs))
+        prevSec = -1
+        if m.preview <> invalid then prevSec = int(m.preview.targetMs \ 1000&)
+        phaseBucket = -1
+        if m.playing and m.hud then phaseBucket = int((psNowMs() mod 1400&) \ 350&)
+        key = gateItem.itemType + ":" + gateItem.itemId + "|" + hudBit + "|" + iplIntStr(int(m.posMs \ 1000&)) + "|" + iplIntStr(bufSec) + "|" + iplIntStr(int(m.durMs \ 1000&)) + "|" + playBit + "|" + focBit + "|" + chapSig + "|" + markSig + "|" + iplIntStr(prevSec) + "|" + iplIntStr(phaseBucket) + "|" + m.theme.accent + m.theme.accent_light + m.theme.accent_neon
+    end if
+    if key = m.timelineKey then return
+    m.timelineKey = key
     group = m.deckTimeline
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
@@ -2656,8 +2790,8 @@ sub paintTimeline()
     ' a scrub preview: the stretch line, the target ring,
     ' the bubble
     if previewing
-        targetX = trackX + int((shownMs / dur) * trackW)
-        if dur <= 0& then targetX = playedX
+        targetX = playedX
+        if dur > 0& then targetX = trackX + int((shownMs / dur) * trackW)
         lx0 = playedX
         lx1 = targetX
         if lx1 < lx0
@@ -2726,7 +2860,10 @@ sub paintScrubBubble(group as object, targetX as integer, targetMs as longintege
         scaleF = 400.0 / m.trickplay.tileW
         poster.width = int(m.trickplay.tileW * m.trickplay.cols * scaleF)
         poster.height = int(m.trickplay.tileH * m.trickplay.rows * scaleF)
-        poster.translation = [-tile.col * 400, -tile.row * 225]
+        ' a tile displays 400 wide; its height follows
+        ' the manifest's own tile shape, not a 16:9 guess
+        tileDispH = int(m.trickplay.tileH * scaleF)
+        poster.translation = [-tile.col * 400, -tile.row * tileDispH]
         poster.loadDisplayMode = "scaleToFit"
         rkArt(poster, m.baseUrl + pbTrickplaySpritePath(item.itemType, item.itemId, tile.sprite))
         mg.appendChild(poster)
@@ -3074,6 +3211,7 @@ sub paintAudioFace()
     if q <> "" then cx = cx + drawInfoChip(group, cx, 96, q, false) + 12
     cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
     st = sleepChipText()
+    m.sleepChipKey = st
     if st <> "" then drawInfoChip(group, cx, 96, st, true)
     ' the title block
     group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
@@ -3208,11 +3346,26 @@ end function
 ' thumbnail, the AccentLight eyebrow, and the Play-now
 ' pill. OK on it plays now (pressUpNext).
 sub paintUpNextCard()
+    st = upNextState()
+    ' change gate (the buffering card's bufKey pattern):
+    ' the card's inputs are its show state, the next
+    ' item, the countdown second, the deck's lift and
+    ' its popup focus — a rebuild on any other tick
+    ' would refetch the thumbnail Poster for nothing
+    key = "off"
+    if st.show and st.nxt <> invalid
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        focBit = "0"
+        if m.popup = "upnext" then focBit = "1"
+        key = st.nxt.itemType + ":" + st.nxt.itemId + "|" + st.nxt.title + "|" + st.nxt.artwork + "|" + iplIntStr(st.secondsLeft) + "|" + hudBit + "|" + focBit
+    end if
+    if key = m.upNextKey then return
+    m.upNextKey = key
     group = m.upNextGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    st = upNextState()
     if not st.show or st.nxt = invalid
         m.upNextGroup.visible = false
         if m.popup = "upnext" then m.popup = ""
@@ -3249,16 +3402,30 @@ end sub
 ' lifted over the deck while the HUD is up; focused
 ' through the popup chain it turns white.
 sub paintChip()
+    item = m.cur
+    if item = invalid or not item.isVideo
+        m.chipShown = false
+        m.chipKey = ""
+        return
+    end if
+    show = pbChipLive(item.resumedFromMs, m.posMs)
+    ' change gate (the bufKey pattern): the chip's
+    ' inputs are its liveness, the point it names, the
+    ' deck's lift and its popup focus — the position
+    ' moving alone never repaints it
+    showBit = "0"
+    if show then showBit = "1"
+    hudBit = "0"
+    if m.hud then hudBit = "1"
+    focBit = "0"
+    if m.popup = "chip" then focBit = "1"
+    key = item.itemType + ":" + item.itemId + "|" + iplIntStr(int(item.resumedFromMs \ 1000&)) + "|" + showBit + "|" + hudBit + "|" + focBit
+    if key = m.chipKey then return
+    m.chipKey = key
     group = m.chipGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    item = m.cur
-    if item = invalid or not item.isVideo
-        m.chipShown = false
-        return
-    end if
-    show = pbChipLive(item.resumedFromMs, m.posMs)
     m.chipShown = show
     if not show
         if m.popup = "chip" then m.popup = ""
@@ -3305,6 +3472,39 @@ end function
 ' holds the popup focus; an armed auto-skip sweeps
 ' white 0.22 across it over its 3 s.
 sub paintSkip()
+    ' change gate (the bufKey pattern): what's painted
+    ' is decided by the undo / offer state, the popup
+    ' focus, the deck's lift and the auto-skip sweep —
+    ' the sweep quantized to twentieths, so its fill
+    ' still animates without a rebuild on every tick
+    key = "x"
+    gateItem = m.cur
+    if gateItem <> invalid and gateItem.isVideo
+        hudBit = "0"
+        if m.hud then hudBit = "1"
+        if m.undoSkip <> invalid
+            focBit = "0"
+            if m.popup = "undo" then focBit = "1"
+            key = "undo|" + m.undoSkip.skip.key + "|" + focBit + "|" + hudBit
+        else
+            gsk = currentSkipOffer()
+            if gsk = invalid or skipModeOf(gsk) = "never"
+                key = "none"
+            else
+                focBit = "0"
+                if m.popup = "skip" then focBit = "1"
+                sweepBucket = -1
+                if m.autoSkip <> invalid and m.autoSkip.key = gsk.key
+                    sweepBucket = int((1.0 - (m.autoSkip.atMs - psNowMs()) / 3000.0) * 20.0)
+                    if sweepBucket < 0 then sweepBucket = 0
+                    if sweepBucket > 20 then sweepBucket = 20
+                end if
+                key = "skip|" + gsk.key + "|" + focBit + "|" + hudBit + "|" + iplIntStr(sweepBucket)
+            end if
+        end if
+    end if
+    if key = m.skipKey then return
+    m.skipKey = key
     group = m.skipGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
@@ -3381,13 +3581,16 @@ sub pressUndo()
 end sub
 
 ' The tick's skip bookkeeping: arm an auto-skip when an
-' auto span is entered (never for the first video of
-' the run), fire it when its 3 s sweep ends, expire
-' undos.
+' auto span is entered, fire it when its 3 s sweep
+' ends, expire undos. The first-video exemption is
+' Android's own (VideoSkipButton.kt:83): it covers the
+' INTRO kind only, while the run's started count is
+' still <= 1 — recap and credits auto-skip from the
+' first video when their setting says auto.
 sub updateSkipState(now as longinteger)
     sk = currentSkipOffer()
     if sk <> invalid
-        if skipModeOf(sk) = "auto" and m.videosStarted > 1 and not m.skippedSpans.DoesExist(sk.key)
+        if skipModeOf(sk) = "auto" and not m.skippedSpans.DoesExist(sk.key) and not (sk.kind = "intro" and m.videosStarted <= 1)
             if m.autoSkip = invalid or m.autoSkip.key <> sk.key
                 m.autoSkip = { key: sk.key, atMs: now + 3000& }
             else if now >= m.autoSkip.atMs
@@ -3526,10 +3729,12 @@ sub paintBuffering()
 end sub
 
 ' The error card's pills: Retry always; Transcode only
-' when direct-playing something the answer can convert.
+' when direct-playing something the answer can convert
+' — offered exactly when its activation can perform:
+' a fallback not yet spent, or a converter address.
 function errorPills() as object
     out = [{ id: "retry", label: "Retry" }]
-    if not onConversion() and m.playKind <> "hls" and (m.fallbackUrl <> "" or m.transcodeUrl <> "")
+    if not onConversion() and m.playKind <> "hls" and ((m.fallbackUrl <> "" and not m.fallbackUsed) or m.transcodeUrl <> "")
         out.Push({ id: "transcode", label: "Transcode" })
     end if
     out.Push({ id: "close", label: "Close" })
@@ -3731,6 +3936,13 @@ sub openPanel(kind as string)
         m.versionsLoading = true
         fireApi("versions", "get", pbVersionsPath(m.cur.itemType, m.cur.itemId), "", m.attempt)
     end if
+    ' the HLS capabilities retry rides the sheet opening
+    ' too, when an earlier fetch failed (the answer's
+    ' handler clears the gate on failure)
+    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.hlsCapsLoaded
+        m.hlsCapsLoaded = true
+        fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
+    end if
 end sub
 
 sub closePanel()
@@ -3812,7 +4024,11 @@ sub buildPanelRows()
             if m.hlsCaps <> invalid and m.hlsCaps.has
                 rows.Push({ kind: "header", label: "Video quality", value: "" })
                 sel = "  "
-                if m.hls = invalid then sel = "• "
+                ' the bullet marks what's actually
+                ' playing: with no session running that
+                ' is the Direct row — unless a conversion
+                ' is playing, which is no row's pick
+                if m.hls = invalid and not onConversion() then sel = "• "
                 rows.Push({ kind: "quality", qid: "direct", label: sel + "Direct Play (Original)", value: "" })
                 for each q in m.hlsCaps.qualities
                     sel = "  "
