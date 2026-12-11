@@ -149,6 +149,9 @@ MASKS = (
     # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
     # disc (164 dp) — full circles, radius = half the side
     (136, 136, 68), (276, 276, 138), (292, 292, 146), (300, 300, 150), (328, 328, 164),
+    # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
+    # the up-next card thumbnail (150 dp 16:9, r 8 dp)
+    (800, 800, 40), (300, 169, 16),
 )
 
 
@@ -207,6 +210,11 @@ def gradients():
     gradient([(0, 0), (1, 1)], False, out("images", "ui", "grad_v.png"))
     # eased scrim (smoothstep), for text over art
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], False, out("images", "ui", "grad_v_ease.png"))
+    # the tv player's deck scrim (VideoPlayerOverlay's stops: transparent
+    # -> .72 @ .28 -> .90 @ .65 -> .96 at the bottom) and its top vignette
+    # (black .55 -> transparent)
+    gradient([(0, 0), (.28, .72), (.65, .90), (1, .96)], False, out("images", "ui", "grad_deck.png"))
+    gradient([(0, .55), (1, 0)], False, out("images", "ui", "grad_vignette.png"))
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], True, out("images", "ui", "grad_h_ease.png"))
     # ProfilePicker's focused-tile glow: a radial falloff, white alpha
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
