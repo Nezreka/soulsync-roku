@@ -359,7 +359,7 @@ sub onDataDone(event as object)
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid then task = m.dataTask
     if task = invalid then return
-    if task <> m.dataTask
+    if not rkSameNode(task, m.dataTask)
         ' A superseded build (a reset stopped tracking it):
         ' drop it without applying anything.
         m.top.removeChild(task)

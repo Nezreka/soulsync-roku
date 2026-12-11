@@ -1068,7 +1068,7 @@ sub onDetailBuildDone(event as object)
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid then task = m.buildTask
     if task = invalid then return
-    if task <> m.buildTask
+    if not rkSameNode(task, m.buildTask)
         ' A superseded build (a reset stopped tracking
         ' it): drop it without applying anything.
         m.top.removeChild(task)

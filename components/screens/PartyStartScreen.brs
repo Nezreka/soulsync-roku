@@ -269,7 +269,7 @@ sub onDecodeDone(event as object)
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid then task = m.decodeTask
     if task = invalid then return
-    if task <> m.decodeTask
+    if not rkSameNode(task, m.decodeTask)
         ' A superseded decode (a reset stopped tracking
         ' it): drop it without applying anything.
         m.top.removeChild(task)

@@ -745,9 +745,14 @@ sub startBuild(preserveFocus as boolean)
     m.top.appendChild(task)
     task.observeField("done", "onBuildDone")
     task.base = m.baseUrl
-    task.catalogData = m.pendingCatalogData
-    task.catalogIn = m.catalog
-    task.copiesIn = m.copies
+    ' each assocarray field set is a full deep copy: send the raw
+    ' catalog when it changed, else the decoded one, never both
+    if m.pendingCatalogData <> invalid
+        task.catalogData = m.pendingCatalogData
+    else
+        if m.catalog <> invalid then task.catalogIn = m.catalog
+        if m.copies <> invalid then task.copiesIn = m.copies
+    end if
     task.layout = m.layout
     task.continueItems = m.continueItems
     task.watchlist = m.watchlist
@@ -771,7 +776,7 @@ sub onBuildDone(event as object)
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid then task = m.buildTask
     if task = invalid then return
-    if task <> m.buildTask
+    if not rkSameNode(task, m.buildTask)
         ' A superseded build (a reset stopped tracking it):
         ' drop it without applying anything.
         m.top.removeChild(task)
@@ -780,10 +785,13 @@ sub onBuildDone(event as object)
     m.buildTask = invalid
     m.top.removeChild(task)
     if m.revoked then return
-    if task.catalogOut <> invalid
-        m.catalog = task.catalogOut
+    ' one read per field: each read deep-copies the whole catalog
+    cat = task.catalogOut
+    if cat <> invalid and cat.Count() > 0
+        m.catalog = cat
         m.copies = task.copiesOut
     end if
+    cat = invalid
     if m.buildHadData
         m.buildHadData = false
         publishLibraries()

@@ -2326,15 +2326,53 @@ function hmSortScoredDesc(items as object) as object
     end for
     n = out.Count()
     if n < 2 then return out
-    for i = 1 to n - 1
-        tmp = out[i]
-        j = i
-        while j > 0 and out[j - 1].score < tmp.score
-            out[j] = out[j - 1]
-            j = j - 1
-        end while
-        out[j] = tmp
+    ' bottom-up merge sort, highest score first, ties keep their
+    ' input order. the old insertion sort was n^2 and ran for tens
+    ' of seconds on a real library after the catalog landed (Dec 11
+    ' 2026). not SortBy: the brs harness's SortBy is not stable, so
+    ' the tests and the device would disagree on ties.
+    buf = []
+    for i = 0 to n - 1
+        buf.Push(invalid)
     end for
+    width = 1
+    while width < n
+        lo = 0
+        while lo < n
+            midIdx = lo + width
+            if midIdx > n then midIdx = n
+            hi = lo + 2 * width
+            if hi > n then hi = n
+            a = lo
+            b = midIdx
+            k = lo
+            while a < midIdx and b < hi
+                if out[b].score > out[a].score
+                    buf[k] = out[b]
+                    b = b + 1
+                else
+                    buf[k] = out[a]
+                    a = a + 1
+                end if
+                k = k + 1
+            end while
+            while a < midIdx
+                buf[k] = out[a]
+                a = a + 1
+                k = k + 1
+            end while
+            while b < hi
+                buf[k] = out[b]
+                b = b + 1
+                k = k + 1
+            end while
+            lo = hi
+        end while
+        tmp = out
+        out = buf
+        buf = tmp
+        width = width * 2
+    end while
     return out
 end function
 

@@ -8,14 +8,26 @@ sub init()
 end sub
 
 sub runTask()
-    catalog = m.top.catalogIn
-    copies = m.top.copiesIn
-    if m.top.catalogData <> invalid
+    ' Every read of an assocarray field is a full deep copy, and a
+    ' real catalog is tens of MB: read each big field ONCE, and only
+    ' the one this build needs (two reads per field plus the unused
+    ' catalogIn put Home over the channel memory limit on a real
+    ' library, EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026).
+    decoded = false
+    data = m.top.catalogData
+    if data <> invalid and data.Count() > 0
         ' The catalog changed: decode and group it here, once.
         ' (HomeScreen used to decode on the render thread in
         ' onApiResult AND again in finishLoad.)
-        catalog = hmDecodeCatalog(m.top.catalogData)
+        catalog = hmDecodeCatalog(data)
+        data = invalid
+        m.top.catalogData = {}
         copies = hmBuildCopies(catalog)
+        decoded = true
+    else
+        data = invalid
+        catalog = m.top.catalogIn
+        copies = m.top.copiesIn
     end if
     ctx = {
         base: m.top.base, catalog: catalog, copies: copies,
@@ -25,8 +37,15 @@ sub runTask()
         month0: m.top.month0, dayOfMonth: m.top.dayOfMonth
     }
     shelves = hmBuildShelves(m.top.layout, ctx)
-    m.top.catalogOut = catalog
-    m.top.copiesOut = copies
+    ' hand the catalog back only when this build decoded it: the
+    ' screen already holds the one it passed in
+    if decoded
+        ctx = invalid
+        m.top.catalogOut = catalog
+        catalog = invalid
+        m.top.copiesOut = copies
+        copies = invalid
+    end if
     m.top.shelves = shelves
     m.top.done = true
 end sub
