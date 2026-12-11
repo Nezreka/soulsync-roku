@@ -149,6 +149,9 @@ MASKS = (
     # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
     # disc (164 dp) — full circles, radius = half the side
     (136, 136, 68), (276, 276, 138), (292, 292, 146), (300, 300, 150), (328, 328, 164),
+    # the guide (GuideScreen): channel mosaic tile (36 dp, r 7) and the
+    # preview panel's backdrop art (full panel, r 14)
+    (72, 72, 14), (1864, 296, 28),
 )
 
 
