@@ -1346,8 +1346,11 @@ function msLabel(text as string, x as integer, y as integer, w as integer, size 
     lbl.text = text
     lbl.translation = [x, y]
     lbl.width = w
-    lbl.height = size + 12
     lbl.font = msFontFor(size, bold)
+    ' the box from the font roku actually draws (a 20 is a 36pt system
+    ' font): a label shorter than its line draws nothing at all
+    lbl.height = size + 12
+    if lbl.font <> invalid and lbl.font.size > size then lbl.height = lbl.font.size + 12
     lbl.color = color
     lbl.horizAlign = align
     lbl.vertAlign = "center"
@@ -1392,16 +1395,16 @@ sub fireProfileTask(tag as string, op as string, path as string, body as string)
     task.operation = op
     task.path = path
     task.body = body
-    task.observeField("state", "onProfileTaskState")
+    task.observeField("outcome", "onProfileTaskState")
     m.pfTasks[tag] = task
-    task.callFunc("startTask")
+    task.control = "RUN"
 end sub
 
 sub onProfileTaskState(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid then return
-    if task.state <> "done" then return
+    if task.outcome = "" then return
     tag = task.tag
     epoch = task.epoch
     outcome = task.outcome

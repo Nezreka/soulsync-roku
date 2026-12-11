@@ -43,6 +43,16 @@ sub runTaskBody()
     path = m.top.path
     if left(path, 1) <> "/" then path = "/" + path
     result = apiHttp(op, base + path, m.top.body, token)
+    ' one line per call on the debug console: the path without its query
+    ' (queries can carry search text), the status. never the token
+    shown = path
+    q = instr(1, shown, "?")
+    if q > 0 then shown = left(shown, q - 1)
+    if result = invalid
+        print "[api] "; ucase(op); " "; shown; " -> no answer"
+    else
+        print "[api] "; ucase(op); " "; shown; " -> "; result.code
+    end if
     if result = invalid
         m.pendingOutcome = "unreachable"
         return

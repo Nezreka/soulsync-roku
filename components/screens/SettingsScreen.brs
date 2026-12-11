@@ -206,7 +206,7 @@ sub fireApi(tag as string, op as string, path as string, body as string)
     for each t in m.tasks
         if t.tag = tag
             t.epoch = -1
-            t.callFunc("stopTask")
+            t.control = "stop"
         end if
     end for
     task = CreateObject("roSGNode", "ApiTask")
@@ -217,14 +217,14 @@ sub fireApi(tag as string, op as string, path as string, body as string)
     task.operation = op
     task.path = path
     task.body = body
-    task.observeField("state", "onTaskState")
+    task.observeField("outcome", "onTaskState")
     m.tasks.Push(task)
-    task.callFunc("startTask")
+    task.control = "RUN"
 end sub
 
 sub onTaskState(event as object)
     task = event.getRoSGNode()
-    if task.state <> "done" then return
+    if task.outcome = "" then return
     if task.epoch < m.visitBase or task.epoch = -1 then return
     tag = task.tag
     if tag = "settings" then settleSettings(task)
@@ -317,8 +317,11 @@ function ssLabel(text as string, x as integer, y as integer, w as integer, size 
     lbl.text = text
     lbl.translation = [x, y]
     lbl.width = w
-    lbl.height = size + 10
     lbl.font = ssFontFor(size, bold)
+    ' the box from the font roku actually draws: shorter than its line,
+    ' a label draws nothing
+    lbl.height = size + 10
+    if lbl.font <> invalid and lbl.font.size > size then lbl.height = lbl.font.size + 10
     lbl.color = color
     lbl.horizAlign = align
     lbl.vertAlign = "center"
