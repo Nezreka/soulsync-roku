@@ -18,6 +18,11 @@
     <!-- guest profiles: accepted; the utility pages read
          it only where Android does (nothing this milestone) -->
     <field id="guestFlag" type="boolean" value="false" />
+    <!-- the shell's sidebar rail state (mirrors the Sidebar
+         model's railHidden): the guide reserves PlayerShell's
+         tvContentStartPadding gutter while the rail shows so
+         the collapsed pill never covers the channel column -->
+    <field id="railHidden" type="boolean" value="false" onChange="onRailHiddenChanged" />
     <!-- a 401 with a revocation marker on any call: the shell unpairs -->
     <field id="deviceRevoked" type="boolean" value="false" />
     <!-- activations for the shell: the utRouteFor /
@@ -81,14 +86,23 @@
          inside is built by the .brs (gd* functions). -->
     <Group id="guideGroup" translation="[-300,0]" visible="false">
       <Rectangle id="gdBg" width="1920" height="1080" color="0x07070AFF" />
-      <Group id="gdHeadGroup" />
-      <Group id="gdPanelGroup" />
-      <Group id="gdBrowseGroup" />
-      <Group id="gdRulerGroup" />
-      <Group id="gdGridClip" clippingRect="[0,0,1920,1080]">
-        <Group id="gdColumnGroup" />
+      <!-- gdContentGroup carries the rail gutter (the .brs
+           sets its x from utGuideGutter): every gd builder
+           draws in content coordinates and the focus records
+           carry the same offset, so the whole grid — header,
+           ruler, pinned channel column — clears the shell's
+           collapsed sidebar pill exactly like Android's
+           padded scaffold. gdBg stays full-frame. -->
+      <Group id="gdContentGroup">
+        <Group id="gdHeadGroup" />
+        <Group id="gdPanelGroup" />
+        <Group id="gdBrowseGroup" />
+        <Group id="gdRulerGroup" />
+        <Group id="gdGridClip" clippingRect="[0,0,1920,1080]">
+          <Group id="gdColumnGroup" />
+        </Group>
+        <Group id="gdMsgGroup" />
       </Group>
-      <Group id="gdMsgGroup" />
       <Group id="gdLoadGroup" visible="false">
         <BusySpinner id="gdSpinner" translation="[912,452]" />
         <Label id="gdLoadLabel" translation="[660,564]" width="600" height="34" horizAlign="center" color="0x9AA0AAFF" text="Tuning channels…" />

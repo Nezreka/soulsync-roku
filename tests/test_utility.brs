@@ -486,6 +486,12 @@ sub main()
     hand2 = utGuideVideoHandOff("http://x", vchan, vprogs[0], 500&)
     tuEq("video hand-off before start no resume", hand2.primary.resumeMs, 0&)
 
+    ' the guide gutter (PlayerShell's tvContentStartPadding):
+    ' the rail showing reserves 68dp = 136px so the collapsed
+    ' pill never covers the channel column; hidden reserves 0
+    tuEq("guide gutter rail shown", utGuideGutter(false), 136)
+    tuEq("guide gutter rail hidden", utGuideGutter(true), 0)
+
     st = tuState()
     print "UTILITY TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub

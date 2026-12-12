@@ -566,6 +566,13 @@ sub applySidebarModel()
         railHidden: m.railHidden,
         current: m.currentDest
     }
+    ' the guide reserves the rail's gutter itself
+    ' (PlayerShell's content padding): push the same
+    ' state to the utility screen, base or stacked
+    if m.baseUtility <> invalid then m.baseUtility.railHidden = m.railHidden
+    for each entry in m.screenStack
+        if entry.node.subtype() = "UtilityScreen" then entry.node.railHidden = m.railHidden
+    end for
 end sub
 
 sub onOwnPageLibraries()

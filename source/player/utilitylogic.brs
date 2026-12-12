@@ -344,6 +344,18 @@ function utGuideWindowEndSec(windowStartSec as longinteger) as longinteger
     return windowStartSec + 14400&
 end function
 
+' the guide's left gutter: PlayerShell pads every TV
+' page's content by tvContentStartPadding (68dp) while
+' the sidebar rail is shown, so the collapsed pill
+' (46dp wide at a 12dp start margin) floats in reserved
+' space and never covers content — the guide's pinned
+' channel column included. A hidden rail reserves
+' nothing. 68dp at the house x2 scale = 136px.
+function utGuideGutter(railHidden as boolean) as integer
+    if railHidden then return 0
+    return 136
+end function
+
 function utResolveServerPath(base as string, path as string) as string
     ' PlayerApiClient.resolveServerPath: an absolute
     ' http(s) URL passes untouched; anything else joins

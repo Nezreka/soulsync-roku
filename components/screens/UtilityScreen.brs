@@ -58,6 +58,7 @@ sub init()
     m.titleLabel = m.top.findNode("titleLabel")
     m.metaLabel = m.top.findNode("metaLabel")
     m.guideGroup = m.top.findNode("guideGroup")
+    m.gdContentGroup = m.top.findNode("gdContentGroup")
     m.gdBg = m.top.findNode("gdBg")
     m.gdHeadGroup = m.top.findNode("gdHeadGroup")
     m.gdPanelGroup = m.top.findNode("gdPanelGroup")
@@ -251,6 +252,11 @@ sub resetUtilityState()
     m.guideQuery = ""
     m.gdChrome = false
     m.gdBuilt = false
+    ' the rail gutter (utGuideGutter): the shell boots
+    ' with the rail shown, so the guide starts padded;
+    ' onRailHiddenChanged keeps it in step
+    m.gdGutter = utGuideGutter(false)
+    if m.gdContentGroup <> invalid then m.gdContentGroup.translation = [m.gdGutter, 0]
     m.gdFocusables = []
     m.gdChromeF = []
     m.gdFocus = invalid
@@ -1657,12 +1663,29 @@ function gdShell(parent as object, x as integer, y as integer, w as integer, h a
 end function
 
 sub gdReg(list as object, shell as object, key as string, kind as string, zone as string, x as integer, y as integer, w as integer, h as integer, data as dynamic)
+    ' records carry FRAME x (content x + the rail
+    ' gutter): gdContentGroup draws shifted by the same
+    ' gutter, so the focus/scroll math works in the one
+    ' frame space the shell sees
+    fx = x + m.gdGutter
     list.Push({
         node: shell.group, wash: shell.wash, ring: shell.ring,
         key: key, kind: kind, zone: zone,
-        x: x, y: y, w: w, h: h, cx: x + w / 2.0, cy: y + h / 2.0,
+        x: fx, y: y, w: w, h: h, cx: fx + w / 2.0, cy: y + h / 2.0,
         data: data, fill: invalid, border: invalid, bar: invalid, titleLbl: invalid
     })
+end sub
+
+' the shell's rail state landed (the railHidden field):
+' re-derive the gutter and rebuild the guide in place
+' when it is the live mode — PlayerShell animates the
+' same padding change on Android
+sub onRailHiddenChanged()
+    g = utGuideGutter(m.top.railHidden)
+    if g = m.gdGutter then return
+    m.gdGutter = g
+    if m.gdContentGroup <> invalid then m.gdContentGroup.translation = [g, 0]
+    if m.mode = "guide" and m.gdBuilt then gdBuildView()
 end sub
 
 function gdFindKey(list as object, key as string) as dynamic
@@ -1712,7 +1735,8 @@ sub gdScrollToFocus(desc as object)
     if m.guideViewMode = "grid" then gdEnsureRows(m.gdVScroll)
     if desc.kind = "cell"
         hs = m.gdHScroll
-        if desc.x - hs < 256 then hs = desc.x - 256
+        colX = 256 + m.gdGutter
+        if desc.x - hs < colX then hs = desc.x - colX
         if desc.x + desc.w - hs > 1920 then hs = desc.x + desc.w - 1920
         if hs > 64 then hs = 64
         if hs < 0 then hs = 0
@@ -2135,7 +2159,7 @@ sub gdBuildView()
         gdClearGroup(m.gdRulerGroup)
         m.gdGridTop = y + 16
     end if
-    m.gdGridClip.clippingRect = [0, m.gdGridTop, 1920, 1080 - m.gdGridTop]
+    m.gdGridClip.clippingRect = [-m.gdGutter, m.gdGridTop, 1920, 1080 - m.gdGridTop]
     gdBuildColumn(result)
     m.gdBuilt = true
     if not m.gdKbOpen and not m.makeKbOpen then gdRestoreFocus()
