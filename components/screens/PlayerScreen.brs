@@ -367,6 +367,7 @@ sub init()
     m.panelIdx = 0
     ' the video More panel's state (invalid while closed)
     m.vm = invalid
+    m.vmDecodeTask = invalid
     m.vmNodes = []
     m.vmFocus = { section: 0, card: 0 }
     m.vmCardIdx = {}
@@ -816,6 +817,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.panelGroup.visible = false
     m.chapGroup.visible = false
     m.vm = invalid
+    m.vmDecodeTask = invalid
     m.vmGroup.visible = false
     ' the music More rows' surfaces die with the item
     ' too (a fresh item never inherits a report, a
@@ -2758,8 +2760,16 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
                     m.vm.title = d.title
                     m.vm.meta = pbVmMovieMeta(d)
                     m.vm.overview = d.overview
+                    ' the Cast shelf + Related rails read
+                    ' the parsed detail (cast, crew,
+                    ' studio) — keep it, and start the
+                    ' rails' fetches off its landing
+                    m.vm.detail = d
+                    m.vm.kind2 = "movie"
+                    m.vm.selfId = d.id
                     vmSeedNotes(data)
                     m.vm.detailOk = true
+                    vmKickDiscovery()
                 else
                     vmFailLoad()
                 end if
@@ -2783,6 +2793,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
                 m.vm.ctxSeason = hmIntOrDef(data.season_number, 0)
                 m.vm.ctxEpisode = hmIntOrDef(data.episode_number, 0)
                 fireApi("vmdetail", "get", "/api/video/detail/show/" + iplIntStr(sid), "", m.attempt)
+                ' the episode's extras are its show's
+                ' (loadMorePanel's fetchTitleExtras
+                ' ("show", showId))
+                fireApi("vmextras", "get", "/api/video/detail/show/" + iplIntStr(sid) + "/extras", "", m.attempt)
                 ok = true
             end if
         end if
@@ -2811,6 +2825,54 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         end if
         vmFinishLoad()
         paintVm()
+        return
+    end if
+    if tag = "vmextras"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success" and data <> invalid
+            m.vm.extras = vdParseTitleExtras(data)
+        else
+            ' Android catches a failed extras fetch to
+            ' null; the panel still settles, just with
+            ' no franchise rail and no More Like This
+            m.vm.extras = vdEmptyExtras()
+        end if
+        m.vm.extrasDone = true
+        vmKickDiscovery()
+        vmFinishLoad()
+        paintVm()
+        return
+    end if
+    if tag = "vmcatalog"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success" and data <> invalid
+            vmStartCatalogDecode(data)
+        else
+            ' a failed catalog leaves the rails to the
+            ' franchise + payload-carried ids, the way
+            ' DetailScreen's failure path settles
+            m.vm.catalogReady = true
+            vmTryDiscovery()
+        end if
+        return
+    end if
+    if tag = "vmcollections"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success" and data <> invalid
+            m.vm.collections = hmParseCollections(data)
+        end if
+        m.vm.collLanded = true
+        vmTryDiscovery()
+        return
+    end if
+    if left(tag, 9) = "vmperson:"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success" and data <> invalid
+            person = vpParsePerson(data)
+            if person <> invalid then m.vm.people[mid(tag, 10)] = person
+        end if
+        if m.vm.discPending > 0 then m.vm.discPending = m.vm.discPending - 1
+        vmTryDiscovery()
         return
     end if
     if tag = "vmmark"
@@ -7387,16 +7449,31 @@ end sub
 ' back. First focus: the current episode's card (the
 ' rail starts one card before it), else the About block.
 '
-' LEFT OUT, on the record: the panel's Cast shelf and
-' Related rails. Their only action in Android is
-' onOpen — minimize the player and navigate to a detail
-' page (PlayerShell.kt's minimizeVideo + navigateTo).
-' The port's player has no minimize and no navigation
-' out (see this screen's header: Back closes with the
-' close save; PlayerScreen declares no navigateRequest
-' and the shell's pushPlayer watches none), so those
-' rails could only be dead cards here. They join the
-' port when a minimize + navigate flow exists.
+' Cast + Related (ported with the mini-player build's
+' park + navigate path): after Comments, Android's
+' order — the Cast shelf (TvDetailCastShelf over the
+' detail's cast, take 18) and the Related rails
+' (MorePanelRelated: the owned discovery rails cut to
+' >= 2 owned, then the More Like This shelf). Their
+' picks ride the same onOpen Android wires
+' (PlayerShell.kt:1209-1212): set navigateRequest and
+' the shell parks this session (which closes the
+' panel on the way through enterPark) and pushes the
+' target page — a cast member to their person page
+' (a member with no TMDB id is a no-op, Android's
+' tmdbId?.let), a rail/similar card to its Detail
+' page, an unowned similar title to the unowned-title
+' page. The rails' data rides the panel's own load:
+' the extras fetch joins loadMorePanel's set (and
+' gates readiness like Android's), and the rails'
+' catalog / collections / featured-person fetches run
+' off the detail landing, the catalog decoded on the
+' shared CatalogDecodeTask (the render thread's
+' watchdog is why DetailScreen decodes off-thread
+' too). One nuance: Android re-runs its rails effect
+' per input, the port builds them once when every
+' input has landed; the inputs are all fetch-final,
+' so the built set is the same.
 ' Marks nuance: Android hides the add-a-mark card from
 ' guests (canMark); the player receives no guest flag,
 ' so the card always shows and a guest's POST simply
@@ -7443,7 +7520,22 @@ sub openVmPanel()
         notesLoaded: false,
         markSaved: "",
         markAtMs: 0&,
-        justLoaded: false
+        justLoaded: false,
+        detail: invalid,
+        kind2: "",
+        selfId: 0,
+        extras: invalid,
+        extrasDone: false,
+        catalog: invalid,
+        catalogReady: false,
+        collections: invalid,
+        collLanded: false,
+        people: {},
+        discPending: 0,
+        discStarted: false,
+        discBuilt: false,
+        rails: [],
+        similarCards: []
     }
     m.vmFocus = { section: 0, card: 0 }
     m.vmCardIdx = {}
@@ -7459,6 +7551,10 @@ sub openVmPanel()
     anFade(m.hudGroup, 0.0, 180.0)
     if item.itemType = "movie"
         fireApi("vmdetail", "get", "/api/video/detail/movie/" + item.itemId, "", m.attempt)
+        ' loadMorePanel's extras ride along from the
+        ' start for a movie; an episode's extras are
+        ' the SHOW's and fire when the context names it
+        fireApi("vmextras", "get", "/api/video/detail/movie/" + item.itemId + "/extras", "", m.attempt)
     else
         fireApi("vmepctx", "get", "/api/player/episode/" + item.itemId + "/context", "", m.attempt)
     end if
@@ -7471,6 +7567,13 @@ sub openVmPanel()
 end sub
 
 sub closeVmPanel()
+    ' a catalog decode still in flight dies with the
+    ' panel (its done handler also drops a task it no
+    ' longer tracks, this just doesn't wait for it)
+    if m.vmDecodeTask <> invalid
+        m.top.removeChild(m.vmDecodeTask)
+        m.vmDecodeTask = invalid
+    end if
     m.vm = invalid
     m.vmGroup.visible = false
     m.vmClosedAtMs = psNowMs()
@@ -7490,14 +7593,16 @@ sub closeVmPanel()
 end sub
 
 ' the panel's load settles: like loadMorePanel, the
-' panel is ready only when the detail AND its notes
-' have both resolved (a failed notes fetch resolves
-' with whatever the panel already holds); a detail
-' failure fails the panel at once, notes or not
+' panel is ready only when the detail, its extras AND
+' its notes have all resolved (a failed notes fetch
+' resolves with whatever the panel already holds, a
+' failed extras fetch with none — Android's catches);
+' a detail failure fails the panel at once, notes or
+' not
 sub vmFinishLoad()
     vm = m.vm
     if vm = invalid or vm.status <> "loading" then return
-    if vm.detailOk and vm.notesDone
+    if vm.detailOk and vm.notesDone and vm.extrasDone
         vm.status = "ready"
         vm.justLoaded = true
         vmSetInitialFocus()
@@ -7581,8 +7686,97 @@ sub vmFillShow(data as dynamic)
         vm.meta = pbVmJoinMeta(parts)
         vm.overview = sd.overview
     end if
+    ' the Cast shelf + Related rails read the SHOW's
+    ' parsed detail (its cast, crew, network) — the
+    ' panel's kind is "show" and its self the show,
+    ' exactly loadMorePanel's episode assembly
+    vm.detail = sd
+    vm.kind2 = "show"
+    vm.selfId = sd.id
     vmSeedNotes(data)
     vm.detailOk = true
+    vmKickDiscovery()
+end sub
+
+' the Related rails' fetches, started off the
+' detail's landing the way Android's rails effect
+' keys off the panel data: the catalog, the
+' collections, and one person fetch per featured
+' person (rememberRelatedDiscoveryRails' parallel
+' asyncs; the port's DetailScreen starts its person
+' fetches only once the catalog lands — the panel
+' fires all of them together, as Android does)
+sub vmKickDiscovery()
+    vm = m.vm
+    if vm = invalid or vm.detail = invalid or vm.discStarted then return
+    vm.discStarted = true
+    fireApi("vmcatalog", "get", "/api/player/video-catalog", "", vm.seq)
+    fireApi("vmcollections", "get", "/api/player/collections", "", vm.seq)
+    for each f in pbVmFeaturedPeople(vm.detail)
+        vm.discPending = vm.discPending + 1
+        fireApi("vmperson:" + iplIntStr(f.tmdbId), "get", "/api/video/person/" + iplIntStr(f.tmdbId), "", vm.seq)
+    end for
+end sub
+
+' the catalog decode runs on the shared task, never
+' this thread (hmDecodeCatalog on a big library
+' outlives the render watchdog — DetailScreen's
+' contract, mirrored)
+sub vmStartCatalogDecode(data as dynamic)
+    task = CreateObject("roSGNode", "CatalogDecodeTask")
+    if task = invalid
+        ' no task node: decode here as the fallback
+        ' (DetailScreen's own fallback), better than
+        ' no rails at all
+        m.vm.catalog = hmDecodeCatalog(data)
+        m.vm.catalogReady = true
+        vmTryDiscovery()
+        return
+    end if
+    m.top.appendChild(task)
+    m.vmDecodeTask = task
+    task.observeField("done", "vmOnDecodeDone")
+    task.catalogData = data
+    task.control = "RUN"
+end sub
+
+sub vmOnDecodeDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then task = m.vmDecodeTask
+    if task = invalid then return
+    if not rkSameNode(task, m.vmDecodeTask)
+        ' a superseded decode (the panel closed or
+        ' the item moved on): drop it unapplied
+        m.top.removeChild(task)
+        return
+    end if
+    m.vmDecodeTask = invalid
+    m.top.removeChild(task)
+    if m.vm = invalid then return
+    m.vm.catalog = task.catalogOut
+    m.vm.catalogReady = true
+    vmTryDiscovery()
+end sub
+
+' build the Related rails once every input has
+' landed (detail + extras + catalog + collections +
+' featured people): the owned cut of the shared
+' discovery builder over the panel-normalized
+' detail, plus the More Like This cards
+sub vmTryDiscovery()
+    vm = m.vm
+    if vm = invalid or vm.discBuilt then return
+    if vm.detail = invalid or not vm.extrasDone then return
+    if not vm.catalogReady or not vm.collLanded then return
+    if vm.discPending > 0 then return
+    vm.discBuilt = true
+    coll = invalid
+    if vm.extras <> invalid and vm.extras.hasCollection then coll = vm.extras.collection
+    rails = vdDiscoveryRails(vm.kind2, vm.selfId, pbVmPanelDetail(vm.detail, vm.kind2), coll, vm.catalog, vm.collections, vm.people, m.baseUrl)
+    vm.rails = vdOwnedDiscoveryRails(rails)
+    vm.similarCards = pbVmSimilarCards(vm.extras, vm.kind2, m.baseUrl)
+    if vm.status = "ready" then paintVm()
 end sub
 
 ' the sections in the overlay's order, with the geometry
@@ -7651,6 +7845,28 @@ function vmSections() as object
                 ccards.Push({ kind: "comment", head: head, body: n.body })
             end for
             secs.Push({ kind: "comments", header: "Comments", cards: ccards, cardW: 560, cardH: 156, gap: 28 })
+        end if
+    end if
+    ' Cast, then Related — Android's order after
+    ' Comments (TvPlayerMorePanel.kt:458, :514). The
+    ' cast rides the detail; the rails wait for the
+    ' discovery build (vmTryDiscovery).
+    if vm.detail <> invalid
+        castCards = pbVmCastCards(vm.detail.cast, m.baseUrl)
+        if castCards.Count() > 0
+            castH = 216
+            for each cc in castCards
+                if cc.character <> "" then castH = 242
+            end for
+            secs.Push({ kind: "cast", key: "cast", header: "Cast", caption: "", captionColor: "", captionSize: 12.5, cards: castCards, cardW: 208, cardH: castH, gap: 28 })
+        end if
+    end if
+    if vm.discBuilt
+        for each rail in vm.rails
+            secs.Push({ kind: "ownedrail", key: "rail-" + rail.key, header: rail.title, caption: "· In Your Library", captionColor: "0xFFFFFF85", captionSize: 12, cards: pbVmRailCards(rail), cardW: 252, cardH: 416, gap: 28 })
+        end for
+        if vm.similarCards.Count() > 0
+            secs.Push({ kind: "similar", key: "similar", header: "More Like This", caption: "· Recommended & similar", captionColor: "0xFFFFFF8C", captionSize: 12.5, cards: vm.similarCards, cardW: 252, cardH: 416, gap: 28 })
         end if
     end if
     return secs
@@ -7783,14 +7999,16 @@ sub paintVm()
     ' sections appear as their data lands (versions,
     ' chapters), which would shift a raw section
     ' index under the focus: keep the focus on its
-    ' section KIND across the rebuild instead
+    ' section identity across the rebuild instead —
+    ' its kind, or its key where a kind repeats (the
+    ' Related rails are all "ownedrail")
     if m.vmKinds.Count() > 0 and m.vmFocus.section < m.vmKinds.Count() and m.vmFocus.section < secs.Count()
         wantKind = m.vmKinds[m.vmFocus.section]
-        if secs[m.vmFocus.section].kind <> wantKind
+        if vmSectionKey(secs[m.vmFocus.section]) <> wantKind
             remap = {}
             for oi = 0 to m.vmKinds.Count() - 1
                 for nj = 0 to secs.Count() - 1
-                    if secs[nj].kind = m.vmKinds[oi] then remap[oi.toStr()] = nj
+                    if vmSectionKey(secs[nj]) = m.vmKinds[oi] then remap[oi.toStr()] = nj
                 end for
             end for
             if remap.DoesExist(m.vmFocus.section.toStr())
@@ -7802,7 +8020,7 @@ sub paintVm()
     end if
     kinds = []
     for each s2 in secs
-        kinds.Push(s2.kind)
+        kinds.Push(vmSectionKey(s2))
     end for
     m.vmKinds = kinds
     if m.vmFocus.section > secs.Count() - 1 then m.vmFocus.section = secs.Count() - 1
@@ -7837,6 +8055,15 @@ sub paintVm()
         sec = secs[si]
         if sec.header <> ""
             content.appendChild(uiLabel(sec.header, 156, sec.y, 1600, 44, 17, "bold", "0xFFFFFFFF", "left"))
+            ' the two-tone headers (the owned rails'
+            ' "· In Your Library", More Like This'
+            ' "· Recommended & similar"): the caption
+            ' rides 6 dp after the title, DetailScreen's
+            ' dtSectionTitle placement
+            if sec.DoesExist("caption") and sec.caption <> ""
+                capX = 156 + uiTextWidth(sec.header, 17, "bold") + 12
+                content.appendChild(uiLabel(sec.caption, capX, sec.y + 6, 900, 32, sec.captionSize, "regular", sec.captionColor, "left"))
+            end if
         end if
         railScroll = vmRailScroll(sec, si)
         for ci = 0 to sec.cards.Count() - 1
@@ -7861,7 +8088,85 @@ function vmPaintCard(sec as object, card as object, x as integer, y as integer, 
     if sec.kind = "episodes" then return vmPaintEpisodeCard(card, x, y, focused)
     if sec.kind = "chapters" then return vmPaintChapterCard(card, x, y, focused)
     if sec.kind = "about" then return vmPaintAboutCard(card, x, y, focused)
+    if sec.kind = "cast" then return vmPaintCastCard(card, x, y, focused)
+    if sec.kind = "ownedrail" then return vmPaintPosterCard(card, x, y, focused, false)
+    if sec.kind = "similar" then return vmPaintPosterCard(card, x, y, focused, true)
     return vmPaintNoteCard(card, x, y, focused)
+end function
+
+' a section's stable identity across paintVm
+' rebuilds: its kind, or its key when kinds repeat
+function vmSectionKey(sec as object) as string
+    if sec.DoesExist("key") then return sec.key
+    return sec.kind
+end function
+
+' a cast card (TvDetailCastShelf): the round photo
+' (86 dp), the name under it and the character under
+' that when the payload names one; focus draws the
+' white ring and the 1.06 scale Android tweens to
+' (the panel paints end states — its other cards do
+' the same). The geometry is DetailScreen's cast
+' rail cell for cell — same shelf, same numbers.
+function vmPaintCastCard(card as object, x as integer, y as integer, focused as boolean) as object
+    g = uiGroup(x, y)
+    g.focusable = true
+    if card.photo <> ""
+        art = uiArt(card.photo, 18, 0, 172, 172, 86, "")
+        g.appendChild(art.group)
+        ' a scaling group holding a MaskGroup rides
+        ' at 0.99 (the device lesson)
+        g.opacity = 0.99
+    else
+        g.appendChild(uiRound(18, 0, 172, 172, 80, "0xFFFFFF14"))
+        g.appendChild(uiIcon("person", 62, 44, 84, "0xFFFFFF66"))
+    end if
+    if focused
+        g.appendChild(uiRing(13, -5, 182, 182, 80, 5, "0xFFFFFFFF"))
+        g.scale = [1.06, 1.06]
+    end if
+    g.scaleRotateCenter = [104, 86]
+    g.appendChild(uiLabel(card.name, 0, 186, 208, 30, 12.5, "bold", "0xFFFFFFFF", "center"))
+    if card.character <> ""
+        g.appendChild(uiLabel(card.character, 0, 220, 208, 26, 11, "regular", "0xFFFFFF9E", "center"))
+    end if
+    return g
+end function
+
+' a poster card for the Related rails: the owned
+' discovery shelf's card, and the More Like This
+' shelf's with its library corner badge (green check
+' owned, amber add unowned — LibraryCornerBadge).
+' DetailScreen's poster rail paints the same card;
+' the numbers are its. An unowned title's poster
+' rides at 0.65 and its title at white 72%.
+function vmPaintPosterCard(card as object, x as integer, y as integer, focused as boolean, badge as boolean) as object
+    g = uiGroup(x, y)
+    g.focusable = true
+    art = uiArt(card.artwork, 0, 0, 252, 376, 22, m.theme.panel2)
+    if card.dim then art.poster.opacity = 0.65
+    g.appendChild(art.group)
+    if badge
+        g.appendChild(uiRound(198, 12, 42, 42, 20, "0x00000073"))
+        if card.owned
+            g.appendChild(uiRound(201, 15, 36, 36, 16, "0x22C55EFF"))
+            g.appendChild(uiIcon("check", 206, 20, 26, "0xFFFFFFFF"))
+        else
+            g.appendChild(uiRound(201, 15, 36, 36, 16, "0xF59E0BFF"))
+            g.appendChild(uiIcon("add", 205, 19, 28, "0x14110AFF"))
+        end if
+    end if
+    g.appendChild(uiRing(0, 0, 252, 376, 22, 2, "0xFFFFFF1A"))
+    if focused
+        g.appendChild(uiRing(-5, -5, 262, 386, 22, 5, "0xFFFFFFFF"))
+        g.scale = [1.06, 1.06]
+    end if
+    g.scaleRotateCenter = [126, 188]
+    g.opacity = 0.99
+    titleColor = "0xFFFFFFFF"
+    if not card.owned then titleColor = "0xFFFFFFB8"
+    g.appendChild(uiLabel(card.title, 0, 386, 252, 30, 12, "semibold", titleColor, "left"))
+    return g
 end function
 
 ' an episode card: the still (236 dp wide, r10), the
@@ -8115,6 +8420,36 @@ sub vmActivate()
     else if card.kind = "mark"
         seekToMs(pbLongOf(card.atSec * 1000.0))
         closeVmPanel()
+    else if card.kind = "person"
+        ' a cast pick opens the member's page (the
+        ' shelf's onPersonClick): a member the payload
+        ' named no TMDB id for is a no-op, Android's
+        ' tmdbId?.let. Setting navigateRequest is the
+        ' whole action — the shell parks the session
+        ' (closing this panel through enterPark) and
+        ' pushes the page, Android's onOpen wiring
+        if card.tmdbId > 0
+            m.top.navigateRequest = { destination: "PersonDetail", id: iplIntStr(card.tmdbId), season: -1, episode: -1, highlightTrackId: "", channelName: "", name: card.name }
+        end if
+    else if card.kind = "disc"
+        ' an owned rail pick opens its Detail page
+        ' (the shelf's onOpenItem, kind-routed)
+        dest = "MovieDetail"
+        if card.destKind = "show" then dest = "ShowDetail"
+        m.top.navigateRequest = { destination: dest, id: iplIntStr(card.libId), season: -1, episode: -1, highlightTrackId: "", channelName: "", name: "" }
+    else if card.kind = "extra"
+        if card.libId >= 0
+            ' an owned More Like This pick opens by
+            ' the PANEL's kind (the shelf's onOpenOwned
+            ' routes on d.kind, not the title's)
+            dest = "MovieDetail"
+            if vm.kind2 = "show" then dest = "ShowDetail"
+            m.top.navigateRequest = { destination: dest, id: iplIntStr(card.libId), season: -1, episode: -1, highlightTrackId: "", channelName: "", name: "" }
+        else
+            ' an unowned pick asks for the title
+            ' (extraTitleDestination's fall-through)
+            m.top.navigateRequest = { destination: "UnownedTitle", id: iplIntStr(card.tmdbId), kind: card.itemKind, title: card.title, year: card.yearText, subtitle: "", poster: card.artwork }
+        end if
     end if
     ' the About block and the comment cards are focus
     ' stops with no action (the overlay's empty handlers)

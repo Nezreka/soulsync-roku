@@ -2253,6 +2253,154 @@ function pbVmEpisodeMeta(ep as object, seasonNum as integer, epNum as integer, s
     return pbVmJoinMeta(parts)
 end function
 
+' ------------------------------------------------------------ video More: cast + related
+'
+' The panel's Cast shelf and Related rails
+' (TvPlayerMorePanel.kt: the cast item at :458 and
+' MorePanelRelated at :514-545, both fed by the same
+' loadMorePanel payloads the rest of the panel reads:
+' the detail's cast/crew/studio and the title extras).
+' The shaping below is pure; PlayerScreen owns the
+' fetches (extras, catalog, collections, people) and
+' the paint.
+
+' the Cast shelf's cards: TvDetailCastShelf over
+' detail.cast.take(18) (TvPlayerMorePanel.kt:462) —
+' photo resolved the way DetailScreen's cast rail
+' resolves it, tmdbId carried for the pick (0 = the
+' payload named none, and Android's click is then a
+' no-op: p.tmdbId?.let)
+function pbVmCastCards(cast as dynamic, base as string) as object
+    out = []
+    if cast = invalid or rkType(cast) <> "roArray" then return out
+    for each c in cast
+        if out.Count() >= 18 then exit for
+        if rkType(c) = "roAssociativeArray"
+            photo = ""
+            rawPhoto = ""
+            if c.DoesExist("photo") and c.photo <> invalid then rawPhoto = c.photo
+            if rawPhoto <> "" then photo = hmResolveArtwork(base, rawPhoto)
+            out.Push({ kind: "person", name: c.name, character: c.character, photo: photo, tmdbId: c.tmdbId })
+        end if
+    end for
+    return out
+end function
+
+' the panel's featured people (TvPlayerMorePanel.kt:518
+' + VideoDiscoveryAndIssues.kt:127-141): the lead is
+' the FIRST crew member whose job is Director OR
+' Creator with a TMDB id — the panel filters the union
+' where the detail pages pass a single job each — then
+' top-billed cast fills the rest, three people at most.
+' Returns [{tmdbId, name, railTitle}] with the rail
+' titles Android builds ("More from" the lead, "More
+' with" the cast) — the vdFeaturedPeople shape.
+function pbVmFeaturedPeople(detail as dynamic) as object
+    out = []
+    if detail = invalid or rkType(detail) <> "roAssociativeArray" then return out
+    seen = {}
+    if detail.DoesExist("crew") and detail.crew <> invalid
+        for each cm in detail.crew
+            if rkType(cm) = "roAssociativeArray" and cm.tmdbId > 0 and (cm.job = "Director" or cm.job = "Creator")
+                out.Push({ tmdbId: cm.tmdbId, name: cm.name, railTitle: "More from " + cm.name })
+                seen[cm.tmdbId.toStr()] = true
+                exit for
+            end if
+        end for
+    end if
+    if detail.DoesExist("cast") and detail.cast <> invalid
+        for each cm in detail.cast
+            if out.Count() >= 3 then exit for
+            if rkType(cm) = "roAssociativeArray" and cm.tmdbId > 0 and not seen.DoesExist(cm.tmdbId.toStr())
+                out.Push({ tmdbId: cm.tmdbId, name: cm.name, railTitle: "More with " + cm.name })
+                seen[cm.tmdbId.toStr()] = true
+            end if
+        end for
+    end if
+    return out
+end function
+
+' the detail copy the panel feeds vdDiscoveryRails.
+' That builder picks its lead by ONE job word (the
+' detail pages' rule: Directors for a movie, Creators
+' for a show); the panel's lead is the union pick
+' above. Rewriting the copy's crew to just that pick,
+' wearing the builder's job word, makes the builder's
+' featured list come out exactly the panel's — its
+' other inputs (cast, studio/network, tmdbId) ride
+' unchanged. No pick -> an empty crew (cast-only
+' featured, as Android).
+function pbVmPanelDetail(detail as dynamic, kind as string) as object
+    if detail = invalid or rkType(detail) <> "roAssociativeArray" then return invalid
+    out = {}
+    for each k in detail
+        out[k] = detail[k]
+    end for
+    jobWord = "Director"
+    if kind = "show" then jobWord = "Creator"
+    crew = []
+    featured = pbVmFeaturedPeople(detail)
+    if featured.Count() > 0
+        lead = featured[0]
+        ' the lead is only a crew pick when a crew
+        ' member actually holds the id (a cast member
+        ' can never be featured[0] — the cast fill
+        ' starts after the crew scan — but check
+        ' anyway so the rewrite stays honest)
+        crewList = []
+        if detail.DoesExist("crew") and detail.crew <> invalid then crewList = detail.crew
+        for each cm in crewList
+            if rkType(cm) = "roAssociativeArray" and cm.tmdbId = lead.tmdbId and (cm.job = "Director" or cm.job = "Creator")
+                crew.Push({ name: cm.name, job: jobWord, tmdbId: cm.tmdbId, photo: cm.photo })
+                exit for
+            end if
+        end for
+    end if
+    out.crew = crew
+    return out
+end function
+
+' one owned rail's cards for the panel: the rail items
+' out of vdOwnedDiscoveryRails, in the poster-card
+' shape the panel paints (all owned by construction —
+' the >= 2 owned cut already ran)
+function pbVmRailCards(rail as object) as object
+    out = []
+    if rail = invalid or not rail.DoesExist("items") then return out
+    for each it in rail.items
+        out.Push({ kind: "disc", destKind: it.kind, libId: it.libraryId, title: it.title, artwork: it.artwork, owned: true, dim: false })
+    end for
+    return out
+end function
+
+' the "More Like This" cards: vdSimilarList's merged
+' recommendations + similar (dedupe by TMDB id, take
+' 18), shaped for TvDetailExtraTitlesShelf as the
+' panel calls it (TvPlayerMorePanel.kt:537-544) —
+' an owned title's art is the PANEL item's kind of
+' poster (shelf kind = d.kind), an unowned title
+' resolves its raw poster and paints dimmed under
+' the amber badge
+function pbVmSimilarCards(extras as dynamic, panelKind as string, base as string) as object
+    out = []
+    if extras = invalid then return out
+    for each t in vdSimilarList(extras)
+        owned = t.libraryId >= 0
+        art = ""
+        if owned
+            if panelKind = "movie"
+                art = hmMoviePosterW(base, t.libraryId, 500)
+            else
+                art = hmShowPosterW(base, t.libraryId, 500)
+            end if
+        else
+            art = hmResolveArtwork(base, t.poster)
+        end if
+        out.Push({ kind: "extra", tmdbId: t.tmdbId, libId: t.libraryId, owned: owned, dim: not owned, itemKind: t.kind, title: t.title, yearText: t.yearText, artwork: art })
+    end for
+    return out
+end function
+
 ' ------------------------------------------------------------ trickplay
 '
 ' Scrub previews (the overlay's trickplay fetch):

@@ -1011,6 +1011,104 @@ sub tpTestVmPanel()
     tpCheck("vm embedded: invalid", not emb4.found)
 end sub
 
+' The video More panel's Cast + Related shaping
+' (TvPlayerMorePanel.kt's cast item and
+' MorePanelRelated): the take-18 cast cards, the
+' panel's union lead rule for featured people, the
+' crew rewrite that lets the shared rails builder
+' reproduce it, the owned-rail cards and the
+' More Like This cards.
+sub tpTestVmCastRelated()
+    print "== video more: cast + related =="
+    base = "http://server:8008"
+    ' --- cast cards: take 18, photo resolved, ids carried ---
+    castIn = []
+    for i = 1 to 20
+        castIn.Push({ name: "Actor " + iplIntStr(i), character: "Role " + iplIntStr(i), photo: "/p" + iplIntStr(i) + ".jpg", tmdbId: 100 + i })
+    end for
+    cards = pbVmCastCards(castIn, base)
+    tpEq("vm cast: take 18", cards.Count(), 18)
+    tpEq("vm cast: kind", cards[0].kind, "person")
+    tpEq("vm cast: name", cards[0].name, "Actor 1")
+    tpEq("vm cast: character", cards[0].character, "Role 1")
+    tpEq("vm cast: photo resolved", cards[0].photo, "https://image.tmdb.org/t/p/w342/p1.jpg")
+    tpEq("vm cast: tmdb id", cards[0].tmdbId, 101)
+    tpEq("vm cast: last kept", cards[17].name, "Actor 18")
+    noPhoto = pbVmCastCards([{ name: "A", character: "", photo: "", tmdbId: 0 }], base)
+    tpEq("vm cast: blank photo stays blank", noPhoto[0].photo, "")
+    tpEq("vm cast: no tmdb id is 0", noPhoto[0].tmdbId, 0)
+    tpEq("vm cast: invalid", pbVmCastCards(invalid, base).Count(), 0)
+    tpEq("vm cast: junk", pbVmCastCards(5, base).Count(), 0)
+    ' --- featured people: the panel's union lead rule ---
+    det = { cast: [{ name: "Star", character: "Lead", photo: "", tmdbId: 501 }, { name: "Second", character: "", photo: "", tmdbId: 502 }, { name: "Third", character: "", photo: "", tmdbId: 503 }, { name: "Fourth", character: "", photo: "", tmdbId: 504 }], crew: [{ name: "Helmer", job: "Director", tmdbId: 601, photo: "" }, { name: "Maker", job: "Creator", tmdbId: 602, photo: "" }], studio: "Studio", network: "", tmdbId: 900 }
+    feat = pbVmFeaturedPeople(det)
+    tpEq("vm featured: count", feat.Count(), 3)
+    tpEq("vm featured: lead is first crew in order", feat[0].tmdbId, 601)
+    tpEq("vm featured: lead title", feat[0].railTitle, "More from Helmer")
+    tpEq("vm featured: cast fills", feat[1].tmdbId, 501)
+    tpEq("vm featured: cast title", feat[1].railTitle, "More with Star")
+    tpEq("vm featured: cap 3", feat[2].tmdbId, 502)
+    ' a Creator listed before any Director leads the
+    ' panel (the union filter) — the detail pages'
+    ' single-job rule would pick the Director instead
+    det2 = { cast: [], crew: [{ name: "Maker", job: "Creator", tmdbId: 602, photo: "" }, { name: "Helmer", job: "Director", tmdbId: 601, photo: "" }], studio: "", network: "", tmdbId: 900 }
+    feat2 = pbVmFeaturedPeople(det2)
+    tpEq("vm featured: union lead", feat2[0].tmdbId, 602)
+    tpEq("vm featured: union lead title", feat2[0].railTitle, "More from Maker")
+    ' no lead crew: cast only; id-less and dup cast skipped
+    det3 = { cast: [{ name: "NoId", character: "", photo: "", tmdbId: 0 }, { name: "Star", character: "", photo: "", tmdbId: 501 }, { name: "Star", character: "", photo: "", tmdbId: 501 }], crew: [{ name: "NoIdCrew", job: "Director", tmdbId: 0, photo: "" }], studio: "", network: "", tmdbId: 900 }
+    feat3 = pbVmFeaturedPeople(det3)
+    tpEq("vm featured: cast only count", feat3.Count(), 1)
+    tpEq("vm featured: cast only pick", feat3[0].tmdbId, 501)
+    tpEq("vm featured: invalid", pbVmFeaturedPeople(invalid).Count(), 0)
+    ' --- the panel detail rewrite: the shared builder
+    ' must feature exactly the panel's people ---
+    pd = pbVmPanelDetail(det2, "movie")
+    tpEq("vm panel detail: crew is the pick", pd.crew.Count(), 1)
+    tpEq("vm panel detail: pick wears the job word", pd.crew[0].job, "Director")
+    tpEq("vm panel detail: pick id", pd.crew[0].tmdbId, 602)
+    tpEq("vm panel detail: studio rides", pd.studio, "")
+    built = vdFeaturedPeople(pd, "Director")
+    tpEq("vm panel detail: builder lead matches", built[0].tmdbId, feat2[0].tmdbId)
+    tpEq("vm panel detail: builder lead title", built[0].railTitle, "More from Maker")
+    pdShow = pbVmPanelDetail(det, "show")
+    tpEq("vm panel detail: show job word", pdShow.crew[0].job, "Creator")
+    tpEq("vm panel detail: show pick is union lead", pdShow.crew[0].tmdbId, 601)
+    pdNone = pbVmPanelDetail(det3, "movie")
+    tpEq("vm panel detail: no lead empties crew", pdNone.crew.Count(), 0)
+    builtNone = vdFeaturedPeople(pdNone, "Director")
+    tpEq("vm panel detail: builder cast-only matches", builtNone[0].tmdbId, feat3[0].tmdbId)
+    tpCheck("vm panel detail: invalid", pbVmPanelDetail(invalid, "movie") = invalid)
+    tpEq("vm panel detail: original untouched", det2.crew.Count(), 2)
+    ' --- owned rail cards ---
+    rail = { key: "person-501", title: "More with Star", items: [{ key: "movie:1", kind: "movie", libraryId: 11, tmdbId: 901, title: "Owned One", subtitle: "2001", artwork: "http://server:8008/a.jpg" }, { key: "show:2", kind: "show", libraryId: 12, tmdbId: 902, title: "Owned Two", subtitle: "2002", artwork: "http://server:8008/b.jpg" }] }
+    rc = pbVmRailCards(rail)
+    tpEq("vm rail cards: count", rc.Count(), 2)
+    tpEq("vm rail cards: kind", rc[0].kind, "disc")
+    tpEq("vm rail cards: dest kind", rc[0].destKind, "movie")
+    tpEq("vm rail cards: show dest kind", rc[1].destKind, "show")
+    tpEq("vm rail cards: lib id", rc[1].libId, 12)
+    tpCheck("vm rail cards: owned, undimmed", rc[0].owned and not rc[0].dim)
+    tpEq("vm rail cards: invalid", pbVmRailCards(invalid).Count(), 0)
+    ' --- More Like This cards ---
+    extras = { recommendations: [{ title: "Owned Rec", tmdbId: 7001, kind: "movie", poster: "/r1.jpg", yearText: "1999", libraryId: 21 }, { title: "Unowned Rec", tmdbId: 7002, kind: "movie", poster: "/r2.jpg", yearText: "2000", libraryId: -1 }], similar: [{ title: "Owned Rec Dupe", tmdbId: 7001, kind: "movie", poster: "/r1.jpg", yearText: "1999", libraryId: 21 }, { title: "Show Sim", tmdbId: 7003, kind: "show", poster: "/r3.jpg", yearText: "2001", libraryId: 22 }] }
+    sim = pbVmSimilarCards(extras, "movie", base)
+    tpEq("vm similar: deduped", sim.Count(), 3)
+    tpEq("vm similar: owned art is movie poster", sim[0].artwork, "http://server:8008/api/video/poster/movie/21?w=500")
+    tpCheck("vm similar: owned flags", sim[0].owned and not sim[0].dim)
+    tpEq("vm similar: unowned art resolved", sim[1].artwork, "https://image.tmdb.org/t/p/w342/r2.jpg")
+    tpCheck("vm similar: unowned dimmed", not sim[1].owned and sim[1].dim)
+    tpEq("vm similar: unowned kind rides", sim[1].itemKind, "movie")
+    tpEq("vm similar: year rides", sim[1].yearText, "2000")
+    ' the shelf kind is the panel item's kind: on a
+    ' show panel an owned title wears a SHOW poster
+    ' even when the title itself is a movie
+    simShow = pbVmSimilarCards(extras, "show", base)
+    tpEq("vm similar: show panel art", simShow[0].artwork, "http://server:8008/api/video/poster/show/21?w=500")
+    tpEq("vm similar: show title own kind", simShow[2].itemKind, "show")
+    tpEq("vm similar: invalid extras", pbVmSimilarCards(invalid, "movie", base).Count(), 0)
+end sub
+
 ' The mini player session logic (minilogic.brs): Android's clock,
 ' the bar's second line, the progress fraction, the card geometry
 ' and the session snapshot the shell renders from.
@@ -1308,6 +1406,7 @@ sub main()
     tpTestTrickplayScrub()
     print "== video more panel =="
     tpTestVmPanel()
+    tpTestVmCastRelated()
     tpTestMini()
     print "== music more rows =="
     tpTestMusicMore()
