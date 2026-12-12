@@ -31,19 +31,37 @@
 ' from the backdrop bitmap and animates the page wash to
 ' it (channel page) / ListenBackdrop's art-derived ambient
 ' (listening pages). SceneGraph cannot sample a loaded
-' bitmap; the page sits on the profile theme's canvas with
-' the art faded top-right, the standing divergence of the
-' other detail pages.
-' DIVERGENCE (avatar shape): the channel avatar is a 64dp
-' CIRCLE on Android; SceneGraph has no circle mask, so the
-' Roku avatar is square.
+' bitmap; the channel page sits on the theme canvas under
+' the baked gradient stack (DetailScreen's stand-in), and
+' the listening pages keep the art faded top-right, the
+' standing divergence of the other detail pages.
 ' DIVERGENCE (hero synopsis placement): Android's
 ' TvFocusableSynopsis sits in the hero text column above
 ' the buttons. Here the About block is an extra stop in
-' the actions zone AFTER the buttons (a pill-less text
-' node with a focus border), which keeps one focus zone
+' the actions zone AFTER the buttons (a text node that
+' fills white-12% on focus), which keeps one focus zone
 ' for everything the hero offers; OK opens the same
-' TvTextPanel overlay.
+' TvTextPanel overlay. Its text now matches Android's
+' spec (14sp / 20sp line height, 3 lines, 0.56 frame
+' wide).
+' DIVERGENCE (season focus order): Android's season view
+' runs focus hero -> strip -> buttons (the buttons sit
+' under the strip). The port's zone machine runs tabs ->
+' actions -> rows on every detail page, so the season
+' buttons (drawn under the strip, Android's geometry)
+' take focus before the strip. Standing rows-model
+' divergence, shared with the podcast/book pages.
+'
+' THE YTCHANNEL DESIGN LAYER (Dec 11, 2026): the channel
+' page is a full-bleed 1920 page on Android, so it draws
+' on its own full-frame layer in this component (the
+' ytGroup in the XML, shifted back to the frame origin —
+' the UtilityScreen guide precedent): gradient backdrop,
+' one scrolling column, TvShowTabs / TvHeroButton /
+' TvSeasonsShelf / TvSeasonStrip geometry at the house
+' x2 scale, built by the yt* functions below. Podcast
+' and audiobook keep the 1620 canvas and every builder
+' they use today; nothing on their paths changed.
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
@@ -54,7 +72,30 @@ sub init()
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.overlayGroup = m.top.findNode("overlayGroup")
     m.overlayInner = m.top.findNode("overlayInner")
+    m.clockGroup = m.top.findNode("clockGroup")
     m.clockLabel = m.top.findNode("clockLabel")
+    ' the ytchannel full-frame layer (see the header)
+    m.ytGroup = m.top.findNode("ytGroup")
+    m.ytCanvasRect = m.top.findNode("ytCanvasRect")
+    m.ytBgGroup = m.top.findNode("ytBgGroup")
+    m.ytContent = m.top.findNode("ytContent")
+    m.ytHeroGroup = m.top.findNode("ytHeroGroup")
+    m.ytRowsGroup = m.top.findNode("ytRowsGroup")
+    m.ytLoadGroup = m.top.findNode("ytLoadGroup")
+    m.ytClockGroup = m.top.findNode("ytClockGroup")
+    m.ytOverlayGroup = m.top.findNode("ytOverlayGroup")
+    m.ytOverlayInner = m.top.findNode("ytOverlayInner")
+    m.ytBackdropGroup = invalid
+    m.ytClockLabel = invalid
+    ytSpinner = m.top.findNode("ytSpinner")
+    if ytSpinner <> invalid
+        ' a BusySpinner draws nothing until its poster
+        ' has an image (the PairingScreen idiom)
+        ytSpinner.poster.uri = "pkg:/images/spinner.png"
+        ytSpinner.poster.width = 96
+        ytSpinner.poster.height = 96
+    end if
+    ytBuildClock()
     m.theme = thDefaultTheme()
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
@@ -76,8 +117,26 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+    if m.ytCanvasRect <> invalid then m.ytCanvasRect.color = m.theme.bg
     if m.loaded then buildHero()
     if m.rows.Count() > 0 then rebuildRows()
+end sub
+
+' the yt page's clock pill (TvDetailTopRightHud, built
+' the DetailScreen way): top-right, black 36%, a white
+' 12% ring, 13sp SemiBold; it fades out once the page
+' scrolls (applyYtFocus).
+sub ytBuildClock()
+    if m.ytClockGroup = invalid then return
+    m.ytClockLabel = uiLabel("", 0, 0, 10, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.ytClockLabel.translation = [0, 5]
+    m.ytClockLabel.width = w
+    g.appendChild(m.ytClockLabel)
+    m.ytClockGroup.appendChild(g)
 end sub
 
 sub updateClock()
@@ -91,7 +150,9 @@ sub updateClock()
     mins = dt.GetMinutes()
     ms = iplIntStr(mins)
     if mins < 10 then ms = "0" + ms
-    if m.clockLabel <> invalid then m.clockLabel.text = iplIntStr(h12) + ":" + ms + " " + ap
+    text = iplIntStr(h12) + ":" + ms + " " + ap
+    if m.clockLabel <> invalid then m.clockLabel.text = text
+    if m.ytClockLabel <> invalid then m.ytClockLabel.text = text
 end sub
 
 sub onClockTimer()
@@ -157,6 +218,11 @@ sub resetDetailState()
     m.rows = []
     m.rowIdx = 0
     m.rowsScrollY = 0
+    ' the yt layer's scroll model: one column, the hero
+    ' sections and the rows stacked in content coords
+    m.ytScrollY = 0
+    m.ytRowsTop = 0
+    m.ytContentH = 0
     m.tabs = []
     m.tabNodes = []
     m.tabIdx = 0
@@ -225,8 +291,24 @@ sub startDetail()
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
-    m.loadingGroup.visible = true
-    m.rowsClip.visible = false
+    if m.kind = "ytchannel"
+        ' the channel page lives on its full-frame
+        ' layer: the 1620 chrome stays hidden for the
+        ' whole visit and the centered spinner (no
+        ' skeleton — Android's LoadingBox) shows until
+        ' the channel lands
+        m.canvasRect.visible = false
+        m.backdropPoster.visible = false
+        m.heroGroup.visible = false
+        m.rowsClip.visible = false
+        m.loadingGroup.visible = false
+        m.clockGroup.visible = false
+        m.ytGroup.visible = true
+        m.ytLoadGroup.visible = true
+    else
+        m.loadingGroup.visible = true
+        m.rowsClip.visible = false
+    end if
     if m.kind = "ytchannel"
         ' TvYoutubeChannelDetail's two effects: the request
         ' options on their own, then the channel with the
@@ -645,6 +727,15 @@ sub addHeroPoster(x as integer, y as integer, w as integer, h as integer, uri as
 end sub
 
 sub clearHero()
+    if m.kind = "ytchannel"
+        while m.ytHeroGroup.getChildCount() > 0
+            m.ytHeroGroup.removeChildIndex(0)
+        end while
+        m.actions = []
+        m.actionNodes = []
+        m.tabNodes = []
+        return
+    end if
     while m.heroGroup.getChildCount() > 0
         m.heroGroup.removeChildIndex(0)
     end while
@@ -706,6 +797,10 @@ function buildAboutNode(text as string) as object
 end function
 
 sub styleActions()
+    if m.kind = "ytchannel"
+        layoutYtActions()
+        return
+    end if
     for i = 0 to m.actionNodes.Count() - 1
         node = m.actionNodes[i]
         act = m.actions[i]
@@ -729,6 +824,10 @@ sub styleActions()
 end sub
 
 sub styleTabs()
+    if m.kind = "ytchannel"
+        styleYtTabs()
+        return
+    end if
     for i = 0 to m.tabNodes.Count() - 1
         node = m.tabNodes[i]
         selected = (m.tabs[i].season = tabSeasonValue())
@@ -750,30 +849,8 @@ function tabSeasonValue() as integer
     return m.seasonTab
 end function
 
-' the ytchannel tab strip (TvShowTabs): "Show" then one
-' pill per season, in the hero group above the hero
-sub buildTabsRow(y as integer)
-    m.tabs = []
-    m.tabNodes = []
-    seasons = ytSeasonsNow()
-    if seasons.Count() = 0 then return
-    m.tabs.Push({ label: "Show", season: -9999 })
-    for each s in seasons
-        m.tabs.Push({ label: s.title, season: s.seasonNumber })
-    end for
-    m.tabIdx = 0
-    for i = 0 to m.tabs.Count() - 1
-        if m.tabs[i].season = tabSeasonValue() then m.tabIdx = i
-    end for
-    x = 93
-    for i = 0 to m.tabs.Count() - 1
-        node = buildDetailPill(m.tabs[i].label, false)
-        node.group.translation = [x, y]
-        m.heroGroup.appendChild(node.group)
-        m.tabNodes.Push(node)
-        x = x + node.w + 12
-    end for
-end sub
+' (the ytchannel tab strip is buildYtTabsRow, on the
+' yt layer — see the yt hero section)
 
 ' ------------------------------------------------------------ rows model
 
@@ -833,8 +910,6 @@ sub addRailRow(heading as string, note as string, items as object, cardW as inte
     cardH = 0
     for each item in items
         node = invalid
-        if builderName = "season" then node = buildSeasonCard(item, cardW)
-        if builderName = "strip" then node = buildStripCard(item, cardW)
         if builderName = "book" then node = buildBookCard(item, cardW)
         node.group.translation = [x, 0]
         inner.appendChild(node.group)
@@ -851,6 +926,10 @@ sub addRailRow(heading as string, note as string, items as object, cardW as inte
 end sub
 
 sub rebuildRows()
+    if m.kind = "ytchannel"
+        rebuildYtRows()
+        return
+    end if
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
     end while
@@ -880,6 +959,10 @@ sub rebuildRows()
 end sub
 
 sub applyDetailFocus(prevRow as dynamic)
+    if m.kind = "ytchannel"
+        applyYtFocus(prevRow)
+        return
+    end if
     if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
         styleDetailRow(prevRow, false)
     end if
@@ -1159,8 +1242,7 @@ end sub
 sub finishChannelLoad()
     m.channelLoaded = true
     m.loaded = true
-    m.loadingGroup.visible = false
-    m.rowsClip.visible = true
+    m.ytLoadGroup.visible = false
     ' the initial season tab: focusVideoId's year,
     ' computed from its video's publishedAt (Android's
     ' focusYear)
@@ -1484,6 +1566,7 @@ end sub
 
 sub openSeason(seasonNumber as integer, stripFocus as boolean)
     m.seasonTab = seasonNumber
+    m.ytScrollY = 0
     m.focusStripOnOpen = stripFocus
     s = currentSeason()
     if s <> invalid then initFocusedEpisode(s)
@@ -1508,6 +1591,7 @@ end sub
 
 sub closeSeason()
     m.seasonTab = invalid
+    m.ytScrollY = 0
     buildHero()
     rebuildRows()
 end sub
@@ -1527,18 +1611,267 @@ sub buildYtHero()
         end for
         if newest <> invalid then backdrop = hmResolveArtwork(m.baseUrl, newest.thumbnail)
     end if
-    rkArt(m.backdropPoster, backdrop)
-    buildTabsRow(30)
-    top = 40
-    if ytSeasonsNow().Count() > 0 then top = 100
+    ytBuildBackdrop(backdrop)
+    ' the column: tabs at the top pad (28dp), then the
+    ' hero, then the rows — one scrolling column, the
+    ' sections 22dp apart (Android's LazyColumn)
+    y = 56
+    if ytSeasonsNow().Count() > 0
+        buildYtTabsRow(y)
+        y = y + 50 + 44
+    end if
     if m.seasonTab = invalid
-        buildYtChannelHero(title, top)
+        m.ytRowsTop = buildYtChannelHero(title, y)
     else
-        buildYtSeasonHero(title, top)
+        m.ytRowsTop = buildYtSeasonHero(title, y)
+    end if
+    ytApplyBackdropFade()
+end sub
+
+' the backdrop stack (TvBackdropArt, DetailScreen's
+' idiom): the art at the top-right 0.78 x 0.80 of the
+' frame, washed to the canvas colour by the baked
+' gradient stack; the whole stack fades to 0.22 once
+' the page scrolls past 140dp (ytApplyBackdropFade)
+sub ytBuildBackdrop(url as string)
+    while m.ytBgGroup.getChildCount() > 0
+        m.ytBgGroup.removeChildIndex(0)
+    end while
+    g = uiGroup(0, 0)
+    bd = CreateObject("roSGNode", "Poster")
+    bd.translation = [422, 0]
+    bd.width = 1498
+    bd.height = 864
+    bd.loadDisplayMode = "scaleToZoom"
+    rkArt(bd, url)
+    g.appendChild(bd)
+    g.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.theme.bg))
+    g.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    g.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.theme.bg))
+    m.ytBgGroup.appendChild(g)
+    m.ytBackdropGroup = g
+end sub
+
+sub ytApplyBackdropFade()
+    if m.ytBackdropGroup = invalid then return
+    if m.ytScrollY > 280
+        m.ytBackdropGroup.opacity = 0.22
+    else
+        m.ytBackdropGroup.opacity = 1.0
+    end if
+    if m.ytClockGroup <> invalid
+        if m.ytScrollY > 120
+            m.ytClockGroup.opacity = 0.0
+        else
+            m.ytClockGroup.opacity = 1.0
+        end if
     end if
 end sub
 
-sub buildYtChannelHero(title as string, top as integer)
+' the yt tab strip (TvShowTabs): "Show" then one pill
+' per season, in a row clipped to 440dp wide at the
+' gutter. Resting: transparent, white-66% text;
+' selected: white-16% fill + a white-55% ring; focused:
+' white fill, ink text (styleYtTabs paints).
+sub buildYtTabsRow(y as integer)
+    m.tabs = []
+    m.tabNodes = []
+    seasons = ytSeasonsNow()
+    if seasons.Count() = 0 then return
+    m.tabs.Push({ label: "Show", season: -9999 })
+    for each s in seasons
+        m.tabs.Push({ label: s.title, season: s.seasonNumber })
+    end for
+    m.tabIdx = 0
+    for i = 0 to m.tabs.Count() - 1
+        if m.tabs[i].season = tabSeasonValue() then m.tabIdx = i
+    end for
+    clip = uiGroup(156, y)
+    clip.clippingRect = [0, 0, 880, 50]
+    m.ytHeroGroup.appendChild(clip)
+    inner = uiGroup(0, 0)
+    clip.appendChild(inner)
+    x = 0
+    for i = 0 to m.tabs.Count() - 1
+        w = uiTextWidth(m.tabs[i].label, 12.5, "semibold") + 48
+        pill = uiGroup(x, 0)
+        bg = uiRound(0, 0, w, 50, 24, "0x00000000")
+        pill.appendChild(bg)
+        ring = uiRing(0, 0, w, 50, 24, 2, "0xFFFFFF8C")
+        ring.visible = false
+        pill.appendChild(ring)
+        lab = uiLabel(m.tabs[i].label, 0, 0, w, 50, 12.5, "semibold", "0xFFFFFFA8", "center")
+        pill.appendChild(lab)
+        inner.appendChild(pill)
+        m.tabNodes.Push({ group: pill, bg: bg, ring: ring, label: lab, w: w })
+        x = x + w + 8
+    end for
+end sub
+
+sub styleYtTabs()
+    for i = 0 to m.tabNodes.Count() - 1
+        node = m.tabNodes[i]
+        selected = (m.tabs[i].season = tabSeasonValue())
+        if m.focusZone = "tabs" and m.tabIdx = i
+            uiTint(node.bg, "0xFFFFFFFF")
+            node.ring.visible = false
+            node.label.color = m.theme.ink
+            node.label.font = uiFont(12.5, "bold")
+        else if selected
+            uiTint(node.bg, "0xFFFFFF29")
+            node.ring.visible = true
+            node.label.color = "0xFFFFFFFF"
+            node.label.font = uiFont(12.5, "bold")
+        else
+            uiTint(node.bg, "0x00000000")
+            node.ring.visible = false
+            node.label.color = "0xFFFFFFA8"
+            node.label.font = uiFont(12.5, "semibold")
+        end if
+    end for
+end sub
+
+' ------------------------------------------------------------ yt hero buttons
+' TvHeroButton, DetailScreen's dtFillButtonsGroup /
+' dtLayoutButtons idiom: 68px icon circles (34px icon)
+' that grow a measured label when primary, always-
+' labelled, active-labelled or focused; white + ink +
+' the AccentLight ring at 1.08 scale when focused. The
+' label is MEASURED (uiTextWidth) — the old pill row
+' estimated widths from the character count and wrapped
+' at a fixed edge, which is what cut the buttons off.
+' A def: { icon, label, primary, active, alwaysLabel,
+' kind } — kind "textbtn" is Android's TvStartOverButton
+' (a text pill, no icon, no growth).
+
+function ytFillButtons(g as object, defs as object) as object
+    nodes = []
+    for each def in defs
+        if def.DoesExist("kind") and def.kind = "textbtn"
+            w = uiTextWidth(def.label, 15, "bold") + 52
+            btn = uiGroup(0, 9)
+            bg = uiRound(0, 0, w, 50, 25, "0xFFFFFF1A")
+            btn.appendChild(bg)
+            ring = uiRing(0, 0, w, 50, 25, 2, "0xFFFFFF24")
+            ring.visible = false
+            btn.appendChild(ring)
+            lab = uiLabel(def.label, 0, 0, w, 50, 15, "bold", "0xFFFFFFFF", "center")
+            btn.appendChild(lab)
+            g.appendChild(btn)
+            nodes.Push({ kind: "textbtn", group: btn, bg: bg, ring: ring, label: lab, def: def, x: 0, wRest: w, wLabel: w })
+        else
+            btn = uiGroup(0, 0)
+            bg = uiRound(0, 0, 68, 68, 32, "0xFFFFFF1F")
+            btn.appendChild(bg)
+            ringEdge = uiRing(0, 0, 68, 68, 32, 2, m.theme.accent_light)
+            ringEdge.visible = false
+            btn.appendChild(ringEdge)
+            ring = uiRing(0, 0, 68, 68, 32, 5, m.theme.accent_light)
+            ring.visible = false
+            btn.appendChild(ring)
+            icon = uiIcon(def.icon, 17, 17, 34, "0xFFFFFFFF")
+            btn.appendChild(icon)
+            lab = uiLabel(def.label, 61, 0, 300, 68, 12, "bold", "0xFFFFFFFF", "left")
+            btn.appendChild(lab)
+            btn.scaleRotateCenter = [34, 34]
+            g.appendChild(btn)
+            wLabel = 84 + uiTextWidth(def.label, 12, "bold")
+            nodes.Push({ kind: "hbtn", group: btn, bg: bg, ring: ring, ringEdge: ringEdge, icon: icon, label: lab, def: def, x: 0, wRest: 68, wLabel: wLabel })
+        end if
+    end for
+    return nodes
+end function
+
+' lay a ytFillButtons node list out along its row group
+' (local coords, the group sits at the gutter): the
+' focused node — and every primary / always-labelled
+' one — shows its label; widths and x positions follow
+sub ytLayoutButtons(nodes as object, focusIdx as integer, zoneActive as boolean)
+    x = 0
+    for ni = 0 to nodes.Count() - 1
+        nd = nodes[ni]
+        def = nd.def
+        focused = zoneActive and ni = focusIdx
+        if nd.kind = "textbtn"
+            nd.group.translation = [x, 9]
+            nd.ring.visible = focused
+            nd.x = x
+            x = x + nd.wRest + 20
+        else
+            labelled = def.alwaysLabel or def.primary or focused
+            w = nd.wRest
+            if labelled then w = nd.wLabel
+            nd.group.translation = [x, 0]
+            nd.group.scaleRotateCenter = [w / 2, 34]
+            if focused then nd.group.scale = [1.08, 1.08] else nd.group.scale = [1.0, 1.0]
+            nd.bg.width = w
+            nd.ring.width = w
+            nd.ring.visible = focused
+            nd.ringEdge.width = w
+            uiTint(nd.ringEdge, thAlpha(m.theme.accent_light, "8C"))
+            nd.ringEdge.visible = (def.primary and not focused)
+            nd.label.visible = labelled
+            nd.label.width = w - 70
+            if focused
+                uiTint(nd.bg, "0xFFFFFFFF")
+                uiTint(nd.icon, m.theme.ink)
+                nd.label.color = m.theme.ink
+            else if def.primary
+                uiTint(nd.bg, m.theme.accent)
+                uiTint(nd.icon, "0xFFFFFFFF")
+                nd.label.color = "0xFFFFFFFF"
+            else if def.active
+                uiTint(nd.bg, thAlpha(m.theme.accent, "52"))
+                uiTint(nd.icon, m.theme.accent_light)
+                nd.label.color = m.theme.accent_light
+            else
+                uiTint(nd.bg, "0xFFFFFF1F")
+                uiTint(nd.icon, "0xFFFFFFFF")
+                nd.label.color = "0xFFFFFFFF"
+            end if
+            nd.x = x
+            x = x + w + 20
+        end if
+    end for
+end sub
+
+' the actions zone's styler on the yt path: the hero
+' button row reflows, and the About stop (drawn at its
+' own place under the row) just takes its focus fill
+sub layoutYtActions()
+    btnNodes = []
+    for i = 0 to m.actionNodes.Count() - 1
+        nd = m.actionNodes[i]
+        if nd.kind = "about"
+            nd.bg.visible = (m.focusZone = "actions" and m.actionIdx = i)
+        else
+            btnNodes.Push(nd)
+        end if
+    end for
+    ' the buttons keep their action order at the head of
+    ' the list; the focus index maps straight over
+    ytLayoutButtons(btnNodes, m.actionIdx, m.focusZone = "actions")
+end sub
+
+' the About stop: Android's TvFocusableSynopsis text
+' (14sp on a 20sp line height, 3 lines, 0.56 of the
+' frame) with the white-12% focus fill
+function buildYtAboutNode(text as string) as object
+    g = uiGroup(0, 0)
+    bg = uiRound(0, 0, 1075, 120, 16, "0xFFFFFF1F")
+    bg.visible = false
+    g.appendChild(bg)
+    lab = uiParagraph(text, 0, 0, 1075, 14, 20, 3, "regular", "0xFFFFFFE0")
+    g.appendChild(lab)
+    return { kind: "about", group: g, bg: bg, label: lab, w: 1075 }
+end function
+
+' the channel hero (TvYoutubeChannelDetail's hero
+' column): the circular avatar + TvHeroTitleText, the
+' meta row with the green TvWatchedTag, the hero
+' buttons, then the focusable synopsis. Returns the y
+' the rows start at (the sections stack 22dp apart).
+function buildYtChannelHero(title as string, top as integer) as integer
     avatar = ""
     handle = ""
     desc = ""
@@ -1549,10 +1882,31 @@ sub buildYtChannelHero(title as string, top as integer)
         ' focusable synopsis; lnParseYtChannel carries it
         if m.channel.DoesExist("description") then desc = m.channel.description
     end if
-    ' DIVERGENCE: Android's avatar is a 64dp circle; the
-    ' Roku avatar is square (no circle mask in SceneGraph)
-    addHeroPoster(93, top, 64, 64, avatar)
-    addHeroLabel(173, top + 8, 1200, 44, "font:LargeBoldSystemFont", m.theme.text_primary, title)
+    ' the avatar: a 64dp circle (the 128x128_r64 mask),
+    ' or the SmartDisplay fallback tile when the channel
+    ' carries none
+    if avatar <> ""
+        art = uiArt(avatar, 156, top, 128, 128, 64, "")
+        m.ytHeroGroup.appendChild(art.group)
+    else
+        tile = uiGroup(156, top)
+        tile.appendChild(uiRound(0, 0, 128, 128, 64, m.theme.panel2))
+        tile.appendChild(uiIcon("smart_display", 16, 16, 96, m.theme.text_secondary))
+        m.ytHeroGroup.appendChild(tile)
+    end if
+    ' TvHeroTitleText: 30sp ExtraBold on a 40sp line,
+    ' two lines; the row is as tall as the title needs
+    ' (the avatar's 128 floor)
+    titleW = uiTextWidth(title, 30, "black")
+    lines = int(titleW / 1250) + 1
+    if lines > 2 then lines = 2
+    rowH = 128
+    if lines * 80 > rowH then rowH = lines * 80
+    ttl = uiLabel(title, 312, top, 1250, rowH, 30, "black", "0xFFFFFFFF", "left")
+    ttl.wrap = true
+    ttl.maxLines = 2
+    ttl.vertAlign = "top"
+    m.ytHeroGroup.appendChild(ttl)
     parts = []
     if hmTrim(handle) <> "" then parts.Push(handle)
     seasonCount = ytSeasonsNow().Count()
@@ -1573,27 +1927,22 @@ sub buildYtChannelHero(title as string, top as integer)
     if dl > 0 then parts.Push(iplIntStr(dl) + " downloaded")
     parts.Push("YouTube")
     meta = hmJoinParts(parts, "  ·  ")
-    addHeroLabel(93, top + 84, 1100, 26, "font:SmallSystemFont", m.theme.text_soft, meta)
+    metaY = top + rowH + 20
+    m.ytHeroGroup.appendChild(uiLabel(meta, 156, metaY, 1500, 40, 13.5, "semibold", "0xFFFFFFE0", "left"))
     if ytAllWatched()
-        tagX = 93 + len(meta) * 8 + 16
-        tagBg = CreateObject("roSGNode", "Rectangle")
-        tagBg.translation = [tagX, top + 82]
-        tagBg.width = 92
-        tagBg.height = 28
-        tagBg.color = m.theme.accent
-        m.heroGroup.appendChild(tagBg)
-        tagLab = CreateObject("roSGNode", "Label")
-        tagLab.translation = [tagX, top + 82]
-        tagLab.width = 92
-        tagLab.height = 28
-        tagLab.horizAlign = "center"
-        tagLab.vertAlign = "center"
-        tagLab.font = "font:SmallestBoldSystemFont"
-        tagLab.color = m.theme.on_accent
-        tagLab.text = "Watched"
-        m.heroGroup.appendChild(tagLab)
+        ' TvWatchedTag: green wash + ring, a green check,
+        ' green "Watched" — never the accent
+        tagW = 64 + uiTextWidth("Watched", 10.5, "bold")
+        tagX = 156 + uiTextWidth(meta, 13.5, "semibold") + 20
+        tag = uiGroup(tagX, metaY + 5)
+        tag.appendChild(uiRound(0, 0, tagW, 29, 14, "0x22C55E38"))
+        tag.appendChild(uiRing(0, 0, tagW, 29, 14, 2, "0x22C55E8C"))
+        tag.appendChild(uiIcon("check", 16, 2, 24, "0x4ADE80FF"))
+        tag.appendChild(uiLabel("Watched", 48, 0, tagW - 48, 29, 10.5, "bold", "0x86EFACFF", "left"))
+        m.ytHeroGroup.appendChild(tag)
     end if
     m.actions = []
+    defs = []
     nextV = ytNextVideo()
     resumeMs = 0&
     if nextV <> invalid
@@ -1604,33 +1953,59 @@ sub buildYtChannelHero(title as string, top as integer)
         lbl = "Play " + short
         if resumeMs > 0& then lbl = vdResumeLabel(resumeMs) + " · " + short
         m.actions.Push({ id: "playnext", label: lbl, primary: true })
-        if resumeMs > 0& then m.actions.Push({ id: "startover", label: "Start over", primary: false })
+        defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
+        if resumeMs > 0&
+            m.actions.Push({ id: "startover", label: "Start over", primary: false })
+            defs.Push({ icon: "", label: "Start over", primary: false, active: false, alwaysLabel: true, kind: "textbtn" })
+        end if
     end if
     allW = ytAllWatched()
     m.actions.Push({ id: "markchannel", label: "Mark watched", primary: false, active: allW })
     if allW then m.actions[m.actions.Count() - 1].label = "Watched"
+    markIcon = "check"
+    if allW then markIcon = "check_circle"
+    defs.Push({ icon: markIcon, label: m.actions[m.actions.Count() - 1].label, primary: false, active: allW, alwaysLabel: false })
     m.actions.Push({ id: "unwatched", label: "Unwatched", primary: false, active: m.unwatchedOnly <> invalid })
+    defs.Push({ icon: "visibility", label: "Unwatched", primary: false, active: m.unwatchedOnly <> invalid, alwaysLabel: false })
+    btnY = metaY + 47
+    btnGroup = uiGroup(156, btnY)
+    m.ytHeroGroup.appendChild(btnGroup)
+    m.actionNodes = ytFillButtons(btnGroup, defs)
+    y = btnY + 68
     if hmTrim(desc) <> ""
         m.actions.Push({ id: "about", label: desc, primary: false, isText: true })
+        aboutNode = buildYtAboutNode(desc)
+        aboutNode.group.translation = [156, y + 20]
+        m.ytHeroGroup.appendChild(aboutNode.group)
+        m.actionNodes.Push(aboutNode)
+        y = y + 20 + 120
     end if
     if m.actionIdx >= m.actions.Count() then m.actionIdx = m.actions.Count() - 1
     if m.actionIdx < 0 then m.actionIdx = 0
-    layoutActions(93, top + 130)
-end sub
+    return y + 44
+end function
 
-sub buildYtSeasonHero(title as string, top as integer)
+' the season (year) hero (TvSeasonHero's meta-line
+' variant + TvYoutubeVideoButtons): text only — show
+' title, the focused video's title, its meta line —
+' then the episode strip (a row), then the buttons
+' UNDER the strip, Android's order. Returns the y the
+' strip row starts at; the buttons are drawn below it
+' (strip height + the 22dp section gap).
+function buildYtSeasonHero(title as string, top as integer) as integer
     s = currentSeason()
     ep = focusedEpisode()
     v = invalid
     if ep <> invalid then v = videoByIntId(ep.intId)
     if v = invalid
-        addHeroLabel(93, top, 1200, 44, "font:LargeBoldSystemFont", m.theme.text_primary, title)
+        m.ytHeroGroup.appendChild(uiLabel(title, 156, top, 1500, 58, 24, "black", "0xFFFFFFFF", "left"))
         m.actions = []
-        layoutActions(93, top + 130)
-        return
+        m.actionNodes = []
+        return top + 58 + 44
     end if
-    addHeroPoster(93, top, 276, 155, hmResolveArtwork(m.baseUrl, v.thumbnail))
-    addHeroLabel(393, top + 4, 1130, 40, "font:LargeBoldSystemFont", m.theme.text_primary, v.title)
+    m.ytHeroGroup.appendChild(uiLabel(title, 156, top, 1500, 58, 24, "black", "0xFFFFFFFF", "left"))
+    epTtl = uiLabel(v.title, 156, top + 60, 1190, 46, 19, "bold", "0xFFFFFFFF", "left")
+    m.ytHeroGroup.appendChild(epTtl)
     parts = []
     ' prettyEpisodeDay: vdPrettyDay reads the same
     ' "MMM d, yyyy" shape off publishedAt's date
@@ -1639,8 +2014,24 @@ sub buildYtSeasonHero(title as string, top as integer)
     if v.durationSeconds > 0 then parts.Push(lnYtClock(v.durationSeconds))
     if v.views >= 0 then parts.Push(lnYtViews(v.views))
     if v.downloaded then parts.Push("Downloaded")
-    addHeroLabel(393, top + 52, 1130, 26, "font:SmallSystemFont", m.theme.text_soft, hmJoinParts(parts, "   "))
+    meta = hmJoinParts(parts, "   ")
+    metaY = top + 118
+    m.ytHeroGroup.appendChild(uiLabel(meta, 156, metaY, 1190, 32, 12.5, "semibold", "0xFFFFFFD1", "left"))
+    if ep.watched
+        ' the season hero's watched mark is plain green
+        ' text (the channel hero's pill is TvWatchedTag;
+        ' this one is not)
+        wX = 156 + uiTextWidth(meta, 12.5, "semibold") + 20
+        if meta = "" then wX = 156
+        m.ytHeroGroup.appendChild(uiLabel("Watched", wX, metaY, 200, 32, 11.5, "bold", "0x86EFACFF", "left"))
+    end if
+    ' the buttons sit under the strip: the strip row
+    ' starts at the return value (the text block's
+    ' bottom + the 22dp section gap) and runs 242,
+    ' then another section gap
+    btnY = top + 194 + 242 + 44
     m.actions = []
+    defs = []
     if v.downloaded
         ' rememberResumePoint(api, "youtube", video.id) —
         ' the focused video's point, downloaded only
@@ -1649,13 +2040,22 @@ sub buildYtSeasonHero(title as string, top as integer)
         lbl = "Play"
         if resumeMs > 0& then lbl = vdResumeLabel(resumeMs)
         m.actions.Push({ id: "playvideo", label: lbl, primary: true })
-        if resumeMs > 0& then m.actions.Push({ id: "startovervideo", label: "Start over", primary: false })
+        defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
+        if resumeMs > 0&
+            m.actions.Push({ id: "startovervideo", label: "Start over", primary: false })
+            defs.Push({ icon: "", label: "Start over", primary: false, active: false, alwaysLabel: true, kind: "textbtn" })
+        end if
     else
         res = ytReqResultFor(v, ep)
         busy = m.reqBusy.DoesExist(v.id)
         lbl = lnYtRequestLabel(res, busy, m.requestMode)
         canReq = (m.requestMode = "download" or m.requestMode = "ask") and not lnYtRequestDone(res)
-        m.actions.Push({ id: "request", label: lbl, primary: canReq and not busy, active: lnYtRequestDone(res) })
+        done = lnYtRequestDone(res)
+        m.actions.Push({ id: "request", label: lbl, primary: canReq and not busy, active: done })
+        reqIcon = "download"
+        if m.requestMode = "ask" then reqIcon = "bookmark_add"
+        if done then reqIcon = "check"
+        defs.Push({ icon: reqIcon, label: lbl, primary: canReq and not busy, active: done, alwaysLabel: true })
     end if
     if not m.top.guestFlag
         ' TvYoutubeVideoButtons gates its mark buttons
@@ -1669,6 +2069,9 @@ sub buildYtSeasonHero(title as string, top as integer)
         end for
         m.actions.Push({ id: "markvideo", label: "Mark watched", primary: false, active: w })
         if w then m.actions[m.actions.Count() - 1].label = "Watched"
+        markIcon = "check"
+        if w then markIcon = "check_circle"
+        defs.Push({ icon: markIcon, label: m.actions[m.actions.Count() - 1].label, primary: false, active: w, alwaysLabel: false })
         yearW = true
         if s <> invalid
             if s.episodes.Count() = 0 then yearW = false
@@ -1678,11 +2081,15 @@ sub buildYtSeasonHero(title as string, top as integer)
         end if
         m.actions.Push({ id: "markyear", label: "Mark year watched", primary: false, active: false })
         if yearW then m.actions[m.actions.Count() - 1].label = "Mark year unwatched"
+        defs.Push({ icon: "visibility", label: m.actions[m.actions.Count() - 1].label, primary: false, active: false, alwaysLabel: false })
     end if
+    btnGroup = uiGroup(156, btnY)
+    m.ytHeroGroup.appendChild(btnGroup)
+    m.actionNodes = ytFillButtons(btnGroup, defs)
     if m.actionIdx >= m.actions.Count() then m.actionIdx = m.actions.Count() - 1
     if m.actionIdx < 0 then m.actionIdx = 0
-    layoutActions(393, top + 96)
-end sub
+    return top + 194
+end function
 
 ' TvYoutubeRequestButton's result state: seeded by
 ' ytInitialResult(ep.wanted) until a request lands
@@ -1695,35 +2102,94 @@ end function
 
 ' ------------------------------------------------------------ ytchannel: rows
 
+' the yt rows, in the one scrolling column: the
+' channel view is the years shelf (a heading row, then
+' the card rail); the season view is the episode
+' strip. Rows stack from m.ytRowsTop (set by the hero
+' build) with the sections 22dp apart, and the column
+' gets Android's 300dp bottom pad.
+sub rebuildYtRows()
+    while m.ytRowsGroup.getChildCount() > 0
+        m.ytRowsGroup.removeChildIndex(0)
+    end while
+    m.rows = []
+    if not m.loaded then return
+    buildYtRows()
+    ' rows stack back to back: each row's height
+    ' already carries the gap under it (the heading
+    ' row's 54 = its 34 of text + the 20 above the
+    ' cards), the sections' 22dp spacing lives in the
+    ' hero's return value
+    y = m.ytRowsTop
+    for each row in m.rows
+        row.top = y
+        row.group.translation = [0, y]
+        m.ytRowsGroup.appendChild(row.group)
+        y = y + row.height
+    end for
+    m.ytContentH = y + 600
+    if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
+    if m.rowIdx < 0 then m.rowIdx = 0
+    if m.rows.Count() > 0 and not m.rows[m.rowIdx].focusable
+        for i = 0 to m.rows.Count() - 1
+            if m.rows[i].focusable
+                m.rowIdx = i
+                exit for
+            end if
+        end for
+    end if
+    applyDetailFocus(invalid)
+end sub
+
 sub buildYtRows()
     if m.seasonTab = invalid
         seasons = ytSeasonsNow()
         if seasons.Count() > 0
             heading = "1 Year"
             if seasons.Count() <> 1 then heading = iplIntStr(seasons.Count()) + " Years"
-            addRailRow(heading, "", seasons, 177, "season")
+            ' the heading row (TvSectionTitle)
+            hg = uiGroup(0, 0)
+            hg.appendChild(uiLabel(heading, 156, 0, 1000, 40, 17, "bold", "0xFFFFFFFF", "left"))
+            m.rows.Push({
+                kind: "label", height: 54, group: hg, inner: invalid,
+                nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
+            })
+            ' the shelf rail
+            g = uiGroup(0, 0)
+            inner = uiGroup(156, 0)
+            g.appendChild(inner)
+            nodes = []
+            x = 0
+            for each s in seasons
+                node = buildSeasonCard(s)
+                node.group.translation = [x, 0]
+                inner.appendChild(node.group)
+                nodes.Push(node)
+                x = x + node.w + 28
+            end for
+            m.rows.Push({
+                kind: "rail", height: 417, group: g, inner: inner, innerY: 0,
+                nodes: nodes, items: seasons, focusIdx: 0, top: 0, focusable: true
+            })
         end if
     else
         s = currentSeason()
         if s <> invalid
             ' the strip row carries no heading of its own
-            g = newRowGroup()
-            inner = CreateObject("roSGNode", "Group")
-            inner.translation = [0, 0]
+            g = uiGroup(0, 0)
+            inner = uiGroup(156, 0)
             g.appendChild(inner)
             nodes = []
             x = 0
-            cardH = 0
             for each ep in s.episodes
-                node = buildStripCard(ep, 276)
+                node = buildStripCard(ep)
                 node.group.translation = [x, 0]
                 inner.appendChild(node.group)
                 nodes.Push(node)
                 x = x + node.w + 24
-                cardH = node.h
             end for
             m.rows.Push({
-                kind: "strip", height: cardH + 8, group: g, inner: inner,
+                kind: "strip", height: 242, group: g, inner: inner, innerY: 0,
                 nodes: nodes, items: s.episodes, focusIdx: 0, top: 0, focusable: true
             })
             ' land the strip on the focused episode
@@ -1735,67 +2201,125 @@ sub buildYtRows()
     end if
 end sub
 
-function buildSeasonCard(s as object, w as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = 266
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = w
-    poster.height = 266
-    poster.loadDisplayMode = "scaleToFit"
+' the yt focus + scroll model: the whole column
+' (hero + rows) scrolls under the frame; the focused
+' row is kept in view, the backdrop fades past 140dp
+' of scroll, and the focused card takes its ring +
+' scale + full art alpha (styleYtRow)
+sub applyYtFocus(prevRow as dynamic)
+    if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
+        styleYtRow(prevRow, false)
+    end if
+    if m.rows.Count() = 0
+        m.ytContent.translation = [0, -m.ytScrollY]
+        return
+    end if
+    if m.rowIdx < 0 then m.rowIdx = 0
+    if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
+    row = m.rows[m.rowIdx]
+    if m.focusZone = "rows" then styleYtRow(row, true)
+    top = row.top
+    bottom = top + row.height
+    if top - m.ytScrollY < 0
+        m.ytScrollY = top
+    else if bottom - m.ytScrollY > 1080
+        m.ytScrollY = bottom - 1080
+    end if
+    maxScroll = m.ytContentH - 1080
+    if maxScroll < 0 then maxScroll = 0
+    if m.ytScrollY > maxScroll then m.ytScrollY = maxScroll
+    if m.ytScrollY < 0 then m.ytScrollY = 0
+    m.ytContent.translation = [0, -m.ytScrollY]
+    ytApplyBackdropFade()
+    if row.inner <> invalid and row.focusIdx < row.nodes.Count()
+        node = row.nodes[row.focusIdx]
+        x = node.group.translation[0]
+        w = node.w
+        shift = 0
+        if row.inner.translation <> invalid then shift = 156 - row.inner.translation[0]
+        if x - shift < 0
+            shift = x
+        else if x + w - shift > 1764
+            shift = x + w - 1764
+        end if
+        row.inner.translation = [156 - shift, row.innerY]
+    end if
+end sub
+
+sub styleYtRow(row as object, focused as boolean)
+    for i = 0 to row.nodes.Count() - 1
+        node = row.nodes[i]
+        on = focused and row.focusIdx = i
+        if node.border <> invalid then node.border.visible = on
+        if on
+            if row.kind = "strip" then node.group.scale = [1.04, 1.04] else node.group.scale = [1.05, 1.05]
+            if node.DoesExist("artGroup") and node.artGroup <> invalid then node.artGroup.opacity = 1.0
+        else
+            node.group.scale = [1.0, 1.0]
+            if node.DoesExist("artGroup") and node.artGroup <> invalid then node.artGroup.opacity = node.alphaRest
+        end if
+    end for
+end sub
+
+function ytTodayKey() as integer
+    dt = CreateObject("roDateTime")
+    dt.ToLocalTime()
+    return dt.GetYear() * 10000 + dt.GetMonth() * 100 + dt.GetDayOfMonth()
+end function
+
+' the strip card's TvEpisodeState for one episode: the
+' vd state machine over a mapped record (airDate from
+' the video's publishedAt; an undated, unowned video
+' reads MISSING, Android's undatedIsMissing)
+function ytEpisodeState(ep as object) as string
+    airDate = ""
+    v = videoByIntId(ep.intId)
+    if v <> invalid then airDate = v.publishedAt
+    mapped = { owned: ep.owned, wanted: ep.wanted, airDate: airDate }
+    return vdEpisodeState(mapped, ytTodayKey())
+end function
+
+' one years-shelf card (TvSeasonsShelf's season card):
+' a 118x177dp poster (r20) on Panel2, the white focus
+' ring + 1.05 scale (styleYtRow), the TvTinyCheck when
+' the year is fully watched, then the year and its
+' video count centered under it
+function buildSeasonCard(s as object) as object
+    g = uiGroup(0, 0)
+    g.scaleRotateCenter = [118, 177]
+    g.appendChild(uiRound(0, 0, 236, 354, 20, m.theme.panel2))
     uri = ytSeasonPoster(s)
-    if uri <> "" then rkArt(poster, uri)
-    g.appendChild(poster)
+    if uri <> ""
+        art = uiArt(uri, 0, 0, 236, 354, 20, "")
+        g.appendChild(art.group)
+    end if
     allW = s.episodes.Count() > 0
     for each ep in s.episodes
         if not ep.watched then allW = false
     end for
     if allW
-        chk = CreateObject("roSGNode", "Label")
-        chk.translation = [w - 32, 6]
-        chk.width = 26
-        chk.height = 26
-        chk.horizAlign = "center"
-        chk.vertAlign = "center"
-        chk.font = "font:SmallBoldSystemFont"
-        chk.color = "0xFFFFFFFF"
-        chk.text = "✓"
+        chk = uiGroup(194, 12)
+        chk.appendChild(uiRound(0, 0, 30, 30, 15, "0x00000099"))
+        chk.appendChild(uiIcon("check", 4, 4, 22, "0xFFFFFFFF"))
         g.appendChild(chk)
     end if
-    border = buildDetailBorder(w, 266, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [-14, 272]
-    title.width = w + 28
-    title.height = 28
-    title.horizAlign = "center"
-    title.font = "font:SmallBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = s.title
-    g.appendChild(title)
-    ' TvSeasonsShelf's count line: the episode count
-    ' (falling back to episodeTotal), "{n} Video(s)" with
-    ' the shelf's countWord "Video"
+    ring = uiRing(0, 0, 236, 354, 20, 5, "0xFFFFFFFF")
+    ring.visible = false
+    g.appendChild(ring)
+    g.appendChild(uiLabel(s.title, -14, 362, 264, 30, 12.5, "semibold", "0xFFFFFFFF", "center"))
+    ' the count line: the episode count (falling back
+    ' to episodeTotal), "{n} Video(s)" — the shelf's
+    ' countWord is "Video"
     cnt = s.episodes.Count()
     if cnt = 0 then cnt = s.episodeTotal
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [-14, 300]
-    subLab.width = w + 28
-    subLab.height = 24
-    subLab.horizAlign = "center"
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = ""
+    cntText = ""
     if cnt > 0
         cw = "Videos"
         if cnt = 1 then cw = "Video"
-        subLab.text = iplIntStr(cnt) + " " + cw
+        cntText = iplIntStr(cnt) + " " + cw
     end if
-    g.appendChild(subLab)
-    return { group: g, border: border, w: w, h: 266 + 58 }
+    g.appendChild(uiLabel(cntText, -14, 398, 264, 26, 11, "regular", "0xFFFFFF8C", "center"))
+    return { group: g, border: ring, w: 236, h: 417 }
 end function
 
 function ytSeasonPoster(s as object) as string
@@ -1813,90 +2337,70 @@ function ytSeasonPoster(s as object) as string
     return ""
 end function
 
-function buildStripCard(ep as object, w as integer) as object
+' one episode strip card (TvSeasonStrip's item): a
+' 208x117dp still (r20, cropped), its alpha by state
+' (focused 1.0, missing 0.45, upcoming 0.30, else
+' 0.62 — the ART only, the tags stay full strength),
+' the duration tag top-right, the TvTinyCheck top-left
+' when watched, the state word bottom-left, and the
+' progress bar riding the bottom edge. No text under
+' the card: the hero carries the focused video.
+function buildStripCard(ep as object) as object
     v = videoByIntId(ep.intId)
-    g = CreateObject("roSGNode", "Group")
-    if not ep.owned then g.opacity = 0.55
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = 155
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
+    g = uiGroup(0, 0)
+    g.scaleRotateCenter = [208, 117]
+    state = ytEpisodeState(ep)
+    alphaRest = 0.62
+    if state = "MISSING" then alphaRest = 0.45
+    if state = "UPCOMING" then alphaRest = 0.3
+    artGroup = uiGroup(0, 0)
+    artGroup.appendChild(uiRound(0, 0, 416, 234, 20, m.theme.panel2))
     if v <> invalid
-        poster = CreateObject("roSGNode", "Poster")
-        poster.width = w
-        poster.height = 155
-        poster.loadDisplayMode = "scaleToFit"
         uri = hmResolveArtwork(m.baseUrl, v.thumbnail)
-        if uri <> "" then rkArt(poster, uri)
-        g.appendChild(poster)
+        if uri <> ""
+            art = uiArt(uri, 0, 0, 416, 234, 20, "")
+            artGroup.appendChild(art.group)
+        end if
     end if
+    artGroup.opacity = alphaRest
+    g.appendChild(artGroup)
     if ep.watched
-        chk = CreateObject("roSGNode", "Label")
-        chk.translation = [w - 34, 6]
-        chk.width = 28
-        chk.height = 28
-        chk.horizAlign = "center"
-        chk.vertAlign = "center"
-        chk.font = "font:SmallBoldSystemFont"
-        chk.color = "0xFFFFFFFF"
-        chk.text = "✓"
+        chk = uiGroup(10, 10)
+        chk.appendChild(uiRound(0, 0, 30, 30, 15, "0x00000099"))
+        chk.appendChild(uiIcon("check", 4, 4, 22, "0xFFFFFFFF"))
         g.appendChild(chk)
     end if
-    if ep.progress >= 0 and v <> invalid
-        track = CreateObject("roSGNode", "Rectangle")
-        track.translation = [8, 143]
-        track.width = w - 16
-        track.height = 4
-        track.color = "0xFFFFFF2E"
-        g.appendChild(track)
-        fill = CreateObject("roSGNode", "Rectangle")
-        fill.translation = [8, 143]
-        fill.width = int((w - 16) * ep.progress)
-        fill.height = 4
-        fill.color = m.theme.accent
-        g.appendChild(fill)
-    end if
     if v <> invalid and v.durationSeconds > 0
+        ' TvTinyTag: black-60% r8, 9.5sp Bold, top-right
         tag = lnYtClock(v.durationSeconds)
-        tagW = len(tag) * 8 + 16
-        tagBg = CreateObject("roSGNode", "Rectangle")
-        tagBg.translation = [w - tagW - 6, 155 - 30]
-        tagBg.width = tagW
-        tagBg.height = 24
-        tagBg.color = "0x0000009E"
-        g.appendChild(tagBg)
-        tagLab = CreateObject("roSGNode", "Label")
-        tagLab.translation = [w - tagW - 6, 155 - 30]
-        tagLab.width = tagW
-        tagLab.height = 24
-        tagLab.horizAlign = "center"
-        tagLab.vertAlign = "center"
-        tagLab.font = "font:SmallestBoldSystemFont"
-        tagLab.color = "0xFFFFFFFF"
-        tagLab.text = tag
-        g.appendChild(tagLab)
+        tagW = uiTextWidth(tag, 9.5, "bold") + 16
+        tagG = uiGroup(416 - 10 - tagW, 10)
+        tagG.appendChild(uiRound(0, 0, tagW, 23, 8, "0x00000099"))
+        tagG.appendChild(uiLabel(tag, 0, 0, tagW, 23, 9.5, "bold", "0xFFFFFFFF", "center"))
+        g.appendChild(tagG)
     end if
-    border = buildDetailBorder(w, 155, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [0, 161]
-    title.width = w
-    title.height = 24
-    title.font = "font:SmallBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = ""
-    if v <> invalid then title.text = v.title
-    g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [0, 185]
-    subLab.width = w
-    subLab.height = 20
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = vdWantedWord(ep)
-    g.appendChild(subLab)
-    return { group: g, border: border, w: w, h: 155 + 54 }
+    if state = "MISSING"
+        word = vdWantedWord(ep)
+        if word = "" then word = "Missing"
+        g.appendChild(uiLabel(word, 10, 201, uiTextWidth(word, 9.5, "bold") + 8, 23, 9.5, "bold", "0xFCD34DFF", "left"))
+    else if state = "UPCOMING"
+        airDate = ""
+        if v <> invalid then airDate = v.publishedAt
+        mapped = { owned: ep.owned, wanted: ep.wanted, airDate: airDate }
+        word = vdEpisodeStateTag(mapped, ytTodayKey())
+        if word <> "" then g.appendChild(uiLabel(word, 10, 201, uiTextWidth(word, 9.5, "bold") + 8, 23, 9.5, "bold", "0x93C5FDFF", "left"))
+    end if
+    if ep.progress >= 0 and not ep.watched
+        ' CardProgressBar: full width, ~3dp, riding the
+        ' still's bottom edge
+        g.appendChild(uiRect(0, 228, 416, 6, "0xFFFFFF2E"))
+        fillW = int(416 * ep.progress)
+        if fillW > 0 then g.appendChild(uiRect(0, 228, fillW, 6, m.theme.accent))
+    end if
+    ring = uiRing(0, 0, 416, 234, 20, 5, "0xFFFFFFFF")
+    ring.visible = false
+    g.appendChild(ring)
+    return { group: g, border: ring, w: 416, h: 234, artGroup: artGroup, alphaRest: alphaRest }
 end function
 
 ' ------------------------------------------------------------ ytchannel: actions
@@ -2802,9 +3306,26 @@ sub closeOverlay()
     while m.overlayInner.getChildCount() > 0
         m.overlayInner.removeChildIndex(0)
     end while
+    if m.ytOverlayGroup <> invalid
+        m.ytOverlayGroup.visible = false
+        while m.ytOverlayInner.getChildCount() > 0
+            m.ytOverlayInner.removeChildIndex(0)
+        end while
+    end if
 end sub
 
 sub buildOverlay()
+    if m.kind = "ytchannel"
+        ' the yt page's overlays draw on its own layer
+        ' at full-frame geometry
+        while m.ytOverlayInner.getChildCount() > 0
+            m.ytOverlayInner.removeChildIndex(0)
+        end while
+        m.ytOverlayGroup.visible = true
+        if m.overlay = "text" then buildTextPanel()
+        if m.overlay = "ask" then buildAskPanel()
+        return
+    end if
     while m.overlayInner.getChildCount() > 0
         m.overlayInner.removeChildIndex(0)
     end while
@@ -2838,6 +3359,10 @@ sub addOverlayLabel(x as integer, y as integer, w as integer, h as integer, font
 end sub
 
 sub buildTextPanel()
+    if m.kind = "ytchannel"
+        buildYtTextPanel()
+        return
+    end if
     p = m.textPanel
     overlayPanel(310, 190, 1000, 700)
     addOverlayLabel(350, 226, 920, 40, "font:LargeBoldSystemFont", m.theme.text_primary, p.title, false)
@@ -2847,7 +3372,28 @@ sub buildTextPanel()
     addOverlayLabel(350, 316, 920, 540, "font:MediumSystemFont", m.theme.text_soft, p.body, true)
 end sub
 
+' the yt text panel (TvTextPanel): a right-docked
+' sheet 520dp wide on Panel2, the title 20sp
+' ExtraBold, the subtitle 13sp white-60%, the body
+' 15sp on a 23sp line height (DetailScreen's sheet
+' idiom)
+sub buildYtTextPanel()
+    p = m.textPanel
+    panel = uiGroup(880, 0)
+    panel.appendChild(uiRect(0, 0, 1040, 1080, m.theme.panel2))
+    m.ytOverlayInner.appendChild(panel)
+    panel.appendChild(uiLabel(p.title, 40, 48, 960, 48, 20, "black", "0xFFFFFFFF", "left"))
+    if p.subtitle <> ""
+        panel.appendChild(uiLabel(p.subtitle, 40, 100, 960, 32, 13, "regular", "0xFFFFFF99", "left"))
+    end if
+    panel.appendChild(uiParagraph(p.body, 40, 158, 960, 15, 23, 19, "regular", "0xFFFFFFE6"))
+end sub
+
 sub buildAskPanel()
+    if m.kind = "ytchannel"
+        buildYtAskPanel()
+        return
+    end if
     a = m.ask
     overlayPanel(410, 360, 800, 360)
     addOverlayLabel(450, 396, 720, 36, "font:MediumBoldSystemFont", m.theme.text_primary, a.words.title, false)
@@ -2862,8 +3408,32 @@ sub buildAskPanel()
     styleAsk()
 end sub
 
+' the yt mark ask (YtMarkAsk): a centered Panel2
+' dialog — the words' title and body, then two hero
+' buttons (the confirm words / Cancel)
+sub buildYtAskPanel()
+    a = m.ask
+    panel = uiGroup(520, 360)
+    panel.appendChild(uiRound(0, 0, 880, 360, 24, m.theme.panel2))
+    m.ytOverlayInner.appendChild(panel)
+    panel.appendChild(uiLabel(a.words.title, 40, 36, 800, 48, 20, "black", "0xFFFFFFFF", "left"))
+    panel.appendChild(uiParagraph(a.name + ": " + a.words.body, 40, 96, 800, 15, 23, 3, "regular", "0xFFFFFFE0"))
+    btnGroup = uiGroup(40, 220)
+    panel.appendChild(btnGroup)
+    defs = [
+        { icon: "check", label: a.words.label, primary: false, active: false, alwaysLabel: true },
+        { icon: "close", label: "Cancel", primary: false, active: false, alwaysLabel: true }
+    ]
+    m.askNodes = ytFillButtons(btnGroup, defs)
+    styleAsk()
+end sub
+
 sub styleAsk()
     if m.askNodes = invalid then return
+    if m.kind = "ytchannel"
+        ytLayoutButtons(m.askNodes, m.overlayFocus, true)
+        return
+    end if
     for i = 0 to m.askNodes.Count() - 1
         node = m.askNodes[i]
         if m.overlayFocus = i
@@ -3226,6 +3796,7 @@ sub onTabOK()
         ' (Android distinguishes it from the shelf open)
         m.focusStripOnOpen = false
         m.seasonTab = season
+        m.ytScrollY = 0
         s = currentSeason()
         if s <> invalid then initFocusedEpisode(s)
         buildHero()
