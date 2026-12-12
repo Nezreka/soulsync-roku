@@ -41,6 +41,22 @@
 ' other modes keep the 1620 canvas). The Make-a-
 ' Channel form still renders through the list engine
 ' (renderGuide delegates to it while the form is open).
+' Watching Now is NOT the line/stop list either: it is
+' Android's TvStageBrowse stage (TvWatchingNow.kt) on
+' its own full-frame surface (wnGroup in the XML, the
+' guide's pattern) — the focused card's backdrop and
+' words over the top of the frame, shelves of spotlight
+' tiles under them, built as an index focus model in
+' the wn* section of this file, on HomeScreen's stage
+' idiom. DIVERGENCE (marked): the stage follows focus
+' immediately (Android settles it after 170 ms, as on
+' Home), and backdrop / tile motion (crossfades, the
+' 190 ms scale tween) draws its end state, as
+' everywhere in this port. DIVERGENCE (marked): a
+' card's hold-OK context menu (MediaContextMenuSheet)
+' opens on the options key instead — Roku has no
+' long-press key — and renders in the shared modal
+' above; its rows are Android's extra actions verbatim.
 ' DIVERGENCE: calendar cards don't fetch the TMDB
 ' clear-logo overlay (GET /api/player/logos) — the
 ' cards carry artwork, title and status only.
@@ -77,6 +93,12 @@ sub init()
         gdSpinner.poster.width = 96
         gdSpinner.poster.height = 96
     end if
+    m.wnGroup = m.top.findNode("wnGroup")
+    m.wnBg = m.top.findNode("wnBg")
+    m.wnStageGroup = m.top.findNode("wnStageGroup")
+    m.wnHeadGroup = m.top.findNode("wnHeadGroup")
+    m.wnShelvesGroup = m.top.findNode("wnShelvesGroup")
+    m.wnEmptyGroup = m.top.findNode("wnEmptyGroup")
     m.gdKbGroup = m.top.findNode("gdKbGroup")
     m.gdKb = m.top.findNode("gdKb")
     m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
@@ -120,6 +142,8 @@ sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
     if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
+    ' TvStageBrowse paints its page with Ink, not the canvas bg
+    if m.wnBg <> invalid then m.wnBg.color = m.theme.ink
     if m.loaded then rebuildLines()
 end sub
 
@@ -300,6 +324,24 @@ sub resetUtilityState()
     m.watchParties = []
     m.watchTogether = []
     m.pendingJoinPlay = invalid
+    ' watching stage state (the wn* section): the stage
+    ' surface is up, the shelf/card focus model, and the
+    ' header button's focus. Per-visit, like the rest of
+    ' this reset; the 8 s poll's rebuilds preserve the
+    ' focused card by key inside the visit (wnDraw).
+    ' Leaving a watching visit with the stage up: the
+    ' shared chrome comes back before the state resets.
+    if m.wnStage then wnSetChrome(false)
+    m.wnStage = false
+    m.wnSummary = ""
+    m.wnShelves = []
+    m.wnSections = []
+    m.wnFocusShelf = 0
+    m.wnButton = false
+    m.wnFocusKey = ""
+    m.wnFocusedTile = invalid
+    m.wnBtnParts = invalid
+    if m.wnGroup <> invalid then m.wnGroup.visible = false
     ' notifications state
     m.notifyItems = []
     m.notifyFailed = false
@@ -465,6 +507,12 @@ sub finishLoad()
             ' startGuideBuild early-returned) it shows the
             ' "Couldn't load the guide." text now instead of
             ' a blank page until the next clock tick.
+            rebuildLines()
+        else if m.mode = "watching"
+            ' Watching Now leaves the shared chrome for
+            ' its own stage surface (wnSetChrome), the way
+            ' the guide does at startUtility.
+            wnSetChrome(true)
             rebuildLines()
         else
             rebuildLines()
@@ -676,6 +724,13 @@ sub rebuildLines()
         gdBuildView()
         return
     end if
+    if m.mode = "watching" and m.wnStage
+        ' Watching Now's stage is its own rendering path
+        ' (the wn* section), not the line/stop list
+        wnBuildShelves()
+        wnDraw()
+        return
+    end if
     if m.gdChrome then gdSetChrome(false)
     usBeginLines()
     if m.mode = "guide"
@@ -684,8 +739,6 @@ sub rebuildLines()
         renderCalendar()
     else if m.mode = "watchlist"
         renderWatchlist()
-    else if m.mode = "watching"
-        renderWatching()
     else if m.mode = "notifications"
         renderNotifications()
     else if m.mode = "ratings"
@@ -843,6 +896,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         return true
     end if
+    if m.mode = "watching" and m.wnStage
+        ' Watching Now's stage has its own focus model
+        ' (the wn* section); the line engine below serves
+        ' the other modes
+        return wnOnKey(key)
+    end if
     if m.mode = "guide" and m.makeForm = invalid and m.gdBuilt
         ' the guide grid has its own focus model (the
         ' gd* section); the line engine below serves
@@ -907,7 +966,15 @@ sub activateModalStop(stp as object)
         closeModal()
         return
     end if
-    if m.mode = "calendar" then activateCalendarModalStop(stp)
+    if m.mode = "calendar"
+        activateCalendarModalStop(stp)
+    else if m.mode = "watching"
+        ' a Watching Now card menu row: the sheet
+        ' dismisses, then the row's action runs (the
+        ' MediaContextMenuSheet order)
+        closeModal()
+        activateWatchingStop(stp)
+    end if
 end sub
 
 ' ------------------------------------------------------------ route emit
@@ -3399,64 +3466,178 @@ sub onWatchingResult(tag as string, outcome as string, data as dynamic)
     settle(tag)
 end sub
 
-sub renderWatching()
+' ------------------------------------------------------------ watching now: the shelf model
+' TvWatchingNow's three card builders, translated one for
+' one: a card is the TvSpotlightCard shape the stage draws
+' (title, subtitle, meta chips joined at draw time,
+' overview, poster/backdrop, progress, badge, watched,
+' isLive) plus the port's routing back to its data
+' (kind + data, the session / party / together row it was
+' built from). Sections appear only when non-empty, in
+' Android's order, in server order.
+
+sub wnBuildShelves()
     sessions = []
     sharing = true
     if m.watchPresence <> invalid
         sessions = m.watchPresence.sessions
         sharing = m.watchPresence.sharing
     end if
-    m.metaLabel.text = utWatchSummary(sessions, m.watchParties, sharing)
-    usAddChips([{ label: "Start a watch party", selected: false, action: "wpartycreate", data: "" }])
-    ' TV face: the sharing-off notice is a suffix on the
-    ' summary line above (utWatchSummary), not its own
-    ' card — the card wording is the phone face's.
+    ' the summary line (WatchingNowText.summary; the
+    ' sharing-off suffix rides on it, utWatchSummary)
+    m.wnSummary = utWatchSummary(sessions, m.watchParties, sharing)
+    shelves = []
     if sessions.Count() > 0
-        usAddSection("Playing now")
+        cards = []
         for each s in sessions
-            art = hmResolveArtwork(m.baseUrl, s.resolvedArtwork)
-            buttons = []
-            det = utWatchingDetails(s)
-            if det <> invalid then buttons.Push({ label: "Details", action: "wsessiondetails", data: det })
-            usAddCard({
-                art: art, title: s.resolvedTitle,
-                line1: utWatchStatus(s), line2: s.resolvedSubtitle,
-                right: utWatchTimeLine(s.resolvedPosition, s.hasResolvedDuration, s.resolvedDuration),
-                mainAction: "wsession", mainData: s, buttons: buttons
-            })
+            cards.Push(wnSessionCard(s))
         end for
+        shelves.Push({ id: "on-air", title: "Playing now", subtitle: "", form: "wide", cards: cards })
     end if
     if m.watchParties.Count() > 0
-        usAddSection("Watch parties")
+        cards = []
         for each p in m.watchParties
-            art = hmResolveArtwork(m.baseUrl, p.meta.backdrop)
-            if art = "" then art = hmResolveArtwork(m.baseUrl, p.meta.artwork)
-            usAddCard({
-                art: art, title: p.title,
-                line1: utPartySubtitle(p), line2: utPartyPrimary(p),
-                right: utPartyStatus(p, nowSec() * 1.0),
-                mainAction: "wparty", mainData: p, buttons: []
-            })
+            cards.Push(wnPartyCard(p))
         end for
+        shelves.Push({ id: "parties", title: "Watch parties", subtitle: "", form: "wide", cards: cards })
     end if
     if m.watchTogether.Count() > 0
-        usAddSection("Finish together")
+        cards = []
         for each t in m.watchTogether
-            sub1 = ""
-            if t.mine <> invalid and t.others.Count() > 0
-                sub1 = "You left off at " + utWatchClock(t.mine.position)
-            end if
-            usAddCard({
-                art: hmResolveArtwork(m.baseUrl, t.artwork), title: t.title,
-                line1: sub1, line2: "",
-                mainAction: "wtogether", mainData: t, buttons: []
-            })
+            cards.Push(wnTogetherCard(t))
+        end for
+        shelves.Push({ id: "together", title: "Finish together", subtitle: "started with someone in the last 60 days", form: "poster", cards: cards })
+    end if
+    m.wnShelves = shelves
+end sub
+
+function wnSessionCard(s as object) as object
+    ' sessionCard (TvWatchingNow.kt): art is the resolved
+    ' artwork, else the per-kind fallback URL
+    ' (preferBackdrop for video, the poster side for audio)
+    audio = utWatchIsAudio(s.itemType)
+    art = hmResolveArtwork(m.baseUrl, s.resolvedArtwork)
+    if art = "" then art = hmArtworkForItem(m.baseUrl, s.itemType, s.itemId, not audio, s.meta.parentId)
+    hasProgress = false
+    frac = 0.0
+    if s.hasResolvedDuration and s.resolvedDuration > 0
+        hasProgress = true
+        frac = s.resolvedPosition / s.resolvedDuration
+        if frac < 0 then frac = 0
+        if frac > 1 then frac = 1
+    end if
+    chips = []
+    if s.resolvedSubtitle <> "" then chips.Push(s.resolvedSubtitle)
+    tl = utWatchTimeLine(s.resolvedPosition, s.hasResolvedDuration, s.resolvedDuration)
+    if tl <> "" then chips.Push(tl)
+    chips.Push("OK: " + utWatchJoinLabel(s))
+    badge = s.resolvedName
+    if s.you then badge = "You"
+    icon = "movie"
+    if audio then icon = "music_note"
+    return {
+        key: "s-" + iplIntStr(s.profileId) + "-" + s.itemType + "-" + s.itemId,
+        kind: "session", data: s,
+        title: s.resolvedTitle, subtitle: utWatchStatus(s), chips: chips, overview: "",
+        posterUrl: art, backdropUrl: art, fallbackIcon: icon,
+        hasProgress: hasProgress, progress: frac,
+        badge: badge, watched: false, isLive: s.live
+    }
+end function
+
+function wnPartyCard(p as object) as object
+    ' partyCard (TvWatchingNow.kt): the lobby track is the
+    ' card's overview line, only while the party waits
+    live = p.status = "playing" or p.status = "paused"
+    status = utPartyStatus(p, nowSec() * 1.0)
+    chips = [status]
+    if p.meta.subtitle <> "" then chips.Push(p.meta.subtitle)
+    chips.Push("OK: " + utPartyPrimary(p))
+    overview = ""
+    if (p.status = "lobby" or p.status = "scheduled") and p.lobbyTrack.has
+        overview = "Lobby music: " + p.lobbyTrack.title
+        if p.lobbyTrack.artist <> "" then overview = overview + " · " + p.lobbyTrack.artist
+    end if
+    art = hmResolveArtwork(m.baseUrl, p.meta.backdrop)
+    if art = "" then art = hmResolveArtwork(m.baseUrl, p.meta.artwork)
+    if art = "" then art = hmArtworkForItem(m.baseUrl, p.itemType, p.itemId, true, "")
+    badge = status
+    if live then badge = ""
+    return {
+        key: "p-" + p.id,
+        kind: "party", data: p,
+        title: p.title, subtitle: utPartySubtitle(p), chips: chips, overview: overview,
+        posterUrl: art, backdropUrl: art, fallbackIcon: "movie",
+        hasProgress: false, progress: 0.0,
+        badge: badge, watched: false, isLive: p.status = "playing"
+    }
+end function
+
+function wnTogetherCard(t as object) as object
+    ' togetherCard (TvWatchingNow.kt): my place on the
+    ' title, when I have one, drives the title, art,
+    ' progress and watched mark; the "with" line names
+    ' the others (their profile names, else the flat
+    ' profiles list)
+    mine = t.mine
+    title = ""
+    art = ""
+    backdrop = ""
+    itemType = t.itemType
+    hasProgress = false
+    frac = 0.0
+    watched = false
+    if mine <> invalid
+        title = mine.meta.parentTitle
+        if title = "" then title = mine.meta.title
+        art = hmResolveArtwork(m.baseUrl, mine.meta.artwork)
+        backdrop = hmResolveArtwork(m.baseUrl, mine.meta.backdrop)
+        if mine.itemType <> "" then itemType = mine.itemType
+        if mine.hasDuration and mine.duration > 0
+            hasProgress = true
+            frac = mine.position / mine.duration
+            if frac < 0 then frac = 0
+            if frac > 1 then frac = 1
+        end if
+        watched = mine.finished
+    end if
+    if title = "" then title = t.title
+    if title = "" then title = "Something you started"
+    if art = "" then art = hmResolveArtwork(m.baseUrl, t.artwork)
+    if backdrop = "" then backdrop = art
+    names = []
+    for each o in t.others
+        ' the others' names, mapNotNull-style: an
+        ' unnamed other drops out, so the flat
+        ' profiles list below can still take over
+        if o.profile.name <> "" then names.Push(o.profile.name)
+    end for
+    if names.Count() = 0
+        for each n in t.profiles
+            names.Push(n)
         end for
     end if
-    if sessions.Count() = 0 and m.watchParties.Count() = 0 and m.watchTogether.Count() = 0
-        usAddText("Nothing playing right now", false)
+    chips = []
+    if mine <> invalid
+        if mine.meta.subtitle <> "" then chips.Push(mine.meta.subtitle)
+        if mine.finished
+            chips.Push("You finished it")
+        else
+            tl = utWatchTimeLine(mine.position, mine.hasDuration, mine.duration)
+            if tl <> "" then chips.Push(tl)
+        end if
     end if
-end sub
+    key = t.key
+    if key = "" then key = t.itemType + ":" + t.itemId
+    return {
+        key: "t-" + key,
+        kind: "together", data: t, itemType: itemType,
+        title: title, subtitle: utWithLine(names), chips: chips, overview: "",
+        posterUrl: art, backdropUrl: backdrop, fallbackIcon: "movie",
+        hasProgress: hasProgress, progress: frac,
+        badge: "", watched: watched, isLive: false
+    }
+end function
 
 sub activateWatchingStop(stp as object)
     a = stp.action
@@ -3493,7 +3674,585 @@ sub activateWatchingStop(stp as object)
         resume = 0&
         if t.mine <> invalid then resume = int(t.mine.position * 1000.0) * 1&
         m.top.playRequest = { itemType: t.itemType, itemId: t.itemId, resumeMs: resume, streamUrl: "", startIntent: "watch" }
+    else if a = "wpartysession"
+        ' a session card's menu party action
+        ' (partyFromSession): party-create seeded from
+        ' the session — raw meta paths, the start
+        ' screen resolves them; no start point
+        s = stp.data
+        art = s.meta.artwork
+        if art = "" then art = s.artwork
+        m.top.navigateRequest = {
+            destination: "WatchPartyCreate",
+            seedType: s.itemType, seedId: s.itemId,
+            seedTitle: s.resolvedTitle, seedSubtitle: s.resolvedSubtitle,
+            seedArtwork: art, seedBackdrop: s.meta.backdrop
+        }
+    else if a = "wpartyroom"
+        ' a live party card's menu lobby action
+        ' (openParty): the room, without jumping in
+        p = stp.data
+        m.top.navigateRequest = { destination: "WatchPartyRoom", id: p.id }
+    else if a = "wpartytogether"
+        wnPartyFromTogether(stp.data)
     end if
+end sub
+
+sub wnPartyFromTogether(t as object)
+    ' partyFromTogether: party-create seeded from a
+    ' together title — my place's kind, title and art
+    ' when I have one, and its start point (the
+    ' position, when it is at least 30 s in and the
+    ' title is not finished: utWatchStartPoint)
+    mine = t.mine
+    itemType = t.itemType
+    itemId = t.itemId
+    title = t.title
+    subtitle = ""
+    art = t.artwork
+    backdrop = ""
+    startAt = -1.0
+    if mine <> invalid
+        if mine.itemType <> "" then itemType = mine.itemType
+        if mine.itemId <> "" then itemId = mine.itemId
+        title = mine.meta.parentTitle
+        if title = "" then title = mine.meta.title
+        if title = "" then title = t.title
+        subtitle = mine.meta.subtitle
+        art = mine.meta.artwork
+        if art = "" then art = t.artwork
+        backdrop = mine.meta.backdrop
+        startAt = utWatchStartPoint(true, mine.position, mine.finished)
+    end if
+    req = {
+        destination: "WatchPartyCreate",
+        seedType: itemType, seedId: itemId,
+        seedTitle: title, seedSubtitle: subtitle,
+        seedArtwork: art, seedBackdrop: backdrop
+    }
+    if startAt >= 0 then req.seedStartAt = startAt
+    m.top.navigateRequest = req
+end sub
+
+' ------------------------------------------------------------ watching now: the stage
+' TvStageBrowse as HomeScreen's stage idiom draws it:
+' the page on Ink, the focused card's backdrop top
+' right feathered into the page, its words stacked up
+' from the stage's bottom, the header (title, summary,
+' the Start a watch party pill) over the top, and the
+' shelves in a clipped band under the stage. One focus
+' stop per card; the header pill is a stop of its own
+' (up from the top shelf, down returns to the card).
+' Focus is an index model (m.wnFocusShelf + each
+' shelf's focusIdx), and a rebuild keeps the focused
+' card by key, as the stage does across a refresh.
+
+sub wnSetChrome(on as boolean)
+    ' gdSetChrome's shape, for the watching stage: the
+    ' shared header / clock / rows give way to wnGroup
+    m.wnStage = on
+    if m.wnGroup <> invalid then m.wnGroup.visible = on
+    if on
+        if m.headerGroup <> invalid then m.headerGroup.visible = false
+        if m.clockGroup <> invalid then m.clockGroup.visible = false
+        m.rowsClip.visible = false
+    else
+        if m.headerGroup <> invalid then m.headerGroup.visible = true
+        if m.clockGroup <> invalid then m.clockGroup.visible = true
+        if m.loaded then m.rowsClip.visible = true
+    end if
+end sub
+
+sub wnDraw()
+    ' each shelf keeps its own focused index across a
+    ' rebuild (the rows keep their state on Android)
+    prevIdx = {}
+    for each sec in m.wnSections
+        prevIdx[sec.id] = sec.focusIdx
+    end for
+    wnDrawHeader()
+    while m.wnShelvesGroup.getChildCount() > 0
+        m.wnShelvesGroup.removeChild(m.wnShelvesGroup.getChild(0))
+    end while
+    m.wnSections = []
+    y = 8
+    for si = 0 to m.wnShelves.Count() - 1
+        section = wnBuildSection(m.wnShelves[si], si, y, prevIdx)
+        m.wnSections.Push(section)
+        y = y + section.height + 40
+    end for
+    ' focus: the same card by key when it is still
+    ' there (a refresh replaces the cards), else the
+    ' remembered indices clamped into range
+    if m.wnFocusKey <> "" and not m.wnButton
+        found = false
+        for si = 0 to m.wnSections.Count() - 1
+            sec = m.wnSections[si]
+            for ci = 0 to sec.cards.Count() - 1
+                if sec.cards[ci].key = m.wnFocusKey
+                    m.wnFocusShelf = si
+                    sec.focusIdx = ci
+                    found = true
+                    exit for
+                end if
+            end for
+            if found then exit for
+        end for
+    end if
+    if m.wnSections.Count() = 0
+        ' nothing to land on but the header pill
+        m.wnButton = true
+        m.wnFocusShelf = 0
+    else
+        if m.wnFocusShelf > m.wnSections.Count() - 1 then m.wnFocusShelf = m.wnSections.Count() - 1
+        if m.wnFocusShelf < 0 then m.wnFocusShelf = 0
+    end if
+    wnDrawEmpty()
+    wnApplyFocus()
+    wnDrawStage()
+end sub
+
+sub wnDrawHeader()
+    while m.wnHeadGroup.getChildCount() > 0
+        m.wnHeadGroup.removeChild(m.wnHeadGroup.getChild(0))
+    end while
+    ' the header action first, for its width: the title
+    ' column takes the rest of the row (TvStageHeader)
+    labelText = "Start a watch party"
+    tw = uiTextWidth(labelText, 14, "bold")
+    btnW = 36 + 36 + 12 + tw + 36
+    btnX = 1920 - 56 - btnW
+    m.wnHeadGroup.appendChild(uiLabel("Watching Now", 152, 40, btnX - 152 - 24, 53, 22, "extrabold", "0xFFFFFFFF", "left"))
+    if m.wnSummary <> ""
+        m.wnHeadGroup.appendChild(uiLabel(m.wnSummary, 152, 93, btnX - 152 - 24, 32, 13, "regular", "0xFFFFFF9E", "left"))
+    end if
+    ' StartPartyButton: accent pill, OnAccent content;
+    ' focused it fills white and inks (dpadFocusable),
+    ' painted in wnApplyFocus
+    g = uiGroup(btnX, 44)
+    bg = uiRound(0, 0, btnW, 76, 38, m.theme.accent)
+    g.appendChild(bg)
+    icon = uiIcon("add", 36, 20, 36, m.theme.on_accent)
+    g.appendChild(icon)
+    lbl = uiLabel(labelText, 84, 0, tw + 4, 76, 14, "bold", m.theme.on_accent, "left")
+    g.appendChild(lbl)
+    m.wnHeadGroup.appendChild(g)
+    m.wnBtnParts = { bg: bg, icon: icon, lbl: lbl }
+end sub
+
+sub wnDrawEmpty()
+    while m.wnEmptyGroup.getChildCount() > 0
+        m.wnEmptyGroup.removeChild(m.wnEmptyGroup.getChild(0))
+    end while
+    if m.wnSections.Count() > 0 then return
+    ' TvStageEmpty in its box under the header (start
+    ' 76 dp, top 24 dp, 60% wide, 40 dp down)
+    m.wnEmptyGroup.appendChild(uiLabel("Nothing's playing right now", 152, 251, 1022, 58, 24, "extrabold", "0xFFFFFFFF", "left"))
+    m.wnEmptyGroup.appendChild(uiParagraph("When someone in the house plays something, it shows here and you can watch it on this tv from where they are. Start a watch party to watch something together, in sync.", 152, 325, 1022, 15, 21, 3, "regular", "0xFFFFFFB3"))
+end sub
+
+sub wnDrawStage()
+    while m.wnStageGroup.getChildCount() > 0
+        m.wnStageGroup.removeChild(m.wnStageGroup.getChild(0))
+    end while
+    card = wnActiveCard()
+    if card = invalid then return
+    ' the backdrop: the focused card's picture, top
+    ' right at 0.72 x 0.64 of the frame, feathered by
+    ' the stage's brushes (its own bottom fade, then
+    ' the full-frame horizontal and vertical) — the
+    ' port's baked ramps at the brushes' stops, tinted
+    ' Ink where Home tints its ambient
+    if card.backdropUrl <> ""
+        bd = CreateObject("roSGNode", "Poster")
+        bd.translation = [538, 0]
+        bd.width = 1382
+        bd.height = 691
+        bd.loadWidth = 1280
+        bd.loadHeight = 720
+        bd.loadDisplayMode = "scaleToZoom"
+        rkArt(bd, card.backdropUrl)
+        m.wnStageGroup.appendChild(bd)
+        m.wnStageGroup.appendChild(uiGradient("grad_v", 538, 346, 1382, 345, m.theme.ink))
+    end if
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.theme.ink))
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.theme.ink))
+    ' TvStageMeta, stacked up from the stage's bottom
+    ' (the stage zone is the frame's top 40% under the
+    ' header; the words sit 8 dp over the shelves):
+    ' title, subtitle, the chips line, the overview,
+    ' the progress bar (stageExtra), the menu hint —
+    ' 6 dp between, 58% of the stage's width
+    infoW = 993
+    blocks = []
+    th = 68
+    if uiTextWidth(card.title, 28, "extrabold") > infoW then th = 136
+    blocks.Push({ kind: "title", h: th })
+    if card.subtitle <> "" then blocks.Push({ kind: "subtitle", h: 38 })
+    if card.chips.Count() > 0 then blocks.Push({ kind: "chips", h: 33 })
+    if card.overview <> ""
+        oh = 38
+        if uiTextWidth(card.overview, 13.5, "regular") > infoW then oh = 76
+        blocks.Push({ kind: "overview", h: oh })
+    end if
+    if card.hasProgress then blocks.Push({ kind: "progress", h: 18 })
+    ' every Watching Now card carries a menu
+    blocks.Push({ kind: "hint", h: 33 })
+    totalH = 0
+    for each bl in blocks
+        totalH = totalH + bl.h + 12
+    end for
+    y = 490 - totalH + 12
+    for each bl in blocks
+        if bl.kind = "title"
+            m.wnStageGroup.appendChild(uiParagraph(card.title, 152, y, infoW, 28, 34, 2, "extrabold", "0xFFFFFFFF"))
+        else if bl.kind = "subtitle"
+            m.wnStageGroup.appendChild(uiLabel(card.subtitle, 152, y, infoW, 38, 16, "semibold", "0xFFFFFFEB", "left"))
+        else if bl.kind = "chips"
+            m.wnStageGroup.appendChild(uiLabel(hmJoinParts(card.chips, "  ·  "), 152, y, infoW, 33, 13.5, "medium", "0xFFFFFFC7", "left"))
+        else if bl.kind = "overview"
+            m.wnStageGroup.appendChild(uiParagraph(card.overview, 152, y, infoW, 13.5, 19, 2, "regular", "0xFFFFFFD1"))
+        else if bl.kind = "progress"
+            ' StageProgress: how far through they are,
+            ' 60% of the words' width, at least 2% filled
+            frac = card.progress
+            if frac < 0.02 then frac = 0.02
+            if frac > 1 then frac = 1
+            m.wnStageGroup.appendChild(uiRound(152, y + 8, 596, 10, 5, "0xFFFFFF33"))
+            m.wnStageGroup.appendChild(uiRound(152, y + 8, int(596 * frac), 10, 5, m.theme.accent_light))
+        else if bl.kind = "hint"
+            m.wnStageGroup.appendChild(uiLabel("Hold OK for more", 152, y + 4, 500, 29, 12, "regular", "0xFFFFFF73", "left"))
+        end if
+        y = y + bl.h + 12
+    end for
+end sub
+
+function wnTileSize(form as string) as object
+    ' TvCinemaPosterTile: poster 131x196 dp, wide 224x126 dp
+    if form = "wide" then return [448, 252]
+    return [262, 392]
+end function
+
+function wnBuildSection(shelf as object, shelfIdx as integer, topY as integer, prevIdx as object) as object
+    ' a TvStageShelf: the header row (title, count, the
+    ' shelf's subtitle) 10 dp over the row of tiles
+    group = uiGroup(0, topY)
+    m.wnShelvesGroup.appendChild(group)
+    group.appendChild(uiLabel(shelf.title, 152, 0, 800, 36, 15, "bold", "0xFFFFFFFF", "left"))
+    tx = 152 + uiTextWidth(shelf.title, 15, "bold") + 16
+    countText = iplIntStr(shelf.cards.Count())
+    group.appendChild(uiLabel(countText, tx, 0, 120, 36, 12.5, "semibold", "0xFFFFFF66", "left"))
+    if shelf.subtitle <> ""
+        sx = tx + uiTextWidth(countText, 12.5, "semibold") + 16
+        group.appendChild(uiLabel("· " + shelf.subtitle, sx, 0, 800, 36, 12.5, "regular", "0xFFFFFF85", "left"))
+    end if
+    size = wnTileSize(shelf.form)
+    tileW = size[0]
+    tileH = size[1]
+    rowGroup = uiGroup(0, 56)
+    group.appendChild(rowGroup)
+    focusIdx = 0
+    if prevIdx.DoesExist(shelf.id) then focusIdx = prevIdx[shelf.id]
+    if focusIdx > shelf.cards.Count() - 1 then focusIdx = shelf.cards.Count() - 1
+    if focusIdx < 0 then focusIdx = 0
+    return {
+        id: shelf.id, shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
+        top: topY, height: 56 + tileH,
+        tileW: tileW, tileH: tileH, tiles: {},
+        cards: shelf.cards, focusIdx: focusIdx, rowTx: 0
+    }
+end function
+
+sub wnWindowTiles(si as integer, live as boolean)
+    ' build the tiles near the focus, drop the rest
+    ' (Home's windowing: a shelf can hold a household's
+    ' whole evening; android's rows are lazy likewise)
+    sec = m.wnSections[si]
+    lo = 0
+    hi = -1
+    if live
+        perScreen = int(1920 / (sec.tileW + 28)) + 1
+        lo = sec.focusIdx - 2
+        if lo < 0 then lo = 0
+        hi = sec.focusIdx + perScreen + 1
+        if hi > sec.cards.Count() - 1 then hi = sec.cards.Count() - 1
+    end if
+    for each k in sec.tiles.Keys()
+        idx = val(k)
+        if idx < lo or idx > hi
+            sec.rowGroup.removeChild(sec.tiles[k].group)
+            sec.tiles.Delete(k)
+        end if
+    end for
+    for i = lo to hi
+        k = i.toStr()
+        if not sec.tiles.DoesExist(k)
+            tile = wnBuildTile(sec.cards[i], sec.tileW, sec.tileH)
+            tile.group.translation = [156 + i * (sec.tileW + 28), 0]
+            sec.rowGroup.appendChild(tile.group)
+            sec.tiles[k] = tile
+        end if
+    end for
+end sub
+
+function wnBuildTile(card as object, tileW as integer, tileH as integer) as object
+    ' TvCinemaPosterTile, Home's buildTile shape: art on
+    ' Panel2, the bottom scrim when progress or live,
+    ' the badge, the watched check, the LIVE pill over
+    ' the badge's corner, the bottom progress bar, and
+    ' the two edges (white 8% at rest, white 2.5 dp and
+    ' the 1.06 lift focused)
+    group = CreateObject("roSGNode", "Group")
+    group.scaleRotateCenter = [tileW / 2, tileH / 2]
+    shadow = uiRound(-10, 0, tileW + 20, tileH + 24, 32, "0x00000066")
+    shadow.visible = false
+    group.appendChild(shadow)
+    ' the tile's ground is Panel2 and SoulSyncArtwork's
+    ' own no-art fill is CardRaised with the kind's
+    ' fallback icon centred; uiArt's one placeholder
+    ' rect is CardRaised here (covered when art loads)
+    art = uiArt(card.posterUrl, 0, 0, tileW, tileH, 22, m.theme.card_raised)
+    group.appendChild(art.group)
+    if card.posterUrl = ""
+        art.group.appendChild(uiIcon(card.fallbackIcon, tileW / 2 - 24, tileH / 2 - 24, 48, m.theme.text_secondary))
+    end if
+    over = art.group
+    if card.hasProgress or card.isLive
+        over.appendChild(uiGradient("grad_v", 0, tileH - 68, tileW, 68, "0x000000B8"))
+    end if
+    if card.badge <> ""
+        bw = uiTextWidth(card.badge, 10, "bold") + 24
+        over.appendChild(uiRound(14, 14, bw, 32, 10, "0x000000B8"))
+        over.appendChild(uiLabel(card.badge, 14, 14, bw, 32, 10, "bold", "0xFFFFFFFF", "center"))
+    end if
+    if card.watched
+        over.appendChild(uiRound(tileW - 12 - 36, 12, 36, 36, 18, "0x000000A8"))
+        over.appendChild(uiIcon("check", tileW - 12 - 36 + 6, 18, 24, "0xFFFFFFFF"))
+    end if
+    if card.isLive
+        liveTw = uiTextWidth("LIVE", 9.5, "extrabold")
+        over.appendChild(uiRound(14, 14, liveTw + 44, 32, 10, "0x065F46CC"))
+        over.appendChild(uiRound(26, 24, 12, 12, 6, "0x34D399FF"))
+        over.appendChild(uiLabel("LIVE", 46, 14, liveTw + 4, 32, 9.5, "extrabold", "0xFFFFFFFF", "left"))
+    end if
+    if card.hasProgress and card.progress > 0
+        frac = card.progress
+        if frac < 0.04 then frac = 0.04
+        if frac > 1 then frac = 1
+        tw = tileW - 32
+        over.appendChild(uiRound(16, tileH - 14 - 8, tw, 8, 4, "0xFFFFFF47"))
+        over.appendChild(uiRound(16, tileH - 14 - 8, int(tw * frac), 8, 4, m.theme.accent_light))
+    end if
+    edge = uiRing(0, 0, tileW, tileH, 22, 2, "0xFFFFFF14")
+    group.appendChild(edge)
+    ring = uiRing(0, 0, tileW, tileH, 22, 5, "0xFFFFFFFF")
+    ring.visible = false
+    group.appendChild(ring)
+    return { group: group, ring: ring, edge: edge, shadow: shadow, card: card }
+end function
+
+function wnActiveCard() as object
+    if m.wnFocusShelf < 0 or m.wnFocusShelf >= m.wnSections.Count() then return invalid
+    sec = m.wnSections[m.wnFocusShelf]
+    if sec.focusIdx < 0 or sec.focusIdx >= sec.cards.Count() then return invalid
+    return sec.cards[sec.focusIdx]
+end function
+
+sub wnApplyFocus()
+    ' the header pill's two states (StartPartyButton +
+    ' dpadFocusable: accent at rest, white with ink
+    ' content focused)
+    if m.wnBtnParts <> invalid
+        bp = m.wnBtnParts
+        if m.wnButton
+            uiTint(bp.bg, "0xFFFFFFFF")
+            uiTint(bp.icon, m.theme.ink)
+            bp.lbl.color = m.theme.ink
+        else
+            uiTint(bp.bg, m.theme.accent)
+            uiTint(bp.icon, m.theme.on_accent)
+            bp.lbl.color = m.theme.on_accent
+        end if
+    end if
+    if m.wnSections.Count() = 0
+        m.wnShelvesGroup.translation = [0, 0]
+        return
+    end if
+    ' the focused shelf rides up the band until its
+    ' row sits 40 dp under the band's top (Android's
+    ' tvKeepClearSpec; the row starts 56 below the
+    ' shelf's top, under its header), its focused
+    ' tile to the row's start (Home's stage scroll)
+    sec = m.wnSections[m.wnFocusShelf]
+    scrollY = sec.top + 56 - 80
+    if scrollY < 0 then scrollY = 0
+    m.wnShelvesGroup.translation = [0, -scrollY]
+    for si = 0 to m.wnSections.Count() - 1
+        live = si >= m.wnFocusShelf - 1 and si <= m.wnFocusShelf + 2
+        wnWindowTiles(si, live)
+        s2 = m.wnSections[si]
+        s2.rowTx = -s2.focusIdx * (s2.tileW + 28)
+        s2.rowGroup.translation = [s2.rowTx, 56]
+    end for
+    if m.wnFocusedTile <> invalid
+        m.wnFocusedTile.group.scale = [1.0, 1.0]
+        m.wnFocusedTile.ring.visible = false
+        m.wnFocusedTile.edge.visible = true
+        m.wnFocusedTile.shadow.visible = false
+        m.wnFocusedTile = invalid
+    end if
+    if not m.wnButton
+        k = sec.focusIdx.toStr()
+        if sec.tiles.DoesExist(k)
+            t = sec.tiles[k]
+            t.group.scale = [1.06, 1.06]
+            t.ring.visible = true
+            t.edge.visible = false
+            t.shadow.visible = true
+            m.wnFocusedTile = t
+        end if
+    end if
+    card = wnActiveCard()
+    if card <> invalid then m.wnFocusKey = card.key
+end sub
+
+function wnOnKey(key as string) as boolean
+    if key = "back" then return false
+    if m.wnSections.Count() = 0
+        ' the empty page: the header pill is the only
+        ' stop; left still bubbles to the shell's
+        ' sidebar shuttle, as it does at a row's start
+        if key = "left" then return false
+        if key = "OK" then activateWatchingStop({ action: "wpartycreate", data: "" })
+        return true
+    end if
+    if m.wnButton
+        if key = "OK"
+            activateWatchingStop({ action: "wpartycreate", data: "" })
+        else if key = "left"
+            ' left from the header pill bubbles to the
+            ' shell's sidebar shuttle, as at a row's start
+            return false
+        else if key = "down"
+            ' down from the header lands on the card
+            ' focus was on (TvStageHeader's downTo)
+            m.wnButton = false
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    end if
+    sec = m.wnSections[m.wnFocusShelf]
+    if key = "OK"
+        card = wnActiveCard()
+        if card <> invalid then wnActivateCard(card)
+        return true
+    else if key = "options"
+        ' DIVERGENCE: the card menu is Android's hold-OK
+        ' (MediaContextMenuSheet); Roku has no long
+        ' press, so it opens on options, as Home's stage
+        ' plans for its own cards
+        card = wnActiveCard()
+        if card <> invalid then wnOpenMenu(card)
+        return true
+    else if key = "right"
+        if sec.focusIdx < sec.cards.Count() - 1
+            sec.focusIdx = sec.focusIdx + 1
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    else if key = "left"
+        if sec.focusIdx > 0
+            sec.focusIdx = sec.focusIdx - 1
+            wnApplyFocus()
+            wnDrawStage()
+            return true
+        end if
+        ' at a row's start, left opens the sidebar (the
+        ' shell's shuttle): let the key bubble
+        return false
+    else if key = "down"
+        if m.wnFocusShelf < m.wnSections.Count() - 1
+            m.wnFocusShelf = m.wnFocusShelf + 1
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    else if key = "up"
+        if m.wnFocusShelf > 0
+            m.wnFocusShelf = m.wnFocusShelf - 1
+            wnApplyFocus()
+            wnDrawStage()
+        else
+            ' up from the top shelf: the header pill
+            m.wnButton = true
+            wnApplyFocus()
+        end if
+        return true
+    end if
+    return true
+end function
+
+sub wnActivateCard(card as object)
+    ' OK on a card: the card's own click (TvWatchingNow)
+    if card.kind = "session"
+        activateWatchingStop({ action: "wsession", data: card.data })
+    else if card.kind = "party"
+        activateWatchingStop({ action: "wparty", data: card.data })
+    else if card.kind = "together"
+        ' resume when there is a place to resume;
+        ' otherwise, for a kind that can party, open
+        ' party-create seeded from the title; else
+        ' nothing (togetherCard's onClick)
+        t = card.data
+        if t.mine <> invalid and not t.mine.finished
+            activateWatchingStop({ action: "wtogether", data: t })
+        else if utWatchPartyAble(card.itemType)
+            wnPartyFromTogether(t)
+        end if
+    end if
+end sub
+
+sub wnOpenMenu(card as object)
+    ' the card's menu (MediaContextMenuSheet with
+    ' actionsOnly = true): Android's extra actions in
+    ' order, in the shared modal — its rows are the
+    ' actions themselves, so OK in the modal runs the
+    ' same activateWatchingStop paths as the cards
+    stops = []
+    body = []
+    if card.kind = "session"
+        s = card.data
+        stops.Push({ label: utWatchJoinLabel(s), action: "wsession", data: s })
+        if utWatchPartyAble(s.itemType)
+            stops.Push({ label: "Start a watch party with this", action: "wpartysession", data: s })
+        end if
+        det = utWatchingDetails(s)
+        if det <> invalid
+            stops.Push({ label: "Go to details", action: "wsessiondetails", data: det })
+        end if
+        if s.resolvedSubtitle <> "" then body.Push(s.resolvedSubtitle)
+    else if card.kind = "party"
+        p = card.data
+        stops.Push({ label: utPartyPrimary(p), action: "wparty", data: p })
+        if p.status = "playing" or p.status = "paused"
+            stops.Push({ label: "Open the lobby (chat, who's here)", action: "wpartyroom", data: p })
+        end if
+        body.Push(utPartySubtitle(p))
+    else if card.kind = "together"
+        t = card.data
+        if t.mine <> invalid and not t.mine.finished
+            stops.Push({ label: "Resume from " + utWatchClock(t.mine.position), action: "wtogether", data: t })
+        end if
+        if utWatchPartyAble(card.itemType)
+            stops.Push({ label: "Finish it as a watch party", action: "wpartytogether", data: t })
+        end if
+        if card.subtitle <> "" then body.Push(card.subtitle)
+    end if
+    if stops.Count() = 0 then return
+    openModal({ title: card.title, bodyLines: body, stops: stops })
 end sub
 
 ' ------------------------------------------------------------ notifications

@@ -3318,6 +3318,17 @@ function utWatchPartyAble(itemType as string) as boolean
     return itemType = "movie" or itemType = "episode" or itemType = "youtube"
 end function
 
+function utWatchStartPoint(hasPos as boolean, posSec as double, finished as boolean) as double
+    ' startPoint: the position when it exists, the title is
+    ' not finished, and it is at least 30 seconds in; -1 for
+    ' Android's null. The same rule as partylogic.brs's
+    ' wpStartPoint (the party screens' copy); this one
+    ' serves the utility component, whose script set does
+    ' not include partylogic.brs.
+    if hasPos and not finished and posSec >= 30.0 then return posSec * 1#
+    return -1#
+end function
+
 function utWatchClock(sec as double) as string
     ' WatchingNowText.clock: mm:ss, or h:mm:ss at an hour
     ' or more.

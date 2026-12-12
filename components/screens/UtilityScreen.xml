@@ -7,7 +7,9 @@
      the header (title, meta, chip strip), the rows clip,
      the loading skeleton, the clock pill, and the modal
      layer (calendar item actions); the .brs builds every
-     row. -->
+     row. Watching Now has its own full-frame stage surface
+     (wnGroup, shifted back to the frame origin like the
+     guide's), below the modal layer in z-order. -->
 <component name="UtilityScreen" extends="Group">
   <interface>
     <!-- "guide", "calendar", "watchlist", "watching",
@@ -40,6 +42,21 @@
       <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
       <Label id="metaLabel" translation="[93,58]" width="1100" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
       <Group id="chipsGroup" translation="[93,92]" />
+    </Group>
+    <!-- Watching Now's own full-frame surface (TvStageBrowse:
+         backdrop + stage words top-left, shelves under them):
+         the component is placed at +300 by the shell like
+         every non-full-bleed screen, so this group shifts
+         back to the frame origin — the guide's pattern. The
+         .brs builds everything inside (wn* functions). -->
+    <Group id="wnGroup" translation="[-300,0]" visible="false">
+      <Rectangle id="wnBg" width="1920" height="1080" color="0x0B0D14FF" />
+      <Group id="wnStageGroup" />
+      <Group id="wnShelfClip" translation="[0,506]" clippingRect="[0,-30,1920,604]">
+        <Group id="wnShelvesGroup" />
+      </Group>
+      <Group id="wnHeadGroup" />
+      <Group id="wnEmptyGroup" />
     </Group>
     <Group id="loadingGroup">
       <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
