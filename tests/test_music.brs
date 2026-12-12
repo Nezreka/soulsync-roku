@@ -68,6 +68,8 @@ sub main()
     tmTestChannels()
     print "== formats =="
     tmTestFormats()
+    print "== grid layout =="
+    tmTestGridLayout()
     print "== sorts =="
     tmTestSorts()
     print "== playables =="
@@ -324,6 +326,17 @@ sub tmTestChannels()
     ' Android's jsonPrimitive read throws
     chsObj = muParseMusicChannels(ParseJSON("{""channels"":[{""id"":""c"",""tracks"":[{""track_id"":32,""title"":""T2""}]}]}"))
     tmEq("channel object entry fails fetch", chsObj.Count(), 0)
+end sub
+
+sub tmTestGridLayout()
+    tmEq("grid albums cols", muGridCols(866, 176, 14), 4)
+    tmEq("grid artists cols", muGridCols(866, 144, 14), 5)
+    tmEq("grid playlists cols", muGridCols(866, 128, 12), 6)
+    tmEq("grid narrow one col", muGridCols(100, 176, 14), 1)
+    tmEq("grid album cell", muGridCellW(1732, 4, 28), 412)
+    tmEq("grid artist cell", muGridCellW(1732, 5, 28), 324)
+    tmEq("grid playlist cell", muGridCellW(1732, 6, 24), 268)
+    tmEq("grid one cell", muGridCellW(1732, 1, 28), 1732)
 end sub
 
 sub tmTestFormats()

@@ -1328,6 +1328,22 @@ end function
 
 ' ------------------------------------------------------------ formats
 
+function muGridCols(usableDp as float, minDp as float, gapDp as float) as integer
+    ' LazyVerticalGrid's GridCells.Adaptive count: the most
+    ' min-sized cells, with one gap between each pair, that
+    ' fit in the usable width. Always at least one column.
+    cols = int((usableDp + gapDp) / (minDp + gapDp))
+    if cols < 1 then cols = 1
+    return cols
+end function
+
+function muGridCellW(usablePx as integer, cols as integer, gapPx as integer) as integer
+    ' The Adaptive cell width after the inter-cell gaps are
+    ' removed from the usable width.
+    if cols < 1 then cols = 1
+    return (usablePx - (cols - 1) * gapPx) \ cols
+end function
+
 function muFormatDuration(d as longinteger) as string
     ' formatTrackDuration / fmtMusicDuration (identical in
     ' MusicScreens.kt and CinemaMusicDetailScreens.kt): an

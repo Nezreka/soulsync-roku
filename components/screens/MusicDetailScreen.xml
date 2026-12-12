@@ -2,9 +2,10 @@
 <!-- MusicDetailScreen: the pushed music detail pages —
      artist, album, playlist, discover playlist — one
      component, as the shell pushes one DetailScreen for
-     video. Static chrome only: the canvas, the hero group
-     the .brs fills per kind, the rows clip, the loading
-     skeleton, the error group, and the clock pill. -->
+     video. Static chrome only: the full-bleed ambient canvas,
+     the backdrop group, the hero group the .brs fills per
+     kind, the rows clip, the centered loading spinner, the
+     error group, and the clock group. -->
 <component name="MusicDetailScreen" extends="Group">
   <interface>
     <!-- "artist", "album", "playlist" or "discover" -->
@@ -28,27 +29,19 @@
     <function name="startDetail" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x151326FF" />
+    <Group id="bgGroup" />
     <Group id="heroGroup" />
-    <Group id="rowsClip" translation="[0,430]" clippingRect="[0,0,1620,650]">
+    <Group id="rowsClip" translation="[0,408]" clippingRect="[0,0,1920,672]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="loadingGroup">
-      <Rectangle translation="[93,40]" width="252" height="252" color="0x14141CFF" />
-      <Rectangle translation="[381,48]" width="700" height="40" color="0x14141CFF" />
-      <Rectangle translation="[381,104]" width="420" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,470]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,520]" width="1428" height="60" color="0x14141CFF" />
-      <Rectangle translation="[93,596]" width="1428" height="60" color="0x14141CFF" />
+      <BusySpinner id="loadSpinner" translation="[928,760]" />
     </Group>
     <Group id="errorGroup" visible="false">
-      <Label id="errorLabel" translation="[93,300]" width="1428" height="40" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Group id="retryGroup" translation="[93,360]" />
+      <Group id="retryGroup" translation="[156,380]" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="MusicDetailScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -64,4 +57,6 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
 </component>

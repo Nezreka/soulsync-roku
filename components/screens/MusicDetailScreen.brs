@@ -21,9 +21,9 @@
 ' tags render as hero / card text, not focus stops — they
 ' navigate to SearchQuery, and Search is a later milestone
 ' (the destination stub-routes in the shell).
-' DIVERGENCE: the seed skeletons are the standard loading
-' group (the seed's title and art paint in the hero while
-' loading, which is what the seeds are for).
+' Loading is the seed hero plus one centered spinner
+' (Android's LoadingBox idiom); there are no skeleton
+' blocks on these pages.
 ' DIVERGENCE: the discover detail's playables take their
 ' artwork from the navigation seed's art (the card the
 ' user clicked); the discover detail envelope carries no
@@ -38,15 +38,23 @@
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
+    m.bgGroup = m.top.findNode("bgGroup")
     m.heroGroup = m.top.findNode("heroGroup")
     m.rowsClip = m.top.findNode("rowsClip")
     m.rowsGroup = m.top.findNode("rowsGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    ' a BusySpinner draws nothing until its poster has an
+    ' image (the LibraryScreen idiom)
+    if m.loadSpinner <> invalid then m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
     m.errorGroup = m.top.findNode("errorGroup")
-    m.errorLabel = m.top.findNode("errorLabel")
     m.retryGroup = m.top.findNode("retryGroup")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
+    m.ambient = "0x151326FF"
+    m.errorLabel = uiLabel("", 156, 300, 1700, 48, 20, "semibold", "0xFFFFFFFF", "left")
+    m.errorGroup.appendChild(m.errorLabel)
+    buildClock()
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -58,6 +66,7 @@ sub init()
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
     resetDetailState()
+    applyTheme()
     updateClock()
     m.clockTimer.control = "start"
 end sub
@@ -71,9 +80,27 @@ sub onThemeData()
 end sub
 
 sub applyTheme()
-    if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+    ' the music detail pages sit on the flat ambient, as
+    ' the cinema detail pages do (the documented ambient
+    ' divergence in this file's header)
+    if m.canvasRect <> invalid then m.canvasRect.color = m.ambient
     if m.detail <> invalid then buildHero()
     if m.rows.Count() > 0 then rebuildRows()
+end sub
+
+' The clock pill (the DetailScreen / LibraryScreen idiom):
+' full-round, black 36%, a white 12% ring, 13 sp SemiBold.
+sub buildClock()
+    while m.clockGroup.getChildCount() > 0
+        m.clockGroup.removeChildIndex(0)
+    end while
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.clockLabel = uiLabel("", 0, 5, w, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    g.appendChild(m.clockLabel)
+    m.clockGroup.appendChild(g)
 end sub
 
 sub updateClock()
@@ -146,12 +173,12 @@ sub startDetail()
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
     ' the rows clip sits under the hero, whose height is
-    ' per kind
-    clipY = 430
-    if m.kind = "artist" then clipY = 400
-    if m.kind = "playlist" or m.kind = "discover" then clipY = 300
-    m.rowsClip.translation = [0, clipY]
-    m.rowsClip.clippingRect = [0, 0, 1620, 1080 - clipY]
+    ' per kind (the built hero refines it in setDetailClip)
+    clipY = 408
+    if m.kind = "artist" then clipY = 380
+    if m.kind = "playlist" then clipY = 348
+    if m.kind = "discover" then clipY = 308
+    setDetailClip(clipY)
     m.loading = true
     m.loadingGroup.visible = true
     m.rowsClip.visible = false
@@ -400,7 +427,7 @@ sub buildRetry()
     if m.kind <> "album" then return
     ' only the album page offers Retry (CinemaAlbumDetail's
     ' error box); the others show the label alone
-    node = buildDetailPill("Retry", false)
+    node = buildDetailPill("Retry", false, "")
     m.retryGroup.appendChild(node.group)
     m.retryNode = node
     m.focusZone = "retry"
@@ -409,41 +436,72 @@ end sub
 
 sub styleRetry()
     if m.retryNode = invalid then return
-    if m.focusZone = "retry"
-        m.retryNode.bg.color = "0xFFFFFFFF"
-        m.retryNode.label.color = m.theme.ink
+    styleDetailPillNode(m.retryNode, m.focusZone = "retry")
+end sub
+
+sub styleDetailPillNode(node as object, focused as boolean)
+    ' CinemaMusicActionPill's focus: white fill, ink
+    ' content, the AccentLight ring, scale 1.08.
+    if node = invalid then return
+    if focused
+        uiTint(node.bg, "0xFFFFFFFF")
+        if node.ring <> invalid then uiTint(node.ring, m.theme.accent_light)
+        if node.icon <> invalid then uiTint(node.icon, m.theme.ink)
+        node.label.color = m.theme.ink
+        node.group.scale = [1.08, 1.08]
+    else if node.primary
+        uiTint(node.bg, m.theme.accent)
+        if node.ring <> invalid then uiTint(node.ring, thAlpha(m.theme.accent_light, "8C"))
+        if node.icon <> invalid then uiTint(node.icon, m.theme.on_accent)
+        node.label.color = m.theme.on_accent
+        node.group.scale = [1.0, 1.0]
     else
-        m.retryNode.bg.color = "0x00000057"
-        m.retryNode.label.color = "0xFFFFFFFF"
+        uiTint(node.bg, "0xFFFFFF1F")
+        if node.ring <> invalid then uiTint(node.ring, "0xFFFFFF3D")
+        if node.icon <> invalid then uiTint(node.icon, "0xFFFFFFFF")
+        node.label.color = "0xFFFFFFFF"
+        node.group.scale = [1.0, 1.0]
     end if
 end sub
 
-function buildDetailPill(label as string, primary as boolean) as object
-    w = len(label) * 11 + 56
+function buildDetailPill(label as string, primary as boolean, iconName as string) as object
+    ' CinemaMusicActionPill: 13 dp horizontal / 7 dp
+    ' vertical padding, a 15 dp icon, a 12 sp Bold label —
+    ' the width comes from the measured label, never a
+    ' per-character guess (the cut-off-buttons fix).
+    textW = uiTextWidth(label, 12, "bold")
+    w = textW + 52
+    if iconName <> "" then w = 26 + 30 + 10 + textW + 26
     g = CreateObject("roSGNode", "Group")
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 46
-    if primary
-        bg.color = m.theme.accent
-    else
-        bg.color = "0x00000057"
-    end if
+    g.scaleRotateCenter = [w / 2, 30]
+    bg = uiRound(0, 0, w, 60, 30, "0xFFFFFF1F")
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 46
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = label
-    if primary
-        lab.color = m.theme.on_accent
-    else
-        lab.color = "0xFFFFFFFF"
+    ring = uiRing(0, 0, w, 60, 30, 2, "0xFFFFFF3D")
+    g.appendChild(ring)
+    icon = invalid
+    labelX = 26
+    if iconName <> ""
+        icon = uiIcon(iconName, 26, 15, 30, "0xFFFFFFFF")
+        g.appendChild(icon)
+        labelX = 66
     end if
+    lab = uiLabel(label, labelX, 15, textW + 4, 30, 12, "bold", "0xFFFFFFFF", "left")
     g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, w: w }
+    node = { group: g, bg: bg, ring: ring, icon: icon, label: lab, w: w, h: 60, primary: primary }
+    styleDetailPillNode(node, false)
+    return node
+end function
+
+function buildActionPill(act as object) as object
+    iconName = ""
+    if act.id = "play" or act.id = "playtop" then iconName = "play_arrow"
+    if act.id = "shuffle" then iconName = "shuffle"
+    if act.id = "radio" then iconName = "radio"
+    if act.id = "artist" then iconName = "person"
+    if act.id = "getmissing" then iconName = "download"
+    if act.id = "playnext" then iconName = "playlist_play"
+    if act.id = "queue" then iconName = "queue_music"
+    return buildDetailPill(act.label, act.primary, iconName)
 end function
 
 ' ------------------------------------------------------------ likes
@@ -537,60 +595,135 @@ end function
 
 ' ------------------------------------------------------------ hero
 
+sub setDetailClip(y as integer)
+    if y < 200 then y = 200
+    if y > 800 then y = 800
+    m.rowsClip.translation = [0, y]
+    m.rowsClip.clippingRect = [0, 0, 1920, 1080 - y]
+end sub
+
 sub clearHero()
     while m.heroGroup.getChildCount() > 0
         m.heroGroup.removeChildIndex(0)
     end while
     m.actions = []
     m.actionNodes = []
+    m.actionPos = []
 end sub
 
-sub addHeroLabel(x as integer, y as integer, w as integer, h as integer, font as string, color as string, text as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
+sub buildBackdrop(uri as string, alpha as float)
+    ' The cinema backdrop stack: the art anchored top-right
+    ' (0.72 x 0.68 of the frame) at Android's alpha, washed
+    ' into the flat ambient by grad_spot_h + grad_spot_v_black
+    ' + grad_spot_v_amb over the full frame.
+    while m.bgGroup.getChildCount() > 0
+        m.bgGroup.removeChildIndex(0)
+    end while
+    if uri = "" then return
+    g = uiGroup(0, 0)
+    bd = CreateObject("roSGNode", "Poster")
+    bd.translation = [538, 0]
+    bd.width = 1382
+    bd.height = 734
+    bd.loadDisplayMode = "scaleToFill"
+    bd.opacity = alpha
+    rkArt(bd, uri)
+    g.appendChild(bd)
+    g.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))
+    g.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    g.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.ambient))
+    m.bgGroup.appendChild(g)
+end sub
+
+function mdLabel(x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string, text as string) as object
+    lab = uiLabel(text, x, y, w, h, sp, weight, color, "left")
     m.heroGroup.appendChild(lab)
     return lab
+end function
+
+function mdPara(x as integer, y as integer, w as integer, sp as float, lineHeightSp as float, maxLines as integer, weight as string, color as string, text as string) as object
+    lab = uiParagraph(text, x, y, w, sp, lineHeightSp, maxLines, weight, color)
+    m.heroGroup.appendChild(lab)
+    return lab
+end function
+
+function mdWrapCount(text as string, sp as float, weight as string, w as integer) as integer
+    ' Greedy word-wrap line count at a uiTextWidth measure —
+    ' the layout heights the hero reserves before it draws.
+    if text = "" then return 0
+    words = text.Split(" ")
+    lines = 1
+    cur = 0
+    spaceW = uiTextWidth(" ", sp, weight)
+    for each word in words
+        ww = uiTextWidth(word, sp, weight)
+        if cur = 0
+            cur = ww
+        else if cur + spaceW + ww <= w
+            cur = cur + spaceW + ww
+        else
+            lines = lines + 1
+            cur = ww
+        end if
+    end for
+    return lines
+end function
+
+sub mdArt(x as integer, y as integer, w as integer, h as integer, radius as integer, uri as string, ringColor as string, ringT as integer)
+    art = uiArt(uri, x, y, w, h, radius, m.theme.panel_solid)
+    m.heroGroup.appendChild(art.group)
+    if ringColor <> "" then m.heroGroup.appendChild(uiRing(x, y, w, h, radius, ringT, ringColor))
 end sub
 
-sub addHeroPoster(x as integer, y as integer, w as integer, h as integer, uri as string)
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.translation = [x, y]
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = m.theme.panel_solid
-    m.heroGroup.appendChild(bgRect)
-    if uri <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.translation = [x, y]
-        poster.width = w
-        poster.height = h
-        poster.loadDisplayMode = "scaleToFit"
-        rkArt(poster, uri)
-        m.heroGroup.appendChild(poster)
+function mdChip(x as integer, y as integer, text as string, accentVariant as boolean) as integer
+    ' CinemaMusicTagChip: 11 dp / 5 dp padding, 11.5 sp
+    ' SemiBold; the accent variant is Android's emerald tint.
+    w = uiTextWidth(text, 11.5, "semibold") + 44
+    bgColor = "0xFFFFFF1A"
+    ringColor = "0xFFFFFF2E"
+    fgColor = "0xFFFFFFFF"
+    if accentVariant
+        bgColor = "0x2E34D399"
+        ringColor = "0x6634D399"
+        fgColor = "0xFF6EE7B7"
     end if
-end sub
+    m.heroGroup.appendChild(uiRound(x, y, w, 52, 26, bgColor))
+    m.heroGroup.appendChild(uiRing(x, y, w, 52, 26, 2, ringColor))
+    m.heroGroup.appendChild(uiLabel(text, x, 11 + y, w, 30, 11.5, "semibold", fgColor, "center"))
+    return w
+end function
+
+function mdChipsRow(x as integer, y as integer, chips as object) as integer
+    ' Draws {text, accent} chips left to right; returns the
+    ' y under the row (y itself when there are no chips).
+    if chips.Count() = 0 then return y
+    cx = x
+    for each chip in chips
+        cx = cx + mdChip(cx, y, chip.text, chip.accent) + 12
+    end for
+    return y + 52
+end function
 
 sub buildSeedHero()
     ' The seed paints while the detail loads: title (and
-    ' artist / art) in the hero's places.
+    ' artist / art) in the hero's places, over the seed
+    ' art's backdrop.
     clearHero()
     if m.kind = "artist"
-        addHeroPoster(93, 40, 216, 216, m.top.seedArt)
-        addHeroLabel(345, 44, 400, 22, "font:SmallestBoldSystemFont", m.theme.accent_light, "ARTIST")
-        addHeroLabel(345, 70, 1100, 44, "font:LargeBoldSystemFont", m.theme.text_primary, m.top.seedTitle)
+        buildBackdrop(m.top.seedArt, 0.45)
+        mdArt(156, 44, 288, 288, 144, m.top.seedArt, "0xFFFFFF47", 4)
+        mdLabel(492, 58, 500, 26, 11, "extrabold", "0xFFFFFF9E", "ARTIST")
+        mdPara(492, 88, 1364, 30, 34, 2, "extrabold", m.theme.text_primary, m.top.seedTitle)
     else if m.kind = "album"
-        addHeroPoster(93, 40, 252, 252, m.top.seedArt)
-        addHeroLabel(381, 48, 1050, 44, "font:LargeBoldSystemFont", m.theme.text_primary, m.top.seedTitle)
+        buildBackdrop(m.top.seedArt, 0.36)
+        mdArt(156, 44, 336, 336, 28, m.top.seedArt, "0xFFFFFF3D", 2)
+        mdPara(544, 52, 1312, 28, 32, 2, "extrabold", m.theme.text_primary, m.top.seedTitle)
         if m.top.seedArtist <> ""
-            addHeroLabel(381, 100, 1050, 30, "font:MediumSystemFont", m.theme.accent_light, m.top.seedArtist)
+            mdLabel(544, 196, 1312, 44, 18, "bold", "0xFFFFFFE0", m.top.seedArtist)
         end if
     else
-        addHeroLabel(93, 40, 1300, 44, "font:LargeBoldSystemFont", m.theme.text_primary, m.top.seedTitle)
+        buildBackdrop("", 0)
+        mdPara(156, 44, 1700, 24, 28, 2, "extrabold", m.theme.text_primary, m.top.seedTitle)
     end if
 end sub
 
@@ -604,72 +737,95 @@ sub buildHero()
     styleActions()
 end sub
 
-sub layoutActions(y as integer)
-    x = 93
-    if m.kind = "artist" or m.kind = "album" then x = 345
-    if m.kind = "album" then x = 381
+sub layoutActions(x as integer, y as integer)
+    ' The actions FlowRow: CinemaMusicActionPills at 12 dp
+    ' gaps, WRAPPING to a second line past the right edge
+    ' instead of running off the frame.
+    cx = x
+    cy = y
+    m.actionsBottom = y
     for i = 0 to m.actions.Count() - 1
-        node = buildDetailPill(m.actions[i].label, m.actions[i].primary)
-        node.group.translation = [x, y]
+        node = buildActionPill(m.actions[i])
+        if cx > x and cx + node.w > 1856
+            cx = x
+            cy = cy + 76
+        end if
+        node.group.translation = [cx, cy]
         m.heroGroup.appendChild(node.group)
         m.actionNodes.Push(node)
-        x = x + node.w + 14
+        m.actionPos.Push({ x: cx, y: cy, w: node.w, h: node.h })
+        cx = cx + node.w + 24
     end for
+    m.actionsBottom = cy + 60
 end sub
 
 sub buildArtistHero()
     d = m.detail
     heroArt = muArtistHeroUrl(m.baseUrl, d)
     m.heroArt = heroArt
-    addHeroPoster(93, 40, 216, 216, heroArt)
-    addHeroLabel(345, 44, 400, 22, "font:SmallestBoldSystemFont", m.theme.accent_light, "ARTIST")
-    addHeroLabel(345, 70, 1100, 44, "font:LargeBoldSystemFont", m.theme.text_primary, d.name)
+    buildBackdrop(heroArt, 0.45)
+    mdArt(156, 44, 288, 288, 144, heroArt, "0xFFFFFF47", 4)
+    mdLabel(492, 58, 500, 26, 11, "extrabold", "0xFFFFFF9E", "ARTIST")
+    nameLines = mdWrapCount(d.name, 30, "extrabold", 1364)
+    if nameLines > 2 then nameLines = 2
+    if nameLines < 1 then nameLines = 1
+    mdPara(492, 88, 1364, 30, 34, 2, "extrabold", m.theme.text_primary, d.name)
+    y = 88 + nameLines * 68 + 10
     summary = muReleaseSummary(d)
     if summary <> ""
-        addHeroLabel(345, 122, 1100, 28, "font:MediumSystemFont", m.theme.text_soft, summary)
+        mdLabel(492, y, 1364, 34, 14, "medium", "0xFFFFFFC7", summary)
+        y = y + 48
     end if
     chips = []
-    for each g in d.genres
-        chips.Push(g)
+    for each gname in d.genres
+        chips.Push({ text: gname, accent: false })
         if chips.Count() >= 4 then exit for
     end for
-    if d.style <> "" then chips.Push(d.style)
-    if chips.Count() > 0
-        addHeroLabel(345, 162, 1100, 26, "font:SmallSystemFont", m.theme.text_secondary, hmJoinParts(chips, "   "))
-    end if
+    if d.style <> "" then chips.Push({ text: d.style, accent: false })
+    y = mdChipsRow(492, y, chips)
+    if chips.Count() > 0 then y = y + 22
     m.actions = [
         { id: "playtop", label: "Play Top", primary: true },
         { id: "shuffle", label: "Shuffle", primary: false },
         { id: "radio", label: "Artist Radio", primary: false }
     ]
-    layoutActions(300)
+    layoutActions(492, y)
+    setDetailClip(m.actionsBottom + 28)
 end sub
 
 sub buildAlbumHero()
     d = m.detail
     cover = muAlbumCoverUrl(m.baseUrl, d)
     m.coverUrl = cover
-    addHeroPoster(93, 40, 252, 252, cover)
-    addHeroLabel(381, 48, 1050, 44, "font:LargeBoldSystemFont", m.theme.text_primary, d.title)
+    buildBackdrop(cover, 0.36)
+    mdArt(156, 44, 336, 336, 28, cover, "0xFFFFFF3D", 2)
+    titleLines = mdWrapCount(d.title, 28, "extrabold", 1312)
+    if titleLines > 2 then titleLines = 2
+    if titleLines < 1 then titleLines = 1
+    mdPara(544, 48, 1312, 28, 32, 2, "extrabold", m.theme.text_primary, d.title)
+    y = 48 + titleLines * 64
     if d.primaryArtistName <> ""
-        addHeroLabel(381, 100, 1050, 30, "font:MediumSystemFont", m.theme.accent_light, d.primaryArtistName)
+        y = y + 12
+        mdLabel(544, y, 1312, 44, 18, "bold", "0xFFFFFFE0", d.primaryArtistName)
+        y = y + 54
     end if
     playable = muPlayableTracks(m.baseUrl, d, cover)
     meta = muAlbumMetaLine(d, playable.Count())
     if meta <> ""
-        addHeroLabel(381, 140, 1050, 28, "font:MediumSystemFont", m.theme.text_soft, meta)
+        y = y + 10
+        mdLabel(544, y, 1312, 34, 13.5, "medium", "0xFFFFFFB8", meta)
+        y = y + 48
     end if
     chips = []
     badge = muAudioBadge(d.tracks)
-    if badge <> invalid then chips.Push(badge.text)
-    if d.label <> "" then chips.Push(d.label)
-    for each g in d.genres
-        chips.Push(g)
+    if badge <> invalid then chips.Push({ text: badge.text, accent: badge.lossless })
+    if d.label <> "" then chips.Push({ text: d.label, accent: false })
+    for each gname in d.genres
+        chips.Push({ text: gname, accent: false })
         if chips.Count() >= 6 then exit for
     end for
-    if chips.Count() > 0
-        addHeroLabel(381, 180, 1050, 26, "font:SmallSystemFont", m.theme.text_secondary, hmJoinParts(chips, "   "))
-    end if
+    y = mdChipsRow(544, y, chips)
+    if chips.Count() > 0 then y = y + 24
     m.actions = []
     if playable.Count() > 0
         m.actions.Push({ id: "play", label: "Play Album", primary: true })
@@ -688,7 +844,10 @@ sub buildAlbumHero()
         if sending then lbl = "Requesting…"
         m.actions.Push({ id: "getmissing", label: lbl, primary: false })
     end if
-    layoutActions(310)
+    layoutActions(544, y)
+    clipY = m.actionsBottom + 28
+    if clipY < 408 then clipY = 408
+    setDetailClip(clipY)
 end sub
 
 function playlistPlayableItems() as object
@@ -700,13 +859,67 @@ function playlistPlayableItems() as object
     return out
 end function
 
+function buildSplitPill(act as object, x as integer, y as integer, w as integer) as object
+    ' The playlist pages' wide split button: 44 dp tall
+    ' in dp terms (88 px), the icon + label centred as one
+    ' group.
+    g = CreateObject("roSGNode", "Group")
+    g.translation = [x, y]
+    g.scaleRotateCenter = [w / 2, 44]
+    bg = uiRound(0, 0, w, 88, 44, "0xFFFFFF1F")
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, 88, 44, 2, "0xFFFFFF3D")
+    g.appendChild(ring)
+    iconName = "play_arrow"
+    if act.id = "shuffle" then iconName = "shuffle"
+    textW = uiTextWidth(act.label, 12, "bold")
+    contentW = 30 + 10 + textW
+    icon = uiIcon(iconName, (w - contentW) / 2, 29, 30, "0xFFFFFFFF")
+    g.appendChild(icon)
+    lab = uiLabel(act.label, (w - contentW) / 2 + 40, 29, textW + 4, 30, 12, "bold", "0xFFFFFFFF", "left")
+    g.appendChild(lab)
+    node = { group: g, bg: bg, ring: ring, icon: icon, label: lab, w: w, h: 88, primary: act.primary }
+    styleDetailPillNode(node, false)
+    return node
+end function
+
+sub layoutSplitActions(y as integer)
+    ' Play + Shuffle split the content width (weight 1f
+    ' each, 10 dp apart), as PlaylistDetailScreen draws them.
+    if m.actions.Count() = 0
+        m.actionsBottom = y
+        return
+    end if
+    w = (1700 - 20) \ 2
+    for i = 0 to m.actions.Count() - 1
+        x = 156
+        if i = 1 then x = 156 + w + 20
+        node = buildSplitPill(m.actions[i], x, y, w)
+        m.heroGroup.appendChild(node.group)
+        m.actionNodes.Push(node)
+        m.actionPos.Push({ x: x, y: y, w: w, h: 88 })
+    end for
+    m.actionsBottom = y + 88
+end sub
+
 sub buildPlaylistHero()
     d = m.detail
-    addHeroLabel(93, 40, 1300, 44, "font:LargeBoldSystemFont", m.theme.text_primary, d.name)
+    buildBackdrop("", 0)
+    titleLines = mdWrapCount(d.name, 24, "extrabold", 1700)
+    if titleLines > 2 then titleLines = 2
+    if titleLines < 1 then titleLines = 1
+    mdPara(156, 44, 1700, 24, 28, 2, "extrabold", m.theme.text_primary, d.name)
+    y = 44 + titleLines * 56
     if d.description <> ""
-        addHeroLabel(93, 92, 1300, 28, "font:MediumSystemFont", m.theme.text_soft, d.description)
+        y = y + 12
+        descLines = mdWrapCount(d.description, 13.5, "regular", 1700)
+        if descLines > 2 then descLines = 2
+        mdPara(156, y, 1700, 13.5, 18, 2, "regular", "0xFFFFFFB8", d.description)
+        y = y + descLines * 36
     end if
-    addHeroLabel(93, 128, 1300, 26, "font:SmallSystemFont", m.theme.text_secondary, muPlural(d.songs.Count(), "track"))
+    y = y + 10
+    mdLabel(156, y, 1700, 30, 12, "regular", m.theme.text_secondary, muPlural(d.songs.Count(), "track"))
+    y = y + 52
     m.actions = []
     if playlistPlayableItems().Count() > 0
         m.actions.Push({ id: "play", label: "Play", primary: true })
@@ -720,22 +933,28 @@ sub buildPlaylistHero()
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
     end if
-    layoutActions(186)
-    m.actionsX = 93
+    layoutSplitActions(y)
+    setDetailClip(m.actionsBottom + 24)
 end sub
 
 sub buildDiscoverHero()
     d = m.detail
+    buildBackdrop("", 0)
     name = d.name
     if name = "" then name = m.top.seedTitle
-    addHeroLabel(93, 40, 1300, 44, "font:LargeBoldSystemFont", m.theme.text_primary, name)
+    titleLines = mdWrapCount(name, 24, "extrabold", 1700)
+    if titleLines > 2 then titleLines = 2
+    if titleLines < 1 then titleLines = 1
+    mdPara(156, 44, 1700, 24, 28, 2, "extrabold", m.theme.text_primary, name)
+    y = 44 + titleLines * 56 + 12
     meta = muPlural(d.songs.Count(), "song")
     unplayable = 0
     for each s in d.songs
         if s.trackId < 0 then unplayable = unplayable + 1
     end for
     if unplayable > 0 then meta = meta + " · " + iplIntStr(unplayable) + " not in your library"
-    addHeroLabel(93, 92, 1300, 28, "font:MediumSystemFont", m.theme.text_soft, meta)
+    mdLabel(156, y, 1700, 34, 13.5, "medium", "0xFFFFFFB8", meta)
+    y = y + 52
     m.actions = []
     if playlistPlayableItems().Count() > 0
         m.actions.Push({ id: "play", label: "Play", primary: true })
@@ -745,23 +964,13 @@ sub buildDiscoverHero()
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
     end if
-    layoutActions(150)
+    layoutSplitActions(y)
+    setDetailClip(m.actionsBottom + 24)
 end sub
 
 sub styleActions()
     for i = 0 to m.actionNodes.Count() - 1
-        node = m.actionNodes[i]
-        act = m.actions[i]
-        if m.focusZone = "actions" and m.actionIdx = i
-            node.bg.color = "0xFFFFFFFF"
-            node.label.color = m.theme.ink
-        else if act.primary
-            node.bg.color = m.theme.accent
-            node.label.color = m.theme.on_accent
-        else
-            node.bg.color = "0x00000057"
-            node.label.color = "0xFFFFFFFF"
-        end if
+        styleDetailPillNode(m.actionNodes[i], m.focusZone = "actions" and m.actionIdx = i)
     end for
 end sub
 
@@ -851,6 +1060,8 @@ end function
 ' ------------------------------------------------------------ row builders
 
 function buildDetailBorder(w as integer, h as integer, color as string, t as integer) as object
+    ' Kept for compatibility with the row builders: a plain
+    ' rectangular outline node with a visible flag.
     g = CreateObject("roSGNode", "Group")
     top = CreateObject("roSGNode", "Rectangle")
     top.width = w
@@ -879,57 +1090,40 @@ function buildDetailBorder(w as integer, h as integer, color as string, t as int
 end function
 
 function buildDetailSquareCard(item as object, w as integer) as object
+    ' AlbumGridTile at the detail rails' size: masked art,
+    ' the resting ring, the white focus ring + scale, and
+    ' the 14 sp / 12 sp title stack.
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = w
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = w
-    poster.height = w
-    poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then rkArt(poster, item.art)
-    g.appendChild(poster)
-    border = buildDetailBorder(w, w, "0xFFFFFFEB", 3)
+    g.scaleRotateCenter = [w / 2, w / 2]
+    art = uiArt(item.art, 0, 0, w, w, 24, m.theme.panel_solid)
+    g.appendChild(art.group)
+    g.appendChild(uiRing(0, 0, w, w, 24, 2, "0xFFFFFF17"))
+    border = uiRing(0, 0, w, w, 24, 5, "0xFFFFFFFF")
+    border.visible = false
     g.appendChild(border)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [0, w + 6]
-    title.width = w
-    title.height = 24
-    title.font = "font:SmallBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = item.title
+    title = uiLabel(item.title, 0, w + 16, w, 34, 14, "semibold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [0, w + 30]
-    subLab.width = w
-    subLab.height = 20
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = item.subtitle
+    subLab = uiLabel(item.subtitle, 0, w + 52, w, 30, 12, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    return { group: g, border: border, title: title, sub: subLab, w: w, h: w + 54 }
+    return { group: g, border: border, title: title, sub: subLab, w: w, h: w + 86 }
 end function
 
 function newDetailRowGroup() as object
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, 0]
+    g.translation = [0, 0]
     return g
 end function
 
 sub addDetailRailRow(title as string, items as object, cardW as integer)
+    ' CinemaDiscographyRail's shape: the 19 sp ExtraBold
+    ' header (its count rides in the title text), then the
+    ' 162 dp cards at 14 dp gaps.
     if items.Count() = 0 then return
     g = newDetailRowGroup()
     inner = CreateObject("roSGNode", "Group")
-    inner.translation = [0, 44]
+    inner.translation = [156, 84]
     g.appendChild(inner)
-    titleLab = CreateObject("roSGNode", "Label")
-    titleLab.width = 1200
-    titleLab.height = 32
-    titleLab.font = "font:MediumBoldSystemFont"
-    titleLab.color = m.theme.text_primary
-    titleLab.text = title
+    titleLab = uiLabel(title, 156, 16, 1500, 48, 19, "extrabold", m.theme.text_primary, "left")
     g.appendChild(titleLab)
     nodes = []
     x = 0
@@ -939,124 +1133,130 @@ sub addDetailRailRow(title as string, items as object, cardW as integer)
         node.group.translation = [x, 0]
         inner.appendChild(node.group)
         nodes.Push(node)
-        x = x + node.w + 24
+        x = x + node.w + 28
         cardH = node.h
     end for
     m.rows.Push({
-        kind: "rail", height: 44 + cardH + 8, group: g, inner: inner,
+        kind: "rail", height: 84 + cardH + 24, group: g, inner: inner,
         nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true
     })
 end sub
 
 sub addDetailLabelRow(text as string, big as boolean)
     g = newDetailRowGroup()
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = 1428
-    lab.height = 36
     if big
-        lab.font = "font:MediumBoldSystemFont"
-        lab.color = m.theme.text_primary
+        lab = uiLabel(text, 156, 4, 1700, 44, 17, "extrabold", m.theme.text_primary, "left")
+        g.appendChild(lab)
+        m.rows.Push({
+            kind: "label", height: 52, group: g, inner: invalid,
+            nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
+        })
     else
-        lab.font = "font:SmallBoldSystemFont"
-        lab.color = m.theme.text_secondary
+        lab = uiLabel(text, 156, 4, 1700, 32, 13, "semibold", m.theme.text_secondary, "left")
+        g.appendChild(lab)
+        m.rows.Push({
+            kind: "label", height: 44, group: g, inner: invalid,
+            nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
+        })
     end if
-    lab.text = text
+end sub
+
+sub addAlbumHeaderRow(text as string)
+    ' The album tracklist header: "N songs" at 12.5 sp
+    ' SemiBold, white 60%, over a white 12% divider.
+    g = newDetailRowGroup()
+    lab = uiLabel(text, 156, 4, 1700, 32, 12.5, "semibold", "0xFFFFFF99", "left")
     g.appendChild(lab)
+    g.appendChild(uiRect(156, 48, 1700, 2, "0xFFFFFF1F"))
     m.rows.Push({
-        kind: "label", height: 44, group: g, inner: invalid,
+        kind: "label", height: 58, group: g, inner: invalid,
         nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
     })
 end sub
 
-function buildHeartNodes(g as object, liked as boolean) as object
-    heartBg = CreateObject("roSGNode", "Rectangle")
-    heartBg.translation = [1332, 18]
-    heartBg.width = 48
-    heartBg.height = 48
-    heartBg.color = "0x00000000"
+function buildHeartNodes(g as object, liked as boolean, hx as integer, hy as integer) as object
+    ' The like heart as its own focus stop: a disc that
+    ' fills white on its own focus, with the material
+    ' favorite / favorite_border icon (red when liked).
+    heartBg = uiRound(hx, hy, 48, 48, 24, "0x00000000")
     g.appendChild(heartBg)
-    heart = CreateObject("roSGNode", "Label")
-    heart.translation = [1332, 18]
-    heart.width = 48
-    heart.height = 48
-    heart.horizAlign = "center"
-    heart.vertAlign = "center"
-    heart.font = "font:MediumSystemFont"
+    heartName = "favorite_border"
+    heartColor = m.theme.text_secondary
     if liked
-        heart.text = "♥"
-        heart.color = "0xF43F5EFF"
-    else
-        heart.text = "♡"
-        heart.color = m.theme.text_secondary
+        heartName = "favorite"
+        heartColor = "0xF43F5EFF"
     end if
+    heart = uiIcon(heartName, hx + 8, hy + 8, 32, heartColor)
     g.appendChild(heart)
-    heartBorder = buildDetailBorder(48, 48, "0xFFFFFFEB", 3)
-    heartBorder.translation = [1332, 18]
-    g.appendChild(heartBorder)
-    return { heart: heart, heartBorder: heartBorder }
+    return { heart: heart, heartIcon: heart, heartBg: heartBg, heartBorder: invalid, liked: liked }
+end function
+
+sub mdStyleHeart(node as object, mode as integer)
+    ' mode 0 rest, 1 the row itself is lit, 2 the heart
+    ' stop is focused (the row tints, the heart goes white)
+    if node.heartBg <> invalid
+        if mode = 2
+            uiTint(node.heartBg, "0xFFFFFFFF")
+        else
+            uiTint(node.heartBg, "0x00000000")
+        end if
+    end if
+    if node.heartIcon <> invalid
+        if node.liked
+            node.heartIcon.uri = "pkg:/images/icons/favorite.png"
+        else
+            node.heartIcon.uri = "pkg:/images/icons/favorite_border.png"
+        end if
+        if mode = 0
+            if node.liked
+                uiTint(node.heartIcon, "0xF43F5EFF")
+            else
+                uiTint(node.heartIcon, m.theme.text_secondary)
+            end if
+        else
+            uiTint(node.heartIcon, m.theme.ink)
+        end if
+    end if
+end sub
+
+function mdMiniPill(g as object, x as integer, y as integer, text as string, bgColor as string, fgColor as string) as object
+    ' A small drawn pill riding after a measured title (the
+    ' E / MISSING / format chips): 9-9.5 sp Bold words.
+    w = uiTextWidth(text, 9.5, "bold") + 18
+    bg = uiRound(x, y, w, 24, 8, bgColor)
+    g.appendChild(bg)
+    lab = uiLabel(text, x, y + 2, w, 22, 9.5, "bold", fgColor, "center")
+    g.appendChild(lab)
+    return { bg: bg, label: lab, w: w, restBg: bgColor, restLabel: fgColor }
 end function
 
 function buildTopTrackRowNode(item as object) as object
+    ' A Popular Tracks row (MusicTrackRow with a rank):
+    ' rank, 48 dp art, title + album/plays, duration, heart.
     t = item.data
-    w = 1428
-    h = 84
+    w = 1700
+    h = 132
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x00000000"
+    bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
-    rank = CreateObject("roSGNode", "Label")
-    rank.translation = [0, 26]
-    rank.width = 44
-    rank.height = 32
-    rank.horizAlign = "center"
-    rank.font = "font:MediumBoldSystemFont"
-    rank.color = m.theme.text_secondary
-    rank.text = iplIntStr(item.rank)
+    rank = uiLabel(iplIntStr(item.rank), 36, 50, 48, 32, 13, "semibold", m.theme.text_secondary, "center")
     g.appendChild(rank)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = 57
-    poster.height = 57
-    poster.translation = [56, 13]
-    poster.loadDisplayMode = "scaleToFit"
     art = hmResolveArtwork(m.baseUrl, t.imageUrl)
     if art = "" and t.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, t.albumId)
-    if art <> "" then rkArt(poster, art)
-    g.appendChild(poster)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [130, 12]
-    title.width = 860
-    title.height = 28
-    title.font = "font:MediumSystemFont"
-    title.color = m.theme.text_primary
-    title.text = t.title
+    artNode = uiArt(art, 96, 18, 96, 96, 16, m.theme.panel_solid)
+    g.appendChild(artNode.group)
+    title = uiLabel(t.title, 216, 30, 1000, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
     parts = []
     if t.album <> "" then parts.Push(t.album)
     if t.playCount > 0 then parts.Push(iplIntStr(t.playCount) + " plays")
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [130, 44]
-    subLab.width = 860
-    subLab.height = 24
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = hmJoinParts(parts, " · ")
+    subLab = uiLabel(hmJoinParts(parts, " · "), 216, 72, 1000, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    durLab = CreateObject("roSGNode", "Label")
-    durLab.translation = [1130, 28]
-    durLab.width = 150
-    durLab.height = 28
-    durLab.horizAlign = "right"
-    durLab.font = "font:SmallSystemFont"
-    durLab.color = m.theme.text_secondary
-    durLab.text = muFormatDuration(t.durationMs)
+    durLab = uiLabel(muFormatDuration(t.durationMs), 1390, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
     ref = topTrackRef(t)
-    hn = buildHeartNodes(g, refLiked(ref))
-    border = buildDetailBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, title: title, sub: subLab, heart: hn.heart, heartBorder: hn.heartBorder, bgRect: bgRect, w: w, h: h, stops: 2 }
+    hn = buildHeartNodes(g, refLiked(ref), 1616, 42)
+    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: hn.heart, heartIcon: hn.heartIcon, heartBg: hn.heartBg, heartBorder: invalid, liked: hn.liked, bgRect: bgRect, w: w, h: h, stops: 2 }
 end function
 
 function topTrackRef(t as object) as object
@@ -1070,107 +1270,107 @@ function topTrackRef(t as object) as object
 end function
 
 function buildAlbumTrackRowNode(item as object) as object
+    ' AlbumTrackRow: the number box, the MEASURED title
+    ' with the E / MISSING pills riding after the real
+    ' text (Android's weight(1f, fill=false) slot — the
+    ' overlap fix: no per-character width guesses), the
+    ' request status line under unowned titles, and the
+    ' right cluster (format pill, duration, heart or the
+    ' request pill).
     t = item.data
     posn = item.position
-    w = 1428
+    owned = muTrackIsOwned(t)
+    w = 1700
     h = 84
+    if not owned then h = 116
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x00000000"
+    bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
     num = posn
     if t.trackNumber >= 0 then num = t.trackNumber
-    numLab = CreateObject("roSGNode", "Label")
-    numLab.translation = [0, 26]
-    numLab.width = 48
-    numLab.height = 32
-    numLab.horizAlign = "center"
-    numLab.font = "font:MediumSystemFont"
-    numLab.color = m.theme.text_secondary
-    numLab.text = iplIntStr(num)
+    numLab = uiLabel(iplIntStr(num), 36, (h - 32) / 2, 60, 32, 13, "medium", m.theme.text_secondary, "left")
     g.appendChild(numLab)
     titleTxt = muTrackDisplayTitle(t, posn)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [64, 26]
-    title.width = 760
-    title.height = 32
-    title.font = "font:MediumSystemFont"
-    title.color = m.theme.text_primary
-    title.text = titleTxt
+    titleW = uiTextWidth(titleTxt, 15, "medium")
+    if titleW > 850 then titleW = 850
+    titleY = 24
+    if not owned then titleY = 18
+    title = uiLabel(titleTxt, 96, titleY, titleW, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
-    ' the explicit + format pills ride after the title
-    pillX = 64 + len(titleTxt) * 10 + 14
+    pillX = 96 + titleW + 12
+    ePill = invalid
     if t.explicit
-        eLab = CreateObject("roSGNode", "Label")
-        eLab.translation = [pillX, 28]
-        eLab.width = 26
-        eLab.height = 28
-        eLab.horizAlign = "center"
-        eLab.font = "font:SmallestBoldSystemFont"
-        eLab.color = m.theme.text_secondary
-        eLab.text = "E"
-        g.appendChild(eLab)
-        pillX = pillX + 34
+        ePill = mdMiniPill(g, pillX, titleY + 6, "E", "0xFFFFFF38", m.theme.text_secondary)
+        pillX = pillX + ePill.w + 12
     end if
-    if t.file <> invalid and t.file.format <> ""
-        fLab = CreateObject("roSGNode", "Label")
-        fLab.translation = [pillX, 28]
-        fLab.width = 120
-        fLab.height = 28
-        fLab.font = "font:SmallestBoldSystemFont"
-        fLab.color = m.theme.text_secondary
-        fLab.text = ucase(t.file.format)
-        g.appendChild(fLab)
+    missingPill = invalid
+    if not owned
+        missingPill = mdMiniPill(g, pillX, titleY + 6, "MISSING", "0xFFFFFF38", m.theme.text_secondary)
     end if
-    durLab = CreateObject("roSGNode", "Label")
-    durLab.translation = [1130, 28]
-    durLab.width = 150
-    durLab.height = 28
-    durLab.horizAlign = "right"
-    durLab.font = "font:SmallSystemFont"
-    durLab.color = m.theme.text_secondary
-    durLab.text = muFormatDuration(t.duration)
+    statusLab = invalid
+    key = muTrackKey(t, posn)
+    st = ""
+    if m.reqStates.DoesExist(key) then st = m.reqStates[key]
+    if not owned
+        statusTxt = "Not in library · Tap to request"
+        if st = "sending" then statusTxt = "Requesting…"
+        if st = "wishlist" then statusTxt = "Added to wishlist"
+        if st = "requested" then statusTxt = "Requested"
+        if st = "owned" then statusTxt = "In your library"
+        if st = "error" then statusTxt = "Request failed · Tap to try again"
+        statusLab = uiLabel(statusTxt, 96, titleY + 44, 900, 28, 11.5, "regular", m.theme.text_secondary, "left")
+        g.appendChild(statusLab)
+    end if
+    durLab = uiLabel(muFormatDuration(t.duration), 1450, (h - 30) / 2, 150, 30, 12, "medium", m.theme.text_secondary, "right")
     g.appendChild(durLab)
     heart = invalid
-    heartBorder = invalid
+    heartIcon = invalid
+    heartBg = invalid
+    liked = false
     badgeBg = invalid
     badgeLabel = invalid
+    badgeRestBg = ""
+    badgeRestLabel = ""
+    formatPill = invalid
     stops = 1
-    if muTrackIsOwned(t)
+    if owned
+        if t.file <> invalid and t.file.format <> ""
+            fmtTxt = ucase(t.file.format)
+            fw = uiTextWidth(fmtTxt, 9.5, "bold") + 20
+            fx = 1450 - 12 - fw
+            fBgColor = m.theme.card_raised
+            fFgColor = m.theme.text_primary
+            badgeInfo = muAudioBadge([t])
+            if badgeInfo <> invalid and badgeInfo.lossless
+                fBgColor = "0xD9F99D24"
+                fFgColor = m.theme.hi_res
+            end if
+            formatPill = mdMiniPill(g, fx, (h - 24) / 2, fmtTxt, fBgColor, fFgColor)
+        end if
         ref = albumTrackRef(t)
-        hn = buildHeartNodes(g, refLiked(ref))
+        hn = buildHeartNodes(g, refLiked(ref), 1616, (h - 48) / 2)
         heart = hn.heart
-        heartBorder = hn.heartBorder
+        heartIcon = hn.heartIcon
+        heartBg = hn.heartBg
+        liked = hn.liked
         stops = 2
     else if muTrackIsRequestable(t)
-        key = muTrackKey(t, posn)
-        st = ""
-        if m.reqStates.DoesExist(key) then st = m.reqStates[key]
         lbl = reqBadgeLabel(st)
-        bw = len(lbl) * 9 + 30
-        badgeBg = CreateObject("roSGNode", "Rectangle")
-        badgeBg.translation = [1428 - bw, 25]
-        badgeBg.width = bw
-        badgeBg.height = 34
-        badgeBg.color = "0x00000057"
+        bw = uiTextWidth(lbl, 11, "semibold") + 40
+        bx = 1700 - 36 - bw
+        badgeRestBg = thAlpha(m.theme.accent, "24")
+        badgeRestLabel = m.theme.accent_light
+        if st = "wishlist" or st = "requested" or st = "owned"
+            badgeRestBg = thAlpha(m.theme.success, "29")
+            badgeRestLabel = m.theme.success
+        end if
+        badgeBg = uiRound(bx, (h - 36) / 2, bw, 36, 18, badgeRestBg)
         g.appendChild(badgeBg)
-        badgeLabel = CreateObject("roSGNode", "Label")
-        badgeLabel.translation = [1428 - bw, 25]
-        badgeLabel.width = bw
-        badgeLabel.height = 34
-        badgeLabel.horizAlign = "center"
-        badgeLabel.vertAlign = "center"
-        badgeLabel.font = "font:SmallBoldSystemFont"
-        badgeLabel.color = "0xFFFFFFFF"
-        badgeLabel.text = lbl
+        badgeLabel = uiLabel(lbl, bx, (h - 36) / 2 + 3, bw, 30, 11, "semibold", badgeRestLabel, "center")
         g.appendChild(badgeLabel)
         stops = 2
     end if
-    border = buildDetailBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, title: title, sub: invalid, heart: heart, heartBorder: heartBorder, badgeBg: badgeBg, badgeLabel: badgeLabel, bgRect: bgRect, w: w, h: h, stops: stops }
+    return { group: g, border: invalid, title: title, sub: statusLab, num: numLab, dur: durLab, ePill: ePill, missingPill: missingPill, formatPill: formatPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, badgeBg: badgeBg, badgeLabel: badgeLabel, badgeRestBg: badgeRestBg, badgeRestLabel: badgeRestLabel, bgRect: bgRect, w: w, h: h, stops: stops }
 end function
 
 function albumTrackRef(t as object) as object
@@ -1188,77 +1388,52 @@ function albumTrackRef(t as object) as object
 end function
 
 function buildPlaylistTrackRowNode(item as object) as object
+    ' The playlist pages' rows are MusicTrackRows: 48 dp
+    ' art, title + artist/album, duration, the heart; an
+    ' unplayable row dims and carries the MISSING pill
+    ' after its measured title.
     s = item.data
     playable = s.trackId >= 0
-    w = 1428
-    h = 84
+    w = 1700
+    h = 132
     g = CreateObject("roSGNode", "Group")
     if not playable then g.opacity = 0.45
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x00000000"
+    bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = 72
-    poster.height = 72
-    poster.translation = [6, 6]
-    poster.loadDisplayMode = "scaleToFit"
     art = item.cover
     if art = "" and s.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, s.albumId)
-    if art <> "" then rkArt(poster, art)
-    g.appendChild(poster)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [96, 12]
-    title.width = 880
-    title.height = 28
-    title.font = "font:MediumSystemFont"
-    title.color = m.theme.text_primary
-    title.text = s.title
+    artNode = uiArt(art, 32, 18, 96, 96, 16, m.theme.panel_solid)
+    g.appendChild(artNode.group)
+    titleW = uiTextWidth(s.title, 15, "medium")
+    if titleW > 850 then titleW = 850
+    title = uiLabel(s.title, 152, 30, titleW, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
+    missingPill = invalid
+    if not playable
+        missingPill = mdMiniPill(g, 152 + titleW + 12, 36, "MISSING", "0xFFFFFF38", m.theme.text_secondary)
+    end if
     parts = []
     if s.artist <> "" then parts.Push(s.artist)
     if s.album <> "" then parts.Push(s.album)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [96, 44]
-    subLab.width = 880
-    subLab.height = 24
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = hmJoinParts(parts, " · ")
+    subLab = uiLabel(hmJoinParts(parts, " · "), 152, 72, 1000, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    durLab = CreateObject("roSGNode", "Label")
-    durLab.translation = [1130, 28]
-    durLab.width = 150
-    durLab.height = 28
-    durLab.horizAlign = "right"
-    durLab.font = "font:SmallSystemFont"
-    durLab.color = m.theme.text_secondary
-    durLab.text = muFormatDuration(s.durationMs)
+    durLab = uiLabel(muFormatDuration(s.durationMs), 1390, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
     heart = invalid
-    heartBorder = invalid
+    heartIcon = invalid
+    heartBg = invalid
+    liked = false
     stops = 1
     if playable
         ref = playlistItemRef(s)
-        hn = buildHeartNodes(g, refLiked(ref))
+        hn = buildHeartNodes(g, refLiked(ref), 1616, 42)
         heart = hn.heart
-        heartBorder = hn.heartBorder
+        heartIcon = hn.heartIcon
+        heartBg = hn.heartBg
+        liked = hn.liked
         stops = 2
-    else
-        mLab = CreateObject("roSGNode", "Label")
-        mLab.translation = [1300, 28]
-        mLab.width = 110
-        mLab.height = 28
-        mLab.horizAlign = "center"
-        mLab.font = "font:SmallestBoldSystemFont"
-        mLab.color = m.theme.text_secondary
-        mLab.text = "MISSING"
-        g.appendChild(mLab)
     end if
-    border = buildDetailBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, title: title, sub: subLab, heart: heart, heartBorder: heartBorder, bgRect: bgRect, w: w, h: h, stops: stops }
+    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, missingPill: missingPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, bgRect: bgRect, w: w, h: h, stops: stops }
 end function
 
 function playlistItemRef(s as object) as object
@@ -1272,32 +1447,15 @@ end function
 ' ------------------------------------------------------------ info rows
 
 sub addYouRow()
+    ' The "You & [Artist]" panel: white 6% fill, 18 dp
+    ' corners, 18 dp padding; the stat tiles split the
+    ' inner width equally (black 28% tiles), then the
+    ' 12-month activity bars at 42 dp.
     yp = m.yourPlays
     d = m.detail
     g = newDetailRowGroup()
-    panel = CreateObject("roSGNode", "Rectangle")
-    panel.width = 1428
-    panel.height = 236
-    panel.color = m.theme.panel_solid
-    g.appendChild(panel)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [24, 18]
-    title.width = 900
-    title.height = 30
-    title.font = "font:MediumBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = "You & " + d.name
-    g.appendChild(title)
-    if yp.lastPlayed <> ""
-        lp = CreateObject("roSGNode", "Label")
-        lp.translation = [24, 52]
-        lp.width = 900
-        lp.height = 24
-        lp.font = "font:SmallSystemFont"
-        lp.color = m.theme.text_secondary
-        lp.text = "Last played " + left(yp.lastPlayed, 10)
-        g.appendChild(lp)
-    end if
+    panelG = uiGroup(156, 0)
+    g.appendChild(panelG)
     stats = [
         { label: "TOTAL PLAYS", value: iplIntStr(yp.playCount) },
         { label: "LAST 30 DAYS", value: iplIntStr(yp.plays30d) }
@@ -1310,48 +1468,45 @@ sub addYouRow()
         if yp.artistsPlayed >= 0 then rankVal = rankVal + " / " + iplIntStr(yp.artistsPlayed)
         stats.Push({ label: "YOUR RANK", value: rankVal })
     end if
-    for i = 0 to stats.Count() - 1
-        x = 24 + i * 240
-        cap = CreateObject("roSGNode", "Label")
-        cap.translation = [x, 92]
-        cap.width = 220
-        cap.height = 20
-        cap.font = "font:SmallestBoldSystemFont"
-        cap.color = m.theme.text_secondary
-        cap.text = stats[i].label
-        g.appendChild(cap)
-        val = CreateObject("roSGNode", "Label")
-        val.translation = [x, 114]
-        val.width = 220
-        val.height = 34
-        val.font = "font:LargeBoldSystemFont"
-        val.color = m.theme.text_primary
-        val.text = stats[i].value
-        g.appendChild(val)
-    end for
-    ' the 12-month bars
+    hasBars = false
     maxPlays = 0
     for each mv in yp.months
         if mv.plays > maxPlays then maxPlays = mv.plays
     end for
-    if maxPlays > 0
-        bx = 24
+    if maxPlays > 0 then hasBars = true
+    panelH = 240
+    if hasBars then panelH = 372
+    panelG.appendChild(uiRound(0, 0, 1700, panelH, 36, "0xFFFFFF0F"))
+    panelG.appendChild(uiRing(0, 0, 1700, panelH, 36, 2, "0xFFFFFF1F"))
+    panelG.appendChild(uiLabel("You & " + d.name, 36, 28, 900, 40, 17, "extrabold", m.theme.text_primary, "left"))
+    if yp.lastPlayed <> ""
+        panelG.appendChild(uiLabel("Last played " + left(yp.lastPlayed, 10), 1000, 36, 664, 28, 11.5, "regular", "0xFFFFFF8F", "right"))
+    end if
+    tileGap = 24
+    tileW = (1700 - 72 - (stats.Count() - 1) * tileGap) \ stats.Count()
+    for i = 0 to stats.Count() - 1
+        tx = 36 + i * (tileW + tileGap)
+        panelG.appendChild(uiRound(tx, 88, tileW, 108, 24, "0x00000047"))
+        panelG.appendChild(uiRing(tx, 88, tileW, 108, 24, 2, "0xFFFFFF14"))
+        panelG.appendChild(uiLabel(stats[i].label, tx + 24, 108, tileW - 48, 24, 9.5, "extrabold", "0xFFFFFF85", "left"))
+        panelG.appendChild(uiLabel(stats[i].value, tx + 24, 136, tileW - 48, 48, 20, "extrabold", m.theme.text_primary, "left"))
+    end for
+    if hasBars
+        panelG.appendChild(uiLabel("YOUR ACTIVITY", 36, 220, 600, 24, 10, "extrabold", "0xFFFFFF80", "left"))
+        barGap = 10
+        barW = (1700 - 72 - (yp.months.Count() - 1) * barGap) \ yp.months.Count()
+        bx = 36
         for each mv in yp.months
             frac = mv.plays / maxPlays
-            if frac < 0.08 then frac = 0.08
-            if frac > 1.0 then frac = 1.0
-            barH = int(56 * frac)
-            bar = CreateObject("roSGNode", "Rectangle")
-            bar.translation = [bx, 216 - barH]
-            bar.width = 26
-            bar.height = barH
-            bar.color = m.theme.accent
-            g.appendChild(bar)
-            bx = bx + 36
+            barH = int(84 * frac)
+            barColor = "0xFFFFFFC7"
+            if mv.plays = 0 then barColor = "0xFFFFFF1F"
+            if barH > 0 then panelG.appendChild(uiRect(bx, 336 - barH, barW, barH, barColor))
+            bx = bx + barW + barGap
         end for
     end if
     m.rows.Push({
-        kind: "info", height: 248, group: g, inner: invalid,
+        kind: "info", height: panelH + 12, group: g, inner: invalid,
         nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
     })
 end sub
@@ -1369,41 +1524,19 @@ sub addAboutReleaseRow()
     if sm <> "" then tiles.Push({ label: "STYLE & MOOD", value: sm })
     if tiles.Count() = 0 then return
     g = newDetailRowGroup()
-    panel = CreateObject("roSGNode", "Rectangle")
-    panel.width = 1428
-    panel.height = 120
-    panel.color = m.theme.panel_solid
-    g.appendChild(panel)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [24, 16]
-    title.width = 900
-    title.height = 28
-    title.font = "font:MediumBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = "About This Release"
-    g.appendChild(title)
-    x = 24
-    for each t in tiles
-        cap = CreateObject("roSGNode", "Label")
-        cap.translation = [x, 56]
-        cap.width = 320
-        cap.height = 20
-        cap.font = "font:SmallestBoldSystemFont"
-        cap.color = m.theme.text_secondary
-        cap.text = t.label
-        g.appendChild(cap)
-        val = CreateObject("roSGNode", "Label")
-        val.translation = [x, 78]
-        val.width = 320
-        val.height = 28
-        val.font = "font:MediumSystemFont"
-        val.color = m.theme.text_primary
-        val.text = t.value
-        g.appendChild(val)
-        x = x + 340
+    panelG = uiGroup(156, 0)
+    g.appendChild(panelG)
+    panelG.appendChild(uiRound(0, 0, 1700, 184, 36, "0xFFFFFF0F"))
+    panelG.appendChild(uiRing(0, 0, 1700, 184, 36, 2, "0xFFFFFF1F"))
+    panelG.appendChild(uiLabel("About This Release", 36, 26, 900, 40, 17, "extrabold", m.theme.text_primary, "left"))
+    tileW = (1700 - 72 - (tiles.Count() - 1) * 24) \ tiles.Count()
+    for i = 0 to tiles.Count() - 1
+        tx = 36 + i * (tileW + 24)
+        panelG.appendChild(uiLabel(tiles[i].label, tx, 88, tileW, 24, 9.5, "extrabold", "0xFFFFFF85", "left"))
+        panelG.appendChild(uiLabel(tiles[i].value, tx, 118, tileW, 34, 15, "semibold", m.theme.text_primary, "left"))
     end for
     m.rows.Push({
-        kind: "info", height: 132, group: g, inner: invalid,
+        kind: "info", height: 196, group: g, inner: invalid,
         nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
     })
 end sub
@@ -1417,60 +1550,64 @@ sub addAboutArtistRow()
     long = len(bio) > 180
     lines = 0
     if bio <> ""
-        lines = (len(bio) + 139) \ 140
+        ' ~120 characters per line at 13.5 sp across the
+        ' panel's inner width
+        lines = (len(bio) + 119) \ 120
         if not m.aboutExpanded and lines > 4 then lines = 4
         if m.aboutExpanded and lines > 30 then lines = 30
     end if
-    bioH = lines * 26
-    h = 52 + bioH + 10
-    if long then h = h + 50
-    if tags.Count() > 0 then h = h + 34
+    bioH = lines * 36
+    contentY = 68 + bioH
+    if long then contentY = contentY + 76
+    tagRows = 0
+    if tags.Count() > 0
+        ' the tags draw as chips, wrapping at the panel edge
+        cx = 0
+        tagRows = 1
+        for each t in tags
+            tw = uiTextWidth("#" + t, 11.5, "semibold") + 44
+            if cx > 0 and cx + tw > 1628
+                tagRows = tagRows + 1
+                cx = 0
+            end if
+            cx = cx + tw + 12
+        end for
+        contentY = contentY + tagRows * 64
+    end if
+    h = contentY + 36
     g = newDetailRowGroup()
-    panel = CreateObject("roSGNode", "Rectangle")
-    panel.width = 1428
-    panel.height = h
-    panel.color = m.theme.panel_solid
-    g.appendChild(panel)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [24, 16]
-    title.width = 900
-    title.height = 28
-    title.font = "font:MediumBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = "About " + d.name
-    g.appendChild(title)
+    panelG = uiGroup(156, 0)
+    g.appendChild(panelG)
+    panelG.appendChild(uiRound(0, 0, 1700, h, 36, "0xFFFFFF0F"))
+    panelG.appendChild(uiRing(0, 0, 1700, h, 36, 2, "0xFFFFFF1F"))
+    panelG.appendChild(uiLabel("About " + d.name, 36, 26, 900, 40, 17, "extrabold", m.theme.text_primary, "left"))
     toggleNode = invalid
     if bio <> ""
-        bioLab = CreateObject("roSGNode", "Label")
-        bioLab.translation = [24, 52]
-        bioLab.width = 1380
-        bioLab.height = bioH
-        bioLab.font = "font:SmallSystemFont"
-        bioLab.color = m.theme.text_soft
-        bioLab.wrap = true
-        bioLab.text = bio
-        g.appendChild(bioLab)
+        bioLab = uiParagraph(bio, 36, 76, 1628, 13.5, 18, lines, "regular", "0xFFFFFFC7")
+        panelG.appendChild(bioLab)
     end if
     if long
         lbl = "Read full biography"
         if m.aboutExpanded then lbl = "Show less"
-        toggleNode = buildDetailPill(lbl, false)
-        toggleNode.group.translation = [24, 52 + bioH + 6]
-        g.appendChild(toggleNode.group)
+        toggleNode = buildDetailPill(lbl, false, "")
+        toggleNode.group.translation = [36, 76 + bioH + 16]
+        panelG.appendChild(toggleNode.group)
     end if
     if tags.Count() > 0
-        tagTexts = []
+        tagY = 76 + bioH
+        if long then tagY = tagY + 76
+        cx = 36
         for each t in tags
-            tagTexts.Push("#" + t)
+            tw = uiTextWidth("#" + t, 11.5, "semibold") + 44
+            if cx > 36 and cx + tw > 1664
+                cx = 36
+                tagY = tagY + 64
+            end if
+            panelG.appendChild(uiRound(cx, tagY, tw, 52, 26, "0xFFFFFF1A"))
+            panelG.appendChild(uiRing(cx, tagY, tw, 52, 26, 2, "0xFFFFFF2E"))
+            panelG.appendChild(uiLabel("#" + t, cx, tagY + 11, tw, 30, 11.5, "semibold", m.theme.accent_light, "center"))
+            cx = cx + tw + 12
         end for
-        tagLab = CreateObject("roSGNode", "Label")
-        tagLab.translation = [24, h - 36]
-        tagLab.width = 1380
-        tagLab.height = 26
-        tagLab.font = "font:SmallSystemFont"
-        tagLab.color = m.theme.accent_light
-        tagLab.text = hmJoinParts(tagTexts, "   ")
-        g.appendChild(tagLab)
     end if
     m.rows.Push({
         kind: "about", height: h + 12, group: g, inner: invalid,
@@ -1493,7 +1630,7 @@ sub rebuildRows()
     y = 6
     for each row in m.rows
         row.top = y
-        row.group.translation = [93, y]
+        row.group.translation = [0, y]
         m.rowsGroup.appendChild(row.group)
         y = y + row.height + 12
     end for
@@ -1533,9 +1670,10 @@ sub buildArtistRows()
             item = { kind: "toptrack", data: t, rank: rank }
             g = newDetailRowGroup()
             node = buildTopTrackRowNode(item)
+            node.group.translation = [156, 0]
             g.appendChild(node.group)
             m.rows.Push({
-                kind: "track2", height: 84, group: g, inner: invalid,
+                kind: "track2", height: 132, group: g, inner: invalid,
                 nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true
             })
         end for
@@ -1545,7 +1683,7 @@ sub buildArtistRows()
         for each a in grp.albums
             items.Push({ kind: "album", data: a, title: a.title, subtitle: muDiscSubtitle(a), art: muAlbumCoverUrl(m.baseUrl, a), badge: "", tiles: [] })
         end for
-        addDetailRailRow(grp.label + " (" + iplIntStr(grp.albums.Count()) + ")", items, 243)
+        addDetailRailRow(grp.label + " (" + iplIntStr(grp.albums.Count()) + ")", items, 324)
     end for
     if m.fansAlbums.Count() >= 2
         items = []
@@ -1554,14 +1692,14 @@ sub buildArtistRows()
             if ttl = "" then ttl = a.title
             items.Push({ kind: "fansAlbum", data: a, title: ttl, subtitle: a.title, art: muAlbumCoverUrl(m.baseUrl, a), badge: "", tiles: [] })
         end for
-        addDetailRailRow("Fans Also Like · In Your Library", items, 243)
+        addDetailRailRow("Fans Also Like · In Your Library", items, 324)
     end if
     addAboutArtistRow()
 end sub
 
 sub buildAlbumRows()
     d = m.detail
-    addDetailLabelRow(muPlural(d.tracks.Count(), "song"), true)
+    addAlbumHeaderRow(muPlural(d.tracks.Count(), "song"))
     headers = muDiscHeaders(d.tracks)
     cover = muAlbumCoverUrl(m.baseUrl, d)
     for i = 0 to d.tracks.Count() - 1
@@ -1571,9 +1709,10 @@ sub buildAlbumRows()
         item = { kind: "albumtrack", data: t, position: i + 1 }
         g = newDetailRowGroup()
         node = buildAlbumTrackRowNode(item)
+        node.group.translation = [156, 0]
         g.appendChild(node.group)
         m.rows.Push({
-            kind: "track2", height: 84, group: g, inner: invalid,
+            kind: "track2", height: node.h, group: g, inner: invalid,
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true
         })
     end for
@@ -1584,7 +1723,7 @@ sub buildAlbumRows()
             for each f in m.albumMore.featuredOn
                 items.Push({ kind: "featuredPl", data: f, title: f.name, subtitle: muAlbumMorePlaylistLine(f), art: hmResolveArtwork(m.baseUrl, f.imageUrl), badge: "", tiles: [] })
             end for
-            addDetailRailRow("On your playlists", items, 243)
+            addDetailRailRow("On your playlists", items, 324)
         end if
         if m.albumMore.similarAlbums.Count() > 0
             items = []
@@ -1593,7 +1732,7 @@ sub buildAlbumRows()
                 if ttl = "" then ttl = "Untitled album"
                 items.Push({ kind: "albumSim", data: s, title: ttl, subtitle: muSimilarAlbumSubtitle(s), art: muAlbumCoverUrl(m.baseUrl, s), badge: "", tiles: [] })
             end for
-            addDetailRailRow("You might also like", items, 243)
+            addDetailRailRow("You might also like", items, 324)
         end if
     end if
     if m.moreByArtist.Count() > 0 and d.primaryArtistName <> ""
@@ -1601,7 +1740,7 @@ sub buildAlbumRows()
         for each a in m.moreByArtist
             items.Push({ kind: "album", data: a, title: a.title, subtitle: muAlbumRailSubtitle(a), art: muAlbumCoverUrl(m.baseUrl, a), badge: "", tiles: [] })
         end for
-        addDetailRailRow("More by " + d.primaryArtistName, items, 243)
+        addDetailRailRow("More by " + d.primaryArtistName, items, 324)
     end if
 end sub
 
@@ -1623,9 +1762,10 @@ sub buildPlaylistRows()
         item = { kind: "pltrack", data: s, cover: cover }
         g = newDetailRowGroup()
         node = buildPlaylistTrackRowNode(item)
+        node.group.translation = [156, 0]
         g.appendChild(node.group)
         m.rows.Push({
-            kind: "track2", height: 84, group: g, inner: invalid,
+            kind: "track2", height: 132, group: g, inner: invalid,
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true
         })
     end for
@@ -1657,62 +1797,79 @@ sub applyDetailFocus(prevRow as dynamic)
         x = node.group.translation[0]
         w = node.w
         shift = 0
-        if row.inner.translation <> invalid then shift = -row.inner.translation[0]
+        if row.inner.translation <> invalid then shift = 156 - row.inner.translation[0]
         if x - shift < 0
             shift = x
-        else if x + w - shift > 1428
-            shift = x + w - 1428
+        else if x + w - shift > 1716
+            shift = x + w - 1716
         end if
-        row.inner.translation = [-shift, 44]
+        row.inner.translation = [156 - shift, 84]
+    end if
+end sub
+
+sub mdStyleMiniPill(pill as dynamic, lit as boolean)
+    if pill = invalid then return
+    if lit
+        uiTint(pill.bg, "0x0000001F")
+        pill.label.color = m.theme.ink
+    else
+        uiTint(pill.bg, pill.restBg)
+        pill.label.color = pill.restLabel
     end if
 end sub
 
 sub styleDetailRow(row as object, focused as boolean)
     if row.kind = "track2"
         node = row.nodes[0]
-        if focused and row.focusIdx = 1
-            node.border.visible = false
-            if node.heartBorder <> invalid then node.heartBorder.visible = true
-            if node.badgeBg <> invalid
-                node.badgeBg.color = "0xFFFFFFFF"
-                node.badgeLabel.color = m.theme.ink
-            end if
-            node.bgRect.color = "0x00000000"
-        else if focused
-            node.border.visible = true
-            if node.heartBorder <> invalid then node.heartBorder.visible = false
-            if node.badgeBg <> invalid
-                node.badgeBg.color = "0x00000057"
-                node.badgeLabel.color = "0xFFFFFFFF"
-            end if
-            node.bgRect.color = m.theme.panel2
+        mode = 0
+        if focused and row.focusIdx = 1 then mode = 2
+        if focused and row.focusIdx = 0 then mode = 1
+        if mode = 1
+            node.bgRect.color = "0xFFFFFFFF"
+        else if mode = 2
+            node.bgRect.color = "0xFFFFFF1A"
         else
-            node.border.visible = false
-            if node.heartBorder <> invalid then node.heartBorder.visible = false
-            if node.badgeBg <> invalid
-                node.badgeBg.color = "0x00000057"
-                node.badgeLabel.color = "0xFFFFFFFF"
-            end if
             node.bgRect.color = "0x00000000"
+        end if
+        textColor = m.theme.text_primary
+        softColor = m.theme.text_secondary
+        if mode = 1
+            textColor = m.theme.ink
+            softColor = m.theme.ink
+        end if
+        node.title.color = textColor
+        if node.DoesExist("sub") and node.sub <> invalid then node.sub.color = softColor
+        if node.DoesExist("dur") and node.dur <> invalid then node.dur.color = softColor
+        if node.DoesExist("num") and node.num <> invalid then node.num.color = softColor
+        if node.DoesExist("rank") and node.rank <> invalid then node.rank.color = softColor
+        if node.DoesExist("ePill") then mdStyleMiniPill(node.ePill, mode = 1)
+        if node.DoesExist("missingPill") then mdStyleMiniPill(node.missingPill, mode = 1)
+        if node.DoesExist("formatPill") then mdStyleMiniPill(node.formatPill, mode = 1)
+        mdStyleHeart(node, mode)
+        if node.DoesExist("badgeBg") and node.badgeBg <> invalid
+            if mode = 2
+                uiTint(node.badgeBg, "0xFFFFFFFF")
+                node.badgeLabel.color = m.theme.ink
+            else
+                uiTint(node.badgeBg, node.badgeRestBg)
+                node.badgeLabel.color = node.badgeRestLabel
+            end if
         end if
         return
     end if
     if row.kind = "about"
-        if row.toggleNode <> invalid
-            if focused
-                row.toggleNode.bg.color = "0xFFFFFFFF"
-                row.toggleNode.label.color = m.theme.ink
-            else
-                row.toggleNode.bg.color = "0x00000057"
-                row.toggleNode.label.color = "0xFFFFFFFF"
-            end if
-        end if
+        if row.toggleNode <> invalid then styleDetailPillNode(row.toggleNode, focused)
         return
     end if
     for i = 0 to row.nodes.Count() - 1
         node = row.nodes[i]
         on = focused and row.focusIdx = i
         if node.border <> invalid then node.border.visible = on
+        if on
+            node.group.scale = [1.06, 1.06]
+        else
+            node.group.scale = [1.0, 1.0]
+        end if
     end for
 end sub
 
@@ -1751,7 +1908,31 @@ function onKeyEvent(key as string, press as boolean) as boolean
             styleActions()
             return true
         end if
-        if key = "down"
+        if key = "down" or key = "up"
+            ' a wrapped actions row navigates vertically
+            ' between its lines first (nearest x wins)
+            if m.actionPos <> invalid and m.actionIdx < m.actionPos.Count()
+                cur = m.actionPos[m.actionIdx]
+                best = -1
+                bestDx = 100000
+                for i = 0 to m.actionPos.Count() - 1
+                    apos = m.actionPos[i]
+                    if (key = "down" and apos.y > cur.y + 1) or (key = "up" and apos.y < cur.y - 1)
+                        dx = apos.x - cur.x
+                        if dx < 0 then dx = -dx
+                        if dx < bestDx
+                            bestDx = dx
+                            best = i
+                        end if
+                    end if
+                end for
+                if best >= 0
+                    m.actionIdx = best
+                    styleActions()
+                    return true
+                end if
+            end if
+            if key = "up" then return false
             if m.rows.Count() > 0
                 m.focusZone = "rows"
                 styleActions()

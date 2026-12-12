@@ -35,8 +35,8 @@
 ' flat accent rect at the same 0.14 alpha (BrightScript has
 ' no gradient fill); tiles get the white focus ring without
 ' Android's scale/shadow (the standing treatment).
-' DIVERGENCE: artist circles render as square posters (no
-' circle mask primitive); the 350 ms enrichment delay is
+' DIVERGENCE: artist tiles stay square (see the design
+' spec); the 350 ms enrichment delay is
 ' not reproduced (the enrichment fires as soon as the stats
 ' land — it never blocks the primary loads either way).
 
@@ -45,12 +45,19 @@ sub init()
     m.washRect = m.top.findNode("washRect")
     m.rowsClip = m.top.findNode("rowsClip")
     m.rowsGroup = m.top.findNode("rowsGroup")
-    m.titleLabel = m.top.findNode("titleLabel")
+    m.headerGroup = m.top.findNode("headerGroup")
     m.tabsGroup = m.top.findNode("tabsGroup")
     m.utilityGroup = m.top.findNode("utilityGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    ' a BusySpinner draws nothing until its poster has an
+    ' image (the LibraryScreen idiom)
+    if m.loadSpinner <> invalid then m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
+    m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
+    m.titleLabel = uiLabel("", 156, 36, 620, 58, 24, "extrabold", "0xFFFFFFFF", "left")
+    m.headerGroup.appendChild(m.titleLabel)
+    buildClock()
     ' visit generation (cross-visit staleness): startMusic
     ' bumps it and every task stamp carries it, so a result
     ' from a previous visit can never land on this one
@@ -63,6 +70,7 @@ sub init()
     m.clockTimer.observeField("fire", "onClockTimer")
     m.top.appendChild(m.clockTimer)
     resetMusicState()
+    applyTheme()
     updateClock()
     m.clockTimer.control = "start"
 end sub
@@ -77,8 +85,23 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
-    if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
+    if m.washRect <> invalid then uiTint(m.washRect, thAlpha(m.theme.accent, "24"))
     if m.loaded then rebuildAll()
+end sub
+
+' The clock pill (the DetailScreen / LibraryScreen idiom):
+' full-round, black 36%, a white 12% ring, 13 sp SemiBold.
+sub buildClock()
+    while m.clockGroup.getChildCount() > 0
+        m.clockGroup.removeChildIndex(0)
+    end while
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.clockLabel = uiLabel("", 0, 5, w, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    g.appendChild(m.clockLabel)
+    m.clockGroup.appendChild(g)
 end sub
 
 sub updateClock()
@@ -887,40 +910,38 @@ sub buildTabs()
     while m.tabsGroup.getChildCount() > 0
         m.tabsGroup.removeChildIndex(0)
     end while
+    titleW = uiTextWidth(m.titleLabel.text, 24, "extrabold")
+    m.tabsGroup.translation = [156 + titleW + 24, 40]
     m.tabNodes = []
     defs = tabDefs()
     x = 0
     for i = 0 to defs.Count() - 1
-        w = len(defs[i].label) * 11 + 42
+        w = uiTextWidth(defs[i].label, 12.5, "bold") + 56
         g = CreateObject("roSGNode", "Group")
         g.translation = [x, 0]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = w
-        bg.height = 38
-        g.appendChild(bg)
-        lab = CreateObject("roSGNode", "Label")
-        lab.width = w
-        lab.height = 38
-        lab.horizAlign = "center"
-        lab.vertAlign = "center"
-        lab.font = "font:SmallBoldSystemFont"
-        lab.text = defs[i].label
-        g.appendChild(lab)
-        m.tabsGroup.appendChild(g)
         focused = (m.focusZone = "tabs" and m.tabIdx = i)
         selected = (m.tab = defs[i].id)
+        bgColor = "0x00000057"
+        ringColor = "0xFFFFFF24"
+        labColor = "0xFFFFFFFF"
         if focused
-            bg.color = "0xFFFFFFFF"
-            lab.color = m.theme.ink
+            bgColor = "0xFFFFFFFF"
+            ringColor = m.theme.accent_light
+            labColor = m.theme.ink
         else if selected
-            bg.color = thAlpha(m.theme.accent, "4D")
-            lab.color = m.theme.accent_light
-        else
-            bg.color = "0x00000057"
-            lab.color = "0xFFFFFFFF"
+            bgColor = thAlpha(m.theme.accent, "4D")
+            ringColor = m.theme.accent
+            labColor = m.theme.accent_light
         end if
-        m.tabNodes.Push({ group: g, bg: bg, label: lab, w: w })
-        x = x + w + 12
+        bg = uiRound(0, 0, w, 52, 26, bgColor)
+        g.appendChild(bg)
+        ring = uiRing(0, 0, w, 52, 26, 2, ringColor)
+        g.appendChild(ring)
+        lab = uiLabel(defs[i].label, 0, 10, w, 32, 12.5, "bold", labColor, "center")
+        g.appendChild(lab)
+        m.tabsGroup.appendChild(g)
+        m.tabNodes.Push({ group: g, bg: bg, ring: ring, label: lab, w: w })
+        x = x + w + 16
     end for
 end sub
 
@@ -970,25 +991,21 @@ sub buildUtility()
     m.utilNodes = []
     m.utilityGroup.visible = false
     if m.tab = "foryou" then return
-    x = 0
-    ' count label (not a focus stop)
+    ' count label (not a focus stop): 11 sp SemiBold,
+    ' uppercase, at the utility row's 18 dp inset
     countTxt = ""
     if m.tab = "albums" then countTxt = muCountLabel("albums", m.albums.Count(), m.albumsHasMore)
     if m.tab = "artists" then countTxt = muCountLabel("artists", m.artists.Count(), m.artistsHasMore)
     if m.tab = "songs" then countTxt = muCountLabel("songs", m.songs.Count(), m.songsHasMore)
     if m.tab = "playlists" then countTxt = muCountLabel("playlists", m.playlists.all.Count() + m.discover.Count(), false)
+    x = 160
     if countTxt <> ""
-        lab = CreateObject("roSGNode", "Label")
-        lab.translation = [0, 4]
-        lab.width = 300
-        lab.height = 28
-        lab.font = "font:SmallSystemFont"
-        lab.color = m.theme.text_secondary
-        lab.text = countTxt
+        countTxt = ucase(countTxt)
+        lab = uiLabel(countTxt, x, 126, 420, 30, 11, "semibold", m.theme.text_secondary, "left")
         m.utilityGroup.appendChild(lab)
-        x = len(countTxt) * 8 + 24
+        x = x + uiTextWidth(countTxt, 11, "semibold") + 24
     end if
-    ' sort pill (albums / artists / songs)
+    ' sort pill (albums / artists / songs), a MiniActionPill
     sortKey = ""
     if m.tab = "albums" then sortKey = m.albumsSort
     if m.tab = "artists" then sortKey = m.artistsSort
@@ -996,58 +1013,127 @@ sub buildUtility()
     if sortKey <> ""
         options = muSortOptions(m.tab)
         label = muSortLabel(options, sortKey)
-        addUtilPill("sort", label, x)
-        x = x + len(label) * 11 + 42 + 12
+        addUtilPill("sort", label, x, false, "swap_vert")
     end if
-    ' view toggle (albums / artists)
+    ' the right-aligned cluster (the Android row is
+    ' SpaceBetween): the view toggle, or Play / Shuffle
     if m.tab = "albums" or m.tab = "artists"
         grid = m.gridViewAlbums
         if m.tab = "artists" then grid = m.gridViewArtists
-        label = "Grid"
-        if not grid then label = "List"
-        addUtilPill("view", label, x)
-        x = x + len(label) * 11 + 42 + 12
+        addViewToggle(grid)
     end if
-    ' play / shuffle (songs)
     if m.tab = "songs"
-        addUtilPill("play", "Play", x)
-        x = x + len("Play") * 11 + 42 + 12
-        addUtilPill("shuffle", "Shuffle", x)
-        x = x + len("Shuffle") * 11 + 42 + 12
+        shuffleW = miniPillWidth("Shuffle")
+        addUtilPill("shuffle", "Shuffle", 1888 - shuffleW, false, "shuffle")
+        addUtilPill("play", "Play", 1888 - shuffleW - 12 - miniPillWidth("Play"), true, "play_arrow")
+        ' the focus order follows the visual order
+        if m.utilNodes.Count() = 3
+            swapNode = m.utilNodes[1]
+            m.utilNodes[1] = m.utilNodes[2]
+            m.utilNodes[2] = swapNode
+            swapItem = m.utilItems[1]
+            m.utilItems[1] = m.utilItems[2]
+            m.utilItems[2] = swapItem
+        end if
     end if
     m.utilityGroup.visible = true
     styleUtility()
 end sub
 
-sub addUtilPill(id as string, label as string, x as integer)
-    w = len(label) * 11 + 42
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [x, 0]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 36
+function miniPillWidth(label as string) as integer
+    return 48 + 28 + 8 + uiTextWidth(label, 12, "semibold")
+end function
+
+sub addUtilPill(id as string, label as string, x as integer, primary as boolean, iconName as string)
+    w = miniPillWidth(label)
+    g = uiGroup(x, 118)
+    bgColor = m.theme.card
+    ringColor = m.theme.line_strong
+    fgColor = "0xFFFFFFFF"
+    if primary
+        bgColor = m.theme.accent
+        ringColor = thAlpha(m.theme.accent_light, "8C")
+        fgColor = m.theme.on_accent
+    end if
+    bg = uiRound(0, 0, w, 46, 23, bgColor)
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 36
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = label
+    ring = uiRing(0, 0, w, 46, 23, 2, ringColor)
+    g.appendChild(ring)
+    icon = uiIcon(iconName, 24, 9, 28, fgColor)
+    g.appendChild(icon)
+    lab = uiLabel(label, 60, 8, w - 72, 30, 12, "semibold", fgColor, "left")
     g.appendChild(lab)
     m.utilityGroup.appendChild(g)
     m.utilItems.Push({ id: id, label: label })
-    m.utilNodes.Push({ group: g, bg: bg, label: lab })
+    m.utilNodes.Push({ group: g, bg: bg, ring: ring, icon: icon, label: lab, primary: primary })
+end sub
+
+sub addViewToggle(grid as boolean)
+    g = uiGroup(1772, 118)
+    bg = uiRound(0, 0, 116, 46, 23, m.theme.card)
+    g.appendChild(bg)
+    ring = uiRing(0, 0, 116, 46, 23, 2, m.theme.line_strong)
+    g.appendChild(ring)
+    gridBg = uiRound(4, 4, 52, 38, 19, "0x00000000")
+    g.appendChild(gridBg)
+    gridIcon = uiIcon("grid_view", 14, 7, 32, m.theme.text_secondary)
+    g.appendChild(gridIcon)
+    listBg = uiRound(60, 4, 52, 38, 19, "0x00000000")
+    g.appendChild(listBg)
+    listIcon = uiIcon("view_list", 70, 7, 32, m.theme.text_secondary)
+    g.appendChild(listIcon)
+    m.utilityGroup.appendChild(g)
+    m.utilItems.Push({ id: "view", label: "Grid" })
+    m.utilNodes.Push({ group: g, bg: bg, ring: ring, icon: invalid, label: invalid, primary: false, viewGridBg: gridBg, viewListBg: listBg, viewGridIcon: gridIcon, viewListIcon: listIcon, isGrid: grid })
 end sub
 
 sub styleUtility()
     for i = 0 to m.utilNodes.Count() - 1
         n = m.utilNodes[i]
-        if m.focusZone = "utility" and m.utilIdx = i
-            n.bg.color = "0xFFFFFFFF"
+        focused = (m.focusZone = "utility" and m.utilIdx = i)
+        if n.DoesExist("viewGridBg")
+            if focused
+                uiTint(n.bg, "0xFFFFFFFF")
+                uiTint(n.ring, m.theme.accent_light)
+            else
+                uiTint(n.bg, m.theme.card)
+                uiTint(n.ring, m.theme.line_strong)
+            end if
+            if n.isGrid
+                uiTint(n.viewGridBg, thAlpha(m.theme.accent, "38"))
+                uiTint(n.viewListBg, "0x00000000")
+                if focused
+                    uiTint(n.viewGridIcon, m.theme.accent)
+                    uiTint(n.viewListIcon, m.theme.ink)
+                else
+                    uiTint(n.viewGridIcon, m.theme.accent_light)
+                    uiTint(n.viewListIcon, m.theme.text_secondary)
+                end if
+            else
+                uiTint(n.viewGridBg, "0x00000000")
+                uiTint(n.viewListBg, thAlpha(m.theme.accent, "38"))
+                if focused
+                    uiTint(n.viewGridIcon, m.theme.ink)
+                    uiTint(n.viewListIcon, m.theme.accent)
+                else
+                    uiTint(n.viewGridIcon, m.theme.text_secondary)
+                    uiTint(n.viewListIcon, m.theme.accent_light)
+                end if
+            end if
+        else if focused
+            uiTint(n.bg, "0xFFFFFFFF")
+            uiTint(n.ring, m.theme.accent_light)
+            uiTint(n.icon, m.theme.ink)
             n.label.color = m.theme.ink
+        else if n.primary
+            uiTint(n.bg, m.theme.accent)
+            uiTint(n.ring, thAlpha(m.theme.accent_light, "8C"))
+            uiTint(n.icon, m.theme.on_accent)
+            n.label.color = m.theme.on_accent
         else
-            n.bg.color = "0x00000057"
+            uiTint(n.bg, m.theme.card)
+            uiTint(n.ring, m.theme.line_strong)
+            uiTint(n.icon, "0xFFFFFFFF")
             n.label.color = "0xFFFFFFFF"
         end if
     end for
@@ -1132,10 +1218,14 @@ end function
 
 function playlistCardItem(p as object) as object
     art = hmResolveArtwork(m.baseUrl, p.imageUrl)
-    if art = "" and p.coverTiles.Count() > 0 then art = hmResolveArtwork(m.baseUrl, p.coverTiles[0])
+    tiles = []
+    for each t in p.coverTiles
+        tiles.Push(hmResolveArtwork(m.baseUrl, t))
+    end for
+    if art = "" and tiles.Count() > 0 then art = tiles[0]
     return {
         kind: "playlist", data: p, title: p.name,
-        subtitle: muPlaylistCardSubtitle(p), art: art, badge: "", tiles: []
+        subtitle: muPlaylistCardSubtitle(p), art: art, badge: "", tiles: tiles, liked: p.liked
     }
 end function
 
@@ -1150,6 +1240,8 @@ end function
 ' ------------------------------------------------------------ node builders
 
 function buildMusicBorder(w as integer, h as integer, color as string, t as integer) as object
+    ' Kept for the row builders that still want a plain
+    ' rectangular outline node with a visible flag.
     g = CreateObject("roSGNode", "Group")
     top = CreateObject("roSGNode", "Rectangle")
     top.width = w
@@ -1177,152 +1269,112 @@ function buildMusicBorder(w as integer, h as integer, color as string, t as inte
     return g
 end function
 
+sub msSetPill(node as object, focused as boolean, selected as boolean)
+    ' The shared pill state paint for chips, rail actions
+    ' and the load-more pill: white fill + ink words on
+    ' focus, the accent tint on the selected rest state.
+    if node = invalid or node.bg = invalid then return
+    if focused
+        uiTint(node.bg, "0xFFFFFFFF")
+        if node.DoesExist("ring") and node.ring <> invalid then uiTint(node.ring, m.theme.accent_light)
+        node.label.color = m.theme.ink
+    else if selected
+        uiTint(node.bg, thAlpha(m.theme.accent, "4D"))
+        if node.DoesExist("ring") and node.ring <> invalid then uiTint(node.ring, m.theme.accent)
+        node.label.color = m.theme.accent_light
+    else
+        uiTint(node.bg, "0x00000057")
+        if node.DoesExist("ring") and node.ring <> invalid then uiTint(node.ring, "0xFFFFFF24")
+        node.label.color = "0xFFFFFFFF"
+    end if
+end sub
+
 function buildSquareCard(item as object, w as integer) as object
-    ' SquareMediaCard / AlbumGridTile / ArtistCircleTile:
-    ' square art, title under it, subtitle under that, the
-    ' incomplete badge on the art's top-right corner.
+    ' AlbumGridTile: masked square art (12 dp corners), a
+    ' resting white 9% ring, the white focus ring + scale,
+    ' 14 sp SemiBold title and 12 sp subtitle under the art,
+    ' and the incomplete badge at the art's bottom-right.
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = w
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = w
-    poster.height = w
-    poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then rkArt(poster, item.art)
-    g.appendChild(poster)
+    g.scaleRotateCenter = [w / 2, w / 2]
+    art = uiArt(item.art, 0, 0, w, w, 24, m.theme.panel_solid)
+    g.appendChild(art.group)
+    restRing = uiRing(0, 0, w, w, 24, 2, "0xFFFFFF17")
+    g.appendChild(restRing)
     badgeNode = invalid
     if item.badge <> ""
-        badgeNode = CreateObject("roSGNode", "Group")
-        badgeNode.translation = [w - 64, 8]
-        bb = CreateObject("roSGNode", "Rectangle")
-        bb.width = 56
-        bb.height = 26
-        bb.color = "0x000000B3"
-        badgeNode.appendChild(bb)
-        bl = CreateObject("roSGNode", "Label")
-        bl.width = 56
-        bl.height = 26
-        bl.horizAlign = "center"
-        bl.vertAlign = "center"
-        bl.font = "font:SmallestBoldSystemFont"
-        bl.color = m.theme.hi_res
-        bl.text = item.badge
-        badgeNode.appendChild(bl)
+        bw = uiTextWidth(item.badge, 10, "bold") + 24
+        badgeNode = uiGroup(w - bw - 14, w - 42)
+        badgeNode.appendChild(uiRound(0, 0, bw, 28, 12, "0x000000B8"))
+        badgeNode.appendChild(uiLabel(item.badge, 0, 4, bw, 22, 10, "bold", m.theme.hi_res, "center"))
         g.appendChild(badgeNode)
     end if
-    border = buildMusicBorder(w, w, "0xFFFFFFEB", 3)
+    border = uiRing(0, 0, w, w, 24, 5, "0xFFFFFFFF")
+    border.visible = false
     g.appendChild(border)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [0, w + 6]
-    title.width = w
-    title.height = 24
-    title.font = "font:SmallBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = item.title
+    title = uiLabel(item.title, 0, w + 16, w, 34, 14, "semibold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [0, w + 30]
-    subLab.width = w
-    subLab.height = 20
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = item.subtitle
+    subLab = uiLabel(item.subtitle, 0, w + 52, w, 30, 12, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    return { group: g, border: border, title: title, sub: subLab, w: w, h: w + 54 }
+    return { group: g, border: border, restRing: restRing, title: title, sub: subLab, w: w, h: w + 86 }
 end function
 
 function buildStationCardNode(item as object) as object
-    ' ArtistMixCard: a 268x116dp wide card — mosaic left,
-    ' badge + headline + subtitle right, over the first
-    ' tile's art at low opacity.
+    ' ArtistMixCard: 268x116 dp — the artwork wash under a
+    ' horizontal scrim, the 88 dp mosaic box with its play
+    ' badge, then badge / headline / subtitle at the right.
     card = item.card
-    w = 402
-    h = 174
+    w = 536
+    h = 232
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x131726FF"
-    g.appendChild(bgRect)
+    g.scaleRotateCenter = [268, 116]
+    g.appendChild(uiRound(0, 0, w, h, 36, "0x131726FF"))
     if card.tiles.Count() > 0
-        glow = CreateObject("roSGNode", "Poster")
-        glow.width = w
-        glow.height = h
-        glow.loadDisplayMode = "scaleToFit"
-        glow.opacity = 0.3
-        rkArt(glow, card.tiles[0])
-        g.appendChild(glow)
+        wash = uiArt(card.tiles[0], 0, 0, w, h, 36, "")
+        wash.group.opacity = 0.45
+        g.appendChild(wash.group)
+        g.appendChild(uiGradient("grad_h", 0, 0, w, h, "0x000000D9"))
     end if
-    ' mosaic: 2x2 when 4 tiles, else the first tile
     if card.tiles.Count() >= 4
         for i = 0 to 3
-            p = CreateObject("roSGNode", "Poster")
-            p.width = 65
-            p.height = 65
-            p.loadDisplayMode = "scaleToFit"
-            p.translation = [18 + (i mod 2) * 67, 21 + (i \ 2) * 67]
-            rkArt(p, card.tiles[i])
-            g.appendChild(p)
+            tile = uiArt(card.tiles[i], 24 + (i mod 2) * 88, 28 + (i \ 2) * 88, 86, 86, 12, m.theme.panel_solid)
+            g.appendChild(tile.group)
         end for
     else if card.tiles.Count() > 0
-        p = CreateObject("roSGNode", "Poster")
-        p.width = 132
-        p.height = 132
-        p.loadDisplayMode = "scaleToFit"
-        p.translation = [18, 21]
-        rkArt(p, card.tiles[0])
-        g.appendChild(p)
+        tile = uiArt(card.tiles[0], 24, 28, 176, 176, 16, m.theme.panel_solid)
+        g.appendChild(tile.group)
+    else
+        g.appendChild(uiRound(24, 28, 176, 176, 24, m.theme.panel_solid))
     end if
-    badgeBg = CreateObject("roSGNode", "Rectangle")
-    badgeBg.translation = [168, 22]
-    badgeBg.width = len(card.badge) * 8 + 20
-    badgeBg.height = 28
-    badgeBg.color = thAlpha(m.theme.accent, "3D")
-    g.appendChild(badgeBg)
-    badgeLab = CreateObject("roSGNode", "Label")
-    badgeLab.translation = [168, 22]
-    badgeLab.width = len(card.badge) * 8 + 20
-    badgeLab.height = 28
-    badgeLab.horizAlign = "center"
-    badgeLab.vertAlign = "center"
-    badgeLab.font = "font:SmallestBoldSystemFont"
-    badgeLab.color = m.theme.accent_light
-    badgeLab.text = card.badge
+    g.appendChild(uiRound(174, 178, 52, 52, 26, "0x000000C7"))
+    g.appendChild(uiIcon("play_arrow", 186, 190, 28, "0xFFFFFFFF"))
+    badgeW = uiTextWidth(card.badge, 9, "extrabold") + 32
+    g.appendChild(uiRound(224, 36, badgeW, 32, 16, thAlpha(m.theme.accent, "3D")))
+    badgeLab = uiLabel(card.badge, 224, 41, badgeW, 24, 9, "extrabold", m.theme.accent_light, "center")
     g.appendChild(badgeLab)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [168, 62]
-    title.width = 216
-    title.height = 30
-    title.font = "font:MediumBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = card.headline
+    title = uiLabel(card.headline, 224, 78, 288, 34, 14, "extrabold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [168, 100]
-    subLab.width = 216
-    subLab.height = 24
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = card.subtitle
+    subLab = uiLabel(card.subtitle, 224, 120, 288, 30, 11.5, "regular", "0xFFFFFFA6", "left")
     g.appendChild(subLab)
-    border = buildMusicBorder(w, h, "0xFFFFFFEB", 3)
+    border = uiRing(0, 0, w, h, 36, 5, "0xFFFFFFFF")
+    border.visible = false
     g.appendChild(border)
     return { group: g, border: border, title: title, sub: subLab, w: w, h: h }
 end function
 
 function buildHeroNode(item as object) as object
+    ' The playlists hub hero banner (108 dp): a horizontal
+    ' accent-to-ink gradient card, the 78 dp art box, the
+    ' badge / title / subtitle stack, and the circular
+    ' Open pill at the right (accent at rest, white on focus).
     hero = item.hero
-    w = 1428
-    h = 174
+    w = 1732
+    h = 216
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
+    g.scaleRotateCenter = [866, 108]
+    g.appendChild(uiRound(0, 0, w, h, 36, "0x111320FF"))
+    g.appendChild(uiGradient("grad_h", 0, 0, 1150, h, thAlpha(m.theme.accent, "47")))
+    border = uiRing(0, 0, w, h, 36, 2, thAlpha(m.theme.accent, "59"))
+    g.appendChild(border)
     art = ""
     if hero.kind = "discover"
         art = hmResolveArtwork(m.baseUrl, hero.item.coverUrl)
@@ -1330,209 +1382,157 @@ function buildHeroNode(item as object) as object
         art = hmResolveArtwork(m.baseUrl, hero.item.imageUrl)
         if art = "" and hero.item.coverTiles.Count() > 0 then art = hmResolveArtwork(m.baseUrl, hero.item.coverTiles[0])
     end if
-    if art <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.width = w
-        poster.height = h
-        poster.loadDisplayMode = "scaleToFit"
-        poster.opacity = 0.35
-        rkArt(poster, art)
-        g.appendChild(poster)
-    end if
-    badgeLab = CreateObject("roSGNode", "Label")
-    badgeLab.translation = [36, 24]
-    badgeLab.width = 700
-    badgeLab.height = 22
-    badgeLab.font = "font:SmallestBoldSystemFont"
-    badgeLab.color = m.theme.accent_light
-    badgeLab.text = muHeroBadge(hero)
+    artNode = uiArt(art, 32, 30, 156, 156, 24, m.theme.panel_solid)
+    g.appendChild(artNode.group)
+    badgeLab = uiLabel(muHeroBadge(hero), 220, 44, 1000, 26, 10.5, "extrabold", m.theme.accent_light, "left")
     g.appendChild(badgeLab)
     titleTxt = hero.item.title
     if hero.kind = "playlist" then titleTxt = hero.item.name
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [36, 50]
-    title.width = 1100
-    title.height = 40
-    title.font = "font:LargeBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = titleTxt
+    title = uiLabel(titleTxt, 220, 74, 1250, 50, 21, "extrabold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [36, 96]
-    subLab.width = 1100
-    subLab.height = 26
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_soft
-    subLab.text = muHeroSubtitle(hero)
+    subLab = uiLabel(muHeroSubtitle(hero), 220, 132, 1250, 32, 12.5, "regular", "0xFFFFFFB8", "left")
     g.appendChild(subLab)
-    openBg = CreateObject("roSGNode", "Rectangle")
-    openBg.translation = [36, 128]
-    openBg.width = 110
-    openBg.height = 34
-    openBg.color = m.theme.accent
+    openW = 56 + 32 + 8 + uiTextWidth("Open", 12.5, "bold")
+    openBg = uiRound(w - 32 - openW, 76, openW, 64, 32, m.theme.accent)
     g.appendChild(openBg)
-    openLab = CreateObject("roSGNode", "Label")
-    openLab.translation = [36, 128]
-    openLab.width = 110
-    openLab.height = 34
-    openLab.horizAlign = "center"
-    openLab.vertAlign = "center"
-    openLab.font = "font:SmallBoldSystemFont"
-    openLab.color = m.theme.on_accent
-    openLab.text = "Open"
+    openIcon = uiIcon("play_arrow", w - 32 - openW + 28, 92, 32, m.theme.ink)
+    g.appendChild(openIcon)
+    openLab = uiLabel("Open", w - 32 - openW + 68, 92, openW - 84, 32, 12.5, "bold", m.theme.ink, "left")
     g.appendChild(openLab)
-    border = buildMusicBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, title: title, sub: subLab, w: w, h: h }
+    focusRing = uiRing(0, 0, w, h, 36, 5, "0xFFFFFFFF")
+    focusRing.visible = false
+    g.appendChild(focusRing)
+    return { group: g, border: focusRing, restRing: border, title: title, sub: subLab, openBg: openBg, openIcon: openIcon, openLabel: openLab, w: w, h: h }
 end function
 
 function buildTrackRowNode(item as object) as object
-    ' MusicTrackRow: 48dp art, title + subtitle, duration
-    ' right, the like heart as its own focus stop at the
-    ' right edge.
+    ' MusicTrackRow: the row's background fills the content
+    ' column (the .brs places this node at x=124); 48 dp
+    ' art, title + subtitle, the duration, and the like
+    ' heart as its own focus stop at the right edge.
     song = item.data
-    w = 1428
-    h = 84
+    w = 1796
+    h = 132
     g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x00000000"
+    bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = 72
-    poster.height = 72
-    poster.translation = [6, 6]
-    poster.loadDisplayMode = "scaleToFit"
     art = ""
     if song.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, song.albumId)
-    if art <> "" then rkArt(poster, art)
-    g.appendChild(poster)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [96, 12]
-    title.width = 880
-    title.height = 28
-    title.font = "font:MediumSystemFont"
-    title.color = m.theme.text_primary
-    title.text = song.title
+    artNode = uiArt(art, 32, 18, 96, 96, 16, m.theme.panel_solid)
+    g.appendChild(artNode.group)
+    title = uiLabel(song.title, 152, 30, 1050, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
     subTxt = hmJoinParts([song.artistName, song.albumTitle], " · ")
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [96, 44]
-    subLab.width = 880
-    subLab.height = 24
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = subTxt
+    subLab = uiLabel(subTxt, 152, 72, 1050, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    durLab = CreateObject("roSGNode", "Label")
-    durLab.translation = [1130, 28]
-    durLab.width = 150
-    durLab.height = 28
-    durLab.horizAlign = "right"
-    durLab.font = "font:SmallSystemFont"
-    durLab.color = m.theme.text_secondary
-    durLab.text = muFormatDuration(song.duration)
+    durLab = uiLabel(muFormatDuration(song.duration), 1450, 51, 220, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
-    heartBg = CreateObject("roSGNode", "Rectangle")
-    heartBg.translation = [1332, 18]
-    heartBg.width = 48
-    heartBg.height = 48
-    heartBg.color = "0x00000000"
+    liked = songLiked(song)
+    heartBg = uiRound(1718, 42, 48, 48, 24, "0x00000000")
     g.appendChild(heartBg)
-    heart = CreateObject("roSGNode", "Label")
-    heart.translation = [1332, 18]
-    heart.width = 48
-    heart.height = 48
-    heart.horizAlign = "center"
-    heart.vertAlign = "center"
-    heart.font = "font:MediumSystemFont"
-    if songLiked(song)
-        heart.text = "♥"
-        heart.color = "0xF43F5EFF"
-    else
-        heart.text = "♡"
-        heart.color = m.theme.text_secondary
+    heartName = "favorite_border"
+    heartColor = m.theme.text_secondary
+    if liked
+        heartName = "favorite"
+        heartColor = "0xF43F5EFF"
     end if
+    heart = uiIcon(heartName, 1726, 50, 32, heartColor)
     g.appendChild(heart)
-    border = buildMusicBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    heartBorder = buildMusicBorder(48, 48, "0xFFFFFFEB", 3)
-    heartBorder.translation = [1332, 18]
-    g.appendChild(heartBorder)
-    return { group: g, border: border, title: title, sub: subLab, heart: heart, heartBorder: heartBorder, bgRect: bgRect, w: w, h: h }
+    g.appendChild(uiRect(228, 130, 1536, 2, "0xFFFFFF14"))
+    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, heart: heart, heartIcon: heart, heartBg: heartBg, heartBorder: invalid, bgRect: bgRect, liked: liked, w: w, h: h }
 end function
 
 function buildListRowNode(item as object) as object
-    ' AlbumListRow / ArtistListRow: art left, title +
-    ' subtitle, the right-side line.
-    w = 1428
-    h = 96
+    ' AlbumListRow / ArtistListRow: 56 dp art, title +
+    ' meta, the right-side line and the chevron.
+    w = 1796
+    h = 152
     g = CreateObject("roSGNode", "Group")
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = 84
-    poster.height = 84
-    poster.translation = [6, 6]
-    poster.loadDisplayMode = "scaleToFit"
-    if item.art <> "" then rkArt(poster, item.art)
-    g.appendChild(poster)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [110, 14]
-    title.width = 1000
-    title.height = 28
-    title.font = "font:MediumSystemFont"
-    title.color = m.theme.text_primary
-    title.text = item.title
+    bgRect = uiRect(0, 0, w, h, "0x00000000")
+    g.appendChild(bgRect)
+    artNode = uiArt(item.art, 32, 20, 112, 112, 20, m.theme.panel_solid)
+    g.appendChild(artNode.group)
+    title = uiLabel(item.title, 168, 34, 1050, 36, 15, "semibold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [110, 48]
-    subLab.width = 1000
-    subLab.height = 24
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = m.theme.text_secondary
-    subLab.text = item.subtitle
+    subLab = uiLabel(item.subtitle, 168, 76, 1050, 32, 13, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    rightLab = CreateObject("roSGNode", "Label")
-    rightLab.translation = [1150, 34]
-    rightLab.width = 240
-    rightLab.height = 28
-    rightLab.horizAlign = "right"
-    rightLab.font = "font:SmallSystemFont"
-    rightLab.text = item.rightText
-    if item.rightHiRes
-        rightLab.color = m.theme.hi_res
-    else
-        rightLab.color = m.theme.text_secondary
-    end if
+    rightColor = m.theme.text_secondary
+    if item.rightHiRes then rightColor = m.theme.hi_res
+    rightLab = uiLabel(item.rightText, 1390, 62, 300, 28, 11, "semibold", rightColor, "right")
     g.appendChild(rightLab)
-    border = buildMusicBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, title: title, sub: subLab, w: w, h: h }
+    chevron = uiIcon("chevron_right", 1728, 58, 36, m.theme.text_secondary)
+    g.appendChild(chevron)
+    g.appendChild(uiRect(172, 150, 1592, 2, "0xFFFFFF14"))
+    return { group: g, border: invalid, title: title, sub: subLab, right: rightLab, chevron: chevron, bgRect: bgRect, w: w, h: h }
 end function
 
 function buildPillNode(label as string, selected as boolean) as object
-    w = len(label) * 11 + 42
+    ' The PlaylistFilterBar chip: the tab pill's shape at
+    ' the measured label width.
+    w = uiTextWidth(label, 12.5, "bold") + 56
     g = CreateObject("roSGNode", "Group")
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 38
+    bg = uiRound(0, 0, w, 52, 26, "0x00000057")
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 38
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = label
+    ring = uiRing(0, 0, w, 52, 26, 2, "0xFFFFFF24")
+    g.appendChild(ring)
+    lab = uiLabel(label, 0, 10, w, 32, 12.5, "bold", "0xFFFFFFFF", "center")
     g.appendChild(lab)
-    if selected
-        bg.color = thAlpha(m.theme.accent, "4D")
-        lab.color = m.theme.accent_light
-    else
-        bg.color = "0x00000057"
-        lab.color = "0xFFFFFFFF"
+    node = { group: g, bg: bg, ring: ring, label: lab, w: w, h: 52 }
+    msSetPill(node, false, selected)
+    return node
+end function
+
+function buildLoadMoreNode(label as string) as object
+    ' LoadMorePill: a full-width outlined pill, 13 sp
+    ' Medium secondary words at rest.
+    w = 1732
+    g = CreateObject("roSGNode", "Group")
+    bg = uiRound(0, 0, w, 76, 38, "0x00000000")
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, 76, 38, 2, m.theme.line_strong)
+    g.appendChild(ring)
+    lab = uiLabel(label, 0, 22, w, 32, 13, "medium", m.theme.text_secondary, "center")
+    g.appendChild(lab)
+    return { group: g, bg: bg, ring: ring, label: lab, w: w, h: 76 }
+end function
+
+function buildShortcutNode(item as object, w as integer) as object
+    ' A playlists-hub shortcut: one of up to four equal
+    ' pills (54 dp tall) — art flush left, name + count.
+    g = CreateObject("roSGNode", "Group")
+    g.scaleRotateCenter = [w / 2, 54]
+    bgColor = "0xFFFFFF0F"
+    ringColor = "0xFFFFFF17"
+    if item.DoesExist("liked") and item.liked
+        bgColor = thAlpha(m.theme.accent, "2E")
+        ringColor = thAlpha(m.theme.accent, "59")
     end if
-    return { group: g, bg: bg, label: lab, w: w, h: 38 }
+    bg = uiRound(0, 0, w, 108, 24, bgColor)
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, 108, 24, 2, ringColor)
+    g.appendChild(ring)
+    if item.tiles.Count() >= 4
+        for i = 0 to 3
+            tile = CreateObject("roSGNode", "Poster")
+            tile.width = 54
+            tile.height = 54
+            tile.loadDisplayMode = "scaleToZoom"
+            tile.translation = [(i mod 2) * 54, (i \ 2) * 54]
+            rkArt(tile, item.tiles[i])
+            g.appendChild(tile)
+        end for
+    else
+        artNode = uiArt(item.art, 0, 0, 108, 108, 24, m.theme.panel_solid)
+        g.appendChild(artNode.group)
+    end if
+    title = uiLabel(item.title, 128, 26, w - 148, 32, 13, "bold", m.theme.text_primary, "left")
+    g.appendChild(title)
+    subLab = uiLabel(item.subtitle, 128, 62, w - 148, 28, 11, "regular", m.theme.text_secondary, "left")
+    g.appendChild(subLab)
+    border = uiRing(0, 0, w, 108, 24, 5, "0xFFFFFFFF")
+    border.visible = false
+    g.appendChild(border)
+    return { group: g, border: border, restRing: ring, bg: bg, title: title, sub: subLab, w: w, h: 108 }
 end function
 
 ' ------------------------------------------------------------ row assembly
@@ -1553,13 +1553,17 @@ sub rebuildRows()
     if m.tab = "artists" then buildArtistsRows()
     if m.tab = "songs" then buildSongsRows()
     if m.tab = "playlists" then buildPlaylistsRows()
-    ' lay out: tops accumulate with a 12px gap
-    y = 6
+    ' lay out across the full-bleed frame: each row builder
+    ' places its content at the Android edge; tops accumulate
+    ' with the row's own gap
+    y = 0
     for each row in m.rows
         row.top = y
-        row.group.translation = [93, y]
+        row.group.translation = [0, y]
         m.rowsGroup.appendChild(row.group)
-        y = y + row.height + 12
+        gap = 12
+        if row.DoesExist("gapAfter") then gap = row.gapAfter
+        y = y + row.height + gap
     end for
     if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
     if m.rowIdx < 0 then m.rowIdx = 0
@@ -1578,30 +1582,34 @@ end sub
 
 function newRowGroup() as object
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, 0]
+    g.translation = [0, 0]
     return g
 end function
 
 sub addRailRow(title as string, actionLabel as string, actionId as string, items as object, cardW as integer)
-    ' A MediaRail: header (title + optional action), then
-    ' the cards in a horizontally scrolling inner group.
+    ' A MediaRail: the 17 sp Bold header at the rail edge
+    ' (its action is a plain accent-light text button),
+    ' then the cards in a horizontally scrolling inner
+    ' group, 16 dp apart.
     if items.Count() = 0 then return
     g = newRowGroup()
     inner = CreateObject("roSGNode", "Group")
-    inner.translation = [0, 44]
+    inner.translation = [172, 96]
     g.appendChild(inner)
-    titleLab = CreateObject("roSGNode", "Label")
-    titleLab.width = 1000
-    titleLab.height = 32
-    titleLab.font = "font:MediumBoldSystemFont"
-    titleLab.color = m.theme.text_primary
-    titleLab.text = title
-    g.appendChild(titleLab)
+    if title <> ""
+        titleLab = uiLabel(title, 172, 16, 1200, 44, 17, "bold", m.theme.text_primary, "left")
+        g.appendChild(titleLab)
+    end if
     actionNode = invalid
     if actionLabel <> ""
-        actionNode = buildPillNode(actionLabel, false)
-        actionNode.group.translation = [1428 - actionNode.w, 0]
-        g.appendChild(actionNode.group)
+        aw = uiTextWidth(actionLabel, 13, "semibold") + 24
+        ag = uiGroup(1888 - aw, 22)
+        abg = uiRound(0, 0, aw, 40, 20, "0x00000000")
+        ag.appendChild(abg)
+        alab = uiLabel(actionLabel, 0, 5, aw, 30, 13, "semibold", m.theme.accent_light, "center")
+        ag.appendChild(alab)
+        g.appendChild(ag)
+        actionNode = { group: ag, bg: abg, ring: invalid, label: alab, w: aw, h: 40 }
     end if
     nodes = []
     x = 0
@@ -1616,11 +1624,11 @@ sub addRailRow(title as string, actionLabel as string, actionId as string, items
         node.group.translation = [x, 0]
         inner.appendChild(node.group)
         nodes.Push(node)
-        x = x + node.w + 24
-        cardH = node.h
+        x = x + node.w + 32
+        if node.h > cardH then cardH = node.h
     end for
     row = {
-        kind: "rail", height: 44 + cardH + 8, group: g, inner: inner,
+        kind: "rail", height: 96 + cardH + 24, group: g, inner: inner,
         nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true,
         actionNode: actionNode, actionId: actionId, actionIdx: -1
     }
@@ -1628,13 +1636,37 @@ sub addRailRow(title as string, actionLabel as string, actionId as string, items
     m.rows.Push(row)
 end sub
 
-sub addGridRows(items as object, cols as integer, cardW as integer)
+sub addShortcutsRow(items as object)
+    ' The hub's shortcut row: up to four equal-weight pills
+    ' across the content width (PlaylistsHubContent).
+    if items.Count() = 0 then return
+    g = newRowGroup()
+    n = items.Count()
+    gap = 20
+    w = (1732 - (n - 1) * gap) \ n
+    nodes = []
+    x = 156
+    for each item in items
+        node = buildShortcutNode(item, w)
+        node.group.translation = [x, 0]
+        g.appendChild(node.group)
+        nodes.Push(node)
+        x = x + w + gap
+    end for
+    m.rows.Push({
+        kind: "rail", height: 108, group: g, inner: invalid,
+        nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true,
+        actionNode: invalid, actionId: "", actionIdx: -1, gapAfter: 20
+    })
+end sub
+
+sub addGridRows(items as object, cols as integer, cardW as integer, gapX as integer, gapAfter as integer)
     i = 0
     while i < items.Count()
         g = newRowGroup()
         nodes = []
         rowItems = []
-        x = 0
+        x = 156
         cardH = 0
         for c = 0 to cols - 1
             if i + c < items.Count()
@@ -1644,14 +1676,14 @@ sub addGridRows(items as object, cols as integer, cardW as integer)
                 g.appendChild(node.group)
                 nodes.Push(node)
                 rowItems.Push(item)
-                x = x + cardW + 24
+                x = x + cardW + gapX
                 cardH = node.h
             end if
         end for
         m.rows.Push({
             kind: "grid", height: cardH, group: g, inner: invalid,
             nodes: nodes, items: rowItems, focusIdx: 0, top: 0, focusable: true,
-            actionNode: invalid, actionId: "", actionIdx: -1
+            actionNode: invalid, actionId: "", actionIdx: -1, gapAfter: gapAfter
         })
         i = i + cols
     end while
@@ -1661,9 +1693,10 @@ sub addListRows(items as object)
     for each item in items
         g = newRowGroup()
         node = buildListRowNode(item)
+        node.group.translation = [124, 0]
         g.appendChild(node.group)
         m.rows.Push({
-            kind: "list", height: 96, group: g, inner: invalid,
+            kind: "list", height: 152, group: g, inner: invalid,
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true,
             actionNode: invalid, actionId: "", actionIdx: -1
         })
@@ -1675,9 +1708,10 @@ sub addTrackRows(songs as object)
         item = { kind: "song", data: song }
         g = newRowGroup()
         node = buildTrackRowNode(item)
+        node.group.translation = [124, 0]
         g.appendChild(node.group)
         m.rows.Push({
-            kind: "track", height: 84, group: g, inner: invalid,
+            kind: "track", height: 132, group: g, inner: invalid,
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true,
             actionNode: invalid, actionId: "", actionIdx: -1
         })
@@ -1686,11 +1720,11 @@ end sub
 
 sub addLoadMoreRow(label as string, tabId as string)
     g = newRowGroup()
-    node = buildPillNode(label, false)
-    node.group.translation = [0, 6]
+    node = buildLoadMoreNode(label)
+    node.group.translation = [156, 4]
     g.appendChild(node.group)
     m.rows.Push({
-        kind: "loadmore", height: 56, group: g, inner: invalid,
+        kind: "loadmore", height: 84, group: g, inner: invalid,
         nodes: [node], items: [{ kind: "loadmore", tab: tabId }], focusIdx: 0, top: 0, focusable: true,
         actionNode: invalid, actionId: "", actionIdx: -1
     })
@@ -1698,15 +1732,10 @@ end sub
 
 sub addEmptyRow(text as string)
     g = newRowGroup()
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = 1428
-    lab.height = 40
-    lab.font = "font:MediumSystemFont"
-    lab.color = m.theme.text_secondary
-    lab.text = text
+    lab = uiLabel(text, 156, 8, 1700, 40, 15, "medium", m.theme.text_secondary, "left")
     g.appendChild(lab)
     m.rows.Push({
-        kind: "empty", height: 52, group: g, inner: invalid,
+        kind: "empty", height: 56, group: g, inner: invalid,
         nodes: [], items: [], focusIdx: 0, top: 0, focusable: false,
         actionNode: invalid, actionId: "", actionIdx: -1
     })
@@ -1779,14 +1808,14 @@ sub buildForYouRows()
     end for
     for each piece in muMusicOrderedPieces(m.pageRows)
         if piece = "recent"
-            if visible.DoesExist("recent") then addRailRow("Recently Played", "", "", recentItems, 222)
+            if visible.DoesExist("recent") then addRailRow("Recently Played", "", "", recentItems, 296)
         else if piece = "stations"
             items = []
             items.Push({ kind: "shuffle", data: invalid, title: "", subtitle: "", art: "", badge: "", tiles: [], card: { badge: "LIBRARY RADIO", headline: "Library Shuffle", subtitle: "Endless mix from your collection", tiles: muLibraryShuffleTiles(m.albums, m.baseUrl) } })
             for each ch in hmTake(m.channels, 12)
                 items.Push({ kind: "station", data: ch, title: "", subtitle: "", art: "", badge: "", tiles: [], card: muStationCard(ch, m.baseUrl) })
             end for
-            addRailRow("Stations & Artist Mixes", "", "", items, 222)
+            addRailRow("Stations & Artist Mixes", "", "", items, 296)
         else if piece = "discovery"
             items = []
             for each d in hmTake(m.discover, 24)
@@ -1794,22 +1823,22 @@ sub buildForYouRows()
             end for
             act = ""
             if m.discover.Count() > 0 then act = "All " + iplIntStr(m.discover.Count())
-            addRailRow("Made for You · SoulSync Discovery", act, "gotoPlaylists", items, 222)
+            addRailRow("Made for You · SoulSync Discovery", act, "gotoPlaylists", items, 296)
         else if piece = "top-tracks"
-            if visible.DoesExist("top-tracks") then addRailRow("Heavy Rotation · Last 30 Days", "", "", topTrackItems, 222)
+            if visible.DoesExist("top-tracks") then addRailRow("Heavy Rotation · Last 30 Days", "", "", topTrackItems, 296)
         else if piece = "recent-albums"
             items = []
             for each a in hmTake(m.albums, 18)
                 items.Push(albumCardItem(a))
             end for
-            addRailRow("Recently Added Albums", "All albums", "gotoAlbums", items, 222)
+            addRailRow("Recently Added Albums", "All albums", "gotoAlbums", items, 296)
         else if piece = "more-by"
             for each rail in m.moreByRails
                 items = []
                 for each a in rail.albums
                     items.Push(albumCardItem(a))
                 end for
-                addRailRow("More by " + rail.name, "", "", items, 222)
+                addRailRow("More by " + rail.name, "", "", items, 296)
             end for
         else if piece = "albums-like"
             if m.albumsLike.Count() > 0
@@ -1817,18 +1846,18 @@ sub buildForYouRows()
                 for each a in m.albumsLike
                     items.Push(albumCardItem(a))
                 end for
-                addRailRow("Albums Like " + m.albumsLikeName, "", "", items, 222)
+                addRailRow("Albums Like " + m.albumsLikeName, "", "", items, 296)
             end if
         else if piece = "playlists"
             items = []
             for each p in hmTake(m.playlists.all, 14)
                 items.Push(playlistCardItem(p))
             end for
-            addRailRow("Your Playlists", "", "", items, 222)
+            addRailRow("Your Playlists", "", "", items, 296)
         else if piece = "top-albums"
-            if visible.DoesExist("top-albums") then addRailRow("Most Played Last Month", "", "", topAlbumItems, 222)
+            if visible.DoesExist("top-albums") then addRailRow("Most Played Last Month", "", "", topAlbumItems, 296)
         else if piece = "all-time"
-            if visible.DoesExist("all-time") then addRailRow("Most Played · All Time", "", "", allTimeItems, 222)
+            if visible.DoesExist("all-time") then addRailRow("Most Played · All Time", "", "", allTimeItems, 296)
         end if
     end for
     ' the unarranged rows: genre rails, then the era rail
@@ -1837,7 +1866,7 @@ sub buildForYouRows()
         for each a in rail.albums
             items.Push(albumCardItem(a))
         end for
-        addRailRow("More in " + rail.genre, "", "", items, 222)
+        addRailRow("More in " + rail.genre, "", "", items, 296)
     end for
     era = muEraRail(m.albums)
     if era <> invalid
@@ -1845,7 +1874,7 @@ sub buildForYouRows()
         for each a in era.albums
             items.Push(albumCardItem(a))
         end for
-        addRailRow(era.title, "", "", items, 222)
+        addRailRow(era.title, "", "", items, 296)
     end if
 end sub
 
@@ -1859,7 +1888,8 @@ sub buildAlbumsRows()
         for each a in m.albums
             items.Push(albumCardItem(a))
         end for
-        addGridRows(items, 5, 264)
+        cols = muGridCols(866, 176, 14)
+        addGridRows(items, cols, muGridCellW(1732, cols, 28), 28, 36)
     else
         items = []
         for each a in m.albums
@@ -1884,7 +1914,8 @@ sub buildArtistsRows()
         for each a in m.artists
             items.Push(artistCardItem(a))
         end for
-        addGridRows(items, 6, 216)
+        cols = muGridCols(866, 144, 14)
+        addGridRows(items, cols, muGridCellW(1732, cols, 28), 28, 36)
     else
         items = []
         for each a in m.artists
@@ -1938,7 +1969,8 @@ sub buildPlaylistsRows()
                 cards.Push(playlistCardItem(e.item))
             end if
         end for
-        addGridRows(cards, 6, 216)
+        cols = muGridCols(866, 128, 12)
+        addGridRows(cards, cols, muGridCellW(1732, cols, 24), 24, 32)
         return
     end if
     hero = muHeroPick(m.discover, yours)
@@ -1946,11 +1978,12 @@ sub buildPlaylistsRows()
         g = newRowGroup()
         item = { kind: "hero", hero: hero }
         node = buildHeroNode(item)
+        node.group.translation = [156, 0]
         g.appendChild(node.group)
         m.rows.Push({
-            kind: "hero", height: 186, group: g, inner: invalid,
+            kind: "hero", height: 216, group: g, inner: invalid,
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true,
-            actionNode: invalid, actionId: "", actionIdx: -1
+            actionNode: invalid, actionId: "", actionIdx: -1, gapAfter: 20
         })
     end if
     shortcuts = []
@@ -1963,7 +1996,7 @@ sub buildPlaylistsRows()
         for each p in shortcuts
             items.Push(playlistCardItem(p))
         end for
-        addRailRow("", "", "", items, 192)
+        addShortcutsRow(items)
     end if
     chips = muFilterChips(groups, yours, mirrored)
     if chips.Count() > 2 then addChipsRow(chips)
@@ -1979,7 +2012,7 @@ sub buildPlaylistsRows()
                 act = "See all (" + iplIntStr(gr.items.Count()) + ")"
                 actId = "filter:disc:" + gr.label
             end if
-            addRailRow(gr.label, act, actId, items, 192)
+            addRailRow(gr.label, act, actId, items, 256)
         end if
     end for
     if yours.Count() > 0
@@ -1993,7 +2026,7 @@ sub buildPlaylistsRows()
             act = "See all (" + iplIntStr(yours.Count()) + ")"
             actId = "filter:yours"
         end if
-        addRailRow("Your Playlists", act, actId, items, 192)
+        addRailRow("Your Playlists", act, actId, items, 256)
     end if
     if mirrored.Count() > 0
         items = []
@@ -2006,7 +2039,7 @@ sub buildPlaylistsRows()
             act = "See all (" + iplIntStr(mirrored.Count()) + ")"
             actId = "filter:mirrored"
         end if
-        addRailRow("Mirrored Playlists", act, actId, items, 192)
+        addRailRow("Mirrored Playlists", act, actId, items, 256)
     end if
 end sub
 
@@ -2014,17 +2047,17 @@ sub addChipsRow(chips as object)
     g = newRowGroup()
     nodes = []
     items = []
-    x = 0
+    x = 156
     for each chip in chips
         node = buildPillNode(chip.label, chip.id = m.plFilter)
         node.group.translation = [x, 4]
         g.appendChild(node.group)
         nodes.Push(node)
         items.Push({ kind: "chip", data: chip })
-        x = x + node.w + 12
+        x = x + node.w + 16
     end for
     m.rows.Push({
-        kind: "chips", height: 50, group: g, inner: invalid,
+        kind: "chips", height: 60, group: g, inner: invalid,
         nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true,
         actionNode: invalid, actionId: "", actionIdx: -1
     })
@@ -2042,7 +2075,7 @@ sub applyRowFocus(prevRow as dynamic)
     row = m.rows[m.rowIdx]
     if m.focusZone = "rows" then styleRowFocus(row, true)
     ' vertical scroll: keep the focused row in the window
-    winH = 930
+    winH = 1080 - m.rowsClip.translation[1]
     top = row.top
     bottom = top + row.height
     if top - m.rowsScrollY < 0
@@ -2053,7 +2086,8 @@ sub applyRowFocus(prevRow as dynamic)
     if m.rowsScrollY < 0 then m.rowsScrollY = 0
     m.rowsGroup.translation = [0, -m.rowsScrollY]
     ' horizontal scroll inside a rail: keep the focused
-    ' card in the window
+    ' card in the window (cards start at the rail edge and
+    ' the window runs to the frame's right padding)
     if row.inner <> invalid and row.focusIdx < row.nodes.Count()
         node = row.nodes[row.focusIdx]
         x = node.group.translation[0]
@@ -2062,10 +2096,40 @@ sub applyRowFocus(prevRow as dynamic)
         if row.inner.translation <> invalid then shift = -row.inner.translation[0]
         if x - shift < 0
             shift = x
-        else if x + w - shift > 1428
-            shift = x + w - 1428
+        else if x + w - shift > 1700
+            shift = x + w - 1700
         end if
-        row.inner.translation = [-shift, 44]
+        row.inner.translation = [172 - shift, 96]
+    end if
+end sub
+
+sub msStyleHeart(node as object, mode as integer)
+    ' mode 0 rest, 1 the row itself is lit, 2 the heart
+    ' stop is focused (the row tints, the heart goes white)
+    if node.heartBg <> invalid
+        if mode = 2
+            uiTint(node.heartBg, "0xFFFFFFFF")
+        else
+            uiTint(node.heartBg, "0x00000000")
+        end if
+    end if
+    if node.heartIcon <> invalid
+        if mode = 0
+            if node.liked
+                node.heartIcon.uri = "pkg:/images/icons/favorite.png"
+                uiTint(node.heartIcon, "0xF43F5EFF")
+            else
+                node.heartIcon.uri = "pkg:/images/icons/favorite_border.png"
+                uiTint(node.heartIcon, m.theme.text_secondary)
+            end if
+        else
+            if node.liked
+                node.heartIcon.uri = "pkg:/images/icons/favorite.png"
+            else
+                node.heartIcon.uri = "pkg:/images/icons/favorite_border.png"
+            end if
+            uiTint(node.heartIcon, m.theme.ink)
+        end if
     end if
 end sub
 
@@ -2073,55 +2137,97 @@ sub styleRowFocus(row as object, focused as boolean)
     if row.kind = "track"
         node = row.nodes[0]
         if focused and row.focusIdx = 1
-            node.border.visible = false
-            node.heartBorder.visible = true
-            node.bgRect.color = "0x00000000"
+            node.bgRect.color = "0xFFFFFF1A"
+            node.title.color = m.theme.text_primary
+            node.sub.color = m.theme.text_secondary
+            node.dur.color = m.theme.text_secondary
+            msStyleHeart(node, 2)
         else if focused
-            node.border.visible = true
-            node.heartBorder.visible = false
-            node.bgRect.color = m.theme.panel2
+            node.bgRect.color = "0xFFFFFFFF"
+            node.title.color = m.theme.ink
+            node.sub.color = m.theme.ink
+            node.dur.color = m.theme.ink
+            msStyleHeart(node, 1)
         else
-            node.border.visible = false
-            node.heartBorder.visible = false
             node.bgRect.color = "0x00000000"
+            node.title.color = m.theme.text_primary
+            node.sub.color = m.theme.text_secondary
+            node.dur.color = m.theme.text_secondary
+            msStyleHeart(node, 0)
+        end if
+        return
+    end if
+    if row.kind = "list"
+        node = row.nodes[0]
+        if focused
+            node.bgRect.color = "0xFFFFFFFF"
+            node.title.color = m.theme.ink
+            node.sub.color = m.theme.ink
+            node.right.color = m.theme.ink
+            uiTint(node.chevron, m.theme.ink)
+        else
+            node.bgRect.color = "0x00000000"
+            node.title.color = m.theme.text_primary
+            node.sub.color = m.theme.text_secondary
+            if row.items[0].rightHiRes
+                node.right.color = m.theme.hi_res
+            else
+                node.right.color = m.theme.text_secondary
+            end if
+            uiTint(node.chevron, m.theme.text_secondary)
+        end if
+        return
+    end if
+    if row.kind = "hero"
+        node = row.nodes[0]
+        if node.border <> invalid then node.border.visible = focused
+        if node.openBg <> invalid
+            if focused
+                uiTint(node.openBg, "0xFFFFFFFF")
+            else
+                uiTint(node.openBg, m.theme.accent)
+            end if
+        end if
+        if focused
+            node.group.scale = [1.02, 1.02]
+        else
+            node.group.scale = [1.0, 1.0]
         end if
         return
     end if
     for i = 0 to row.nodes.Count() - 1
         node = row.nodes[i]
         on = focused and row.focusIdx = i
-        if node.border <> invalid then node.border.visible = on
+        if node.DoesExist("border") and node.border <> invalid then node.border.visible = on
+        if on
+            node.group.scale = [1.06, 1.06]
+        else
+            node.group.scale = [1.0, 1.0]
+        end if
         if row.kind = "chips" and node.bg <> invalid
             chip = row.items[i].data
-            if on
-                node.bg.color = "0xFFFFFFFF"
-                node.label.color = m.theme.ink
-            else if chip.id = m.plFilter
-                node.bg.color = thAlpha(m.theme.accent, "4D")
-                node.label.color = m.theme.accent_light
-            else
-                node.bg.color = "0x00000057"
-                node.label.color = "0xFFFFFFFF"
-            end if
+            msSetPill(node, on, chip.id = m.plFilter)
         end if
         if row.kind = "loadmore" and node.bg <> invalid
             if on
-                node.bg.color = "0xFFFFFFFF"
+                uiTint(node.bg, "0xFFFFFFFF")
+                uiTint(node.ring, m.theme.accent_light)
                 node.label.color = m.theme.ink
             else
-                node.bg.color = "0x00000057"
-                node.label.color = "0xFFFFFFFF"
+                uiTint(node.bg, "0x00000000")
+                uiTint(node.ring, m.theme.line_strong)
+                node.label.color = m.theme.text_secondary
             end if
         end if
     end for
     if row.actionNode <> invalid
         on = focused and row.focusIdx = row.actionIdx
         if on
-            row.actionNode.bg.color = "0xFFFFFFFF"
+            uiTint(row.actionNode.bg, "0xFFFFFFFF")
             row.actionNode.label.color = m.theme.ink
         else
-            row.actionNode.bg.color = "0x00000057"
-            row.actionNode.label.color = "0xFFFFFFFF"
+            uiTint(row.actionNode.bg, "0x00000000")
+            row.actionNode.label.color = m.theme.accent_light
         end if
     end if
 end sub
