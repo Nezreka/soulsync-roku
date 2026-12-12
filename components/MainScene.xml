@@ -86,6 +86,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/profilelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />

@@ -215,10 +215,27 @@ sub init()
     m.pollTimer.repeat = true
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
+    m.mkWasOpen = false
     ensureGuideState()
     resetUtilityState()
     updateClock()
     m.clockTimer.control = "start"
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+sub anHandleDone(tag as string)
+    if tag = "mkout"
+        if m.makeForm = invalid and m.mkScrim <> invalid then m.mkScrim.visible = false
+    end if
 end sub
 
 sub onThemeData()
@@ -1235,8 +1252,26 @@ sub rebuildLines()
         return
     end if
     if m.gdChrome then gdSetChrome(false)
-    ' the Make-a-Channel dialog dims the page behind it
-    if m.mkScrim <> invalid then m.mkScrim.visible = (m.makeForm <> invalid)
+    ' the Make-a-Channel dialog dims the page behind it.
+    ' The form itself renders as lines in the shared list
+    ' (no body group of its own to swell), so the dialog
+    ' motion rides on the scrim: fade in over 240 ms,
+    ' out over 180 ms (the shell overlay spec), the
+    ' scrim hiding when the exit lands.
+    if m.mkScrim <> invalid
+        if m.makeForm <> invalid
+            if not m.mkWasOpen
+                m.mkScrim.visible = true
+                m.mkScrim.opacity = 0.0
+                anFade(m.mkScrim, 1.0, 240.0)
+            else
+                m.mkScrim.visible = true
+            end if
+        else if m.mkWasOpen
+            anFade(m.mkScrim, 0.0, 180.0, "mkout")
+        end if
+    end if
+    m.mkWasOpen = (m.makeForm <> invalid)
     if m.calChrome then calSetChrome(false)
     usBeginLines()
     if m.mode = "guide"

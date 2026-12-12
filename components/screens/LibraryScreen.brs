@@ -97,10 +97,17 @@ sub init()
     m.stageTimer.repeat = false
     m.stageTimer.observeField("fire", "onStageTimer")
     m.top.appendChild(m.stageTimer)
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
     buildClock()
     resetBrowseState()
     updateClock()
     m.clockTimer.control = "start"
+end sub
+
+sub anTimerFired()
+    anStep()
 end sub
 
 sub onThemeData()
@@ -1375,7 +1382,9 @@ sub applyFocus()
                 tile = sec.tiles[ti]
                 focused = (m.focusZone = "content" and si = m.focusSection and ti = sec.focusIdx)
                 tile.ring.visible = focused
-                if focused then tile.group.scale = [1.06, 1.06] else tile.group.scale = [1.0, 1.0]
+                ' the browse tile's focus scale animates
+                ' (TvCinemaVideoBrowse.kt:1386, tween 180)
+                if focused then anScaleTo(tile.group, 1.06, 180.0) else anScaleTo(tile.group, 1.0, 180.0)
             end for
         end for
         if m.sections.Count() > 0
@@ -1416,13 +1425,13 @@ sub applyFocus()
             for each k in m.gridTiles
                 tile = m.gridTiles[k]
                 tile.ring.visible = false
-                tile.group.scale = [1.0, 1.0]
+                anScaleTo(tile.group, 1.0, 180.0)
             end for
             key = iplIntStr(m.gridIdx)
             if m.focusZone = "grid" and m.gridTiles.DoesExist(key)
                 tile = m.gridTiles[key]
                 tile.ring.visible = true
-                tile.group.scale = [1.06, 1.06]
+                anScaleTo(tile.group, 1.06, 180.0)
             end if
         end if
     else if m.mode = "COLLECTIONS"

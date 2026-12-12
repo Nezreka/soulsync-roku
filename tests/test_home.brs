@@ -14,6 +14,7 @@
 '            ~/workspace/soulsync-roku/source/connect/verifier.brs \
 '            ~/workspace/soulsync-roku/source/connect/vault.brs \
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
+'            ~/workspace/soulsync-roku/source/player/animlogic.brs \
 '            ~/workspace/soulsync-roku/components/tasks/ApiTask.brs \
 '            ~/workspace/soulsync-roku/tests/test_home.brs
 ' All files share one scope; this file's main() is the entry point.
@@ -74,6 +75,8 @@ sub main()
     tpTestPlayDurations(fixture)
     print "== shelf branches =="
     tpTestShelfBranches(fixture)
+    print "== motion engine =="
+    tpTestAnim()
     st = tpState()
     print ""
     print "HOME TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -620,4 +623,84 @@ sub tpTestShelfBranches(cat as object)
             tpCheck("podcasts shelf carries the show", shelf.cards.Count() = 1 and shelf.cards[0].title = "Pod One" and shelf.cards[0].subtitle = "Host")
         end if
     end for
+end sub
+
+sub tpNear(name as string, got as float, want as float, eps as float)
+    d = got - want
+    if d < 0 then d = -d
+    tpCheck(name, d <= eps)
+end sub
+
+sub tpTestAnim()
+    ' the clamp + easings (animlogic.brs, docs/motion-study.md)
+    tpCheck("clamp below", anClamp01(-0.5) = 0.0)
+    tpCheck("clamp above", anClamp01(1.5) = 1.0)
+    tpCheck("clamp inside", anClamp01(0.25) = 0.25)
+    tpCheck("linear is identity", anEaseLinear(0.3) = 0.3)
+    tpCheck("fosi starts at 0", anEaseFastOutSlowIn(0.0) = 0.0)
+    tpCheck("fosi ends at 1", anEaseFastOutSlowIn(1.0) = 1.0)
+    e25 = anEaseFastOutSlowIn(0.25)
+    e50 = anEaseFastOutSlowIn(0.5)
+    e75 = anEaseFastOutSlowIn(0.75)
+    tpCheck("fosi quarter in range", e25 > 0.15 and e25 < 0.35)
+    tpCheck("fosi mid runs fast", e50 > 0.7 and e50 < 0.85)
+    tpCheck("fosi three-quarter in range", e75 > 0.9 and e75 < 0.99)
+    tpCheck("fosi is monotonic", anEaseFastOutSlowIn(0.1) < anEaseFastOutSlowIn(0.3) and anEaseFastOutSlowIn(0.3) < anEaseFastOutSlowIn(0.6) and anEaseFastOutSlowIn(0.6) < anEaseFastOutSlowIn(0.9))
+    tpNear("diagonal bezier is identity", anBezierY(0.3, 0.0, 0.0, 1.0, 1.0), 0.3, 0.001)
+    tpNear("lerp midpoint", anLerpF(10.0, 20.0, 0.5), 15.0, 0.0001)
+    pair = anValueAt([0.0, 100.0], [50.0, 200.0], 0.5)
+    tpCheck("pair value lerps both axes", pair[0] = 25.0 and pair[1] = 150.0)
+
+    ' a plain tween: delay holds the from value, the end lands exact
+    tw = { from: 0.0, to: 1.0, dur: 220.0, delay: 100.0, ease: "fosi" }
+    ev = anTweenEval(tw, 50.0)
+    tpCheck("tween waits out its delay", not ev.done and ev.value = 0.0)
+    ev = anTweenEval(tw, 210.0)
+    tpCheck("tween mid-flight is partial", not ev.done and ev.value > 0.5 and ev.value < 1.0)
+    ev = anTweenEval(tw, 320.0)
+    tpCheck("tween lands exactly on to", ev.done and ev.value = 1.0)
+    ev = anTweenEval(tw, 900.0)
+    tpCheck("tween stays landed", ev.done and ev.value = 1.0)
+    tw0 = { from: 3.0, to: 7.0, dur: 0.0, delay: 0.0, ease: "fosi" }
+    ev = anTweenEval(tw0, 0.0)
+    tpCheck("zero-duration tween is instant", ev.done and ev.value = 7.0)
+    twp = { from: [100.0, 200.0], to: [300.0, 400.0], dur: 100.0, delay: 0.0, ease: "linear" }
+    ev = anTweenEval(twp, 50.0)
+    tpCheck("pair tween halves both axes", ev.value[0] = 200.0 and ev.value[1] = 300.0)
+
+    ' the PIN shake keyframes (ProfilePicker.kt:473): one eased
+    ' 55 ms step per offset, resting back at 0
+    shake = { keys: [0.0, 22.0, -18.0, 14.0, -10.0, 6.0, 0.0], segMs: 55.0, delay: 0.0, ease: "fosi" }
+    ev = anKeysEval(shake, 0.0)
+    tpCheck("shake starts at rest", not ev.done and ev.value = 0.0)
+    ev = anKeysEval(shake, 55.0)
+    tpCheck("shake hits the first offset", not ev.done and ev.value = 22.0)
+    ev = anKeysEval(shake, 27.5)
+    tpCheck("shake eases toward the offset", not ev.done and ev.value > 11.0 and ev.value < 22.0)
+    ev = anKeysEval(shake, 110.0)
+    tpCheck("shake hits the second offset", not ev.done and ev.value = -18.0)
+    ev = anKeysEval(shake, 330.0)
+    tpCheck("shake rests at the end", ev.done and ev.value = 0.0)
+    ev = anKeysEval(shake, 800.0)
+    tpCheck("shake stays rested", ev.done and ev.value = 0.0)
+
+    ' the guards: a non-positive keyframe step would divide
+    ' by zero — it is instant-complete on the last key
+    ' instead (and still waits out its delay first)
+    shake0 = { keys: [0.0, 22.0, -18.0, 5.0], segMs: 0.0, delay: 0.0, ease: "fosi" }
+    ev = anKeysEval(shake0, 0.0)
+    tpCheck("zero segMs lands on the last key", ev.done and ev.value = 5.0)
+    ev = anKeysEval(shake0, 400.0)
+    tpCheck("zero segMs stays landed", ev.done and ev.value = 5.0)
+    shake0d = { keys: [0.0, 22.0, 5.0], segMs: 0.0, delay: 100.0, ease: "fosi" }
+    ev = anKeysEval(shake0d, 50.0)
+    tpCheck("zero segMs waits out its delay", not ev.done and ev.value = 0.0)
+
+    ' a shape-mismatched pair (pair on one side, scalar on
+    ' the other) cannot lerp — it evaluates straight to
+    ' `to` rather than indexing into a scalar
+    mm = anValueAt([0.0, 100.0], 42.0, 0.5)
+    tpCheck("pair-from scalar-to evaluates to to", mm = 42.0)
+    mm = anValueAt(7.0, [10.0, 20.0], 0.5)
+    tpCheck("scalar-from pair-to evaluates to to", mm[0] = 10.0 and mm[1] = 20.0)
 end sub

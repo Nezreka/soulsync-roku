@@ -71,6 +71,7 @@ sub init()
     m.clockGroup = m.top.findNode("clockGroup")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalPanel = m.top.findNode("modalPanel")
+    m.modalClip = m.top.findNode("modalClip")
     m.modalRows = m.top.findNode("modalRows")
     m.loadingLabel.font = uiFont(14, "regular")
     m.theme = thDefaultTheme()
@@ -133,11 +134,27 @@ sub init()
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
     m.clockTimer.observeField("fire", "onClockTimer")
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
     m.top.appendChild(m.clockTimer)
     buildClock()
     updateClock()
     m.clockTimer.control = "start"
     m.top.observeField("focusedChild", "onFocusedChild")
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+sub anHandleDone(tag as string)
+    if tag = "sheetout"
+        if m.sheet = invalid then m.modalGroup.visible = false
+    end if
 end sub
 
 sub onThemeData()
@@ -1208,11 +1225,24 @@ sub openSheet(targetType as string, targetId as string, device as object, target
     m.modalGroup.visible = true
     firePlan()
     renderSheet()
+    ' sheet entrance (AdaptiveTvSheet — the shell's
+    ' sheet spec): the scrim is static, the panel fades
+    ' in over 200 ms while sliding in from half its
+    ' width over 240 ms
+    for each g in [m.modalPanel, m.modalClip]
+        g.translation = [1440, 0]
+        g.opacity = 0.0
+        anSlideX(g, 960, 240.0)
+        anFade(g, 1.0, 200.0)
+    end for
 end sub
 
 sub closeSheet()
     m.sheet = invalid
-    m.modalGroup.visible = false
+    ' sheet exit: a lone 160 ms fade; the group hides
+    ' when the flight lands (anHandleDone "sheetout")
+    anFade(m.modalPanel, 0.0, 160.0, "sheetout")
+    anFade(m.modalClip, 0.0, 160.0)
     m.sheetFocusStop = invalid
     ' the card's onDismiss is its onChanged: the device
     ' list refetches when the sheet goes away.
