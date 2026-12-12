@@ -215,6 +215,7 @@ sub resetUtilityState()
         m.top.removeChild(m.guideTask)
     end if
     m.guideTask = invalid
+    m.tuneSeq = 0
     m.guideBuildDirty = false
     m.pendingGuideCatalogData = invalid
     m.guideWinStart = 0&
@@ -424,7 +425,10 @@ sub onApiOutcomeField(event as object)
     data = task.data
     epoch = task.epoch
     m.lastHttpCode = task.httpCode
-    m.lastResponseBody = task.response
+    ' the body is only read for error text: a success keeps none
+    ' (the guide's catalog body is 3 MB)
+    m.lastResponseBody = ""
+    if outcome <> "success" then m.lastResponseBody = task.response
     m.top.removeChild(task)
     if m.taskNodes <> invalid
         kept = []
@@ -1271,6 +1275,8 @@ sub startGuideBuild()
         end if
         m.top.appendChild(task)
         task.observeField("done", "onGuideBuildDone")
+        task.observeField("partialDone", "onGuidePartial")
+        task.observeField("tuneResult", "onGuideTuneResult")
         task.mode = "guide"
     end if
     task.base = m.baseUrl
@@ -1301,6 +1307,27 @@ sub startGuideBuild()
     end if
 end sub
 
+' The first screenful of channels, while the rest schedule: shown
+' only on the first build (a window shift keeps the full lineup it
+' has until its rebuild lands, so focus never jumps).
+sub onGuidePartial(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid or not rkSameNode(task, m.buildTask) then return
+    if m.revoked or m.guideChannels.Count() > 0 then return
+    g = guideStore()
+    sum = task.catalogSummary
+    if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
+    m.guideChannels = task.guideChannels
+    ' the long-lived task's field would keep its own copy forever
+    task.guideChannels = []
+    m.guideWinStart = task.guideWinStart
+    m.guideWinEnd = task.guideWinEnd
+    m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
+    m.gdPick = invalid
+    if m.loaded then rebuildLines()
+end sub
+
 sub onGuideBuildDone(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
@@ -1317,8 +1344,9 @@ sub onGuideBuildDone(event as object)
     g = guideStore()
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
-    m.guideRaw = task.guideRaw
+    m.guideChannels = []
     m.guideChannels = task.guideChannels
+    task.guideChannels = []
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
@@ -1681,6 +1709,7 @@ sub gdScrollToFocus(desc as object)
         m.gdVScroll = vs
         m.gdColumnGroup.translation = [0, m.gdGridTop - vs]
     end if
+    if m.guideViewMode = "grid" then gdEnsureRows(m.gdVScroll)
     if desc.kind = "cell"
         hs = m.gdHScroll
         if desc.x - hs < 256 then hs = desc.x - 256
@@ -1906,6 +1935,21 @@ end sub
 ' following programmes as the queue. prog = invalid
 ' is the channel-header form: the current programme,
 ' falling back to the window's first.
+sub onGuideTuneResult(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid or not rkSameNode(task, m.guideTask) then return
+    res = task.tuneResult
+    if res = invalid or not res.DoesExist("seq") or res.seq <> m.tuneSeq then return
+    playables = res.playables
+    if playables = invalid or playables.Count() = 0 then return
+    rest = []
+    for i = 1 to playables.Count() - 1
+        rest.Push(playables[i])
+    end for
+    m.top.playRequest = muPlayRequest(playables[0], rest, "watch")
+end sub
+
 sub gdTuneChannel(ch as object, prog as dynamic)
     ns = nowSec()
     cur = prog
@@ -1919,6 +1963,15 @@ sub gdTuneChannel(ch as object, prog as dynamic)
         return
     end if
     if cur = invalid then return
+    if ch.isMusic and ch.musicPool.Count() = 0 and ch.DoesExist("musicPoolCount") and m.guideTask <> invalid
+        ' the pool stays on the guide task: ask it for the queue
+        m.tuneSeq = m.tuneSeq + 1
+        m.guideTask.tuneRequest = {
+            seq: m.tuneSeq, base: m.baseUrl, itemId: cur.itemId,
+            channel: { id: ch.id, number: ch.number, name: ch.name }
+        }
+        return
+    end if
     if ch.isMusic and ch.musicPool.Count() > 0
         playables = utGuideMusicPlayables(m.baseUrl, ch, cur.itemId)
         if playables.Count() = 0 then return
@@ -2300,6 +2353,7 @@ sub gdBuildColumn(result as object)
         m.gdColumnGroup.translation = [0, m.gdGridTop]
         return
     end if
+    m.gdRowSpecs = invalid
     if m.guideViewMode = "grid"
         gdBuildGridRows(result)
     else
@@ -2311,6 +2365,7 @@ sub gdBuildColumn(result as object)
     if m.gdVScroll > maxVs then m.gdVScroll = maxVs
     if m.gdVScroll < 0 then m.gdVScroll = 0
     m.gdColumnGroup.translation = [0, m.gdGridTop - m.gdVScroll]
+    if m.guideViewMode = "grid" then gdEnsureRows(m.gdVScroll)
     gdApplyHScroll(m.gdHScroll)
 end sub
 
@@ -2324,27 +2379,55 @@ sub gdSectionBand(y as integer, label as string)
     m.gdColumnGroup.appendChild(band)
 end sub
 
+' The grid lays every row out (positions, content height) but
+' builds rows only as far as the view needs plus a few ahead,
+' appending more as focus scrolls down (gdEnsureRows). Building
+' every channel's row and cells at once took ~70 MB on a big
+' lineup and put the app over the channel memory limit as the
+' guide landed (Dec 11 2026). Focus moves one row at a time, and
+' the rows ahead are always built, so Down always finds one.
 sub gdBuildGridRows(result as object)
     g = guideStore()
     favSet = {}
     for each fid in g.favorites
         favSet[fid] = true
     end for
+    specs = []
+    y = 0
+    for each section in result.sections
+        specs.Push({ band: true, y: y, label: section.label })
+        y = y + 48
+        for each ch in section.channels
+            specs.Push({ band: false, y: y, ch: ch })
+            y = y + 138
+        end for
+    end for
+    m.gdContentH = y + 56
+    m.gdRowSpecs = specs
+    m.gdRowsBuilt = 0
+    m.gdFavSet = favSet
+    gdEnsureRows(m.gdVScroll)
+end sub
+
+sub gdEnsureRows(vs as integer)
+    if m.gdRowSpecs = invalid then return
+    limit = vs + (1080 - m.gdGridTop) + 3 * 138
+    if m.gdRowsBuilt >= m.gdRowSpecs.Count() then return
+    if m.gdRowSpecs[m.gdRowsBuilt].y >= limit then return
     winStart = m.guideWinStart
     winEnd = m.guideWinEnd
     ns = nowSec()
     nowX = -1
     if ns >= winStart and ns < winEnd then nowX = int((ns - winStart) * 0.12 + 0.5)
-    y = 0
-    for each section in result.sections
-        gdSectionBand(y, section.label)
-        y = y + 48
-        for each ch in section.channels
-            gdBuildChannelRow(ch, y, favSet, winStart, winEnd, nowX)
-            y = y + 138
-        end for
-    end for
-    m.gdContentH = y + 56
+    while m.gdRowsBuilt < m.gdRowSpecs.Count() and m.gdRowSpecs[m.gdRowsBuilt].y < limit
+        sp = m.gdRowSpecs[m.gdRowsBuilt]
+        if sp.band
+            gdSectionBand(sp.y, sp.label)
+        else
+            gdBuildChannelRow(sp.ch, sp.y, m.gdFavSet, winStart, winEnd, nowX)
+        end if
+        m.gdRowsBuilt = m.gdRowsBuilt + 1
+    end while
 end sub
 
 ' one channel row: the clipped programme area (grid

@@ -59,6 +59,9 @@
     <field id="guideDayStartMs" type="longinteger" value="0" />
     <field id="movieTitles" type="assocarray" />
     <field id="showTitles" type="assocarray" />
+    <field id="tuneRequest" type="assocarray" alwaysNotify="true" />
+    <field id="tuneResult" type="assocarray" alwaysNotify="true" />
+    <field id="partialDone" type="boolean" value="false" alwaysNotify="true" />
     <field id="done" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/UtilityBuildTask.brs" />

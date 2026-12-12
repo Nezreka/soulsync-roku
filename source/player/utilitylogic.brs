@@ -92,6 +92,18 @@ function utOr32(a as longinteger, b as longinteger) as longinteger
 end function
 
 function utPow2L(n as integer) as longinteger
+    ' a table, not a loop: mulberry32 shifts three times per draw
+    ' and the guide draws hundreds of thousands of times
+    if m.utPow2Tab = invalid
+        pows = []
+        v = 1&
+        for i = 0 to 62
+            pows.Push(v)
+            v = v * 2&
+        end for
+        m.utPow2Tab = pows
+    end if
+    if n >= 0 and n <= 62 then return m.utPow2Tab[n]
     r = 1&
     for i = 1 to n
         r = r * 2&
@@ -124,6 +136,17 @@ function utFnv1a(text as string) as longinteger
     ' gives the character's code point; identical to the
     ' UTF-16 unit for the BMP's ASCII range the seeds use.
     h = 2166136261&
+    if m.utSoftBits = invalid
+        ' native xor + inlined mul32 (hashed once per commercial
+        ' break and per channel-day: hot in the guide build)
+        for i = 1 to len(text)
+            c = asc(mid(text, i, 1)) * 1&
+            x = (h or c) and (not (h and c))
+            xl = x mod 65536&
+            h = (xl * 403& + ((xl * 256& + (x \ 65536&) * 403&) mod 65536&) * 65536&) mod 4294967296&
+        end for
+        return h
+    end if
     for i = 1 to len(text)
         h = utMul32(utXor32(h, asc(mid(text, i, 1)) * 1&), 16777619&)
     end for
@@ -136,12 +159,44 @@ end function
 
 function utMbNext(st as object) as double
     ' mulberry32 (GuideScreen.kt:397), bit-for-bit.
+    if m.utSoftBits = invalid then return utMbNextNative(st)
     st.a = utU32(st.a + 1831565813&)
     t = st.a
     t = utMul32(utXor32(t, utShr32(t, 15)), utOr32(t, 1&))
     inner = utMul32(utXor32(t, utShr32(t, 7)), utOr32(t, 61&))
     t = utXor32(t, utU32(t + inner))
     return utXor32(t, utShr32(t, 14)) * 1.0# / 4294967296.0#
+end function
+
+' mulberry32 inlined with native bitwise ops: the guide draws
+' hundreds of thousands of times, and ~15 helper calls per draw
+' were most of its build time on the TV (Dec 11 2026). Same
+' values as the helper path (the harness runs that one; it
+' can't NOT a LongInteger).
+function utMbNextNative(st as object) as double
+    a = (st.a + 1831565813&) mod 4294967296&
+    st.a = a
+    t = a
+    ' t = mul32(t xor (t >> 15), t or 1)
+    s = t \ 32768&
+    x = (t or s) and (not (t and s))
+    y = t or 1&
+    xl = x mod 65536&
+    yl = y mod 65536&
+    t = (xl * yl + ((xl * (y \ 65536&) + (x \ 65536&) * yl) mod 65536&) * 65536&) mod 4294967296&
+    ' inner = mul32(t xor (t >> 7), t or 61)
+    s = t \ 128&
+    x = (t or s) and (not (t and s))
+    y = t or 61&
+    xl = x mod 65536&
+    yl = y mod 65536&
+    inner = (xl * yl + ((xl * (y \ 65536&) + (x \ 65536&) * yl) mod 65536&) * 65536&) mod 4294967296&
+    ' t = t xor (t + inner)
+    s = (t + inner) mod 4294967296&
+    t = (t or s) and (not (t and s))
+    ' (t xor (t >> 14)) / 2^32
+    s = t \ 16384&
+    return ((t or s) and (not (t and s))) * 1.0# / 4294967296.0#
 end function
 
 function utSeededShuffle(items as object, seed as longinteger) as object
@@ -2120,9 +2175,15 @@ sub utPlaceCommercialBreak(st as object, afterItem as object)
         if c.era = targetEra then exactEra.Push(c)
     end for
     tiers = [closeYear, exactEra, clips]
+    targetCount = 3
+    budget = 120
+    if cfg.mode = "short"
+        targetCount = 2
+        budget = 65
+    end if
     orderedSpots = []
     seenIds = {}
-    for ti = 0 to 2
+    for ti = 0 to 1
         shuf = utSeededShuffle(tiers[ti], utU32(brkSeed + ti * 7919&))
         for each c in shuf
             if not seenIds.DoesExist(c.id)
@@ -2131,19 +2192,44 @@ sub utPlaceCommercialBreak(st as object, afterItem as object)
             end if
         end for
     end for
+    ' The pick is greedy in freshFirst order, and freshFirst opens
+    ' with the fresh spots of the first two tiers: when those alone
+    ' fill the break, the whole-library third shuffle can't change
+    ' the result, so it is skipped (it was most of the guide's
+    ' build time on the TV, Dec 11 2026). Same picks either way.
     freshFirst = []
     for each c in orderedSpots
         if not st.lastBreakIds.DoesExist(c.id) then freshFirst.Push(c)
     end for
-    for each c in orderedSpots
-        if st.lastBreakIds.DoesExist(c.id) then freshFirst.Push(c)
-    end for
-    targetCount = 3
-    budget = 120
-    if cfg.mode = "short"
-        targetCount = 2
-        budget = 65
+    chosen = utChooseBreakSpots(freshFirst, targetCount, budget)
+    if chosen.Count() < targetCount
+        shuf = utSeededShuffle(tiers[2], utU32(brkSeed + 2 * 7919&))
+        for each c in shuf
+            if not seenIds.DoesExist(c.id)
+                seenIds[c.id] = true
+                orderedSpots.Push(c)
+            end if
+        end for
+        freshFirst = []
+        for each c in orderedSpots
+            if not st.lastBreakIds.DoesExist(c.id) then freshFirst.Push(c)
+        end for
+        for each c in orderedSpots
+            if st.lastBreakIds.DoesExist(c.id) then freshFirst.Push(c)
+        end for
+        chosen = utChooseBreakSpots(freshFirst, targetCount, budget)
     end if
+    if chosen.Count() = 0 then return
+    st.lastBreakIds = {}
+    for each entry in chosen
+        st.lastBreakIds[entry.clip.id] = true
+    end for
+    utEmitBreak(st, chosen)
+end sub
+
+' the break's greedy pick: in order, up to targetCount spots
+' within the budget (a spot that would overrun is passed over)
+function utChooseBreakSpots(freshFirst as object, targetCount as integer, budget as integer) as object
     chosen = []
     usedSec = 0
     for each c in freshFirst
@@ -2158,11 +2244,11 @@ sub utPlaceCommercialBreak(st as object, afterItem as object)
         usedSec = usedSec + dur
         end for
     end for
-    if chosen.Count() = 0 then return
-    st.lastBreakIds = {}
-    for each entry in chosen
-        st.lastBreakIds[entry.clip.id] = true
-    end for
+    return chosen
+end function
+
+' the chosen spots, back to back from the cursor
+sub utEmitBreak(st as object, chosen as object)
     for each entry in chosen
         if st.cursor >= st.dayEndMs then exit for
         cEnd = st.cursor + entry.dur * 1000&
@@ -2216,10 +2302,18 @@ sub utPlaceItem(st as object, item as object)
     utPremiereNow(st)
 end sub
 
-function utScheduleDay(channelId as string, items as object, ordered as boolean, dayStartMs as longinteger, commercials as dynamic, slots as object, offsetMin as dynamic) as object
+function utScheduleDay(channelId as string, items as object, ordered as boolean, dayStartMs as longinteger, commercials as dynamic, slots as object, offsetMin as dynamic, stopMs = 0& as longinteger) as object
     ' scheduleDayExact: one guide day of programmes,
     ' back-to-back from guide-midnight, guard 400.
+    ' stopMs (when > 0): stop placing once the cursor reaches it.
+    ' Each round places only programmes starting at the cursor or
+    ' later, so everything cut is at or past stopMs: the caller's
+    ' window drops those anyway, the rest is identical. (A full day
+    ' per channel, with a commercial break shuffle per programme,
+    ' kept the guide "Tuning channels" for minutes, Dec 11 2026.)
     dayEndMs = dayStartMs + 86400000&
+    stopAt = dayEndMs
+    if stopMs > 0 and stopMs < dayEndMs then stopAt = stopMs
     dayStamp = utGuideDayKey(dayStartMs, offsetMin)
     seed = utFnv1a(channelId + "|" + dayStamp)
     dayPremieres = []
@@ -2259,7 +2353,7 @@ function utScheduleDay(channelId as string, items as object, ordered as boolean,
         idx = 0
         if n > 1 then idx = int(seedVal mod n)
         guard = 0
-        while st.cursor < dayEndMs and guard < 400
+        while st.cursor < stopAt and guard < 400
             utPlaceItem(st, items[idx])
             idx = (idx + 1) mod n
             guard = guard + 1
@@ -2275,7 +2369,7 @@ function utScheduleDay(channelId as string, items as object, ordered as boolean,
     if films.Count() > 0 and shows.Count() > 0
         drawFilm = utDrawerNew(films, seed, 1&)
         drawShow = utRotatedNew(shows, seed, 2&, channelId, dayStamp)
-        while st.cursor < dayEndMs and guard < 400
+        while st.cursor < stopAt and guard < 400
             h = int(((st.cursor - dayStartMs) \ 3600000&) mod 24&)
             nxt = invalid
             if h >= 18 or h < 2
@@ -2290,7 +2384,7 @@ function utScheduleDay(channelId as string, items as object, ordered as boolean,
         return st.out
     end if
     drawAny = utRotatedNew(items, seed, 0&, channelId, dayStamp)
-    while st.cursor < dayEndMs and guard < 400
+    while st.cursor < stopAt and guard < 400
         nxt = utRotatedNext(drawAny)
         if nxt = invalid then exit while
         utPlaceItem(st, nxt)
@@ -2325,9 +2419,12 @@ function utScheduleVideoPrograms(channelId as string, pool as object, ordered as
     result = []
     dayStart = utGuideDayStartMs(fromMs, offsetMin) - 86400000&
     while dayStart < toMs
-        programs = utScheduleDay(channelId, items, ordered, dayStart, commercials, slots, offsetMin)
         nextDayMs = utGuideNextDayMs(dayStart, offsetMin)
         nextDaySec = nextDayMs \ 1000&
+        ' a day that ends by the window's start adds nothing (its
+        ' programmes are clipped at its end): don't schedule it
+        programs = []
+        if nextDaySec > windowStartSec then programs = utScheduleDay(channelId, items, ordered, dayStart, commercials, slots, offsetMin, toMs)
         for each p in programs
             if p.startSec >= nextDaySec then exit for
             clippedEnd = p.endSec
@@ -2406,6 +2503,19 @@ function utFinishChannels(raw as object, lineup as object, premieres as object, 
     ' Construction step 11: distinctBy id, the lineup
     ' (order / rename / hide), kind-order numbering from
     ' 101, and the per-channel schedule for the window.
+    ' Split in two so the guide task can publish the first
+    ' channels while the rest schedule (utFinishPrep /
+    ' utFinishOne); this is the whole-list form.
+    prep = utFinishPrep(raw, lineup, premieres, base)
+    out = []
+    for i = 0 to prep.numbered.Count() - 1
+        out.Push(utFinishOne(prep, i, commercials, windowStartSec, windowEndSec, offsetMin))
+    end for
+    return out
+end function
+
+' the channel list in final (numbered) order + the premiere slots
+function utFinishPrep(raw as object, lineup as object, premieres as object, base as string) as object
     distinct = []
     seenIds = {}
     for each c in raw
@@ -2444,9 +2554,13 @@ function utFinishChannels(raw as object, lineup as object, premieres as object, 
         numbered.Push({ sp: utKindOrdinal(kept[i].kind), si: i, ch: kept[i] })
     end for
     numbered = utMergeSortUt(numbered, "posIdx")
-    out = []
-    for i = 0 to numbered.Count() - 1
-        c = numbered[i].ch
+    return { numbered: numbered, slotsByChannel: slotsByChannel }
+end function
+
+' channel i of utFinishPrep's order, scheduled for the window
+function utFinishOne(prep as object, i as integer, commercials as dynamic, windowStartSec as longinteger, windowEndSec as longinteger, offsetMin as dynamic) as object
+        slotsByChannel = prep.slotsByChannel
+        c = prep.numbered[i].ch
         mosaic = []
         seenArt = {}
         for each item in c.pool
@@ -2466,7 +2580,7 @@ function utFinishChannels(raw as object, lineup as object, premieres as object, 
             if not c.ordered and slotsByChannel.DoesExist(c.id) then slots = slotsByChannel[c.id]
             progs = utScheduleVideoPrograms(c.id, c.pool, c.ordered, windowStartSec, windowEndSec, commercials, slots, offsetMin)
         end if
-        out.Push({
+        return {
             id: c.id,
             number: 101 + i,
             name: c.name,
@@ -2479,9 +2593,7 @@ function utFinishChannels(raw as object, lineup as object, premieres as object, 
             programs: progs,
             musicPool: musicPool,
             liveTvChannelId: ""
-        })
-    end for
-    return out
+        }
 end function
 
 function utBuildLiveChannels(channels as object, programsById as object, windowStartSec as longinteger, windowEndSec as longinteger, base as string) as object

@@ -99,6 +99,8 @@ sub init()
     m.refreshTimer.repeat = true
     m.refreshTimer.observeField("fire", "onRefreshTimer")
     m.top.appendChild(m.refreshTimer)
+    m.homeReleased = false
+    m.top.observeField("visible", "onHomeVisible")
 
     ' secondary calls land one by one: rebuild once for the batch, not
     ' once per call (each rebuild is hundreds of nodes)
@@ -162,6 +164,7 @@ sub resetState()
     end if
     m.buildTask = invalid
     m.buildBusy = false
+    m.homeReleased = false
     m.buildDirty = false
     m.buildPreserve = false
     m.buildHadData = false
@@ -625,6 +628,29 @@ sub finishLoad()
     m.refreshTimer.control = "start"
 end sub
 
+' Hidden under another page, Home lets go of its build task and
+' the decoded catalog it holds: with the guide's own catalog and
+' schedule on top, both together went over the channel memory
+' limit (Dec 11 2026). Its drawn rows stay; coming back shows
+' them at once and a refresh rebuilds them behind.
+sub onHomeVisible()
+    if m.top.visible
+        ' stays released until a build brings the catalog back
+        ' (startBuild clears it), so nothing draws an empty Home
+        if m.homeReleased and m.loaded and not m.revoked
+            m.refreshPending = 0
+            onRefreshTimer()
+        end if
+        return
+    end if
+    if m.buildTask <> invalid and not m.buildBusy and m.loaded
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+        m.buildTask = invalid
+        m.homeReleased = true
+    end if
+end sub
+
 sub onRefreshTimer()
     ' Home revalidates every 60 s while on screen (the server's
     ' own cache is fine: what's new shows up within the minute).
@@ -730,6 +756,8 @@ end sub
 ' coalesce into one follow-up build.
 sub buildContent(preserveFocus as boolean)
     if not m.loaded then return
+    ' released (hidden): only a build that brings the catalog back
+    if m.homeReleased and m.pendingCatalogData = invalid then return
     if m.buildBusy
         m.buildDirty = true
         if preserveFocus then m.buildPreserve = true
@@ -793,6 +821,7 @@ sub startBuild(preserveFocus as boolean)
     task.month0 = dt.GetMonth() - 1
     task.dayOfMonth = dt.GetDayOfMonth()
     m.buildHadData = (m.pendingCatalogData <> invalid)
+    if m.buildHadData then m.homeReleased = false
     m.pendingCatalogData = invalid
     m.buildPreserve = preserveFocus
     m.buildDirty = false

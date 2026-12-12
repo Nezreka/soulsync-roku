@@ -21,12 +21,42 @@ sub runTask()
     ' `request`; the screen gets catalogSummary instead.
     port = CreateObject("roMessagePort")
     m.top.observeField("request", port)
+    m.top.observeField("tuneRequest", port)
     m.catalog = invalid
+    m.musicPools = {}
     runGuideBuild()
     while true
         msg = wait(0, port)
-        if type(msg) = "roSGNodeEvent" and msg.getField() = "request" then runGuideBuild()
+        if type(msg) = "roSGNodeEvent"
+            if msg.getField() = "request" then runGuideBuild()
+            if msg.getField() = "tuneRequest" then runGuideTune()
+        end if
     end while
+end sub
+
+' Music channels' song pools stay on this thread (shipping every
+' pool with the guide pushed the app over the memory limit as it
+' landed, Dec 11 2026); a tune asks for its 60-track queue here.
+sub stripMusicPools(chans as object)
+    for each ch in chans
+        if ch.isMusic and ch.musicPool <> invalid and ch.musicPool.Count() > 0
+            m.musicPools[ch.id] = ch.musicPool
+            ch.musicPoolCount = ch.musicPool.Count()
+            ch.musicPool = []
+        end if
+    end for
+end sub
+
+sub runGuideTune()
+    req = m.top.tuneRequest
+    if req = invalid or not req.DoesExist("channel") then return
+    pool = m.musicPools[req.channel.id]
+    out = []
+    if pool <> invalid
+        ch = { id: req.channel.id, number: req.channel.number, name: req.channel.name, musicPool: pool }
+        out = utGuideMusicPlayables(req.base, ch, req.itemId)
+    end if
+    m.top.tuneResult = { seq: req.seq, playables: out }
 end sub
 
 sub runGuideBuild()
@@ -62,8 +92,38 @@ sub runGuideBuild()
     raw = utBuildRawChannels(catalog, m.top.homeItems, m.top.songs, m.top.playlistDetails, m.top.musicChannels, m.top.collections, m.top.saved, m.top.base, ns * 1000&)
     winStart = utGuideWindowStartSec(ns, m.top.offsetHours)
     winEnd = utGuideWindowEndSec(winStart)
-    chans = utFinishChannels(raw, m.top.lineup, m.top.premieres, m.top.commercials, winStart, winEnd, offMin, m.top.base)
     live = utBuildLiveChannels(m.top.liveChannels, m.top.livePrograms, winStart, winEnd, m.top.base)
+    ' channels schedule in display order: hand the first screenful
+    ' over as soon as it's ready (partialDone), then the rest. A big
+    ' library takes minutes to schedule on a Roku (every channel
+    ' replays its day from guide-midnight, commercial breaks and
+    ' all), so "Tuning channels" sat for the whole build.
+    prep = utFinishPrep(raw, m.top.lineup, m.top.premieres, m.top.base)
+    commercials = m.top.commercials
+    m.musicPools = {}
+    chans = []
+    n = prep.numbered.Count()
+    for i = 0 to n - 1
+        chans.Push(utFinishOne(prep, i, commercials, winStart, winEnd, offMin))
+        if i = 7 and n > 8
+            stripMusicPools(chans)
+            first = []
+            for each c in live
+                first.Push(c)
+            end for
+            for each c in chans
+                first.Push(c)
+            end for
+            m.top.guideChannels = first
+            first = invalid
+            m.top.guideWinStart = winStart
+            m.top.guideWinEnd = winEnd
+            m.top.guideDayStartMs = dayStartMs
+            first = invalid
+            m.top.partialDone = true
+        end if
+    end for
+    prep = invalid
     all = []
     for each c in live
         all.Push(c)
@@ -72,8 +132,18 @@ sub runGuideBuild()
         all.Push(c)
     end for
     catalog = invalid
-    m.top.guideRaw = raw
+    ' guideRaw stays on this thread: every channel's whole pool,
+    ' and copying it to the screen (which never reads it) pushed
+    ' the app over the memory limit as the guide landed
+    raw = invalid
+    stripMusicPools(all)
     m.top.guideChannels = all
+    ' the field holds the copy now: drop this thread's before the
+    ' screen reads its own (three copies at once went over the
+    ' memory limit as the full guide landed)
+    all = invalid
+    chans = invalid
+    live = invalid
     m.top.guideWinStart = winStart
     m.top.guideWinEnd = winEnd
     m.top.guideDayStartMs = dayStartMs
