@@ -104,11 +104,20 @@ sub init()
     m.rateTimer.repeat = false
     m.rateTimer.observeField("fire", "dtOnRateTimer")
     m.top.appendChild(m.rateTimer)
+    ' the More flows' auto-dismiss (ShareSheet's sent
+    ' delay, ReportIssueDialog's thanks delay): one
+    ' one-shot, its duration set per use
+    m.flowTimer = CreateObject("roSGNode", "Timer")
+    m.flowTimer.duration = 1.3
+    m.flowTimer.repeat = false
+    m.flowTimer.observeField("fire", "dtOnFlowTimer")
+    m.top.appendChild(m.flowTimer)
     ' the motion engine (animlogic.brs, docs/motion-study.md)
     anInit()
     m.anTimer.observeField("fire", "anTimerFired")
     m.sheetPanelNode = invalid
     m.sheetPanelW = 0
+    m.sheetPanelH = 1080
     resetDetailState()
     dtBuildClock()
     updateClock()
@@ -222,6 +231,13 @@ sub resetDetailState()
     m.epRatingBusy = ""
     m.seasonRating = invalid
     m.seasonRatingFor = -2
+    ' the More flows: SocialHub's home (fetched when the
+    ' More sheet opens; the Send to… row rides on it)
+    ' and the send sheet's remembered quality
+    m.socialLoaded = false
+    m.socialEnabled = false
+    m.socialCapped = false
+    m.sendQualityMemory = ""
     ' the season hero's repaint handles (dtRepaintSeasonFocus)
     m.seasonHeroGroup = invalid
     m.seasonHeroY = 0
@@ -374,6 +390,75 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             m.versions = vdParseTitleVersions(data)
         end if
         if m.loaded then dtBuildPage()
+        return
+    end if
+    if tag = "socialhome"
+        ' SocialHub.ensure's landing: the Send to… row
+        ' joins an open More sheet when the home reads
+        ' enabled (the menu's row waits on this fetch).
+        if outcome = "success" and data <> invalid
+            m.socialEnabled = shParseSocialEnabled(data)
+            m.socialCapped = hmBoolOrDef(data.capped, false)
+            m.socialLoaded = true
+            if m.sheet <> invalid and m.sheet.kind = "more" then dtRebuildMore()
+        end if
+        return
+    end if
+    if tag = "playlists"
+        dtSettlePlaylists(outcome, data)
+        return
+    end if
+    if tag = "playlistadd"
+        dtSettlePlaylistAdd(outcome)
+        return
+    end if
+    if tag = "playlistcreate"
+        dtSettlePlaylistCreate(outcome)
+        return
+    end if
+    if tag = "senddevices"
+        dtSettleSendDevices(outcome, data)
+        return
+    end if
+    if tag = "sendplan"
+        dtSettleSendPlan(outcome, data)
+        return
+    end if
+    if tag = "sendrulesave"
+        dtSettleSendRuleSave(outcome)
+        return
+    end if
+    if tag = "sendruledelete"
+        dtSettleSendRuleDelete(outcome)
+        return
+    end if
+    if tag = "sendwish"
+        dtSettleSendWish(outcome)
+        return
+    end if
+    if tag = "sharepeople"
+        dtSettleSharePeople(outcome, data)
+        return
+    end if
+    if tag = "sharesend"
+        dtSettleShareSend(outcome, data)
+        return
+    end if
+    if tag = "info"
+        dtSettleInfo(outcome, data)
+        return
+    end if
+    if tag = "reportcopies"
+        dtSettleReportCopies(outcome, data)
+        return
+    end if
+    if tag = "issuesubmit"
+        dtSettleIssueSubmit(outcome)
+        return
+    end if
+    if tag = "issuemirror"
+        ' fire-and-forget (mirrorToVideoIssues): its
+        ' result changes nothing either way
         return
     end if
     if tag = "rating"
@@ -3128,25 +3213,44 @@ sub dtOpenSheet(sheet as object)
     m.sheetGroup.visible = true
     dtBuildSheet()
     if not wasOpen and m.sheetPanelNode <> invalid
-        ' sheet entrance (AdaptiveTvSheet): the scrim is
-        ' static; the panel fades in over 200 ms while
-        ' sliding in from half its width over 240 ms
-        baseX = 1920 - m.sheetPanelW
-        m.sheetPanelNode.translation = [baseX + m.sheetPanelW / 2, 0]
-        m.sheetPanelNode.opacity = 0.0
-        anSlideX(m.sheetPanelNode, baseX, 240.0)
-        anFade(m.sheetPanelNode, 1.0, 200.0)
+        if sheet.DoesExist("dialog") and sheet.dialog
+            ' dialog entrance (the animations pass's
+            ' dialog spec, PlayerScreen's choice card):
+            ' fade in over 240 ms while swelling from
+            ' 0.97 over 260 ms around the card's centre;
+            ' the scrim is static
+            m.sheetPanelNode.scaleRotateCenter = [m.sheetPanelW / 2, m.sheetPanelH / 2]
+            m.sheetPanelNode.scale = [0.97, 0.97]
+            m.sheetPanelNode.opacity = 0.0
+            anScaleTo(m.sheetPanelNode, 1.0, 260.0)
+            anFade(m.sheetPanelNode, 1.0, 240.0)
+        else
+            ' sheet entrance (AdaptiveTvSheet): the scrim is
+            ' static; the panel fades in over 200 ms while
+            ' sliding in from half its width over 240 ms
+            baseX = 1920 - m.sheetPanelW
+            m.sheetPanelNode.translation = [baseX + m.sheetPanelW / 2, 0]
+            m.sheetPanelNode.opacity = 0.0
+            anSlideX(m.sheetPanelNode, baseX, 240.0)
+            anFade(m.sheetPanelNode, 1.0, 200.0)
+        end if
     end if
 end sub
 
 sub dtCloseSheet()
     dtSheetFocusHome()
+    wasDialog = false
+    if m.sheet <> invalid and m.sheet.DoesExist("dialog") then wasDialog = m.sheet.dialog
     m.sheet = invalid
     m.sheetItems = []
+    if m.flowTimer <> invalid then m.flowTimer.control = "stop"
     if m.sheetPanelNode <> invalid
-        ' the exit is a fade alone (160 ms); the group
-        ' hides when it lands (anHandleDone "sheetout")
-        anFade(m.sheetPanelNode, 0.0, 160.0, "sheetout")
+        ' the exit is a fade alone (160 ms for a sheet,
+        ' 180 for a dialog); the group hides when it
+        ' lands (anHandleDone "sheetout")
+        exitMs = 160.0
+        if wasDialog then exitMs = 180.0
+        anFade(m.sheetPanelNode, 0.0, exitMs, "sheetout")
     else
         m.sheetGroup.visible = false
     end if
@@ -3182,7 +3286,31 @@ sub dtBuildSheet()
     if m.sheet.kind = "more" then dtBuildMoreSheet()
     if m.sheet.kind = "text" then dtBuildTextSheet()
     if m.sheet.kind = "composer" then dtBuildComposerSheet()
+    if m.sheet.kind = "playlists" then dtBuildPlaylistsSheet()
+    if m.sheet.kind = "sendphone" then dtBuildSendSheet()
+    if m.sheet.kind = "share" then dtBuildShareSheet()
+    if m.sheet.kind = "info" then dtBuildInfoSheet()
+    if m.sheet.kind = "report" then dtBuildReportSheet()
 end sub
+
+' A centered dialog card (ShareSheet's Dialog,
+' ReportIssueDialog's AlertDialog): clears the sheet
+' group, lays the scrim at the dialog's own alpha,
+' and centres a card of the given size. Returns the
+' card group; the card is the sheet's panel node, so
+' the dialog entrance / exit animates it.
+function dtDialogCard(cardW as integer, cardH as integer, scrim as string) as object
+    while m.sheetGroup.getChildCount() > 0
+        m.sheetGroup.removeChildIndex(0)
+    end while
+    m.sheetGroup.appendChild(uiRect(0, 0, 1920, 1080, scrim))
+    card = uiGroup((1920 - cardW) / 2, (1080 - cardH) / 2)
+    m.sheetGroup.appendChild(card)
+    m.sheetPanelNode = card
+    m.sheetPanelW = cardW
+    m.sheetPanelH = cardH
+    return card
+end function
 
 ' ------------------------------------------------------------ versions sheet
 
@@ -3374,24 +3502,42 @@ end sub
 ' TvCinemaDetailScreens and the episode item in
 ' TvShowSeasonView. Rows below are Android's, in
 ' Android's order: the item's extraActions first, then
-' the sheet's standard rows. Android rows whose flow
-' exists nowhere in this port are NOT built (content
-' gaps, Boulder's call): "Add to video playlist"
-' (AddToVideoPlaylistSheet — the port's playlist screen
-' never adds an item and has no picker), "Send to a
-' phone" (the send-mode DownloadSheet — the port's send
-' sheet lives inside Downloads and takes no cross-screen
-' seed), "Send to…" (ShareSheet — the port has no
-' social/people or social/send calls), "Info"
-' (ItemInfoSheet — not ported; see the header), and
-' "Report issue" / "Report an issue with season N"
-' (ReportIssueDialog — the port never creates an issue,
-' it only lists and updates them from Settings).
+' the sheet's standard rows — including the five
+' content flows (Add to video playlist, Send to a
+' phone, Send to…, Info, Report issue), which open
+' their own sheets from dtPressMoreItem. The Send to…
+' row rides on SocialHub: the menu fetches the social
+' home when it opens (SocialHub.ensure) and the row
+' appears once that lands enabled (dtRebuildMore).
 ' Versions and Rate stay as menu rows: on Android they
 ' are hero buttons beside More, and this port's hero
 ' already carries them there too; the rows keep their
 ' existing actions.
 sub dtOpenMore()
+    if not m.top.guestFlag and not m.socialLoaded
+        fireApi("socialhome", "get", "/api/player/social", "")
+    end if
+    dtOpenSheet(dtMoreSheetData())
+end sub
+
+' An open More sheet rebuilt in place (the social home
+' landing): the row that held focus keeps it, by id.
+sub dtRebuildMore()
+    focusId = ""
+    cur = dtFocusedMoreItem()
+    if cur <> invalid then focusId = cur.id
+    dtOpenSheet(dtMoreSheetData())
+    if focusId <> "" and m.sheet <> invalid and m.sheet.kind = "more"
+        for i = 0 to m.sheetItems.Count() - 1
+            if m.sheetItems[i].id = focusId
+                dtFocusMoreRow(i)
+                return
+            end if
+        end for
+    end if
+end sub
+
+function dtMoreSheetData() as object
     items = []
     guest = m.top.guestFlag
     title = m.detail.title
@@ -3431,6 +3577,7 @@ sub dtOpenMore()
             end if
             items.Push({ id: "seasonwatched", label: sLabel, icon: sIcon })
             items.Push({ id: "party", label: "Start a watch party for this episode", icon: "tv" })
+            items.Push({ id: "reportseason", label: "Report an issue with " + LCase(vdSeasonLabel(s)), icon: "flag" })
         end if
         if s.id > 0 and m.seasonRating <> invalid and m.seasonRating.can.rate
             items.Push({ id: "seasonrate", label: "Rate " + LCase(vdSeasonLabel(s)), icon: "star_border" })
@@ -3443,7 +3590,18 @@ sub dtOpenMore()
         if ep.owned and m.epResumeMs > 0
             items.Push({ id: "frombeginning", label: "Play from beginning", icon: "replay" })
         end if
+        if not guest and ep.owned
+            items.Push({ id: "addplaylist", label: "Add to video playlist", icon: "playlist_add" })
+            items.Push({ id: "sendphone", label: "Send to a phone", icon: "send_to_mobile" })
+        end if
         items.Push({ id: "gotoshow", label: "Go to show", icon: "open_in_new" })
+        if not guest and m.socialEnabled
+            items.Push({ id: "sendto", label: "Send to…", icon: "send" })
+        end if
+        items.Push({ id: "info", label: "Info", icon: "info_outlined" })
+        if not guest
+            items.Push({ id: "report", label: "Report issue", icon: "flag" })
+        end if
     else
         if m.extras <> invalid and m.extras.hasTrailer
             items.Push({ id: "trailer", label: "Watch trailer", icon: "theaters" })
@@ -3491,12 +3649,37 @@ sub dtOpenMore()
         if m.top.kind = "movie" and m.heroResumeMs > 0
             items.Push({ id: "frombeginning", label: "Play from beginning", icon: "replay" })
         end if
+        ' Android gates the playlist and send-to-phone
+        ' rows on the item's owned flag (MediaContextMenu
+        ' .kt:545 and canDownload at :258: !guest &&
+        ' item.owned, plus each row's kind set). This
+        ' page's hero only ever serves library items —
+        ' unowned titles route to UnownedScreen — so
+        ' owned is always true here and the gates reduce
+        ' to the guest / kind checks below. (The season
+        ' view above checks ep.owned explicitly, as its
+        ' page does serve unowned episodes.)
+        if not guest and m.top.kind = "movie"
+            items.Push({ id: "addplaylist", label: "Add to video playlist", icon: "playlist_add" })
+        end if
+        if not guest
+            items.Push({ id: "sendphone", label: "Send to a phone", icon: "send_to_mobile" })
+        end if
         if m.top.kind = "movie"
             items.Push({ id: "gotomovie", label: "Go to movie", icon: "open_in_new" })
         end if
+        if not guest and m.socialEnabled
+            items.Push({ id: "sendto", label: "Send to…", icon: "send" })
+        end if
+        if m.top.kind = "movie"
+            items.Push({ id: "info", label: "Info", icon: "info_outlined" })
+        end if
+        if not guest
+            items.Push({ id: "report", label: "Report issue", icon: "flag" })
+        end if
     end if
-    dtOpenSheet({ kind: "more", items: items, title: title, subtitle: subtitle, kindLabel: kindLabel, artwork: artwork })
-end sub
+    return { kind: "more", items: items, title: title, subtitle: subtitle, kindLabel: kindLabel, artwork: artwork }
+end function
 
 ' MediaContextMenuSheet's layout, at the port's 2x dp:
 ' the 440 dp panel (dtSheetPanel), 18 dp content
@@ -3674,6 +3857,18 @@ sub dtPressMoreItem(id as string)
         ep = focusedEpisode()
         dtCloseSheet()
         if ep <> invalid then m.top.navigateRequest = { destination: "EpisodeDetail", id: iplIntStr(m.detail.id), episode: ep.id }
+    else if id = "addplaylist"
+        dtOpenPlaylists()
+    else if id = "sendphone"
+        dtOpenSendPhone()
+    else if id = "sendto"
+        dtOpenShare()
+    else if id = "info"
+        dtOpenInfo()
+    else if id = "report"
+        dtOpenReport(dtReportTarget())
+    else if id = "reportseason"
+        dtOpenReport(dtSeasonReportTarget())
     end if
 end sub
 
@@ -3897,6 +4092,10 @@ end sub
 
 sub dtApplySheetFocus()
     if m.sheet = invalid then return
+    if m.sheet.kind = "playlists" or m.sheet.kind = "sendphone" or m.sheet.kind = "share" or m.sheet.kind = "info" or m.sheet.kind = "report"
+        dtPaintFlowFocus()
+        return
+    end if
     for i = 0 to m.sheetItems.Count() - 1
         it = m.sheetItems[i]
         focused = (i = m.sheetIdx)
@@ -3947,8 +4146,14 @@ end sub
 function dtSheetKey(key as string) as boolean
     sh = m.sheet
     if key = "back"
+        ' ReportIssueDialog cannot be dismissed while
+        ' its submit is in flight
+        if sh.kind = "report" and sh.submitting then return true
         dtCloseSheet()
         return true
+    end if
+    if sh.kind = "playlists" or sh.kind = "sendphone" or sh.kind = "share" or sh.kind = "info" or sh.kind = "report"
+        return dtFlowKey(key)
     end if
     if sh.kind = "text"
         if key = "down"
@@ -4030,15 +4235,52 @@ function dtTextBox() as dynamic
     return tbox
 end function
 
+' The keyboard's text field on the open sheet: the
+' composer writes "body" (the default, its shipped
+' behaviour); the More flows name their own through
+' kbField — "plname" (the playlist sheet's name),
+' "sharenote" / "reportnote" (those sheets' note).
+function dtKbField(sh as object) as string
+    if sh.DoesExist("kbField") then return sh.kbField
+    return "body"
+end function
+
+function dtKbFieldText(sh as object) as string
+    f = dtKbField(sh)
+    if f = "plname" then return sh.name
+    if f = "sharenote" or f = "reportnote" then return sh.note
+    return sh.body
+end function
+
+sub dtKbSetFieldText(sh as object, text as string)
+    f = dtKbField(sh)
+    if f = "plname"
+        sh.name = text
+    else if f = "sharenote"
+        ' NoteField caps the note at 280 characters
+        if len(text) > 280 then text = left(text, 280)
+        sh.note = text
+    else if f = "reportnote"
+        sh.note = text
+    else
+        sh.body = text
+    end if
+end sub
+
 sub dtOpenKeyboard()
     if m.sheet = invalid then return
+    sh = m.sheet
     m.kbOpen = true
     m.kbGroup.visible = true
-    if m.kbTitle <> invalid then m.kbTitle.text = "Your review"
+    kbTitleText = "Your review"
+    if sh.DoesExist("kbTitleText") then kbTitleText = sh.kbTitleText
+    if m.kbTitle <> invalid then m.kbTitle.text = kbTitleText
     tbox = dtTextBox()
     if tbox <> invalid
-        tbox.text = m.sheet.body
-        tbox.hintText = "What did you think? (optional)"
+        tbox.text = dtKbFieldText(sh)
+        kbHintText = "What did you think? (optional)"
+        if sh.DoesExist("kbHintText") then kbHintText = sh.kbHintText
+        tbox.hintText = kbHintText
     end if
     if m.kb <> invalid then m.kb.setFocus(true)
     dtStyleKbDone(false)
@@ -4062,10 +4304,1902 @@ end sub
 sub dtCloseKeyboard(commit as boolean)
     if commit and m.sheet <> invalid
         tbox = dtTextBox()
-        if tbox <> invalid then m.sheet.body = tbox.text
+        if tbox <> invalid then dtKbSetFieldText(m.sheet, tbox.text)
     end if
     m.kbOpen = false
     m.kbGroup.visible = false
     m.top.setFocus(true)
     if m.sheet <> invalid then dtBuildSheet()
+end sub
+
+' ------------------------------------------------------------ More content flows
+'
+' The five flows the More sheet's rows open, each a
+' translation of its Android sheet at the same base
+' commit as the header: AddToVideoPlaylistSheet
+' (VideoPlaylistsScreen.kt:444), the send-mode
+' DownloadSheet (OfflineDownloadsUi.kt:481), ShareSheet
+' (Social.kt:688), ItemInfoSheet (ItemInfoSheet.kt) and
+' ReportIssueDialog (ReportIssueDialog.kt). They share
+' this section's machinery: painted-index focus over
+' m.sheetItems (the versions / composer model — up and
+' down walk rows, left and right walk within a row, OK
+' activates), per-item focus paint, and scroll-follow
+' for the sheets whose content outgrows the panel.
+' An item AA: {id, x, y, w, h, row, paint, ...} in
+' CONTENT coordinates (the sheet's inner group, when
+' the sheet scrolls). Paint kinds: "fill" (tvFocusFill:
+' the white fill and ink content of the versions
+' rows), "chip" (a focus ring + wash over the chip's
+' own state colours), "wash" (a white wash behind a
+' switch row or a text button), "field" (the ring
+' whitens), "ring" (a focus ring only: the share
+' sheet's people).
+
+' The eyebrow words' letter spacing (DownloadsScreen's
+' dsTracked): hair spaces between the letters, the
+' port's stand-in for letterSpacing.
+function dtTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+' The server's own words for a failed call: the raw
+' body's "message", else its "error", else "" (the
+' caller substitutes its flow's default).
+function dtErrText() as string
+    if m.lastResponseBody = "" then return ""
+    parsed = ParseJSON(m.lastResponseBody)
+    if parsed = invalid or rkType(parsed) <> "roAssociativeArray" then return ""
+    msg = hmStrOrNull(parsed.message)
+    if msg <> "" then return msg
+    return hmStrOrNull(parsed.error)
+end function
+
+' The done states' auto-dismiss (ShareSheet's 1300 /
+' 2600 ms, ReportIssueDialog's 900): armed by the
+' flows when their done state lands.
+sub dtOnFlowTimer()
+    sh = m.sheet
+    if sh = invalid then return
+    if sh.kind = "share" or sh.kind = "report" then dtCloseSheet()
+end sub
+
+sub dtArmFlowTimer(seconds as float)
+    if m.flowTimer = invalid then return
+    m.flowTimer.control = "stop"
+    m.flowTimer.duration = seconds
+    m.flowTimer.control = "start"
+end sub
+
+function dtFlowKey(key as string) as boolean
+    if key = "down"
+        dtFlowMove(0, 1)
+    else if key = "up"
+        dtFlowMove(0, -1)
+    else if key = "right"
+        dtFlowMove(1, 0)
+    else if key = "left"
+        dtFlowMove(-1, 0)
+    else if key = "OK"
+        if m.sheetItems.Count() > 0 then dtFlowActivate(m.sheetItems[m.sheetIdx])
+    end if
+    return true
+end function
+
+' Row-aware movement: left / right walk the items of
+' the current row (in x order); up / down land on the
+' nearest-centred item of the row above / below.
+sub dtFlowMove(dx as integer, dy as integer)
+    items = m.sheetItems
+    if items.Count() = 0 then return
+    if m.sheetIdx < 0 or m.sheetIdx >= items.Count() then m.sheetIdx = 0
+    cur = items[m.sheetIdx]
+    target = -1
+    if dx <> 0
+        best = -1
+        for i = 0 to items.Count() - 1
+            it = items[i]
+            if it.row = cur.row and i <> m.sheetIdx
+                if dx > 0 and it.x > cur.x and (best = -1 or it.x < items[best].x) then best = i
+                if dx < 0 and it.x < cur.x and (best = -1 or it.x > items[best].x) then best = i
+            end if
+        end for
+        target = best
+    else if dy <> 0
+        wantRow = cur.row + dy
+        curCx = cur.x + cur.w / 2
+        bestDist = -1
+        for i = 0 to items.Count() - 1
+            it = items[i]
+            if it.row = wantRow
+                dist = it.x + it.w / 2 - curCx
+                if dist < 0 then dist = -dist
+                if bestDist = -1 or dist < bestDist
+                    bestDist = dist
+                    target = i
+                end if
+            end if
+        end for
+    end if
+    if target >= 0 and target <> m.sheetIdx
+        m.sheetIdx = target
+        dtApplySheetFocus()
+    end if
+end sub
+
+sub dtPaintFlowFocus()
+    sh = m.sheet
+    if sh = invalid then return
+    for i = 0 to m.sheetItems.Count() - 1
+        it = m.sheetItems[i]
+        focused = (i = m.sheetIdx)
+        if it.paint = "fill"
+            if focused
+                if it.DoesExist("bg") and it.bg <> invalid then uiTint(it.bg, "0xFFFFFFFF")
+                if it.DoesExist("ring") and it.ring <> invalid then it.ring.visible = false
+                if it.DoesExist("icon") and it.icon <> invalid then uiTint(it.icon, m.theme.ink)
+                if it.DoesExist("texts")
+                    for each t in it.texts
+                        t.n.color = m.theme.ink
+                    end for
+                end if
+            else
+                if it.DoesExist("bg") and it.bg <> invalid then uiTint(it.bg, it.bgRest)
+                if it.DoesExist("ring") and it.ring <> invalid then it.ring.visible = true
+                if it.DoesExist("icon") and it.icon <> invalid then uiTint(it.icon, it.iconRest)
+                if it.DoesExist("texts")
+                    for each t in it.texts
+                        t.n.color = t.rest
+                    end for
+                end if
+            end if
+        else if it.paint = "chip"
+            if it.DoesExist("ring") and it.ring <> invalid then it.ring.visible = focused
+            if it.DoesExist("focusBg") and it.focusBg <> invalid
+                if focused
+                    it.focusBg.opacity = 0.1
+                else
+                    it.focusBg.opacity = 0.0
+                end if
+            end if
+        else if it.paint = "wash"
+            if it.DoesExist("focusBg") and it.focusBg <> invalid
+                if focused
+                    it.focusBg.opacity = 0.08
+                else
+                    it.focusBg.opacity = 0.0
+                end if
+            end if
+        else if it.paint = "field"
+            if it.DoesExist("ring") and it.ring <> invalid
+                if focused
+                    uiTint(it.ring, "0xFFFFFFFF")
+                else
+                    uiTint(it.ring, it.ringRest)
+                end if
+            end if
+        else if it.paint = "ring"
+            if it.DoesExist("focusRing") and it.focusRing <> invalid then it.focusRing.visible = focused
+            if it.DoesExist("ring") and it.ring <> invalid then it.ring.visible = focused
+            if it.DoesExist("bg") and it.bg <> invalid
+                if focused
+                    uiTint(it.bg, it.bgFocus)
+                else
+                    uiTint(it.bg, it.bgRest)
+                end if
+            end if
+        end if
+    end for
+    dtFlowScrollFollow()
+end sub
+
+' Scroll-follow for the sheets built into a clipped
+' inner group (playlists / send / info / share): the
+' focused item rides into view with a 20 px margin,
+' the DownloadsScreen sheet's rule at this panel size.
+sub dtFlowScrollFollow()
+    sh = m.sheet
+    if sh = invalid or not sh.DoesExist("inner") or sh.inner = invalid then return
+    if m.sheetItems.Count() = 0 then return
+    if m.sheetIdx < 0 or m.sheetIdx >= m.sheetItems.Count() then return
+    it = m.sheetItems[m.sheetIdx]
+    viewH = sh.viewH
+    sy = sh.scrollY
+    if it.y < sy + 20 then sy = it.y - 20
+    if it.y + it.h > sy + viewH - 20 then sy = it.y + it.h - viewH + 20
+    if sy < 0 then sy = 0
+    if sy > sh.maxScroll then sy = sh.maxScroll
+    sh.scrollY = sy
+    sh.inner.translation = [0, -sy]
+end sub
+
+sub dtFlowActivate(item as object)
+    sh = m.sheet
+    if sh = invalid then return
+    if sh.kind = "playlists" then dtActivatePlaylistsItem(item)
+    if sh.kind = "sendphone" then dtActivateSendItem(item)
+    if sh.kind = "share" then dtActivateShareItem(item)
+    if sh.kind = "info" then dtActivateInfoItem(item)
+    if sh.kind = "report" then dtActivateReportItem(item)
+end sub
+
+' ------------------------------------------------------------ Add to video playlist
+
+' AddToVideoPlaylistSheet (VideoPlaylistsScreen.kt:
+' 444): the menu's entry for this page's item, built
+' at MediaContextMenu.kt:884 from the item's own
+' fields — title, subtitle, the item's own artworkUrl
+' through relativeArt, the parent for an episode —
+' with duration_s left at the model's 0.0 default
+' (VideoPlaylistEntry, PlayerModels.kt:3041).
+function dtPlaylistEntry() as dynamic
+    d = m.detail
+    if m.view = "season"
+        ep = focusedEpisode()
+        s = currentSeason()
+        if ep = invalid or s = invalid then return invalid
+        art = vdRelativeArt(hmEpisodeStill(m.baseUrl, ep.id))
+        return { itemType: "episode", itemId: ep.idStr, title: epTitle(ep), subtitle: d.title + " · S" + iplIntStr(s.seasonNumber) + "E" + iplIntStr(ep.episodeNumber), hasArtwork: art <> "", artwork: art, durationS: 0.0, hasParent: true, parentId: d.idStr }
+    end if
+    if m.top.kind <> "movie" then return invalid
+    sub_ = ""
+    if d.year > 0 then sub_ = iplIntStr(d.year)
+    art = vdRelativeArt(hmMoviePoster(m.baseUrl, d.id))
+    return { itemType: "movie", itemId: m.top.itemId, title: d.title, subtitle: sub_, hasArtwork: art <> "", artwork: art, durationS: 0.0, hasParent: false, parentId: "" }
+end function
+
+sub dtOpenPlaylists()
+    entry = dtPlaylistEntry()
+    if entry = invalid then return
+    dtOpenSheet({ kind: "playlists", phase: "loading", entry: entry, playlists: [], note: "", name: "", busy: false, busyName: "", scrollY: 0, viewH: 934, maxScroll: 0, inner: invalid, kbField: "plname", kbTitleText: "New playlist", kbHintText: "New playlist name" })
+    fireApi("playlists", "get", "/api/player/video-playlists", "")
+end sub
+
+sub dtSettlePlaylists(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "playlists" then return
+    if outcome = "success" and data <> invalid
+        parsed = vlParsePlaylists(data)
+        if parsed <> invalid then sh.playlists = parsed
+    end if
+    ' Android sets loading=false unconditionally after
+    ' the fetch (VideoPlaylistsScreen.kt:455-462): a
+    ' failed or unreadable fetch resolves to the empty
+    ' list, and the sheet's create row stays usable
+    sh.phase = "list"
+    dtBuildSheet()
+end sub
+
+sub dtSettlePlaylistAdd(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "playlists" then return
+    sh.busy = false
+    if outcome = "success"
+        dtCloseSheet()
+    else
+        sh.note = "Could not add to " + sh.busyName
+        dtBuildSheet()
+    end if
+end sub
+
+sub dtSettlePlaylistCreate(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "playlists" then return
+    sh.busy = false
+    if outcome = "success"
+        ' Android sets its "Added to {name}" note and
+        ' dismisses in the same breath; the dismissal
+        ' is what the user sees
+        dtCloseSheet()
+    else
+        sh.note = "Could not create playlist"
+        dtBuildSheet()
+    end if
+end sub
+
+' The sheet at the AdaptiveTvSheet default (440 dp):
+' 18 dp padding, the title at 18 sp bold over the
+' item's title at 13 sp in TextSecondary, a white-8%
+' divider, then the rows at 10 dp spacing — the
+' create row (an Add icon and "New video playlist",
+' both AccentLight), or in making mode the name field
+' and the Create button; the playlist rows carry the
+' name at 14.5 sp medium and the count at 12 sp in
+' TextSecondary, over a white-7% ring. The note line
+' (AccentLight, 12.5 sp) rides at the bottom. The
+' content scrolls when the list outgrows the panel.
+sub dtBuildPlaylistsSheet()
+    sh = m.sheet
+    panel = dtSheetPanel(880)
+    panel.appendChild(uiLabel("Add to video playlist", 36, 32, 808, 44, 18, "bold", "0xFFFFFFFF", "left"))
+    panel.appendChild(uiLabel(sh.entry.title, 36, 84, 808, 32, 13, "regular", "0x9AA0AAFF", "left"))
+    panel.appendChild(uiRect(36, 128, 808, 2, "0xFFFFFF14"))
+    clip = uiGroup(0, 146)
+    clip.clippingRect = [0, 0, 880, 934]
+    inner = uiGroup(0, -sh.scrollY)
+    clip.appendChild(inner)
+    panel.appendChild(clip)
+    sh.inner = inner
+    m.sheetItems = []
+    y = 0
+    row = 0
+    if sh.phase = "loading"
+        loadLbl = uiLabel("Loading…", 36, y + 24, 808, 40, 14, "regular", m.theme.accent_light, "center")
+        inner.appendChild(loadLbl)
+        y = y + 88
+    else if sh.phase = "making"
+        boxG = uiGroup(36, y)
+        boxG.appendChild(uiRound(0, 0, 808, 88, 20, "0xFFFFFF0F"))
+        ringB = uiRing(0, 0, 808, 88, 20, 2, "0xFFFFFF1A")
+        boxG.appendChild(ringB)
+        nameShow = sh.name
+        nameColor = "0xFFFFFFFF"
+        if nameShow = ""
+            nameShow = "New playlist name"
+            nameColor = "0x9AA0AAFF"
+        end if
+        boxG.appendChild(uiLabel(nameShow, 24, 0, 760, 88, 14.5, "regular", nameColor, "left"))
+        inner.appendChild(boxG)
+        m.sheetItems.Push({ id: "plname", x: 36, y: y, w: 808, h: 88, row: row, paint: "field", ring: ringB, ringRest: "0xFFFFFF1A" })
+        row = row + 1
+        y = y + 88 + 20
+        canCreate = (hmTrim(sh.name) <> "" and not sh.busy)
+        bgC = "0xFFFFFF1F"
+        labC = "0xFFFFFF66"
+        if canCreate
+            bgC = m.theme.accent
+            labC = "0xFFFFFFFF"
+        end if
+        btnG = uiGroup(36, y)
+        btnBg = uiRound(0, 0, 808, 84, 20, bgC)
+        btnG.appendChild(btnBg)
+        btnLab = uiLabel("Create", 0, 0, 808, 84, 14.5, "bold", labC, "center")
+        btnG.appendChild(btnLab)
+        inner.appendChild(btnG)
+        m.sheetItems.Push({ id: "plcreate", x: 36, y: y, w: 808, h: 84, row: row, paint: "fill", bg: btnBg, bgRest: bgC, texts: [{ n: btnLab, rest: labC }] })
+        row = row + 1
+        y = y + 84 + 20
+    else
+        rowG = uiGroup(36, y)
+        bg = uiRound(0, 0, 808, 88, 20, "0x00000000")
+        rowG.appendChild(bg)
+        ring = uiRing(0, 0, 808, 88, 20, 2, "0xFFFFFF12")
+        rowG.appendChild(ring)
+        icon = uiIcon("add", 24, 20, 48, m.theme.accent_light)
+        rowG.appendChild(icon)
+        lab = uiLabel("New video playlist", 88, 0, 700, 88, 14.5, "semibold", m.theme.accent_light, "left")
+        rowG.appendChild(lab)
+        inner.appendChild(rowG)
+        m.sheetItems.Push({ id: "create", x: 36, y: y, w: 808, h: 88, row: row, paint: "fill", bg: bg, bgRest: "0x00000000", ring: ring, icon: icon, iconRest: m.theme.accent_light, texts: [{ n: lab, rest: m.theme.accent_light }] })
+        row = row + 1
+        y = y + 88 + 20
+        for each p in sh.playlists
+            prowG = uiGroup(36, y)
+            pbg = uiRound(0, 0, 808, 84, 20, "0x00000000")
+            prowG.appendChild(pbg)
+            pring = uiRing(0, 0, 808, 84, 20, 2, "0xFFFFFF12")
+            prowG.appendChild(pring)
+            plab = uiLabel(p.name, 24, 0, 520, 84, 14.5, "medium", "0xFFFFFFFF", "left")
+            prowG.appendChild(plab)
+            clab = uiLabel(vlCountLabel(p.itemCount), 544, 0, 240, 84, 12, "regular", "0x9AA0AAFF", "right")
+            prowG.appendChild(clab)
+            inner.appendChild(prowG)
+            m.sheetItems.Push({ id: "playlist", x: 36, y: y, w: 808, h: 84, row: row, paint: "fill", bg: pbg, bgRest: "0x00000000", ring: pring, texts: [{ n: plab, rest: "0xFFFFFFFF" }, { n: clab, rest: "0x9AA0AAFF" }], playlistId: p.id, name: p.name })
+            row = row + 1
+            y = y + 84 + 20
+        end for
+    end if
+    if sh.note <> ""
+        inner.appendChild(uiLabel(sh.note, 36, y + 4, 808, 32, 12.5, "regular", m.theme.accent_light, "left"))
+        y = y + 52
+    end if
+    sh.maxScroll = y - 934 + 36
+    if sh.maxScroll < 0 then sh.maxScroll = 0
+    if sh.scrollY > sh.maxScroll then sh.scrollY = sh.maxScroll
+    if m.sheetIdx >= m.sheetItems.Count() then m.sheetIdx = m.sheetItems.Count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    dtApplySheetFocus()
+end sub
+
+sub dtActivatePlaylistsItem(item as object)
+    sh = m.sheet
+    if item.id = "create"
+        sh.phase = "making"
+        sh.note = ""
+        m.sheetIdx = 0
+        dtBuildSheet()
+    else if item.id = "plname"
+        dtOpenKeyboard()
+    else if item.id = "plcreate"
+        if sh.busy or hmTrim(sh.name) = "" then return
+        sh.busy = true
+        sh.note = ""
+        fireApi("playlistcreate", "post", "/api/player/video-playlists", vdCreatePlaylistWithItemBody(hmTrim(sh.name), vdPlaylistEntryJson(sh.entry)))
+    else if item.id = "playlist"
+        if sh.busy then return
+        sh.busy = true
+        sh.busyName = item.name
+        sh.note = ""
+        fireApi("playlistadd", "post", "/api/player/video-playlists/" + iplIntStr(item.playlistId) + "/items", vdPlaylistEntryJson(sh.entry))
+    end if
+end sub
+
+' ------------------------------------------------------------ Send to a phone
+
+' The send-mode DownloadSheet (OfflineDownloadsUi.kt:
+' 481), the same sheet DownloadsScreen builds from its
+' own list — here seeded from the detail page's item.
+' Panel 480 dp on DlColors.Raise, the SEND TO device
+' rows, the plan's quality rows with their real sizes,
+' the smart downloads block (show targets), the fit
+' line, and the send button. The offline logic is
+' downloadlogic.brs, shared with DownloadsScreen; the
+' send saves / deletes the smart rule first (only
+' when it changed), then posts one add wish.
+sub dtOpenSendPhone()
+    d = m.detail
+    tType = ""
+    tId = ""
+    tTitle = ""
+    tArt = ""
+    if m.view = "season"
+        ep = focusedEpisode()
+        if ep = invalid then return
+        tType = "episode"
+        tId = ep.idStr
+        tTitle = epTitle(ep)
+        tArt = vdRelativeArt(hmShowPoster(m.baseUrl, d.id))
+    else if m.top.kind = "movie"
+        tType = "movie"
+        tId = m.top.itemId
+        tTitle = d.title
+        tArt = vdRelativeArt(hmMoviePoster(m.baseUrl, d.id))
+    else
+        tType = "show"
+        tId = m.top.itemId
+        tTitle = d.title
+        tArt = vdRelativeArt(hmShowPoster(m.baseUrl, d.id))
+    end if
+    dtOpenSheet({ kind: "sendphone", targetType: tType, targetId: tId, targetTitle: tTitle, targetArtwork: tArt, devices: [], devicesLoaded: false, deviceId: "", plan: invalid, loadError: "", quality: "", existingRule: invalid, keepOn: false, keepNext: 3, deleteWatched: false, follow: false, busy: false, done: "", ruleNote: "", pendingWish: false, scrollY: 0, viewH: 1080, maxScroll: 0, inner: invalid })
+    fireApi("senddevices", "get", "/api/player/offline/devices", "")
+end sub
+
+sub dtSettleSendDevices(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "sendphone" then return
+    if outcome = "success" and data <> invalid
+        devs = []
+        own = vaultScreenId()
+        for each dv in dlParseDevices(data)
+            ' send mode excludes this device itself
+            ' (DownloadSheet's devices filter); the
+            ' Roku's own id can never be a phone, but
+            ' the filter is Android's, so it stays
+            if own = "" or dv.deviceId <> own then devs.Push(dv)
+        end for
+        sh.devices = devs
+        sh.devicesLoaded = true
+        if devs.Count() > 0
+            sh.deviceId = devs[0].deviceId
+            dtFireSendPlan()
+        else
+            sh.loadError = "No phones yet. Open SoulSync on a phone or tablet signed in to this profile, and it shows up here."
+        end if
+    else
+        sh.loadError = dlServerMessage(m.lastHttpCode, data, m.lastResponseBody)
+    end if
+    dtBuildSheet()
+end sub
+
+sub dtFireSendPlan()
+    sh = m.sheet
+    p = "/api/player/offline/plan?type=" + hmUrlEncode(sh.targetType) + "&id=" + hmUrlEncode(sh.targetId) + "&device=" + hmUrlEncode(sh.deviceId)
+    fireApi("sendplan", "get", p, "")
+end sub
+
+sub dtSettleSendPlan(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "sendphone" then return
+    landed = false
+    if outcome = "success" and data <> invalid
+        plan = dlParsePlan(data)
+        if plan.present
+            sh.plan = plan
+            sh.loadError = ""
+            dtSeedSendSheet()
+            landed = true
+        end if
+    end if
+    if not landed
+        sh.plan = invalid
+        sh.loadError = dlServerMessage(m.lastHttpCode, data, m.lastResponseBody)
+    end if
+    dtBuildSheet()
+end sub
+
+' The plan landing seeds the sheet (DownloadSheet's
+' remember(existingRule) state + the quality default).
+sub dtSeedSendSheet()
+    sh = m.sheet
+    rt = dlRuleTypeFor(sh.targetType)
+    ruleId = dlRuleIdFor(sh.targetType, sh.targetId)
+    dev = dtSendDeviceFor(sh.deviceId)
+    devRules = invalid
+    if dev <> invalid then devRules = dev.rules
+    er = dlSheetExistingRule(sh.plan, rt, ruleId, devRules)
+    sh.existingRule = er
+    sh.keepOn = dlRuleKeep(er) > 0
+    if er <> invalid and er.keepNext > 0
+        sh.keepNext = er.keepNext
+    else
+        sh.keepNext = 3
+    end if
+    sh.deleteWatched = false
+    sh.follow = false
+    if er <> invalid
+        sh.deleteWatched = er.deleteWatched
+        sh.follow = er.follow
+    end if
+    sh.quality = dlDefaultQuality(sh.plan, er, m.sendQualityMemory)
+end sub
+
+function dtSendDeviceFor(deviceId as string) as dynamic
+    sh = m.sheet
+    if sh = invalid then return invalid
+    for each dv in sh.devices
+        if dv.deviceId = deviceId then return dv
+    end for
+    return invalid
+end function
+
+' The Material switch, DownloadSheet's drawing (the
+' same one DownloadsScreen's sheet draws).
+sub dtSendSwitch(parent as object, x as integer, y as integer, on as boolean)
+    if on
+        parent.appendChild(uiRound(x, y, 104, 64, 32, m.theme.accent))
+        parent.appendChild(uiRound(x + 48, y + 8, 48, 48, 24, m.theme.on_accent))
+    else
+        parent.appendChild(uiRound(x, y, 104, 64, 32, "0x1C1C27FF"))
+        parent.appendChild(uiRing(x, y, 104, 64, 32, 2, "0xFFFFFF24"))
+        parent.appendChild(uiRound(x + 16, y + 16, 32, 32, 16, "0x8F92A3FF"))
+    end if
+end sub
+
+' A SheetButton (OfflineDownloadsUi.kt's): 48 dp
+' tall, r 14 dp; primary in the accent (Raise2 +
+' Muted when disabled), plain with a Line2 ring
+' otherwise. Returns the y below the button.
+function dtSendButton(inner as object, row as integer, label as string, primary as boolean, enabled as boolean, y as integer, id as string) as integer
+    SX = 52
+    SW = 856
+    bgC = "0x00000000"
+    labC = "0xFFFFFFFF"
+    ring = invalid
+    if primary
+        bgC = m.theme.accent
+        labC = m.theme.on_accent
+        if not enabled
+            bgC = "0x1C1C27FF"
+            labC = "0x8F92A3FF"
+        end if
+    end if
+    bg = uiRound(SX, y, SW, 96, 28, bgC)
+    inner.appendChild(bg)
+    if not primary
+        ring = uiRing(SX, y, SW, 96, 28, 2, "0xFFFFFF24")
+        inner.appendChild(ring)
+    end if
+    lab = uiLabel(label, SX, y, SW, 96, 14.5, "bold", labC, "center")
+    inner.appendChild(lab)
+    item = { id: id, x: SX, y: y, w: SW, h: 96, row: row, paint: "fill", bg: bg, bgRest: bgC, texts: [{ n: lab, rest: labC }] }
+    if ring <> invalid then item.ring = ring
+    m.sheetItems.Push(item)
+    return y + 96
+end function
+
+sub dtBuildSendSheet()
+    sh = m.sheet
+    SX = 52
+    SW = 856
+    RX = SX + SW
+    panel = dtSheetPanel(960)
+    panel.appendChild(uiRect(0, 0, 960, 1080, "0x14141CFF"))
+    clip = uiGroup(0, 0)
+    clip.clippingRect = [0, 0, 960, 1080]
+    inner = uiGroup(0, -sh.scrollY)
+    clip.appendChild(inner)
+    panel.appendChild(clip)
+    sh.inner = inner
+    m.sheetItems = []
+    plan = sh.plan
+    planOk = false
+    if plan <> invalid then planOk = plan.present
+    missing = []
+    if planOk then missing = dlPlanMissing(plan)
+    video = false
+    if planOk
+        video = (plan.kind = "video")
+    else if sh.targetType = "movie" or sh.targetType = "episode" or sh.targetType = "youtube" or sh.targetType = "home" or sh.targetType = "season" or sh.targetType = "show" or sh.targetType = "home_album"
+        video = true
+    end if
+    y = 60
+    row = 0
+    ' the header: the artwork (46 dp wide for video,
+    ' else 56 dp square, r 10 dp), the heading, the
+    ' title line, the count line
+    artUrl = sh.targetArtwork
+    if planOk and plan.artwork <> "" then artUrl = plan.artwork
+    artW = 112
+    if video then artW = 92
+    art = uiArt(hmResolveArtwork(m.baseUrl, artUrl), SX, y, artW, 112, 20, "0x1C1C27FF")
+    inner.appendChild(art.group)
+    tx = SX + artW + 24
+    tw = RX - tx
+    inner.appendChild(uiLabel(dlSheetHeading(sh.targetType, true), tx, y + 2, tw, 40, 17, "bold", "0xFFFFFFFF", "left"))
+    titleLine = sh.targetTitle
+    if planOk and plan.title <> "" then titleLine = plan.title
+    sub1 = ""
+    if planOk then sub1 = plan.subtitle
+    if sub1 <> "" then titleLine = titleLine + " · " + sub1
+    inner.appendChild(uiLabel(titleLine, tx, y + 45, tw, 30, 12.5, "regular", "0x8F92A3FF", "left"))
+    if planOk
+        hdrSub = dlSheetHeaderSub(plan, sh.targetType, missing.Count(), video)
+        if hdrSub <> "" then inner.appendChild(uiLabel(hdrSub, tx, y + 77, tw, 28, 12, "regular", "0x8F92A3FF", "left"))
+    end if
+    y = y + 112 + 24
+    if sh.done <> ""
+        ' the done banner + the Done button replace
+        ' the rest of the sheet
+        inner.appendChild(uiRound(SX, y, SW, 76, 24, thAlpha(m.theme.accent, "1F")))
+        inner.appendChild(uiRing(SX, y, SW, 76, 24, 2, thAlpha(m.theme.accent, "59")))
+        inner.appendChild(uiIcon("check_circle", SX + 24, y + 18, 40, m.theme.accent_light))
+        inner.appendChild(uiParagraph(sh.done, SX + 84, y + 14, SW - 108, 13, 16.5, 2, "regular", "0xFFFFFFFF"))
+        y = y + 76 + 24
+        y = dtSendButton(inner, row, "Done", true, true, y, "close")
+        row = row + 1
+        sh.maxScroll = 0
+        dtApplySheetFocus()
+        return
+    end if
+    if sh.devices.Count() > 0
+        inner.appendChild(uiLabel(dtTracked("SEND TO"), SX, y, SW, 27, 11, "bold", "0x8F92A3FF", "left"))
+        y = y + 27 + 24
+        for each dv in sh.devices
+            on = (dv.deviceId = sh.deviceId)
+            if on then inner.appendChild(uiRound(SX, y, SW, 100, 24, thAlpha(m.theme.accent, "12")))
+            ringC = "0xFFFFFF12"
+            if on then ringC = m.theme.accent
+            inner.appendChild(uiRing(SX, y, SW, 100, 24, 2, ringC))
+            wash = uiRound(SX, y, SW, 100, 24, "0xFFFFFFFF")
+            wash.opacity = 0.0
+            inner.appendChild(wash)
+            icoC = "0x8F92A3FF"
+            if on then icoC = m.theme.accent_light
+            inner.appendChild(uiIcon("phone_android", SX + 20, y + 26, 48, icoC))
+            dName = dv.deviceName
+            if dName = "" then dName = "Phone"
+            inner.appendChild(uiLabel(dName, SX + 88, y + 20, 560, 34, 14, "semibold", "0xFFFFFFFF", "left"))
+            dMeta = ""
+            if dv.limitBytes > 0&
+                dMeta = dlBytes(dv.usedBytes) + " of " + dlBytes(dv.limitBytes)
+            else
+                dMeta = dlBytes(dv.usedBytes) + " used"
+            end if
+            if dv.lastSeen <> ""
+                nowSec = 0&
+                dtNow = CreateObject("roDateTime")
+                nowSec = dtNow.asSeconds()
+                dMeta = dMeta + " · seen " + dlSeenAgo(dv.lastSeen, nowSec)
+            end if
+            inner.appendChild(uiLabel(dMeta, SX + 88, y + 56, 700, 28, 12, "regular", "0x8F92A3FF", "left"))
+            m.sheetItems.Push({ id: "device", x: SX, y: y, w: SW, h: 100, row: row, paint: "chip", focusBg: wash, deviceId: dv.deviceId })
+            row = row + 1
+            y = y + 100 + 24
+        end for
+    end if
+    if sh.plan = invalid
+        if sh.loadError <> ""
+            inner.appendChild(uiLabel(sh.loadError, SX, y, SW, 33, 13, "regular", "0xFDA4AFFF", "left"))
+        else
+            inner.appendChild(uiLabel("Loading…", SX, y, SW, 33, 13, "regular", "0x8F92A3FF", "left"))
+        end if
+        y = y + 33 + 24
+        y = dtSendButton(inner, row, "Close", false, true, y, "close")
+        row = row + 1
+        sh.maxScroll = 0
+        dtApplySheetFocus()
+        return
+    end if
+    if not planOk or plan.items.Count() = 0
+        inner.appendChild(uiParagraph("Nothing here can be downloaded yet: the server has no file for it.", SX, y, SW, 13, 16.5, 2, "regular", "0x8F92A3FF"))
+        y = y + 66 + 24
+        y = dtSendButton(inner, row, "Close", false, true, y, "close")
+        row = row + 1
+        sh.maxScroll = 0
+        dtApplySheetFocus()
+        return
+    end if
+    ' the quality rows: the radio, the label (the
+    ' quality tag when the server sends none), the sub
+    ' line, and this quality's bytes for the missing set
+    for each q in plan.qualities
+        on = (q.id = sh.quality)
+        if on then inner.appendChild(uiRound(SX, y, SW, 104, 24, thAlpha(m.theme.accent, "12")))
+        ringC = "0xFFFFFF12"
+        if on then ringC = m.theme.accent
+        inner.appendChild(uiRing(SX, y, SW, 104, 24, 2, ringC))
+        wash = uiRound(SX, y, SW, 104, 24, "0xFFFFFFFF")
+        wash.opacity = 0.0
+        inner.appendChild(wash)
+        if on
+            inner.appendChild(uiRound(SX + 20, y + 34, 36, 36, 18, m.theme.accent))
+            inner.appendChild(uiRound(SX + 30, y + 44, 16, 16, 8, m.theme.card))
+        else
+            inner.appendChild(uiRing(SX + 20, y + 34, 36, 36, 18, 4, "0xFFFFFF24"))
+        end if
+        qLabel = q.label
+        if qLabel = "" then qLabel = dlQualityTag(q.id)
+        inner.appendChild(uiLabel(qLabel, SX + 76, y + 20, 460, 34, 14, "semibold", "0xFFFFFFFF", "left"))
+        if q.sub <> "" then inner.appendChild(uiLabel(q.sub, SX + 76, y + 56, 460, 28, 12, "regular", "0x8F92A3FF", "left"))
+        if missing.Count() > 0
+            qb = dlPlanBytesFor(plan, q.id, missing)
+            if qb > 0& then inner.appendChild(uiLabel(dlBytes(qb), RX - 320, y + 36, 300, 30, 12.5, "regular", "0x8F92A3FF", "right"))
+        end if
+        m.sheetItems.Push({ id: "quality", x: SX, y: y, w: SW, h: 104, row: row, paint: "chip", focusBg: wash, qualityId: q.id })
+        row = row + 1
+        y = y + 104 + 24
+    end for
+    if plan.conversionOff
+        inner.appendChild(uiLabel("Only the original is offered: smaller copies are turned off for this profile.", SX, y, SW, 29, 12, "regular", "0x8F92A3FF", "left"))
+        y = y + 29 + 24
+    end if
+    rt = dlRuleTypeFor(sh.targetType)
+    if rt <> ""
+        inner.appendChild(uiLabel(dtTracked("SMART DOWNLOAD"), SX, y, SW, 27, 11, "bold", "0x8F92A3FF", "left"))
+        y = y + 27 + 24
+        kWash = uiRound(SX, y, SW, 80, 20, "0xFFFFFFFF")
+        kWash.opacity = 0.0
+        inner.appendChild(kWash)
+        inner.appendChild(uiLabel("Keep the next " + iplIntStr(sh.keepNext) + " unwatched ready", SX + 4, y + 12, 630, 32, 13.5, "regular", "0xFFFFFFFF", "left"))
+        inner.appendChild(uiLabel("As you watch, the next ones download on their own.", SX + 4, y + 46, 630, 27, 11.5, "regular", "0x8F92A3FF", "left"))
+        dtSendSwitch(inner, SX + SW - 108, y + 8, sh.keepOn)
+        m.sheetItems.Push({ id: "keeptoggle", x: SX, y: y, w: SW, h: 80, row: row, paint: "wash", focusBg: kWash })
+        row = row + 1
+        y = y + 80 + 24
+        if sh.keepOn
+            cx = SX + 4
+            for each n in [1, 3, 5]
+                pw = uiTextWidth(iplIntStr(n), 12, "semibold") + 48
+                on = (n = sh.keepNext)
+                bgC = "0x1C1C27FF"
+                tc = "0x8F92A3FF"
+                if on
+                    bgC = thAlpha(m.theme.accent, "26")
+                    tc = m.theme.accent_light
+                end if
+                inner.appendChild(uiRound(cx, y, pw, 48, 24, bgC))
+                cWash = uiRound(cx, y, pw, 48, 24, "0xFFFFFFFF")
+                cWash.opacity = 0.0
+                inner.appendChild(cWash)
+                inner.appendChild(uiLabel(iplIntStr(n), cx, y + 9, pw, 30, 12, "semibold", tc, "center"))
+                m.sheetItems.Push({ id: "keepn", x: cx, y: y, w: pw, h: 48, row: row, paint: "chip", focusBg: cWash, n: n })
+                cx = cx + pw + 12
+            end for
+            row = row + 1
+            y = y + 48 + 24
+        end if
+        dWash = uiRound(SX, y, SW, 80, 20, "0xFFFFFFFF")
+        dWash.opacity = 0.0
+        inner.appendChild(dWash)
+        inner.appendChild(uiLabel("Delete an episode once it's watched", SX + 4, y + 24, 630, 32, 13.5, "regular", "0xFFFFFFFF", "left"))
+        dtSendSwitch(inner, SX + SW - 108, y + 8, sh.deleteWatched)
+        m.sheetItems.Push({ id: "delwatch", x: SX, y: y, w: SW, h: 80, row: row, paint: "wash", focusBg: dWash })
+        row = row + 1
+        y = y + 80 + 24
+    end if
+    if video
+        inner.appendChild(uiIcon("subtitles", SX, y, 32, "0x8F92A3FF"))
+        inner.appendChild(uiLabel("Subtitles and chapter marks come along", SX + 40, y + 2, 700, 30, 12.5, "regular", "0x8F92A3FF", "left"))
+        y = y + 32 + 24
+    end if
+    need = 0&
+    if missing.Count() > 0 and dlPlanQuality(plan, sh.quality) <> invalid
+        need = dlPlanBytesFor(plan, sh.quality, missing)
+        inputs = dlFitInputs(plan, dtSendDeviceFor(sh.deviceId))
+        fit = dlFitCheck(need, inputs.used, inputs.limit, inputs.free)
+        fitColor = "0x8F92A3FF"
+        if not fit.fits then fitColor = "0xFFB547FF"
+        inner.appendChild(uiParagraph(dlFitLine(fit, need, inputs.limit), SX, y, SW, 12.5, 16, 3, "regular", fitColor))
+        y = y + 92 + 24
+    end if
+    pLabel = dtSendPrimaryLabel(missing.Count(), need, video)
+    y = dtSendButton(inner, row, pLabel, true, dtSendPrimaryEnabled(missing.Count()), y, "send")
+    row = row + 1
+    y = y + 24
+    y = dtSendButton(inner, row, "Close", false, true, y, "close")
+    row = row + 1
+    sh.maxScroll = y - 1080 + 36
+    if sh.maxScroll < 0 then sh.maxScroll = 0
+    if sh.scrollY > sh.maxScroll then sh.scrollY = sh.maxScroll
+    if m.sheetIdx >= m.sheetItems.Count() then m.sheetIdx = m.sheetItems.Count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    dtApplySheetFocus()
+end sub
+
+' DownloadSheet's primary button, send side (the
+' DownloadsScreen sheet's sheetPrimaryLabel).
+function dtSendPrimaryLabel(missingCount as integer, need as longinteger, video as boolean) as string
+    sh = m.sheet
+    rt = dlRuleTypeFor(sh.targetType)
+    wanted = dlRuleWanted(rt, sh.keepOn, sh.deleteWatched, sh.follow)
+    changed = dlRuleChanged(sh.existingRule, rt, wanted, sh.quality, sh.keepOn, sh.keepNext, sh.deleteWatched, sh.follow)
+    if missingCount = 0 and changed
+        if wanted then return "Save smart downloads"
+        return "Turn off smart downloads"
+    end if
+    if missingCount = 0 then return "Already on the phone"
+    out = "Send it"
+    if missingCount > 1
+        out = "Send " + iplIntStr(missingCount) + " " + dlGroupNoun(sh.targetType, missingCount, video)
+    end if
+    if need > 0& then out = out + " · " + dlBytes(need)
+    return out
+end function
+
+function dtSendPrimaryEnabled(missingCount as integer) as boolean
+    sh = m.sheet
+    if sh.busy then return false
+    if missingCount > 0 then return true
+    rt = dlRuleTypeFor(sh.targetType)
+    wanted = dlRuleWanted(rt, sh.keepOn, sh.deleteWatched, sh.follow)
+    return dlRuleChanged(sh.existingRule, rt, wanted, sh.quality, sh.keepOn, sh.keepNext, sh.deleteWatched, sh.follow)
+end function
+
+sub dtActivateSendItem(item as object)
+    sh = m.sheet
+    if item.id = "close"
+        dtCloseSheet()
+    else if item.id = "device"
+        if item.deviceId <> sh.deviceId
+            sh.deviceId = item.deviceId
+            sh.plan = invalid
+            sh.loadError = ""
+            dtFireSendPlan()
+        end if
+        dtBuildSheet()
+    else if item.id = "quality"
+        sh.quality = item.qualityId
+        m.sendQualityMemory = item.qualityId
+        dtBuildSheet()
+    else if item.id = "keeptoggle"
+        sh.keepOn = not sh.keepOn
+        dtBuildSheet()
+    else if item.id = "keepn"
+        sh.keepNext = item.n
+        dtBuildSheet()
+    else if item.id = "delwatch"
+        sh.deleteWatched = not sh.deleteWatched
+        dtBuildSheet()
+    else if item.id = "send"
+        dtSendPhoneSend()
+    end if
+end sub
+
+' The primary action: save / delete the rule first
+' when it changed, then the wish when anything is
+' missing; the done message joins the two notes.
+sub dtSendPhoneSend()
+    sh = m.sheet
+    if sh.busy or sh.plan = invalid then return
+    missing = dlPlanMissing(sh.plan)
+    rt = dlRuleTypeFor(sh.targetType)
+    wanted = dlRuleWanted(rt, sh.keepOn, sh.deleteWatched, sh.follow)
+    changed = dlRuleChanged(sh.existingRule, rt, wanted, sh.quality, sh.keepOn, sh.keepNext, sh.deleteWatched, sh.follow)
+    if missing.Count() = 0 and not changed then return
+    sh.busy = true
+    sh.ruleNote = ""
+    sh.pendingWish = missing.Count() > 0
+    if changed and not wanted
+        rid = ""
+        if sh.existingRule <> invalid then rid = sh.existingRule.ruleId
+        if rid <> ""
+            fireApi("sendruledelete", "delete", "/api/player/offline/rules/" + rid, "")
+            dtBuildSheet()
+            return
+        end if
+        ' a rule with no id deletes nothing — fall
+        ' through to the wish
+    else if changed
+        keep = 0
+        if rt = "show" and sh.keepOn then keep = sh.keepNext
+        fireApi("sendrulesave", "post", "/api/player/offline/rules", dlRuleBody(sh.deviceId, rt, dlRuleIdFor(sh.targetType, sh.targetId), sh.quality, keep, sh.deleteWatched, sh.follow))
+        dtBuildSheet()
+        return
+    end if
+    if sh.pendingWish
+        dtFireSendWish()
+    else
+        dtFinishSend()
+    end if
+    dtBuildSheet()
+end sub
+
+sub dtSettleSendRuleSave(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "sendphone" then return
+    if outcome = "success"
+        sh.ruleNote = "Smart downloads on"
+    else
+        sh.ruleNote = "Smart downloads didn't save: " + dlServerMessage(m.lastHttpCode, invalid, m.lastResponseBody)
+    end if
+    dtProceedSend()
+end sub
+
+sub dtSettleSendRuleDelete(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "sendphone" then return
+    ' saveRule's delete path answers "Smart downloads
+    ' off" whether the delete landed or not
+    sh.ruleNote = "Smart downloads off"
+    dtProceedSend()
+end sub
+
+sub dtProceedSend()
+    sh = m.sheet
+    if sh.pendingWish
+        dtFireSendWish()
+    else
+        dtFinishSend()
+    end if
+    dtBuildSheet()
+end sub
+
+sub dtFinishSend()
+    sh = m.sheet
+    sh.busy = false
+    sh.done = sh.ruleNote
+end sub
+
+sub dtFireSendWish()
+    sh = m.sheet
+    fireApi("sendwish", "post", "/api/player/offline/wishes", dlWishBody(sh.deviceId, "add", sh.targetType, sh.targetId, sh.quality))
+end sub
+
+sub dtSettleSendWish(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "sendphone" then return
+    sh.busy = false
+    if outcome = "success"
+        dev = dtSendDeviceFor(sh.deviceId)
+        dName = "the phone"
+        if dev <> invalid and dev.deviceName <> "" then dName = dev.deviceName
+        doneText = dlSheetDoneNote(dName)
+        if sh.ruleNote <> "" then doneText = doneText + " " + sh.ruleNote
+        sh.done = doneText
+    else
+        sh.done = "Didn't send: " + dlServerMessage(m.lastHttpCode, invalid, m.lastResponseBody)
+    end if
+    m.sheetIdx = 0
+    dtBuildSheet()
+end sub
+
+' ------------------------------------------------------------ Send to…
+
+' ShareSheet (Social.kt:688): on TV a centred Dialog,
+' not a sheet — 720 dp wide at most, r 28 dp, the
+' vertical gradient (drawn here as its midpoint
+' solid: the port's gradient posters tint a single
+' colour, so a two-stop gradient cannot be drawn —
+' DIVERGENCE), a white-10% ring, 22 dp / 18 dp
+' padding, its content scrolling past 640 dp. The
+' header (artwork, "Send" eyebrow, title, subtitle,
+' the close circle), the "To" people row (multi-pick,
+' avatar rings and check badges), the note field
+' (hidden when the social home reads capped), the
+' reaction tray, the error line, and the pill send
+' button whose label names the picks. Success reads
+' "Sent…", notes who was skipped, and dismisses
+' itself after 1300 ms (2600 with a skipped note).
+
+' The menu item the sheet sends: an episode rides
+' under its show; a movie stands alone; a show hero
+' stands alone too, with no subtitle (Android's show
+' item, TvCinemaDetailScreens.kt:1088 — "show" is in
+' SHAREABLE_KINDS, so its Send to… row must work).
+function dtShareItem() as dynamic
+    d = m.detail
+    if m.view = "season"
+        ep = focusedEpisode()
+        s = currentSeason()
+        if ep = invalid or s = invalid then return invalid
+        art = hmShowPoster(m.baseUrl, d.id)
+        return { itemType: "episode", itemId: ep.idStr, title: epTitle(ep), subtitle: d.title + " · S" + iplIntStr(s.seasonNumber) + "E" + iplIntStr(ep.episodeNumber), artwork: art, shareArtwork: shShareArtwork(art, m.baseUrl), parentId: d.idStr }
+    end if
+    if m.top.kind = "show"
+        art = hmShowPoster(m.baseUrl, d.id)
+        return { itemType: "show", itemId: m.top.itemId, title: d.title, subtitle: "", artwork: art, shareArtwork: shShareArtwork(art, m.baseUrl), parentId: "" }
+    end if
+    if m.top.kind <> "movie" then return invalid
+    sub_ = ""
+    if d.year > 0 then sub_ = iplIntStr(d.year)
+    art = hmMoviePoster(m.baseUrl, d.id)
+    return { itemType: "movie", itemId: m.top.itemId, title: d.title, subtitle: sub_, artwork: art, shareArtwork: shShareArtwork(art, m.baseUrl), parentId: "" }
+end function
+
+sub dtOpenShare()
+    item = dtShareItem()
+    if item = invalid then return
+    dtOpenSheet({ kind: "share", dialog: true, item: item, people: invalid, picked: [], note: "", emojiId: "", capped: m.socialCapped, sending: false, doneText: "", skippedNote: "", error: "", trayExpanded: false, scrollY: 0, viewH: 1024, maxScroll: 0, inner: invalid, kbField: "sharenote", kbTitleText: "Say why (optional)", kbHintText: "Say why (optional)" })
+    fireApi("sharepeople", "get", "/api/player/social/people", "")
+end sub
+
+' A share control's focus identity: its id, plus the
+' person / emoji id when it carries one. Indices
+' shift when the people fetch lands (the loading
+' layout has no person chips); identities do not.
+function dtShareItemKey(it as object) as string
+    if it.id = "person" and it.DoesExist("personId") then return "person:" + iplIntStr(it.personId)
+    if it.id = "emoji" and it.DoesExist("emojiId") then return "emoji:" + it.emojiId
+    return it.id
+end function
+
+sub dtSettleSharePeople(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "share" then return
+    focusKey = ""
+    if m.sheetItems <> invalid and m.sheetIdx >= 0 and m.sheetIdx < m.sheetItems.Count()
+        focusKey = dtShareItemKey(m.sheetItems[m.sheetIdx])
+    end if
+    if outcome = "success" and data <> invalid
+        parsed = shParsePeople(data)
+        if parsed <> invalid then sh.people = parsed
+    end if
+    ' Android resolves people to the empty list on any
+    ' failure (Social.kt:709: (result as? Success)?.data
+    ' .orEmpty()): the sheet then reads its "nobody else
+    ' on this server yet" empty state
+    if sh.people = invalid then sh.people = []
+    dtBuildSheet()
+    ' focus follows the control it was on, by identity
+    ' (dtRebuildMore's by-id pattern), not by index
+    if focusKey <> ""
+        found = false
+        for i = 0 to m.sheetItems.Count() - 1
+            if not found and dtShareItemKey(m.sheetItems[i]) = focusKey
+                m.sheetIdx = i
+                found = true
+            end if
+        end for
+        if found then dtApplySheetFocus()
+    end if
+end sub
+
+sub dtSettleShareSend(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "share" then return
+    sh.sending = false
+    if outcome = "success" and data <> invalid
+        res = shSendResult(data)
+        sh.doneText = shSentText(res.to)
+        sh.skippedNote = shSkippedNote(res.skipped)
+        dtBuildSheet()
+        if sh.skippedNote <> ""
+            dtArmFlowTimer(2.6)
+        else
+            dtArmFlowTimer(1.3)
+        end if
+    else
+        msg = dtErrText()
+        if msg = "" then msg = "Couldn't send it."
+        sh.error = msg
+        dtBuildSheet()
+    end if
+end sub
+
+function dtSharePickedNames() as object
+    sh = m.sheet
+    if sh.people = invalid then return []
+    return shPickedNames(sh.people, sh.picked)
+end function
+
+function dtShareContentH(sh as object) as integer
+    h = 220 + 204
+    if not sh.capped then h = h + 144
+    trayH = 120
+    if sh.trayExpanded then trayH = 344
+    h = h + 64 + trayH
+    if sh.error <> "" then h = h + 54
+    h = h + 136
+    if sh.skippedNote <> "" then h = h + 54
+    return h + 36
+end function
+
+sub dtBuildShareSheet()
+    sh = m.sheet
+    cardW = 1440
+    contentH = dtShareContentH(sh)
+    cardH = contentH
+    if cardH > 1024 then cardH = 1024
+    card = dtDialogCard(cardW, cardH, "0x0000008C")
+    card.appendChild(uiRound(0, 0, cardW, cardH, 56, "0x16161FFF"))
+    card.appendChild(uiRing(0, 0, cardW, cardH, 56, 2, "0xFFFFFF1A"))
+    clip = uiGroup(0, 0)
+    clip.clippingRect = [0, 0, cardW, cardH]
+    inner = uiGroup(0, -sh.scrollY)
+    clip.appendChild(inner)
+    card.appendChild(clip)
+    sh.inner = inner
+    sh.viewH = cardH
+    m.sheetItems = []
+    row = 0
+    ' the header: artwork 52x74 dp r 10 dp over the
+    ' white-6% box, the eyebrow / title / subtitle
+    ' column, the close circle
+    art = uiArt(sh.item.artwork, 44, 36, 104, 148, 20, "0xFFFFFF0F")
+    inner.appendChild(art.group)
+    inner.appendChild(uiLabel(dtTracked("Send"), 172, 36, 900, 30, 12, "semibold", "0x9AA0AAFF", "left"))
+    titleLines = dtWrapCount(sh.item.title, 20, "extrabold", 1108)
+    if titleLines < 1 then titleLines = 1
+    if titleLines > 2 then titleLines = 2
+    inner.appendChild(uiParagraph(sh.item.title, 172, 70, 1108, 20, 24, 2, "extrabold", "0xFFFFFFFF"))
+    if sh.item.subtitle <> ""
+        inner.appendChild(uiLabel(sh.item.subtitle, 172, 70 + titleLines * 48 + 4, 1108, 32, 13, "regular", "0xB3B3B3FF", "left"))
+    end if
+    closeG = uiGroup(cardW - 44 - 72, 36)
+    closeBg = uiRound(0, 0, 72, 72, 36, "0xFFFFFF14")
+    closeG.appendChild(closeBg)
+    closeWash = uiRound(0, 0, 72, 72, 36, "0xFFFFFFFF")
+    closeWash.opacity = 0.0
+    closeG.appendChild(closeWash)
+    closeG.appendChild(uiIcon("close", 18, 18, 36, "0xFFFFFFFF"))
+    inner.appendChild(closeG)
+    m.sheetItems.Push({ id: "shareclose", x: cardW - 44 - 72, y: 36, w: 72, h: 72, row: row, paint: "wash", focusBg: closeWash })
+    row = row + 1
+    ' "To": the people row
+    inner.appendChild(uiLabel(dtTracked("To"), 44, 220, 900, 30, 12, "semibold", "0x9AA0AAFF", "left"))
+    peopleY = 256
+    if sh.people = invalid
+        inner.appendChild(uiLabel("Loading…", 44, peopleY + 60, 1200, 40, 14, "regular", m.theme.accent_light, "left"))
+    else if sh.people.Count() = 0
+        inner.appendChild(uiParagraph("There's nobody else on this server yet. Add a profile for someone and you can send them things.", 44, peopleY + 20, 1352, 14, 18, 3, "regular", "0xB3B3B3FF"))
+    else
+        cx = 44
+        for each p in sh.people
+            picked = false
+            for each pid in sh.picked
+                if pid = p.id then picked = true
+            end for
+            avX = cx + 10
+            if picked then inner.appendChild(uiRing(avX - 5, peopleY - 5, 134, 134, 64, 5, m.theme.accent_light))
+            pColor = shPersonColor(p.color, p.id)
+            if p.hasAvatar
+                pav = uiArt(hmResolveArtwork(m.baseUrl, p.avatarUrl), avX, peopleY, 124, 124, 62, pColor)
+                inner.appendChild(pav.group)
+            else
+                inner.appendChild(uiRound(avX, peopleY, 124, 124, 62, pColor))
+                inner.appendChild(uiLabel(ucase(shPersonInitial(p.name)), avX, peopleY, 124, 124, 24, "bold", "0xFFFFFFFF", "center"))
+            end if
+            if picked
+                inner.appendChild(uiRound(avX + 86, peopleY + 86, 44, 44, 22, m.theme.accent_light))
+                inner.appendChild(uiIcon("check", avX + 96, peopleY + 96, 24, m.theme.on_accent))
+            end if
+            focusRing = uiRing(avX - 5, peopleY - 5, 134, 134, 64, 4, "0xFFFFFFFF")
+            focusRing.visible = false
+            inner.appendChild(focusRing)
+            nameC = "0xB3B3B3FF"
+            nameW = "medium"
+            if picked
+                nameC = "0xFFFFFFFF"
+                nameW = "bold"
+            end if
+            inner.appendChild(uiLabel(shPersonName(p), cx, peopleY + 132, 144, 30, 12, nameW, nameC, "center"))
+            m.sheetItems.Push({ id: "person", x: cx, y: peopleY, w: 144, h: 162, row: row, paint: "ring", ring: focusRing, personId: p.id })
+            cx = cx + 172
+        end for
+    end if
+    row = row + 1
+    y = 424
+    ' the note field (hidden when the home is capped)
+    if not sh.capped
+        y = y + 28
+        noteRing = invalid
+        boxG = uiGroup(44, y)
+        boxG.appendChild(uiRound(0, 0, 1352, 116, 32, "0xFFFFFF0F"))
+        noteRing = uiRing(0, 0, 1352, 116, 32, 2, "0xFFFFFF1A")
+        boxG.appendChild(noteRing)
+        noteShow = sh.note
+        noteC = "0xFFFFFFFF"
+        if noteShow = ""
+            noteShow = "Say why (optional)"
+            noteC = "0x9AA0AAFF"
+        end if
+        boxG.appendChild(uiParagraph(noteShow, 28, 24, 1296, 15, 20, 3, "regular", noteC))
+        if len(sh.note) > 200
+            boxG.appendChild(uiLabel(iplIntStr(280 - len(sh.note)), 1172, 76, 152, 26, 11, "regular", "0x9AA0AAFF", "right"))
+        end if
+        inner.appendChild(boxG)
+        m.sheetItems.Push({ id: "sharenote", x: 44, y: y, w: 1352, h: 116, row: row, paint: "field", ring: noteRing, ringRest: "0xFFFFFF1A" })
+        row = row + 1
+        y = y + 116
+    end if
+    ' the reaction tray
+    y = y + 28
+    inner.appendChild(uiLabel(dtTracked("Add a reaction"), 44, y, 900, 30, 12, "semibold", "0x9AA0AAFF", "left"))
+    y = y + 36
+    trayH = 120
+    if sh.trayExpanded then trayH = 344
+    capW = 754
+    inner.appendChild(uiRound(44, y, capW, trayH, 56, "0x191924F5"))
+    inner.appendChild(uiRing(44, y, capW, trayH, 56, 2, "0xFFFFFF24"))
+    quick = shQuickEmojis()
+    ex = 44 + 20
+    for i = 0 to quick.Count() - 1
+        e = quick[i]
+        sel = (sh.emojiId = e.id)
+        bgC = "0x00000000"
+        if sel then bgC = thAlpha(m.theme.accent, "47")
+        ebg = uiRound(ex, y + 8, 104, 104, 52, bgC)
+        inner.appendChild(ebg)
+        if sel then inner.appendChild(uiRing(ex, y + 8, 104, 104, 52, 4, m.theme.accent_light))
+        eg = CreateObject("roSGNode", "Label")
+        eg.translation = [ex, y + 8]
+        eg.width = 104
+        eg.height = 104
+        eg.horizAlign = "center"
+        eg.vertAlign = "center"
+        eg.font = "font:LargeBoldSystemFont"
+        eg.color = "0xFFFFFFFF"
+        eg.text = e.char
+        inner.appendChild(eg)
+        m.sheetItems.Push({ id: "emoji", x: ex, y: y + 8, w: 104, h: 104, row: row, paint: "ring", bg: ebg, bgRest: bgC, bgFocus: "0xFFFFFF29", emojiId: e.id })
+        ex = ex + 108
+    end for
+    togX = 44 + 20 + 6 * 108 + 8
+    togBgC = "0xFFFFFF1A"
+    if sh.trayExpanded then togBgC = "0xFFFFFF33"
+    togBg = uiRound(togX, y + 29, 62, 62, 31, togBgC)
+    inner.appendChild(togBg)
+    togIcon = "add"
+    if sh.trayExpanded then togIcon = "close"
+    inner.appendChild(uiIcon(togIcon, togX + 17, y + 46, 28, "0xFFFFFFFF"))
+    m.sheetItems.Push({ id: "emojimore", x: togX, y: y + 29, w: 62, h: 62, row: row, paint: "ring", bg: togBg, bgRest: togBgC, bgFocus: "0xFFFFFF29" })
+    row = row + 1
+    if sh.trayExpanded
+        all = shEmojis()
+        for i = 6 to all.Count() - 1
+            e = all[i]
+            rowI = (i - 6) \ 6
+            colI = (i - 6) mod 6
+            exx = 44 + 55 + colI * 108
+            eyy = y + 128 + rowI * 108
+            sel = (sh.emojiId = e.id)
+            bgC = "0x00000000"
+            if sel then bgC = thAlpha(m.theme.accent, "47")
+            ebg = uiRound(exx, eyy, 104, 104, 52, bgC)
+            inner.appendChild(ebg)
+            if sel then inner.appendChild(uiRing(exx, eyy, 104, 104, 52, 4, m.theme.accent_light))
+            eg = CreateObject("roSGNode", "Label")
+            eg.translation = [exx, eyy]
+            eg.width = 104
+            eg.height = 104
+            eg.horizAlign = "center"
+            eg.vertAlign = "center"
+            eg.font = "font:LargeBoldSystemFont"
+            eg.color = "0xFFFFFFFF"
+            eg.text = e.char
+            inner.appendChild(eg)
+            m.sheetItems.Push({ id: "emoji", x: exx, y: eyy, w: 104, h: 104, row: row + rowI, paint: "ring", bg: ebg, bgRest: bgC, bgFocus: "0xFFFFFF29", emojiId: e.id })
+        end for
+        row = row + 2
+    end if
+    y = y + trayH
+    ' the error line
+    if sh.error <> ""
+        y = y + 20
+        inner.appendChild(uiLabel(sh.error, 44, y, 1352, 34, 13, "regular", "0xEF4444FF", "left"))
+        y = y + 34
+    end if
+    ' the send button: a pill, the accent gradient
+    ' (a solid accent here — DIVERGENCE, as the card)
+    ' at 0.35 alpha while it cannot be pressed; the
+    ' done state rides the success colour with the
+    ' picked emoji or a check
+    y = y + 28
+    btnLabel = shSendButtonLabel(dtSharePickedNames(), sh.doneText)
+    canSend = (sh.picked.Count() > 0 and not sh.sending and sh.doneText = "")
+    btnG = uiGroup(44, y)
+    if not canSend and sh.doneText = "" then btnG.opacity = 0.35
+    bgC = m.theme.accent
+    if sh.doneText <> "" then bgC = "0x4ADE80FF"
+    btnBg = uiRound(0, 0, 1352, 108, 54, bgC)
+    btnG.appendChild(btnBg)
+    labW = uiTextWidth(btnLabel, 16, "extrabold")
+    pairW = 36 + 16 + labW
+    pairX = int((1352 - pairW) / 2)
+    btnIcon = invalid
+    if sh.doneText <> "" and sh.emojiId <> ""
+        eg2 = CreateObject("roSGNode", "Label")
+        eg2.translation = [pairX - 10, 26]
+        eg2.width = 56
+        eg2.height = 56
+        eg2.horizAlign = "center"
+        eg2.vertAlign = "center"
+        eg2.font = "font:LargeBoldSystemFont"
+        eg2.color = "0xFFFFFFFF"
+        eg2.text = shEmojiChar(sh.emojiId)
+        btnG.appendChild(eg2)
+    else
+        iconName = "send"
+        if sh.doneText <> "" then iconName = "check"
+        btnIcon = uiIcon(iconName, pairX, 36, 36, m.theme.on_accent)
+        btnG.appendChild(btnIcon)
+    end if
+    btnLab = uiLabel(btnLabel, pairX + 52, 0, labW + 40, 108, 16, "extrabold", m.theme.on_accent, "left")
+    btnG.appendChild(btnLab)
+    inner.appendChild(btnG)
+    sendItem = { id: "sharesend", x: 44, y: y, w: 1352, h: 108, row: row, paint: "fill", bg: btnBg, bgRest: bgC, texts: [{ n: btnLab, rest: m.theme.on_accent }] }
+    if btnIcon <> invalid
+        sendItem.icon = btnIcon
+        sendItem.iconRest = m.theme.on_accent
+    end if
+    m.sheetItems.Push(sendItem)
+    row = row + 1
+    y = y + 108
+    if sh.skippedNote <> ""
+        y = y + 20
+        inner.appendChild(uiLabel(sh.skippedNote, 44, y, 1352, 34, 13, "regular", "0xFBBF24FF", "center"))
+        y = y + 34
+    end if
+    sh.maxScroll = contentH - cardH
+    if sh.maxScroll < 0 then sh.maxScroll = 0
+    if sh.scrollY > sh.maxScroll then sh.scrollY = sh.maxScroll
+    if m.sheetIdx >= m.sheetItems.Count() then m.sheetIdx = m.sheetItems.Count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    dtApplySheetFocus()
+end sub
+
+sub dtActivateShareItem(item as object)
+    sh = m.sheet
+    if item.id = "shareclose"
+        dtCloseSheet()
+    else if item.id = "person"
+        at = -1
+        for i = 0 to sh.picked.Count() - 1
+            if sh.picked[i] = item.personId then at = i
+        end for
+        if at >= 0
+            sh.picked.Delete(at)
+        else
+            sh.picked.Push(item.personId)
+        end if
+        dtBuildSheet()
+    else if item.id = "sharenote"
+        dtOpenKeyboard()
+    else if item.id = "emoji"
+        if sh.emojiId = item.emojiId
+            sh.emojiId = ""
+        else
+            sh.emojiId = item.emojiId
+        end if
+        dtBuildSheet()
+    else if item.id = "emojimore"
+        sh.trayExpanded = not sh.trayExpanded
+        dtBuildSheet()
+    else if item.id = "sharesend"
+        if sh.sending or sh.doneText <> "" or sh.picked.Count() = 0 then return
+        sh.sending = true
+        sh.error = ""
+        dtBuildSheet()
+        sendItem = { itemType: sh.item.itemType, itemId: sh.item.itemId, title: sh.item.title, subtitle: sh.item.subtitle, artwork: sh.item.shareArtwork, parentId: sh.item.parentId }
+        fireApi("sharesend", "post", "/api/player/social/send", shSendBody(sh.picked, sendItem, sh.note, sh.emojiId))
+    end if
+end sub
+
+' ------------------------------------------------------------ Info
+
+' ItemInfoSheet (ItemInfoSheet.kt): a 520 dp sheet —
+' the header (52 dp artwork box, the title and
+' subtitle, the watched pill), a divider, then the
+' server's sections in a scrolling column: tracked
+' uppercase titles in AccentLight, rows with a fixed
+' 140 dp label column. On TV every row is focusable
+' and the first row takes focus; the port paints the
+' same walk with its sheet focus. DIVERGENCE: Roku
+' has no clipboard, so a copy row's tap does nothing
+' (Android copies the value and shows a check for
+' 1400 ms) — the copy icon still draws, and the row
+' still takes focus, as on TV. DIVERGENCE: the mono
+' rows ride the regular face (the port's fonts are
+' Roboto in four weights; there is no mono face).
+sub dtOpenInfo()
+    d = m.detail
+    sType = ""
+    sId = ""
+    watched = false
+    fbTitle = ""
+    fbSubtitle = ""
+    fbArtwork = ""
+    if m.view = "season"
+        ep = focusedEpisode()
+        s = currentSeason()
+        if ep = invalid or s = invalid then return
+        sType = "episode"
+        sId = ep.idStr
+        watched = vdIsEpWatched(ep, m.overrides)
+        fbTitle = epTitle(ep)
+        fbSubtitle = d.title + " · S" + iplIntStr(s.seasonNumber) + "E" + iplIntStr(ep.episodeNumber)
+        fbArtwork = hmShowPoster(m.baseUrl, d.id)
+    else if m.top.kind = "movie"
+        sType = "movie"
+        sId = m.top.itemId
+        watched = m.movieWatched
+        fbTitle = d.title
+        if d.year > 0 then fbSubtitle = iplIntStr(d.year)
+        fbArtwork = hmMoviePoster(m.baseUrl, d.id)
+    else
+        return
+    end if
+    dtOpenSheet({ kind: "info", serverType: sType, itemId: sId, phase: "loading", info: invalid, errorText: "", watched: watched, fbTitle: fbTitle, fbSubtitle: fbSubtitle, fbArtwork: fbArtwork, scrollY: 0, viewH: 920, maxScroll: 0, inner: invalid })
+    fireApi("info", "get", "/api/player/info/" + sType + "/" + sId, "")
+end sub
+
+sub dtSettleInfo(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "info" then return
+    if outcome = "success" and data <> invalid
+        parsed = vdInfoParse(data)
+        if parsed.present
+            sh.info = parsed
+            sh.phase = "ready"
+            ' on TV the first info row takes the
+            ' initial focus once the sections land
+            if parsed.sections.Count() > 0 then m.sheetIdx = 1
+            dtBuildSheet()
+            return
+        end if
+    end if
+    sh.phase = "failed"
+    sh.errorText = vdInfoErrorMessage(m.lastHttpCode, m.lastResponseBody)
+    dtBuildSheet()
+end sub
+
+sub dtBuildInfoSheet()
+    sh = m.sheet
+    panel = dtSheetPanel(1040)
+    info = sh.info
+    ready = (sh.phase = "ready" and info <> invalid)
+    ' the header: the artwork box (the info icon when
+    ' there is no art), the title / subtitle, the
+    ' watched pill at the row's end
+    panel.appendChild(uiRound(36, 8, 104, 104, 20, "0x1D2030FF"))
+    panel.appendChild(uiRing(36, 8, 104, 104, 20, 2, "0xFFFFFF1F"))
+    artUrl = sh.fbArtwork
+    if ready and info.hasArtwork then artUrl = hmResolveArtwork(m.baseUrl, info.artwork)
+    if ready and info.hasArtwork
+        art = uiArt(artUrl, 36, 8, 104, 104, 20, "0x1D2030FF")
+        panel.appendChild(art.group)
+    else if not ready
+        art = uiArt(artUrl, 36, 8, 104, 104, 20, "0x1D2030FF")
+        panel.appendChild(art.group)
+    else
+        panel.appendChild(uiIcon("info_outlined", 66, 38, 44, "0x9AA0AAFF"))
+    end if
+    titleText = sh.fbTitle
+    subText = sh.fbSubtitle
+    if ready
+        if info.title <> "" then titleText = info.title
+        if info.subtitle <> "" then subText = info.subtitle
+    end if
+    wLabel = "Mark Watched"
+    if sh.watched then wLabel = "Watched"
+    pillW = 26 + 32 + 12 + uiTextWidth(wLabel, 12.5, "semibold") + 26
+    pillX = 36 + 968 - pillW
+    panel.appendChild(uiParagraph(titleText, 164, 16, pillX - 164 - 24, 16, 20, 2, "bold", "0xFFFFFFFF"))
+    if subText <> "" then panel.appendChild(uiLabel(subText, 164, 72, pillX - 164 - 24, 30, 12.5, "regular", "0x9AA0AAFF", "left"))
+    pillBgC = "0xFFFFFF0F"
+    pillRingC = "0xFFFFFF40"
+    if sh.watched
+        pillBgC = thAlpha(m.theme.accent, "38")
+        pillRingC = m.theme.accent
+    end if
+    pillG = uiGroup(pillX, 31)
+    pillG.appendChild(uiRound(0, 0, pillW, 58, 29, pillBgC))
+    pillG.appendChild(uiRing(0, 0, pillW, 58, 29, 2, pillRingC))
+    pillWash = uiRound(0, 0, pillW, 58, 29, "0xFFFFFFFF")
+    pillWash.opacity = 0.0
+    pillG.appendChild(pillWash)
+    pillRing = uiRing(0, 0, pillW, 58, 29, 3, "0xFFFFFFFF")
+    pillRing.visible = false
+    pillG.appendChild(pillRing)
+    wIcon = "visibility"
+    if sh.watched then wIcon = "check_circle"
+    pillG.appendChild(uiIcon(wIcon, 26, 13, 32, "0xFFFFFFFF"))
+    pillG.appendChild(uiLabel(wLabel, 70, 0, pillW - 70, 58, 12.5, "semibold", "0xFFFFFFFF", "left"))
+    panel.appendChild(pillG)
+    m.sheetItems = [{ id: "infowatched", x: pillX, y: 31, w: pillW, h: 58, row: 0, paint: "chip", ring: pillRing, focusBg: pillWash }]
+    panel.appendChild(uiRect(36, 128, 968, 2, "0xFFFFFF14"))
+    clip = uiGroup(0, 144)
+    clip.clippingRect = [0, 0, 1040, 920]
+    inner = uiGroup(0, -sh.scrollY)
+    clip.appendChild(inner)
+    panel.appendChild(clip)
+    sh.inner = inner
+    y = 16
+    row = 1
+    if sh.phase = "loading"
+        inner.appendChild(uiLabel("Loading info…", 36, y + 8, 900, 34, 13.5, "regular", "0xB3B3B3FF", "left"))
+        y = y + 58
+    else if sh.phase = "failed"
+        inner.appendChild(uiParagraph("Couldn't load the info. " + sh.errorText, 36, y + 8, 968, 13.5, 17, 3, "regular", "0xB3B3B3FF"))
+        y = y + 8 + 3 * 41 + 16
+        rWash = uiRound(36, y, uiTextWidth("Try again", 13.5, "semibold") + 32, 44, 12, "0xFFFFFFFF")
+        rWash.opacity = 0.0
+        inner.appendChild(rWash)
+        inner.appendChild(uiLabel("Try again", 36, y, uiTextWidth("Try again", 13.5, "semibold") + 32, 44, 13.5, "semibold", m.theme.accent_light, "center"))
+        m.sheetItems.Push({ id: "inforetry", x: 36, y: y, w: uiTextWidth("Try again", 13.5, "semibold") + 32, h: 44, row: row, paint: "wash", focusBg: rWash })
+        row = row + 1
+        y = y + 44
+    else if info.sections.Count() = 0
+        inner.appendChild(uiLabel("The server has no details for this one yet.", 36, y + 8, 900, 34, 13.5, "regular", "0xB3B3B3FF", "left"))
+        y = y + 58
+    else
+        firstSec = true
+        for each sec in info.sections
+            if not firstSec then y = y + 24
+            firstSec = false
+            ' Android renders a section's title only when
+            ' it is non-blank (ItemInfoSheet): a blank
+            ' title draws no title block at all
+            if sec.title <> ""
+                inner.appendChild(uiLabel(dtTracked(ucase(sec.title)), 36, y + 4, 900, 28, 11.5, "bold", m.theme.accent_light, "left"))
+                y = y + 32 + 12
+            end if
+            for each r in sec.rows
+                bg = uiRound(36, y, 968, 72, 20, "0xFFFFFF09")
+                inner.appendChild(bg)
+                labN = uiLabel(r.label, 60, y, 280, 72, 12.5, "regular", "0x9AA0AAFF", "left")
+                inner.appendChild(labN)
+                valW = 968 - 328 - 24
+                if r.copy then valW = valW - 56
+                valN = uiParagraph(r.value, 364, y + 10, valW, 13.5, 17, 2, "regular", "0xFFFFFFFF")
+                inner.appendChild(valN)
+                if r.copy then inner.appendChild(uiIcon("content_copy", 948, y + 20, 32, "0x9AA0AAFF"))
+                m.sheetItems.Push({ id: "inforow", x: 36, y: y, w: 968, h: 72, row: row, paint: "fill", bg: bg, bgRest: "0xFFFFFF09", texts: [{ n: labN, rest: "0x9AA0AAFF" }, { n: valN, rest: "0xFFFFFFFF" }] })
+                row = row + 1
+                y = y + 72 + 12
+            end for
+        end for
+    end if
+    sh.maxScroll = y - 920 + 36
+    if sh.maxScroll < 0 then sh.maxScroll = 0
+    if sh.scrollY > sh.maxScroll then sh.scrollY = sh.maxScroll
+    if m.sheetIdx >= m.sheetItems.Count() then m.sheetIdx = m.sheetItems.Count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    dtApplySheetFocus()
+end sub
+
+sub dtActivateInfoItem(item as object)
+    sh = m.sheet
+    if item.id = "infowatched"
+        ' the pill is the menu's watched row by
+        ' another name: the page's own toggle, then
+        ' the pill re-reads the state it landed in
+        toggleWatched()
+        if m.view = "season"
+            ep = focusedEpisode()
+            if ep <> invalid then sh.watched = vdIsEpWatched(ep, m.overrides)
+        else
+            sh.watched = m.movieWatched
+        end if
+        m.sheetIdx = 0
+        dtBuildSheet()
+    else if item.id = "inforetry"
+        sh.phase = "loading"
+        dtBuildSheet()
+        fireApi("info", "get", "/api/player/info/" + sh.serverType + "/" + sh.itemId, "")
+    end if
+    ' "inforow": a copy row's tap copies on Android;
+    ' Roku has no clipboard (see the header) — focus
+    ' lands, OK does nothing
+end sub
+
+' ------------------------------------------------------------ Report issue
+
+' ReportIssueDialog's targets (IssueReport): a
+' movie's carries its year as the subtitle and asks
+' which copy; an episode's title is "Show · SxEy"
+' with the episode's own title appended only when
+' it carries one, and also asks; a show's asks
+' nothing; a season's id is "showId:seasonNumber" and
+' its title "Show · Season N" ("Specials" for 0).
+function dtReportTarget() as dynamic
+    d = m.detail
+    if m.view = "season"
+        ep = focusedEpisode()
+        s = currentSeason()
+        if ep = invalid or s = invalid then return invalid
+        return { itemType: "episode", itemId: ep.idStr, itemIdInt: ep.id, title: vdEpisodeReportTitle(d.title, s.seasonNumber, ep.episodeNumber, ep.title), subtitle: "", askCopy: true }
+    end if
+    if m.top.kind = "movie"
+        sub_ = ""
+        if d.year > 0 then sub_ = iplIntStr(d.year)
+        return { itemType: "movie", itemId: m.top.itemId, itemIdInt: d.id, title: d.title, subtitle: sub_, askCopy: true }
+    end if
+    return { itemType: "show", itemId: m.top.itemId, itemIdInt: d.id, title: d.title, subtitle: "", askCopy: false }
+end function
+
+function dtSeasonReportTarget() as dynamic
+    d = m.detail
+    s = currentSeason()
+    if s = invalid then return invalid
+    return { itemType: "season", itemId: d.idStr + ":" + iplIntStr(s.seasonNumber), itemIdInt: 0, title: d.title + " · " + vdSeasonLabel(s), subtitle: "", askCopy: false }
+end function
+
+sub dtOpenReport(target as dynamic)
+    if target = invalid then return
+    dtOpenSheet({ kind: "report", dialog: true, target: target, presets: vdIssuePresets(target.itemType), presetIdx: 0, copies: [], copiesLoaded: false, copyIdx: -1, note: "", error: "", submitting: false, phase: "form", kbField: "reportnote", kbTitleText: "Details (optional)", kbHintText: "Timestamp, language, or what went wrong…" })
+    if target.askCopy
+        fireApi("reportcopies", "get", "/api/player/versions/" + target.itemType + "/" + target.itemId, "")
+    end if
+end sub
+
+sub dtSettleReportCopies(outcome as string, data as dynamic)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "report" then return
+    if outcome = "success" and data <> invalid
+        sh.copies = vdParseTitleVersions(data)
+        sh.copyIdx = vdMainCopyIndex(sh.copies, sh.target.itemIdInt)
+    end if
+    sh.copiesLoaded = true
+    if sh.phase = "form" then dtBuildSheet()
+end sub
+
+sub dtSettleIssueSubmit(outcome as string)
+    sh = m.sheet
+    if sh = invalid or sh.kind <> "report" then return
+    sh.submitting = false
+    if outcome = "success"
+        ' the video-issues mirror (fire-and-forget):
+        ' movie / episode / show with an int id only
+        t = sh.target
+        if (t.itemType = "movie" or t.itemType = "episode" or t.itemType = "show") and hmIsIntText(t.itemId)
+            preset = sh.presets[sh.presetIdx]
+            fireApi("issuemirror", "post", "/api/video/issues", vdVideoIssueBody(t.itemType, int(val(t.itemId)), vdVideoIssueCategory(preset.key), t.title, sh.note))
+        end if
+        sh.phase = "done"
+        dtBuildSheet()
+        dtArmFlowTimer(0.9)
+    else
+        sh.error = "Couldn't submit issue. Try again."
+        dtBuildSheet()
+    end if
+end sub
+
+' The dialog's height, walked the way the build
+' walks it (the card centres on it): the title
+' block, the chip rows as they flow, the note box,
+' the error line, the buttons.
+function dtReportContentH(sh as object) as integer
+    titleLines = dtWrapCount(sh.target.title, 13, "regular", 1048)
+    if titleLines < 1 then titleLines = 1
+    if titleLines > 2 then titleLines = 2
+    h = 36 + 44 + 8 + titleLines * 34 + 24
+    if sh.phase = "done" then return h + 36 + 36
+    h = h + 28 + 16
+    h = h + dtChipFlowH(sh.presets, "label")
+    if sh.target.askCopy and sh.copies.Count() > 1
+        h = h + 24 + 28 + 16
+        h = h + dtChipFlowH(vdCopyChipLabels(sh.copies), "text")
+    end if
+    h = h + 24 + 32 + 110
+    if sh.error <> "" then h = h + 46
+    return h + 24 + 72 + 36
+end function
+
+' A FlowRow of chips at the dialog's width: 12 sp
+' words, 12 dp horizontal padding, 8 dp gaps. The
+' selected chip measures at its semibold width, as
+' the build draws it.
+function dtChipFlowH(labels as object, mode as string) as integer
+    x = 36
+    rows = 1
+    idx = 0
+    for each entry in labels
+        text = entry
+        weight = "medium"
+        if mode = "label"
+            text = entry.label
+            if idx = m.sheet.presetIdx then weight = "semibold"
+        else if idx = m.sheet.copyIdx
+            weight = "semibold"
+        end if
+        idx = idx + 1
+        w = uiTextWidth(text, 12, weight) + 48
+        if x > 36 and x + w > 36 + 1048
+            rows = rows + 1
+            x = 36
+        end if
+        x = x + w + 16
+    end for
+    return rows * 58 + (rows - 1) * 16
+end function
+
+' One chip in the flow; returns the x after it (and
+' bumps y / row through the cursor AA when it wraps).
+function dtReportChip(parent as object, cursor as object, label as string, selected as boolean, id as string, idx as integer) as object
+    weight = "medium"
+    labC = "0x9AA0AAFF"
+    bgC = "0xFFFFFF0F"
+    ringC = "0xFFFFFF24"
+    if selected
+        weight = "semibold"
+        labC = "0xFFFFFFFF"
+        bgC = thAlpha(m.theme.accent, "47")
+        ringC = m.theme.accent
+    end if
+    w = uiTextWidth(label, 12, weight) + 48
+    if cursor.x > 36 and cursor.x + w > 36 + 1048
+        cursor.x = 36
+        cursor.y = cursor.y + 58 + 16
+        cursor.row = cursor.row + 1
+    end if
+    g = uiGroup(cursor.x, cursor.y)
+    g.appendChild(uiRound(0, 0, w, 58, 29, bgC))
+    g.appendChild(uiRing(0, 0, w, 58, 29, 2, ringC))
+    wash = uiRound(0, 0, w, 58, 29, "0xFFFFFFFF")
+    wash.opacity = 0.0
+    g.appendChild(wash)
+    focusRing = uiRing(0, 0, w, 58, 29, 3, "0xFFFFFFFF")
+    focusRing.visible = false
+    g.appendChild(focusRing)
+    g.appendChild(uiLabel(label, 0, 0, w, 58, 12, weight, labC, "center"))
+    parent.appendChild(g)
+    item = { id: id, x: cursor.x, y: cursor.y, w: w, h: 58, row: cursor.row, paint: "chip", ring: focusRing, focusBg: wash, idx: idx }
+    cursor.x = cursor.x + w + 16
+    return item
+end function
+
+' ReportIssueDialog (ReportIssueDialog.kt): a
+' Material AlertDialog on 0xFF161822 — the title and
+' item title, the preset chips, the copy chips when
+' the item asks and has more than one copy, the
+' details field, the error line, Cancel / Submit.
+' Success replaces the body with the thanks line and
+' dismisses itself after 900 ms; the dialog cannot
+' be dismissed while submitting.
+sub dtBuildReportSheet()
+    sh = m.sheet
+    cardW = 1120
+    cardH = dtReportContentH(sh)
+    card = dtDialogCard(cardW, cardH, "0x00000052")
+    card.appendChild(uiRound(0, 0, cardW, cardH, 56, "0x161822FF"))
+    m.sheetItems = []
+    row = 0
+    card.appendChild(uiLabel("Report an issue", 36, 36, 900, 44, 18, "bold", "0xFFFFFFFF", "left"))
+    titleLines = dtWrapCount(sh.target.title, 13, "regular", 1048)
+    if titleLines < 1 then titleLines = 1
+    if titleLines > 2 then titleLines = 2
+    card.appendChild(uiParagraph(sh.target.title, 36, 88, 1048, 13, 17, 2, "regular", "0x9AA0AAFF"))
+    y = 88 + titleLines * 34 + 24
+    if sh.phase = "done"
+        card.appendChild(uiLabel("Sent. Thanks for flagging it.", 36, y, 1048, 36, 14, "semibold", "0x8FF0B3FF", "left"))
+        dtApplySheetFocus()
+        return
+    end if
+    card.appendChild(uiLabel(dtTracked("WHAT'S WRONG?"), 36, y, 900, 28, 11, "bold", "0xB3B3B3FF", "left"))
+    y = y + 28 + 16
+    cursor = { x: 36, y: y, row: row }
+    for i = 0 to sh.presets.Count() - 1
+        item = dtReportChip(card, cursor, sh.presets[i].label, i = sh.presetIdx, "preset", i)
+        m.sheetItems.Push(item)
+    end for
+    row = cursor.row
+    y = cursor.y + 58
+    if sh.target.askCopy and sh.copies.Count() > 1
+        y = y + 24
+        row = row + 1
+        card.appendChild(uiLabel(dtTracked("WHICH COPY?"), 36, y, 900, 28, 11, "bold", "0xB3B3B3FF", "left"))
+        y = y + 28 + 16
+        row = row + 1
+        cursor = { x: 36, y: y, row: row }
+        labels = vdCopyChipLabels(sh.copies)
+        for i = 0 to labels.Count() - 1
+            item = dtReportChip(card, cursor, labels[i], i = sh.copyIdx, "copy", i)
+            m.sheetItems.Push(item)
+        end for
+        row = cursor.row
+        y = cursor.y + 58
+    end if
+    y = y + 24
+    row = row + 1
+    card.appendChild(uiLabel("Details (optional)", 36, y, 600, 28, 12, "regular", "0x9AA0AAFF", "left"))
+    y = y + 32
+    noteG = uiGroup(36, y)
+    noteG.appendChild(uiRound(0, 0, 1048, 110, 16, "0x00000000"))
+    noteRing = uiRing(0, 0, 1048, 110, 16, 2, "0xFFFFFF2E")
+    noteG.appendChild(noteRing)
+    noteShow = sh.note
+    noteC = "0xFFFFFFFF"
+    if noteShow = ""
+        noteShow = "Timestamp, language, or what went wrong…"
+        noteC = "0x9AA0AAFF"
+    end if
+    noteG.appendChild(uiParagraph(noteShow, 24, 18, 1000, 12, 16, 3, "regular", noteC))
+    card.appendChild(noteG)
+    m.sheetItems.Push({ id: "reportnote", x: 36, y: y, w: 1048, h: 110, row: row, paint: "field", ring: noteRing, ringRest: "0xFFFFFF2E" })
+    row = row + 1
+    y = y + 110
+    if sh.error <> ""
+        y = y + 16
+        card.appendChild(uiLabel(sh.error, 36, y, 1048, 30, 12, "regular", "0xFF7B7BFF", "left"))
+        y = y + 30
+    end if
+    y = y + 24
+    submitLabel = "Submit issue"
+    if sh.submitting then submitLabel = "Submitting…"
+    submitW = uiTextWidth(submitLabel, 14.5, "semibold") + 64
+    cancelW = uiTextWidth("Cancel", 14, "semibold") + 48
+    submitX = 36 + 1048 - submitW
+    cancelX = submitX - 16 - cancelW
+    subG = uiGroup(submitX, y)
+    subBg = uiRound(0, 0, submitW, 72, 36, m.theme.accent)
+    subG.appendChild(subBg)
+    subLab = uiLabel(submitLabel, 0, 0, submitW, 72, 14.5, "semibold", "0xFFFFFFFF", "center")
+    subG.appendChild(subLab)
+    card.appendChild(subG)
+    canG = uiGroup(cancelX, y)
+    canWash = uiRound(0, 0, cancelW, 72, 36, "0xFFFFFFFF")
+    canWash.opacity = 0.0
+    canG.appendChild(canWash)
+    canG.appendChild(uiLabel("Cancel", 0, 0, cancelW, 72, 14, "semibold", "0x9AA0AAFF", "center"))
+    card.appendChild(canG)
+    m.sheetItems.Push({ id: "reportcancel", x: cancelX, y: y, w: cancelW, h: 72, row: row, paint: "wash", focusBg: canWash })
+    m.sheetItems.Push({ id: "reportsubmit", x: submitX, y: y, w: submitW, h: 72, row: row, paint: "fill", bg: subBg, bgRest: m.theme.accent, texts: [{ n: subLab, rest: "0xFFFFFFFF" }] })
+    if m.sheetIdx >= m.sheetItems.Count() then m.sheetIdx = m.sheetItems.Count() - 1
+    if m.sheetIdx < 0 then m.sheetIdx = 0
+    dtApplySheetFocus()
+end sub
+
+sub dtActivateReportItem(item as object)
+    sh = m.sheet
+    if item.id = "preset"
+        ' the chips disable while a submit is in flight
+        ' (ReportIssueDialog), like the note / cancel /
+        ' submit controls below
+        if sh.submitting then return
+        sh.presetIdx = item.idx
+        dtBuildSheet()
+    else if item.id = "copy"
+        if sh.submitting then return
+        sh.copyIdx = item.idx
+        dtBuildSheet()
+    else if item.id = "reportnote"
+        if not sh.submitting then dtOpenKeyboard()
+    else if item.id = "reportcancel"
+        if not sh.submitting then dtCloseSheet()
+    else if item.id = "reportsubmit"
+        dtSubmitReport()
+    end if
+end sub
+
+sub dtSubmitReport()
+    sh = m.sheet
+    if sh.submitting then return
+    preset = sh.presets[sh.presetIdx]
+    itemId = sh.target.itemId
+    partId = ""
+    if sh.copyIdx >= 0 and sh.copyIdx < sh.copies.Count()
+        c = sh.copies[sh.copyIdx]
+        itemId = iplIntStr(c.itemId)
+        partId = iplIntStr(c.fileId)
+    end if
+    sh.submitting = true
+    sh.error = ""
+    dtBuildSheet()
+    fireApi("issuesubmit", "post", "/api/player/issues", vdIssueBody(sh.target.itemType, itemId, sh.target.title, sh.target.subtitle, preset.category, hmTrim(sh.note), 0, partId))
 end sub

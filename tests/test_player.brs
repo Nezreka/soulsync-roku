@@ -40,6 +40,7 @@
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
 '            ~/workspace/soulsync-roku/source/player/videologic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/minilogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_player.brs
 ' All files share one scope; this file's main() is the entry point.
 
@@ -947,6 +948,128 @@ sub tpTestTrickplayScrub()
     tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
 end sub
 
+sub tpTestVmPanel()
+    ' the video More panel's data (TvPlayerMorePanel): notes
+    ' parsing, the add-a-mark body, the playing-file rule and
+    ' the About meta lines
+    tpEq("vm notes path", pbNotesPath("episode", "77"), "/api/player/notes/episode/77")
+    ns = pbParseNotes(ParseJSON("{""notes"":[{""id"":5,""body"":"""",""at"":754.5,""shared"":false,""profile"":{""name"":""Boulder""},""mine"":true},{""id"":6,""body"":""that scene!"",""profile"":null,""mine"":false}]}"))
+    tpEq("vm notes: count", ns.Count(), 2)
+    tpEq("vm notes: mark at", ns[0].atSec, 754.5)
+    tpEq("vm notes: mark author", ns[0].profileName, "Boulder")
+    tpCheck("vm notes: mark mine", ns[0].mine)
+    tpEq("vm notes: comment at", ns[1].atSec, -1.0)
+    tpEq("vm notes: comment body", ns[1].body, "that scene!")
+    tpEq("vm notes: comment author", ns[1].profileName, "")
+    tpEq("vm notes: junk", pbParseNotes(ParseJSON("{""notes"":5}")).Count(), 0)
+    tpEq("vm notes: empty", pbParseNotes(invalid).Count(), 0)
+    tpEq("vm mark body", pbMarkBody(754500&), "{""body"":"""",""at"":754.5,""shared"":false}")
+    tpEq("vm mark body whole", pbMarkBody(120000&), "{""body"":"""",""at"":120,""shared"":false}")
+    vs = [{ itemId: "42", fileId: "f1" }, { itemId: "43", fileId: "f2" }]
+    tpEq("vm playing: part wins", pbVmPlayingFile(vs, "42", "f9"), "f9")
+    tpEq("vm playing: item match", pbVmPlayingFile(vs, "43", ""), "f2")
+    tpEq("vm playing: none", pbVmPlayingFile(vs, "44", ""), "")
+    tpEq("vm movie meta", pbVmMovieMeta({ year: 2024, runtimeMinutes: 125, contentRating: "PG-13" }), "2024  ·  2h 5m  ·  PG-13")
+    tpEq("vm movie meta sparse", pbVmMovieMeta({ year: 0, runtimeMinutes: 0, contentRating: "" }), "")
+    tpEq("vm episode meta", pbVmEpisodeMeta({ airDate: "2024-03-05", runtimeMinutes: 42 }, 2, 3, "TV-MA"), "S2 E3  ·  Mar 5, 2024  ·  42m  ·  TV-MA")
+    tpEq("vm episode meta sparse", pbVmEpisodeMeta({ airDate: "", runtimeMinutes: 0 }, 1, 1, ""), "S1 E1")
+    ' the fix round: the playing copy is the accented
+    ' version and wears the two-space suffix
+    vh = pbVmVersionHeads([{ headline: "4K", fileId: "f1" }, { headline: "1080p", fileId: "f2" }], "f2")
+    tpEq("vm heads: count", vh.Count(), 2)
+    tpEq("vm heads: unplayed head", vh[0].head, "4K")
+    tpCheck("vm heads: unplayed plain", not vh[0].accent and not vh[0].playing)
+    tpEq("vm heads: playing head", vh[1].head, "1080p  (playing)")
+    tpCheck("vm heads: playing accent", vh[1].accent and vh[1].playing)
+    vhNone = pbVmVersionHeads([{ headline: "4K", fileId: "f1" }], "")
+    tpCheck("vm heads: no playing file", not vhNone[0].accent and vhNone[0].head = "4K")
+    ' the episode title fallback (card, pick, About)
+    tpEq("vm ep title: present", pbVmEpTitle({ title: "The One", episodeNumber: 4 }), "The One")
+    tpEq("vm ep title: fallback", pbVmEpTitle({ title: "", episodeNumber: 4 }), "Episode 4")
+    ' the pick's duration clamp: absent runtime is 0,
+    ' never negative
+    tpEq("vm runtime: absent", pbVmRuntimeMs(-1), 0&)
+    tpEq("vm runtime: zero", pbVmRuntimeMs(0), 0&)
+    tpEq("vm runtime: minutes", pbVmRuntimeMs(45), 2700000&)
+    ' the panel's chapters filter drops a lone chapter
+    tpEq("vm chapters rail: none", pbVmChaptersRail([]).Count(), 0)
+    tpEq("vm chapters rail: single dropped", pbVmChaptersRail([{ startMs: 0& }]).Count(), 0)
+    tpEq("vm chapters rail: pair kept", pbVmChaptersRail([{ startMs: 0& }, { startMs: 60000& }]).Count(), 2)
+    ' notes seeded from a detail payload's embedded list
+    emb = pbVmEmbeddedNotes(ParseJSON("{""title"":""X""}"))
+    tpCheck("vm embedded: absent", not emb.found and emb.notes.Count() = 0)
+    emb2 = pbVmEmbeddedNotes(ParseJSON("{""notes"":[{""id"":9,""body"":"""",""at"":12.5,""profile"":{""name"":""Mag""},""mine"":false},{""id"":10,""body"":""hi"",""at"":null,""profile"":null,""mine"":true}]}"))
+    tpCheck("vm embedded: found", emb2.found)
+    tpEq("vm embedded: count", emb2.notes.Count(), 2)
+    tpEq("vm embedded: mark at", emb2.notes[0].atSec, 12.5)
+    tpEq("vm embedded: mark author", emb2.notes[0].profileName, "Mag")
+    tpEq("vm embedded: comment at", emb2.notes[1].atSec, -1.0)
+    emb3 = pbVmEmbeddedNotes(ParseJSON("{""notes"":5}"))
+    tpCheck("vm embedded: junk list", not emb3.found)
+    emb4 = pbVmEmbeddedNotes(invalid)
+    tpCheck("vm embedded: invalid", not emb4.found)
+end sub
+
+' The mini player session logic (minilogic.brs): Android's clock,
+' the bar's second line, the progress fraction, the card geometry
+' and the session snapshot the shell renders from.
+sub tpTestMini()
+    print "== mini player =="
+    tpEq("mini clock zero", mnClockText(0&), "0:00")
+    tpEq("mini clock pads seconds", mnClockText(187000&), "3:07")
+    tpEq("mini clock exact minute", mnClockText(60000&), "1:00")
+    tpEq("mini clock folds hours", mnClockText(3723000&), "62:03")
+    tpEq("mini clock negative clamps", mnClockText(-5000&), "0:00")
+    tpEq("mini clock subsecond floors", mnClockText(61999&), "1:01")
+    tpCheck("mini fraction half", mnFraction(30000&, 60000&) > 0.49 and mnFraction(30000&, 60000&) < 0.51)
+    tpEq("mini fraction no duration", mnFraction(30000&, 0&), 0.0)
+    tpEq("mini fraction at start", mnFraction(0&, 60000&), 0.0)
+    tpEq("mini fraction clamps over", mnFraction(90000&, 60000&), 1.0)
+    tpEq("mini subline full", mnSubLine("Artist - Album", 187000&, 245000&), "Artist - Album  ·  3:07 / 4:05")
+    tpEq("mini subline no duration", mnSubLine("Artist - Album", 187000&, 0&), "Artist - Album")
+    tpEq("mini subline no subtitle", mnSubLine("", 187000&, 245000&), "3:07 / 4:05")
+    tpEq("mini subline both empty", mnSubLine("", 0&, 0&), "")
+    tpEq("mini bar width rest", mnBarWidth(false), 560)
+    tpEq("mini bar width focused", mnBarWidth(true), 792)
+    tpEq("mini bar height", mnBarHeight(), 104)
+    tpEq("mini bar x home rest", mnBarX(false, true), 1312)
+    tpEq("mini bar x home focused", mnBarX(true, true), 1080)
+    tpEq("mini bar x page rest", mnBarX(false, false), 1108)
+    tpEq("mini bar x page focused", mnBarX(true, false), 876)
+    tpEq("mini bar top home", mnBarTop(true), 32)
+    tpEq("mini bar top page", mnBarTop(false), 32)
+    stops = mnBarStops(false)
+    tpEq("mini stops rest count", stops.Count(), 2)
+    tpEq("mini stops rest first", stops[0], "cover")
+    tpEq("mini stops rest last", stops[1], "toggle")
+    stopsF = mnBarStops(true)
+    tpEq("mini stops focused count", stopsF.Count(), 4)
+    tpEq("mini stops focused next", stopsF[2], "next")
+    tpEq("mini stops focused stop", stopsF[3], "stop")
+    pip = mnPipRect()
+    tpEq("mini pip x", pip.x, 1336)
+    tpEq("mini pip y", pip.y, 184)
+    tpEq("mini pip w", pip.w, 512)
+    tpEq("mini pip h", pip.h, 288)
+    none = mnSessionInfo(invalid, false, 0&, 0&)
+    tpCheck("mini session none inactive", not none.active)
+    tpEq("mini session none key", mnSessionKey(none), "")
+    item = { isVideo: false, title: "Song", subtitle: "Artist", artwork: "http://x/a.jpg", itemType: "track", itemId: "42", part: 0 }
+    info = mnSessionInfo(item, true, 61000&, 245000&)
+    tpCheck("mini session active", info.active)
+    tpCheck("mini session audio", not info.isVideo)
+    tpEq("mini session title", info.title, "Song")
+    tpEq("mini session key item", info.itemKey, "track:42:0")
+    k1 = mnSessionKey(info)
+    tpEq("mini session gate stable", mnSessionKey(mnSessionInfo(item, true, 61500&, 245000&)), k1)
+    tpCheck("mini session gate second ticks", mnSessionKey(mnSessionInfo(item, true, 62000&, 245000&)) <> k1)
+    tpCheck("mini session gate pause ticks", mnSessionKey(mnSessionInfo(item, false, 61000&, 245000&)) <> k1)
+    vitem = { isVideo: true, title: "Movie", subtitle: "", artwork: "", itemType: "movie", itemId: "7", part: 2 }
+    vinfo = mnSessionInfo(vitem, false, 0&, 3600000&)
+    tpCheck("mini session video", vinfo.isVideo)
+    tpEq("mini session video key", vinfo.itemKey, "movie:7:2")
+end sub
+
 sub main()
     print "== queues =="
     tpTestQueues()
@@ -980,6 +1103,9 @@ sub main()
     tpTestHlsVersions()
     print "== trickplay + scrub =="
     tpTestTrickplayScrub()
+    print "== video more panel =="
+    tpTestVmPanel()
+    tpTestMini()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub

@@ -26,7 +26,33 @@
     <!-- the player closed itself (Back at the root, Stop):
          the shell pops the stack back to the screen beneath -->
     <field id="playerClosed" type="boolean" value="false" alwaysNotify="true" />
+    <!-- the mini player session (Android's PlaybackCoordinator
+         state, PlayerShell's TvTopRightMiniPlayer / TvMiniVideo):
+         the shell hosts this player parked under browsing and
+         renders the mini surfaces from sessionInfo; parkState
+         flips true when the player parks itself (Back on the
+         audio face — Android dismisses the sheet only) and the
+         shell answers by reparenting; miniAction carries the
+         parked player's asks ("expand" — OK on the PiP, or an
+         error card that needs the full screen); pipFocus tracks
+         the PiP's focus for the shell's key routing; a screen
+         inside the player asking to open a page sets
+         navigateRequest (the shell parks a video player first,
+         then navigates — Android's minimizeVideo path) -->
+    <field id="sessionInfo" type="assocarray" alwaysNotify="true" />
+    <field id="parkState" type="boolean" value="false" alwaysNotify="true" />
+    <field id="miniAction" type="string" value="" alwaysNotify="true" />
+    <field id="pipFocus" type="boolean" value="false" alwaysNotify="true" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
     <function name="startPlayer" />
+    <!-- shell-called session verbs (the parked player) -->
+    <function name="parkSession" />
+    <function name="unparkPlayer" />
+    <function name="stopSession" />
+    <function name="miniToggle" />
+    <function name="miniNext" />
+    <function name="miniMediaKey" />
+    <function name="focusPip" />
   </interface>
   <children>
     <Group translation="[-300,0]">
@@ -69,6 +95,13 @@
       </Group>
       <!-- the chapters sheet (a bottom sheet, painted whole) -->
       <Group id="chapGroup" visible="false" />
+      <!-- the video More panel (TvPlayerMorePanel): a gradient
+           scrim and the scrolling section column, painted whole
+           by PlayerScreen.brs -->
+      <Group id="vmGroup" visible="false">
+        <Group id="vmScrim" />
+        <Group id="vmContent" />
+      </Group>
       <!-- the resume ask sheet (AdaptiveTvSheet, painted whole) -->
       <Group id="askGroup" visible="false">
         <Rectangle width="1920" height="1080" color="0x0000008F" />
@@ -90,6 +123,13 @@
         <Rectangle width="1920" height="1080" color="0x000000B8" />
         <Group id="stillContent" />
       </Group>
+      <!-- the minimized video (Android's TvMiniVideo): the live
+           picture-in-picture chrome painted by the .brs while the
+           player is parked; the Video node itself shrinks to the
+           same rect (mnPipRect), this group carries the ring, the
+           bottom scrim, the title, the progress line, the
+           "OK to go back" chip and the focus target -->
+      <Group id="pipGroup" visible="false" />
       <Timer id="tickTimer" repeat="true" duration="0.4" />
       <Timer id="hudTimer" repeat="false" duration="5" />
     </Group>
@@ -111,6 +151,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />

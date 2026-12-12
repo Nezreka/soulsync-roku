@@ -18,6 +18,15 @@
   <children>
     <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />
     <Group id="contentRoot" />
+    <!-- the parked playback session (Android's shell-level
+         PlaybackCoordinator): when the player parks, MainScene
+         reparents the PlayerScreen here — above the browse
+         pages (its shrunk Video node is the live PiP) and
+         below the sidebar drawer and the shell modals -->
+    <Group id="sessionHost" />
+    <!-- the audio mini bar (TvTopRightMiniPlayer), painted in
+         code by MainScene.brs over the browse pages -->
+    <Group id="miniGroup" visible="false" />
     <!-- the sidebar renders after the content: its expanded
          drawer (and the dim under it) overlay the page, as
          on Android TV -->
@@ -87,6 +96,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/profilelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />

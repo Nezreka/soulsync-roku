@@ -705,6 +705,18 @@ sub drawHud()
     end while
     if m.clockText = invalid then m.clockText = ""
     right = 1920 - 48
+    ' the parked session's mini bar owns the row's right
+    ' end while it plays (the shell draws it at right edge
+    ' 1872): the clock and bell shift left past it, as
+    ' Android's HUD row reflows around the mini player.
+    ' The reserve is the bar's width + 20 slack — 580 at
+    ' rest, 812 while the bar holds focus and stands at
+    ' its expanded width (the shell publishes miniExpanded
+    ' with the bar's focus, so the expanded bar pushes the
+    ' strip instead of covering it)
+    if m.top.miniSession <> invalid
+        if m.top.miniExpanded then right = right - 812 else right = right - 580
+    end if
     top = 36
     pillH = 64
     if m.clockText <> ""
@@ -739,6 +751,14 @@ sub drawHud()
 end sub
 
 sub onNotifyCount()
+    drawHud()
+end sub
+
+sub onMiniSession()
+    drawHud()
+end sub
+
+sub onMiniExpanded()
     drawHud()
 end sub
 
@@ -1468,6 +1488,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.bellFocused
         if key = "OK"
             m.top.navigateRequest = { destination: "Notifications" }
+        else if key = "left" and m.top.miniSession <> invalid
+            ' the mini bar sits left of the bell in the HUD
+            ' row while a session is parked: Left hands
+            ' focus to the shell's bar
+            m.bellFocused = false
+            drawHud()
+            applyFocus()
+            m.top.miniAction = "focus"
         else if key = "down" or key = "left"
             m.bellFocused = false
             drawHud()
@@ -1512,7 +1540,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
             updateSpotlight()
             return true
         end if
-        ' up from the top shelf: the bell (android's focusProperties up)
+        ' up from the top shelf: with a parked session the
+        ' mini bar is the row's first stop (Android's HUD
+        ' row leads with it); otherwise the bell (android's
+        ' focusProperties up)
+        if m.top.miniSession <> invalid
+            m.top.miniAction = "focus"
+            return true
+        end if
         m.bellFocused = true
         drawHud()
         applyFocus()

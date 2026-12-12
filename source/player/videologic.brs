@@ -4513,3 +4513,295 @@ function vdOwnedDiscoveryRails(rails as object) as object
     end for
     return out
 end function
+
+' ------------------------------------------------------------ detail More flows
+'
+' The pure logic under DetailScreen's five More-sheet
+' flows (AddToVideoPlaylistSheet, ItemInfoSheet,
+' ReportIssueDialog), translated at the same base
+' commit as the header. The sheets themselves live in
+' DetailScreen.brs; the send-to-a-phone sheet's logic
+' is downloadlogic.brs (dl*) and the share sheet's is
+' sharelogic.brs (sh*).
+
+' OfflineMigration.relativeArtwork (OfflineMigration.kt:
+' 135): the server-relative form of an artwork URL —
+' trimmed; blank reads ""; an http URL keeps only what
+' follows its first "/api/"; anything else rides as-is.
+' The menu hands this to playlist entries and download
+' targets (MediaContextMenu's relativeArt(item.artworkUrl)).
+function vdRelativeArt(url as dynamic) as string
+    if url = invalid or rkType(url) <> "String" then return ""
+    raw = hmTrim(url)
+    if raw = "" then return ""
+    if left(lcase(raw), 4) = "http"
+        at = instr(1, raw, "/api/")
+        if at > 1 then return mid(raw, at)
+    end if
+    return raw
+end function
+
+' A Double the way kotlinx.serialization writes it:
+' integral values keep their ".0", the rest ride the
+' shortest decimal Str() gives back.
+function vdJsonDouble(x as float) as string
+    if x = int(x) and x < 2147483647.0 and x > -2147483647.0
+        return iplIntStr(int(x)) + ".0"
+    end if
+    s = Str(x).Trim()
+    if instr(1, s, ".") = 0 and instr(1, s, "e") = 0 and instr(1, s, "E") = 0 then s = s + ".0"
+    return s
+end function
+
+' VideoPlaylistEntry's JSON (PlayerModels.kt:3041), in
+' the data class's field order, with the client's
+' encodeDefaults + explicit nulls: a menu-built entry
+' carries no id / position, and its artwork / parent
+' ride as null when absent. e: {itemType, itemId,
+' title, subtitle, hasArtwork, artwork, durationS,
+' hasParent, parentId}.
+function vdPlaylistEntryJson(e as object) as string
+    out = "{""id"":null,""position"":null"
+    out = out + ",""item_type"":" + vxEscapeJsonString(e.itemType)
+    out = out + ",""item_id"":" + vxEscapeJsonString(e.itemId)
+    out = out + ",""title"":" + vxEscapeJsonString(e.title)
+    out = out + ",""subtitle"":" + vxEscapeJsonString(e.subtitle)
+    if e.hasArtwork
+        out = out + ",""artwork"":" + vxEscapeJsonString(e.artwork)
+    else
+        out = out + ",""artwork"":null"
+    end if
+    out = out + ",""duration_s"":" + vdJsonDouble(e.durationS)
+    if e.hasParent
+        out = out + ",""parent_id"":" + vxEscapeJsonString(e.parentId)
+    else
+        out = out + ",""parent_id"":null"
+    end if
+    return out + "}"
+end function
+
+' createVideoPlaylist(name, "", listOf(entry))'s body
+' (AddToVideoPlaylistSheet's create path): vlCreateBody
+' with the item riding along.
+function vdCreatePlaylistWithItemBody(name as string, entryJson as string) as string
+    return "{""name"":" + vxEscapeJsonString(name) + ",""description"":"""",""items"":[" + entryJson + "]}"
+end function
+
+' ------------------------------------------------------------ ItemInfoSheet's data
+
+' ItemInfoApiClient.fetchInfo's parse (ItemInfo.kt's
+' ItemInfoParser.parse): the response is the info object
+' itself or wrapped in {"success":true,"info":{...}};
+' the root is the info object when it is one, else the
+' outer object, and ANY JSON object decodes (an object
+' with no sections reads as the sheet's "no details
+' yet" state, not an error); rows with blank values
+' drop, and sections left with no rows drop.
+' -> {present, title, subtitle, hasArtwork, artwork,
+' sections: [{title, rows: [{label, value, mono,
+' copy}]}]}; present=false only when the body is not
+' a JSON object at all.
+function vdInfoParse(data as dynamic) as object
+    out = { present: false, title: "", subtitle: "", hasArtwork: false, artwork: "", sections: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    info = data
+    if data.DoesExist("info") and rkType(data.info) = "roAssociativeArray" then info = data.info
+    out.present = true
+    out.title = hmPrimStr(info.title)
+    out.subtitle = hmStrOrNull(info.subtitle)
+    art = hmStrOrNull(info.artwork)
+    if art <> ""
+        out.hasArtwork = true
+        out.artwork = art
+    end if
+    if rkType(info.sections) = "roArray"
+        for each sraw in info.sections
+            if rkType(sraw) = "roAssociativeArray"
+                sec = { title: hmPrimStr(sraw.title), rows: [] }
+                if rkType(sraw.rows) = "roArray"
+                    for each rraw in sraw.rows
+                        if rkType(rraw) = "roAssociativeArray"
+                            v = hmPrimStr(rraw.value)
+                            if hmTrim(v) <> ""
+                                sec.rows.Push({ label: hmPrimStr(rraw.label), value: v, mono: hmBoolOrDef(rraw.mono, false), copy: hmBoolOrDef(rraw.copy, false) })
+                            end if
+                        end if
+                    end for
+                end if
+                if sec.rows.Count() > 0 then out.sections.Push(sec)
+            end if
+        end for
+    end if
+    return out
+end function
+
+' ItemInfoResponse.message(code, body) (ItemInfo.kt's
+' companion): the body's "message" wins; then the
+' per-code words; then a body "error" that reads like
+' a sentence (it contains a space); then the generic.
+' (The DeviceRevoked case never reaches here: the
+' port's ApiTask reports it as the "unauthorized"
+' outcome and the screen unpairs, as everywhere else.)
+function vdInfoErrorMessage(code as integer, rawBody as string) as string
+    msg = ""
+    errText = ""
+    if rawBody <> ""
+        parsed = ParseJSON(rawBody)
+        if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
+            msg = hmStrOrNull(parsed.message)
+            errText = hmStrOrNull(parsed.error)
+        end if
+    end if
+    if msg <> "" then return msg
+    if code = 401 then return "Not signed in. Pick your profile again."
+    if code = 403 then return "This profile can't see this."
+    if code = 404 then return "This isn't on the server any more."
+    if errText <> "" and instr(1, errText, " ") > 0 then return errText
+    return "The server couldn't load the info. Try again."
+end function
+
+' ------------------------------------------------------------ ReportIssueDialog's data
+
+' ISSUE_PRESETS + presetsFor (ReportIssueDialog.kt):
+' the chip set for an item type — titles (show /
+' season) get the forTitles three; video kinds get
+' everything but "missing"; anything else drops
+' "missing" and the video-only subtitles chip. The
+' default pick is the first entry. Each preset:
+' {key, label, category} — note "missing" reports
+' under category "other", not its own key.
+function vdIssuePresets(itemType as string) as object
+    all = [
+        { key: "playback", label: "Won't play / corrupted", category: "playback", videoOnly: false, forTitles: false },
+        { key: "audio", label: "Audio / sync issue", category: "audio", videoOnly: false, forTitles: false },
+        { key: "subtitles", label: "Subtitles missing / sync", category: "subtitles", videoOnly: true, forTitles: false },
+        { key: "quality", label: "Poor quality", category: "quality", videoOnly: false, forTitles: false },
+        { key: "missing", label: "Missing episodes or seasons", category: "other", videoOnly: false, forTitles: true },
+        { key: "metadata", label: "Wrong media / metadata", category: "metadata", videoOnly: false, forTitles: true },
+        { key: "other", label: "Other", category: "other", videoOnly: false, forTitles: true }
+    ]
+    isTitle = (itemType = "show" or itemType = "season")
+    isVideo = (itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "music_video" or itemType = "commercial")
+    out = []
+    for each p in all
+        keep = false
+        if isTitle
+            keep = p.forTitles
+        else if isVideo
+            keep = (p.key <> "missing")
+        else
+            keep = (p.key <> "missing" and not p.videoOnly)
+        end if
+        if keep then out.Push(p)
+    end for
+    return out
+end function
+
+' IssueReport.episode's target title (TvShowSeasonView
+' .kt:746): "Show · SxEy", with the episode's own title
+' appended only when the episode carries one.
+function vdEpisodeReportTitle(showTitle as string, seasonNumber as integer, episodeNumber as integer, epTitle as string) as string
+    out = showTitle + " · S" + iplIntStr(seasonNumber) + "E" + iplIntStr(episodeNumber)
+    if epTitle <> "" then out = out + " · " + epTitle
+    return out
+end function
+
+' PlayerApiClient.reportIssue's body
+' (PlayerIssueCreateRequest, PlayerModels.kt:1845):
+' the picked copy's item id replaces the item's, its
+' file id rides as "part" (a string, or null); the
+' subtitle and note are plain strings ("" when empty),
+' position_sec is the caller's (0 from the detail
+' pages).
+function vdIssueBody(itemType as string, itemId as string, title as string, subtitle as string, category as string, note as string, positionSec as integer, partId as string) as string
+    out = "{""item_type"":" + vxEscapeJsonString(itemType)
+    out = out + ",""item_id"":" + vxEscapeJsonString(itemId)
+    out = out + ",""title"":" + vxEscapeJsonString(title)
+    out = out + ",""subtitle"":" + vxEscapeJsonString(subtitle)
+    out = out + ",""category"":" + vxEscapeJsonString(category)
+    out = out + ",""note"":" + vxEscapeJsonString(note)
+    out = out + ",""position_sec"":" + iplIntStr(positionSec)
+    if partId <> ""
+        out = out + ",""part"":" + vxEscapeJsonString(partId)
+    else
+        out = out + ",""part"":null"
+    end if
+    return out + "}"
+end function
+
+' mirrorToVideoIssues' category map (PlayerApiClient
+' .kt:1556): the video-issues taxonomy names.
+function vdVideoIssueCategory(presetKey as string) as string
+    if presetKey = "playback" then return "playback_issue"
+    if presetKey = "audio" then return "audio_issue"
+    if presetKey = "subtitles" then return "subtitle_issue"
+    if presetKey = "quality" then return "bad_quality"
+    if presetKey = "missing" then return "missing_content"
+    if presetKey = "metadata" then return "wrong_metadata"
+    return "other"
+end function
+
+' VideoIssueCreateRequest's body (PlayerModels.kt:
+' 2347): the description is the trimmed note, or null
+' when blank.
+function vdVideoIssueBody(entityType as string, entityId as integer, category as string, title as string, note as string) as string
+    out = "{""entity_type"":" + vxEscapeJsonString(entityType)
+    out = out + ",""entity_id"":" + iplIntStr(entityId)
+    out = out + ",""category"":" + vxEscapeJsonString(category)
+    out = out + ",""title"":" + vxEscapeJsonString(title)
+    if hmTrim(note) <> ""
+        out = out + ",""description"":" + vxEscapeJsonString(hmTrim(note))
+    else
+        out = out + ",""description"":null"
+    end if
+    return out + "}"
+end function
+
+' ReportIssueDialog's copy chips (ReportIssueDialog.kt:
+' 283-299): versionHeadline per copy; twins (duplicate
+' headlines) are told apart by "  ·  " + versionDetail,
+' and a lone copy whose headline is blank falls back
+' to its versionDetail. Copies are the port's
+' vdParseTitleVersions rows.
+function vdCopyChipLabels(copies as object) as object
+    heads = []
+    counts = {}
+    for each c in copies
+        h = vdVersionHeadline(c)
+        heads.Push(h)
+        k = "h:" + h
+        n = 0
+        if counts.DoesExist(k) then n = counts[k]
+        counts[k] = n + 1
+    end for
+    out = []
+    for i = 0 to copies.Count() - 1
+        h = heads[i]
+        if counts["h:" + h] > 1
+            out.Push(h + "  ·  " + vdVersionDetail(copies[i]))
+        else if h <> ""
+            out.Push(h)
+        else
+            out.Push(vdVersionDetail(copies[i]))
+        end if
+    end for
+    return out
+end function
+
+' ReportIssueDialog's mainCopy: the largest copy (by
+' sizeBytes) whose itemId is the item's own id, else
+' the first copy; -1 when there are no copies.
+function vdMainCopyIndex(copies as object, itemIdInt as integer) as integer
+    best = -1
+    bestSize = -1.0
+    for i = 0 to copies.Count() - 1
+        c = copies[i]
+        if c.itemId = itemIdInt and c.sizeBytes > bestSize
+            best = i
+            bestSize = c.sizeBytes
+        end if
+    end for
+    if best >= 0 then return best
+    if copies.Count() > 0 then return 0
+    return -1
+end function

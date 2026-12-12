@@ -932,6 +932,71 @@ sub main()
     testMakeChannel()
     testUnowned()
     testRowIdsPoll()
+    testShareSend()
     st = ttState()
     print "TAIL TESTS: "; st.passed; " passed, "; st.failed; " failed"
+end sub
+
+' ------------------------------------------------------------ the Send sheet (ShareSheet)
+
+sub testShareSend()
+    ' shParsePeople (SocialPerson: id required, the rest nullable)
+    people = shParsePeople(ParseJSON("{""people"":[{""id"":2,""name"":""Mags"",""avatar_color"":""#A855F7"",""avatar_url"":""/api/a.jpg"",""last_sent"":123.5},{""id"":3,""name"":null}]}"))
+    ttCheck("people parsed", people <> invalid)
+    ttEq("people count", people.Count(), 2)
+    ttEq("person name", people[0].name, "Mags")
+    ttEq("person color", people[0].color, "#A855F7")
+    ttCheck("person avatar", people[0].hasAvatar and people[0].avatarUrl = "/api/a.jpg")
+    ttCheck("person last sent", people[0].lastSent = 123.5)
+    ttEq("person null name", shPersonName(people[1]), "Someone")
+    ttCheck("people bad element fails", shParsePeople(ParseJSON("{""people"":[{""name"":""X""}]}")) = invalid)
+    ttCheck("people no key fails", shParsePeople(ParseJSON("{}")) = invalid)
+
+    ' shShareArtwork (shareArtwork's base strip + keep rules)
+    ttEq("shareart strips base", shShareArtwork("http://h:8008/api/x.jpg", "http://h:8008"), "/api/x.jpg")
+    ttEq("shareart relative", shShareArtwork("/api/x.jpg", "http://h:8008"), "/api/x.jpg")
+    ttEq("shareart protocol-relative dropped", shShareArtwork("//cdn/x.jpg", "http://h:8008"), "")
+    ttEq("shareart https kept", shShareArtwork("https://cdn/x.jpg", "http://h:8008"), "https://cdn/x.jpg")
+    ttEq("shareart bare dropped", shShareArtwork("relative/x.jpg", "http://h:8008"), "")
+    ' Social.kt:645 trims first, and only a full
+    ' "https://" rides — a bare "https:" prefix drops
+    ttEq("shareart trims https", shShareArtwork("  https://cdn/x.jpg  ", "http://h:8008"), "https://cdn/x.jpg")
+    ttEq("shareart trims then strips", shShareArtwork("  http://h:8008/api/x.jpg ", "http://h:8008"), "/api/x.jpg")
+    ttEq("shareart https no slashes dropped", shShareArtwork("https:cdn/x.jpg", "http://h:8008"), "")
+    ttEq("shareart blank dropped", shShareArtwork("   ", "http://h:8008"), "")
+
+    ' shSendBody (hand-built body: blanks omitted, note trimmed)
+    item = { itemType: "movie", itemId: "5", title: "T", subtitle: "1995", artwork: "/a.jpg", parentId: "" }
+    ttEq("send body full", shSendBody([2, 3], item, "  hi  ", "fire"), "{""to"":[2,3],""item"":{""item_type"":""movie"",""item_id"":""5"",""title"":""T"",""subtitle"":""1995"",""artwork"":""/a.jpg""},""message"":""hi"",""emoji"":""fire""}")
+    bare = { itemType: "episode", itemId: "9", title: "E", subtitle: "", artwork: "", parentId: "7" }
+    ttEq("send body bare", shSendBody([4], bare, "", ""), "{""to"":[4],""item"":{""item_type"":""episode"",""item_id"":""9"",""title"":""E"",""parent_id"":""7""}}")
+
+    ' shSendResult (null names in "to" dropped)
+    res = shSendResult(ParseJSON("{""sent"":2,""to"":[""A"",null,""B""],""skipped"":[""C""]}"))
+    ttEq("send result sent", res.sent, 2)
+    ttEq("send result to", res.to.Count(), 2)
+    ttEq("send result skipped", res.skipped.Count(), 1)
+    ttEq("send result unreadable", shSendResult(invalid).sent, 0)
+
+    ' shPickedNames (ShareSheet's names: people-list
+    ' order, unnamed people dropped — Social.kt:820)
+    ppl = [{ id: 2, name: "Mags" }, { id: 3, name: "" }, { id: 4, name: "Zed" }]
+    ttEq("picked names people order", shSendButtonLabel(shPickedNames(ppl, [4, 2]), ""), "Send to Mags and Zed")
+    ttEq("picked names count", shPickedNames(ppl, [2, 3, 4]).Count(), 2)
+    ttEq("picked names unnamed only", shSendButtonLabel(shPickedNames(ppl, [3]), ""), "Pick someone")
+    ttEq("picked names none", shPickedNames(ppl, []).Count(), 0)
+
+    ' the button + done words
+    ttEq("send label none", shSendButtonLabel([], ""), "Pick someone")
+    ttEq("send label one", shSendButtonLabel(["A"], ""), "Send to A")
+    ttEq("send label two", shSendButtonLabel(["A", "B"], ""), "Send to A and B")
+    ttEq("send label three", shSendButtonLabel(["A", "B", "C"], ""), "Send to 3 people")
+    ttEq("send label done wins", shSendButtonLabel(["A"], "Sent"), "Sent")
+    ttEq("sent text none", shSentText([]), "Sent")
+    ttEq("sent text one", shSentText(["A"]), "Sent to A")
+    ttEq("sent text two", shSentText(["A", "B"]), "Sent to 2 people")
+    ttEq("skipped none", shSkippedNote([]), "")
+    ttEq("skipped two", shSkippedNote(["A", "B"]), "A and B can't watch this one, so it didn't go to them.")
+    ttEq("initial", shPersonInitial("Mags"), "M")
+    ttEq("initial blank", shPersonInitial(""), "?")
 end sub
