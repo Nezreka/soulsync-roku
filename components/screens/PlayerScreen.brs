@@ -96,10 +96,22 @@
 ' chip, the audio face's Like — but not the in-player
 ' party sync or UI, the social layer (reactions / heat /
 ' Send), the in-player Info and Report sheets, the
-' rate-at-end stars, or subtitle search / AI subtitles
-' (their endpoints exist and follow the port's ApiTask
-' pattern, but the sheets themselves are a build of
-' their own). They are follow-ups, not silent drops.
+' rate-at-end stars. They are follow-ups, not silent
+' drops.
+' The subtitle subsystems (Dec 12, 2026) ARE in: the
+' tracks sheet carries the server's text subtitles with
+' app-drawn WebVTT cues and the SubtitleDelayControl,
+' the Find Subtitles tab (provider search + download)
+' and the AI subtitle row with its job polling — the
+' logic lives in source/player/subslogic.brs, the state
+' in this screen (Android's ServerSubtitleState).
+' DIVERGENCE (marked): Android's AudioSyncLinkRow is
+' NOT ported — the row alone would be a dead link. Its
+' whole subsystem (the AudioDelay store, the converter
+' re-open with &delay=, the deck's Sync pill and the
+' floating sync card) is the audio sync the port has
+' never carried (see the refreshTracks note below);
+' it stays a build of its own.
 
 sub init()
     root = m.top.findNode("video")
@@ -114,6 +126,8 @@ sub init()
     m.deckTimeline = m.top.findNode("deckTimeline")
     m.deckTransport = m.top.findNode("deckTransport")
     m.chipGroup = m.top.findNode("chipGroup")
+    m.cueGroup = m.top.findNode("cueGroup")
+    m.cueContent = m.top.findNode("cueContent")
     m.skipGroup = m.top.findNode("skipGroup")
     m.upNextGroup = m.top.findNode("upNextGroup")
     m.seekPillGroup = m.top.findNode("seekPillGroup")
@@ -333,6 +347,50 @@ sub init()
     m.eqPrefs = invalid
     m.audioTracks = []
     m.subTracks = []
+    ' the server-subtitle state (ServerSubtitleState):
+    ' the item's server subs, the one showing, its cues
+    ' and the delay control's save state
+    m.ssSubs = []
+    m.ssLoaded = false
+    m.ssSel = invalid
+    m.ssCues = []
+    m.ssLoadingCues = false
+    m.ssCueError = ""
+    m.ssDelayMs = 0
+    m.ssDelaySave = invalid
+    m.ssCueSeq = 0
+    m.ssCueText = ""
+    m.ssCueRaised = false
+    m.tracksInFlight = false
+    ' the tracks sheet's tab ("tracks" / "search") and
+    ' the in-row sub-focus (tab toggle, chips, pills)
+    m.panelTab = "tracks"
+    m.panelSubIdx = 0
+    ' the Find Subtitles tab's state (SubtitleSearch)
+    m.subLang = "en"
+    m.subCandidates = []
+    m.subSearching = false
+    m.subStatus = ""
+    m.subBusy = false
+    m.subSearchSeq = 0
+    m.subDlPending = false
+    ' the AI subtitle state (AiSubtitleUiState + the
+    ' job polling ServerSubtitleState runs)
+    m.aiJob = invalid
+    m.aiLang = "en"
+    m.aiMessage = ""
+    m.aiAvailable = true
+    m.aiWhy = ""
+    m.aiBusy = false
+    m.aiSeq = 0
+    m.aiFetchLang = ""
+    m.aiPolling = false
+    m.aiPollMs = 0&
+    m.aiWantMade = false
+    m.aiStartLang = ""
+    ' a jobs fetch fired by the poll reads quietly (a
+    ' failed poll surfaces nothing; a failed load does)
+    m.aiFetchQuiet = false
 
     m.video.observeField("state", "onVideoState")
     m.video.observeField("position", "onVideoPosition")
@@ -606,6 +664,13 @@ end sub
 ' launchNow: the item becomes active and its address is
 ' resolved (the playable decision, §3.1 of the study).
 sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
+    ' a delay save the item being left still owes goes
+    ' out first, while m.cur is still that item and the
+    ' save's path is its own (Android's state flushes
+    ' its debouncer when the state is disposed, and an
+    ' item change disposes it — closePlayer flushes the
+    ' same way)
+    ssFlushDelay()
     it = {}
     for each k in item
         it[k] = item[k]
@@ -626,6 +691,43 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.subTracks = []
     m.audioSel = -1
     m.subSel = -1
+    ' a fresh ServerSubtitleState per item: the server
+    ' subs, the selection, the cues and the tab state
+    ' all start over (Android creates the state per
+    ' item; the search tab likewise resets on entry)
+    m.ssSubs = []
+    m.ssLoaded = false
+    m.ssSel = invalid
+    m.ssCues = []
+    m.ssLoadingCues = false
+    m.ssCueError = ""
+    m.ssDelayMs = 0
+    m.ssDelaySave = invalid
+    m.ssCueSeq = m.ssCueSeq + 1
+    m.ssCueText = ""
+    m.cueGroup.visible = false
+    m.panelTab = "tracks"
+    m.panelSubIdx = 0
+    m.subLang = "en"
+    m.subCandidates = []
+    m.subSearching = false
+    m.subStatus = ""
+    m.subBusy = false
+    m.subSearchSeq = m.subSearchSeq + 1
+    m.subDlPending = false
+    m.aiJob = invalid
+    m.aiLang = "en"
+    m.aiMessage = ""
+    m.aiAvailable = true
+    m.aiWhy = ""
+    m.aiBusy = false
+    m.aiSeq = m.aiSeq + 1
+    m.aiFetchLang = ""
+    m.aiPolling = false
+    m.aiPollMs = 0&
+    m.aiWantMade = false
+    m.aiStartLang = ""
+    m.aiFetchQuiet = false
     m.playKind = "direct"
     m.streamBaseUrl = ""
     m.transStartSec = 0.0
@@ -713,6 +815,9 @@ sub fetchPlayerExtras(it as object)
             if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
         end if
         fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
+        ' the server's subtitle list rides from the start
+        ' (the state fetches tracks when the item does)
+        fetchServerTracks(it)
         if not m.hlsCapsLoaded
             m.hlsCapsLoaded = true
             fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
@@ -901,21 +1006,542 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     end if
 end sub
 
-' A conversion's track sheet reads the FILE's tracks from
-' the server (the conversion's own stream carries one
-' audio stream and no subtitles — player.md §3.2):
-' fetched when an item enters transcode mode, once per
-' item; the answer lands in onApiResult's "tracks" tag.
-' A failed fetch leaves serverTracksLoaded false and the
-' sheet falls back to the node's own lists, saying so.
+' The track sheet reads the FILE's tracks from the
+' server (a conversion's own stream carries one audio
+' stream and no subtitles — player.md §3.2; a direct
+' play's server text subtitles and their delays live
+' only on the server): fetched for every video item at
+' launch (Android's state fetches its tracks when the
+' item starts, and again when the sheet opens) and when
+' an item enters transcode mode; the answer lands in
+' onApiResult's "tracks" tag. A failed fetch leaves
+' serverTracksLoaded false and the sheet falls back to
+' the node's own lists, saying so.
 sub fetchServerTracks(item as object)
     key = pbHoldKey(item)
     if m.tracksKey = key and m.serverTracksLoaded then return
+    if m.tracksInFlight then return
     m.tracksKey = key
     m.serverTracksLoaded = false
     m.serverAudio = []
     m.serverSubs = []
+    m.tracksInFlight = true
     fireApi("tracks", "get", pbTracksPath(item), "", m.attempt)
+end sub
+
+' ------------------------------------------------------------ server subtitles
+'
+' ServerSubtitleState's screen half: picking a server
+' text subtitle turns the player's own text tracks off
+' and draws the server's cues itself; the delay control
+' rides the same selection. The state's delay save is
+' debounced (DelaySaveDebouncer): a nudge schedules a
+' save 600 ms out on the screen's tick, a save owed to a
+' DIFFERENT subtitle fires at once, and closing the
+' player flushes whatever is still owed.
+
+' select a server subtitle (invalid = none): the cues
+' fetch starts over, the delay becomes the sub's own
+sub ssSelect(sb as dynamic)
+    ' a delay save owed to the subtitle being left
+    ' fires now (the debouncer's other-key rule)
+    if m.ssDelaySave <> invalid
+        if sb = invalid or m.ssDelaySave.subId <> sb.id then ssFireDelaySave()
+    end if
+    m.ssSel = sb
+    m.ssCues = []
+    m.ssCueError = ""
+    m.ssCueText = ""
+    paintCues()
+    if sb = invalid
+        m.ssLoadingCues = false
+        m.ssDelayMs = 0
+        return
+    end if
+    m.ssDelayMs = sb.delayMs
+    ' a server text subtitle replaces the player's own:
+    ' the node's text tracks go off (the state's select
+    ' does the same to the engine)
+    m.video.subtitleTrack = ""
+    m.ssLoadingCues = true
+    m.ssCueSeq = m.ssCueSeq + 1
+    fireApi("subvtt", "get", pbSubtitlePath(m.cur.itemType, m.cur.itemId, sb.id), "", m.ssCueSeq)
+end sub
+
+' the answers to the subtitle subsystem's own calls
+sub onSubsApiResult(tag as string, outcome as string, data as dynamic, response as string, httpCode as integer)
+    if tag = "subvtt"
+        onSubVttResult(outcome, response, data, httpCode)
+    else if tag = "subsearch"
+        onSubSearchResult(outcome, data, httpCode)
+    else if tag = "subdl"
+        onSubDownloadResult(outcome, data, httpCode)
+    else if tag = "subdelay"
+        ' the save's answer carries nothing the state
+        ' reads (its delay_ms is ignored) — a failed
+        ' save is silent, as Android's is
+    else if tag = "aijobs"
+        onAiJobsResult(outcome, data, httpCode)
+    else if tag = "aistart"
+        onAiStartResult(outcome, data, httpCode)
+    else if tag = "aicancel"
+        onAiCancelResult(outcome, data, httpCode)
+    end if
+end sub
+
+sub onSubVttResult(outcome as string, response as string, data as dynamic, httpCode as integer)
+    if m.ssSel = invalid then return
+    if outcome = "success"
+        cues = pbVttParse(response)
+        m.ssCues = cues
+        m.ssLoadingCues = false
+        if cues.Count() = 0
+            m.ssCueError = "This subtitle has no lines."
+        else
+            m.ssCueError = ""
+        end if
+        paintCues()
+    else
+        m.ssLoadingCues = false
+        if outcome = "unreachable"
+            m.ssCueError = "Can't reach SoulSync."
+        else
+            m.ssCueError = pbSsErrorMessage(httpCode, data)
+        end if
+    end if
+    if m.panel = "tracks"
+        buildPanelRows()
+        paintPanel()
+    end if
+end sub
+
+' a delay step from the sheet: the local value moves
+' at once (the cues follow it on the next position
+' tick), the save is scheduled. Android's setDelay
+' returns early when the clamped value is the current
+' one (no save is owed for a step that changed
+' nothing), and writes the value back onto the list
+' entry and the selected object — remember it on the
+' list too, so picking the sub again keeps the delay
+' instead of re-reading the stale server value.
+sub ssSetDelay(ms as integer)
+    if m.ssSel = invalid then return
+    clamped = pbSsDelayClamp(ms)
+    if clamped = m.ssDelayMs then return
+    m.ssDelayMs = clamped
+    for i = 0 to m.ssSubs.Count() - 1
+        entry = m.ssSubs[i]
+        if entry.id = m.ssSel.id then entry.delayMs = clamped
+    end for
+    m.ssSel.delayMs = clamped
+    m.ssDelaySave = { subId: m.ssSel.id, ms: m.ssDelayMs, dueMs: psNowMs() + 600& }
+    paintCues()
+end sub
+
+sub ssFireDelaySave()
+    pend = m.ssDelaySave
+    if pend = invalid then return
+    m.ssDelaySave = invalid
+    if m.cur = invalid then return
+    fireApi("subdelay", "put", pbSubtitleDelayPath(m.cur.itemType, m.cur.itemId, pend.subId), pbSsDelayBody(pend.ms), m.attempt)
+end sub
+
+sub ssFlushDelay()
+    ssFireDelaySave()
+end sub
+
+' the cues on screen now (ServerSubtitleCues): the
+' open cues at the subtitle's own clock, white on a
+' translucent black plate, lifted clear of the deck
+' while it is up. Painted only when the text or the
+' lift changes — the position observer fires often.
+sub paintCues()
+    if m.parked
+        ' no cue layer over the mini player (the parked
+        ' session's sheets and overlays are suppressed
+        ' the same way); the stale change keys repaint
+        ' the cues when the player comes back up
+        m.cueGroup.visible = false
+        return
+    end if
+    txt = ""
+    if m.ssSel <> invalid and m.ssCues.Count() > 0
+        txt = pbSsLinesAt(m.ssCues, m.posMs, m.ssDelayMs)
+    end if
+    raised = m.hud
+    if txt = m.ssCueText and raised = m.ssCueRaised then return
+    m.ssCueText = txt
+    m.ssCueRaised = raised
+    while m.cueContent.getChildCount() > 0
+        m.cueContent.removeChild(m.cueContent.getChild(0))
+    end while
+    if txt = ""
+        m.cueGroup.visible = false
+        return
+    end if
+    bottomPad = 72
+    if raised then bottomPad = 264
+    ' the plate's padding is Android's 10 dp across /
+    ' 4 dp down (20 / 8 px here), and a long line wraps
+    ' inside the cue box instead of running off the
+    ' screen's edges (ssWrapCueLine)
+    lines = []
+    for each srcLine in pbSsSplit(txt, chr(10))
+        for each wrapped in ssWrapCueLine(srcLine)
+            lines.Push(wrapped)
+        end for
+    end for
+    widest = 0
+    for each ln in lines
+        w = uiTextWidth(ln, 19, "semibold")
+        if w > widest then widest = w
+    end for
+    plateW = widest + 40
+    plateH = lines.Count() * 50 + 16
+    plateX = (1920 - plateW) \ 2
+    plateY = 1080 - bottomPad - plateH
+    m.cueContent.appendChild(uiRound(plateX, plateY, plateW, plateH, 12, "0x0000009E"))
+    for i = 0 to lines.Count() - 1
+        m.cueContent.appendChild(uiLabel(lines[i], plateX + 20, plateY + 8 + i * 50, plateW - 40, 50, 19, "semibold", "0xFFFFFFFF", "center"))
+    end for
+    m.cueGroup.visible = true
+end sub
+
+' one cue line wrapped to the cue box's measure: the
+' frame minus the box's 24 dp sides and the plate's
+' 10 dp padding (1920 - 96 - 40 = 1784 px), wrapped on
+' word boundaries the way the sheet's own wrap counts
+' (vmWrapLines) — a single word wider than the box
+' stays whole
+function ssWrapCueLine(line as string) as object
+    maxW = 1784
+    if uiTextWidth(line, 19, "semibold") <= maxW then return [line]
+    out = []
+    cur = ""
+    for each word in line.Split(" ")
+        trial = word
+        if cur <> "" then trial = cur + " " + word
+        if cur = "" or uiTextWidth(trial, 19, "semibold") <= maxW
+            cur = trial
+        else
+            out.Push(cur)
+            cur = word
+        end if
+    end for
+    if cur <> "" or out.Count() = 0 then out.Push(cur)
+    return out
+end function
+
+' ------------------------------------------------------------ Find Subtitles + AI
+'
+' The search tab's control flow (SubtitleSearch +
+' AiSubtitleUiState): entering the tab (or changing
+' the language) searches at once; a download refreshes
+' the tracks and the refresh's own branch (onApiResult
+' "tracks") picks the saved sidecar up. The AI row's
+' jobs load with the tab and poll while one is active.
+
+sub ssSwitchTab(tab as string)
+    if m.panelTab = tab then return
+    m.panelTab = tab
+    if tab = "search"
+        m.panelSubIdx = 1
+        ssEnterSearch()
+    else
+        m.panelSubIdx = 0
+    end if
+    buildPanelRows()
+    ' focus stays on the toggle itself; Down walks
+    ' into the tab's rows
+    m.panelIdx = 0
+    for i = 0 to m.panelRowsData.Count() - 1
+        if m.panelRowsData[i].kind = "tabs"
+            m.panelIdx = i
+            exit for
+        end if
+    end for
+    paintPanel()
+    focusPanelRow(m.panelIdx)
+end sub
+
+' entering the tab starts over, the way the sheet's
+' state does: English, no results, no status — and a
+' search fires (Android searches from the tab's own
+' first composition)
+sub ssEnterSearch()
+    m.subLang = "en"
+    m.aiLang = "en"
+    m.subCandidates = []
+    m.subStatus = ""
+    m.aiMessage = ""
+    m.aiFetchQuiet = false
+    ssFireSearch()
+    ssLoadAi()
+end sub
+
+sub ssFireSearch()
+    if m.cur = invalid then return
+    if not pbCanSubsTab(m.cur.itemType, m.cur.itemId) then return
+    m.subSearching = true
+    m.subSearchSeq = m.subSearchSeq + 1
+    fireApi("subsearch", "get", pbSubSearchPath(m.cur.itemType, m.cur.itemId, m.subLang), "", m.subSearchSeq)
+end sub
+
+sub onSubSearchResult(outcome as string, data as dynamic, httpCode as integer)
+    m.subSearching = false
+    if outcome = "success"
+        ' a readable answer with no candidates list is
+        ' an empty result, not an error: Android's
+        ' envelope defaults the list to empty and the
+        ' tab shows its "No subtitle matches" line
+        parsed = pbParseSubCandidates(data)
+        m.subCandidates = parsed.candidates
+        m.subStatus = ""
+    else if outcome = "unreachable"
+        m.subCandidates = []
+        m.subStatus = "Unable to reach SoulSync server"
+    else
+        m.subCandidates = []
+        m.subStatus = pbPlayerApiErrorMessage(httpCode)
+    end if
+    if m.panel = "tracks" and m.panelTab = "search"
+        buildPanelRows()
+        paintPanel()
+    end if
+end sub
+
+sub ssPickLang(lang as string)
+    if m.subLang = lang then return
+    m.subLang = lang
+    m.aiLang = lang
+    m.subCandidates = []
+    m.subStatus = ""
+    m.aiMessage = ""
+    m.aiFetchQuiet = false
+    ssFireSearch()
+    ssLoadAi()
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' a candidate pick: download it; the answer refreshes
+' the tracks and the refresh picks the saved sidecar
+' up (or reloads the stream when it can't be found)
+sub ssDownload(cand as object)
+    if m.cur = invalid or m.subBusy then return
+    m.subBusy = true
+    m.subStatus = "Downloading subtitle…"
+    buildPanelRows()
+    paintPanel()
+    fireApi("subdl", "post", "/api/video/subtitles/manual-download", pbSubDownloadBody(m.cur.itemType, int(val(m.cur.itemId)), m.subLang, cand.candidateId), m.attempt)
+end sub
+
+sub onSubDownloadResult(outcome as string, data as dynamic, httpCode as integer)
+    if outcome = "success"
+        if not m.ssLoaded
+            ' the tracks never loaded for this item, so
+            ' there is no list to refresh the sidecar
+            ' into: Android gates the refresh on the
+            ' state's loaded flag and takes the stream
+            ' reload at once
+            m.subBusy = false
+            m.subStatus = "Subtitle saved! Reloading stream…"
+            ssReloadStream()
+            if m.panel = "tracks" then closePanel()
+            return
+        end if
+        m.subDlPending = true
+        fetchServerTracks(m.cur)
+        ' the refresh may legitimately already be in
+        ' flight (the answer then resolves the wait) —
+        ' but if the tracks are already loaded and
+        ' current, fetchServerTracks is a no-op and the
+        ' wait would never end: force the re-read
+        if not m.tracksInFlight and m.subDlPending
+            m.serverTracksLoaded = false
+            fetchServerTracks(m.cur)
+        end if
+    else
+        m.subBusy = false
+        m.subDlPending = false
+        if outcome = "unreachable"
+            m.subStatus = "Unable to reach SoulSync server"
+        else
+            m.subStatus = pbPlayerApiErrorMessage(httpCode)
+        end if
+        if m.panel = "tracks" and m.panelTab = "search"
+            buildPanelRows()
+            paintPanel()
+        end if
+    end if
+end sub
+
+' the stream reload Android falls back to when the
+' downloaded sidecar doesn't surface in the refreshed
+' tracks (SubtitleSearch's onReloadStream)
+sub ssReloadStream()
+    if m.cur = invalid then return
+    if m.hls <> invalid
+        startHlsAt(m.posMs, m.hls.quality)
+    else
+        loadPlayableUrl(m.cur, m.chosenUrl, m.posMs)
+    end if
+end sub
+
+sub ssLoadAi()
+    if m.cur = invalid then return
+    if not pbCanSubsTab(m.cur.itemType, m.cur.itemId) then return
+    m.aiSeq = m.aiSeq + 1
+    m.aiFetchLang = m.aiLang
+    fireApi("aijobs", "get", pbAiJobsPath(m.cur.itemType, m.cur.itemId), "", m.aiSeq)
+end sub
+
+sub onAiJobsResult(outcome as string, data as dynamic, httpCode as integer)
+    quiet = m.aiFetchQuiet
+    m.aiFetchQuiet = false
+    if outcome = "success"
+        parsed = pbParseAiJobs(data)
+        if parsed.has
+            m.aiAvailable = parsed.available
+            m.aiWhy = parsed.why
+            job = pbAiJobForLanguage(parsed.jobs, m.aiFetchLang)
+            if job = invalid and quiet and m.aiJob <> invalid
+                ' the poll's second look (pollAi): the job
+                ' being watched, found by its id when the
+                ' language match misses — the server may
+                ' write its language in a code the match
+                ' doesn't pair with the row's
+                job = pbAiJobById(parsed.jobs, m.aiJob.idText)
+            end if
+            wasActive = pbAiIsActive(m.aiJob)
+            if job <> invalid
+                m.aiJob = job
+                if pbAiIsActive(job)
+                    m.aiPolling = true
+                    m.aiPollMs = psNowMs()
+                else
+                    m.aiPolling = false
+                    if wasActive and job.state = "done"
+                        ' the job finished while the player
+                        ' watched: refresh and show it
+                        m.aiWantMade = true
+                        m.aiLang = m.aiFetchLang
+                        fetchServerTracks(m.cur)
+                        if not m.tracksInFlight and m.aiWantMade
+                            m.serverTracksLoaded = false
+                            fetchServerTracks(m.cur)
+                        end if
+                    end if
+                end if
+            else if quiet and wasActive
+                ' the poll matched neither the language
+                ' nor the id: the job is still out there,
+                ' so the watch keeps polling (Android's
+                ' pollAi loops on rather than giving up)
+                m.aiPolling = true
+                m.aiPollMs = psNowMs()
+            else
+                m.aiJob = invalid
+                m.aiPolling = false
+            end if
+        end if
+    else if not quiet
+        ' a failed load reads on the row (loadAi puts
+        ' the error in aiMessage); a failed poll is
+        ' silent — Android's loop just asks again
+        if outcome = "unreachable"
+            m.aiMessage = "Can't reach SoulSync."
+        else
+            m.aiMessage = pbSsErrorMessage(httpCode, data)
+        end if
+    end if
+    if m.panel = "tracks" and m.panelTab = "search"
+        buildPanelRows()
+        paintPanel()
+    end if
+end sub
+
+' the 3-second job poll (the state's loop while a job
+' is active), driven by the screen's tick. DIVERGENCE
+' (marked): the poll pauses while the player is parked
+' — the mini-player session keeps the screen alive but
+' its sheets are suppressed, and Android has no parked
+' state to translate; the jobs list re-reads when the
+' player comes back up.
+sub ssPollAi()
+    if not m.aiPolling then return
+    if m.parked then return
+    now = psNowMs()
+    if now - m.aiPollMs < 3000& then return
+    m.aiPollMs = now
+    m.aiFetchQuiet = true
+    ssLoadAi()
+end sub
+
+sub ssStartAi()
+    if m.cur = invalid or m.aiBusy then return
+    m.aiBusy = true
+    m.aiStartLang = m.aiLang
+    buildPanelRows()
+    paintPanel()
+    fireApi("aistart", "post", "/api/video/subtitles/ai/jobs", pbAiStartBody(m.cur.itemType, int(val(m.cur.itemId)), m.aiLang), m.attempt)
+end sub
+
+sub onAiStartResult(outcome as string, data as dynamic, httpCode as integer)
+    m.aiBusy = false
+    if outcome = "success"
+        job = invalid
+        if data <> invalid and rkType(data) = "roAssociativeArray" then job = pbParseAiJob(data.job)
+        if job <> invalid
+            ' the started job is kept only while the
+            ' language it was REQUESTED in is still the
+            ' row's language (startAi compares its
+            ' captured lang against the current aiLang,
+            ' not the returned job's own language)
+            if m.aiStartLang = m.aiLang
+                m.aiJob = job
+                m.aiPolling = true
+                m.aiPollMs = psNowMs()
+            end if
+            m.aiMessage = ""
+        else
+            m.aiMessage = "The server didn't start it."
+        end if
+    else if outcome = "unreachable"
+        m.aiMessage = "Can't reach SoulSync."
+    else
+        m.aiMessage = pbSsErrorMessage(httpCode, data)
+    end if
+    if m.panel = "tracks" and m.panelTab = "search"
+        buildPanelRows()
+        paintPanel()
+    end if
+end sub
+
+sub ssStopAi()
+    job = m.aiJob
+    if job = invalid then return
+    ' the jobs list re-reads only once the cancel has
+    ' landed (Android's stopAi reloads on its success,
+    ' and surfaces a cancel error as the row's message)
+    fireApi("aicancel", "post", pbAiCancelPath(job.idText), "{}", m.attempt)
+end sub
+
+sub onAiCancelResult(outcome as string, data as dynamic, httpCode as integer)
+    if outcome = "success"
+        m.aiFetchQuiet = false
+        ssLoadAi()
+        return
+    end if
+    if outcome = "unreachable"
+        m.aiMessage = "Can't reach SoulSync."
+    else
+        m.aiMessage = pbSsErrorMessage(httpCode, data)
+    end if
+    if m.panel = "tracks" and m.panelTab = "search"
+        buildPanelRows()
+        paintPanel()
+    end if
 end sub
 
 ' The playable path for a re-ask (the 401 retry, the
@@ -1503,6 +2129,7 @@ sub hidePlayerChrome()
     m.errGroup.visible = false
     m.panelGroup.visible = false
     m.chapGroup.visible = false
+    m.cueGroup.visible = false
     m.askGroup.visible = false
     m.choiceGroup.visible = false
     m.stillGroup.visible = false
@@ -1778,6 +2405,31 @@ sub onApiOutcomeField(event as object)
         end if
         return
     end if
+    ' the subtitle subsystem's calls need the raw body
+    ' (the WebVTT text) and the HTTP code (the two
+    ' clients' error words), which onApiResult's parsed
+    ' shape doesn't carry — they route to their own
+    ' handler with both in hand. The cue fetch, the
+    ' search and the jobs read carry their own
+    ' generation as the seq (a re-pick supersedes the
+    ' in-flight ask, and launch bumps all three), the
+    ' rest ride the attempt like everything else
+    if tag = "subvtt"
+        if seq = m.ssCueSeq then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
+    if tag = "subsearch"
+        if seq = m.subSearchSeq then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
+    if tag = "aijobs"
+        if seq = m.aiSeq then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
+    if tag = "subdl" or tag = "subdelay" or tag = "aistart" or tag = "aicancel"
+        if seq = m.attempt then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
     onApiResult(tag, outcome, data, seq)
     ' a presence answer can carry a server order (an admin
     ' stop, or a message): ServerOrders' shapes
@@ -1812,18 +2464,82 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
     end if
     if tag = "tracks"
         if seq <> m.attempt then return
+        m.tracksInFlight = false
+        refreshed = false
         if outcome = "success"
             parsed = pbParseServerTracks(data)
+            if parsed.has then refreshed = true
             if parsed.has
                 m.serverAudio = parsed.audio
                 m.serverSubs = parsed.subs
                 m.serverTracksLoaded = true
+                ' the subtitle state's own read of the
+                ' same answer (refreshTracks): the subs,
+                ' the selection kept current by id — its
+                ' delay is NOT reset — and the two
+                ' refresh-driven follow-ups below
+                ss = pbParseServerSubs(data)
+                m.ssSubs = ss.subs
+                ' loaded latches: once a tracks answer has
+                ' landed for the item, the state counts as
+                ' loaded (the download flow gates its
+                ' refresh on it, as Android's does)
+                if ss.has then m.ssLoaded = true
+                if m.ssSel <> invalid
+                    ' keep the picked one current by id; a
+                    ' pick the new list no longer carries
+                    ' stays picked — Android's refreshTracks
+                    ' leaves the selection untouched then,
+                    ' and its cues keep showing
+                    for each s in m.ssSubs
+                        if s.id = m.ssSel.id then m.ssSel = s
+                    end for
+                end if
+                if m.aiWantMade
+                    m.aiWantMade = false
+                    made = pbAiSubtitleFor(m.ssSubs, m.aiLang)
+                    if made <> invalid
+                        ssSelect(made)
+                        m.aiMessage = "Now showing " + made.label + "."
+                    else
+                        m.aiMessage = "Done, but the new subtitle isn't showing up yet."
+                    end if
+                end if
+                if m.subDlPending
+                    m.subDlPending = false
+                    m.subBusy = false
+                    saved = pbSsSavedDownload(m.ssSubs, m.subLang)
+                    if saved <> invalid
+                        m.subStatus = "Subtitle saved."
+                        ssSelect(saved)
+                        if m.panel = "tracks" then closePanel()
+                    else
+                        m.subStatus = "Subtitle saved! Reloading stream…"
+                        ssReloadStream()
+                        if m.panel = "tracks" then closePanel()
+                    end if
+                end if
                 if m.panel = "tracks"
                     buildPanelRows()
                     paintPanel()
                 end if
                 paintTransport()
             end if
+        end if
+        if not refreshed
+            ' a failed refresh still ends the waits that
+            ' hung on it (the download's outcome can't
+            ' be told apart from a failed refresh —
+            ' Android takes the same road: no saved sub
+            ' found, so the stream reloads)
+            if m.subDlPending
+                m.subDlPending = false
+                m.subBusy = false
+                m.subStatus = "Subtitle saved! Reloading stream…"
+                ssReloadStream()
+                if m.panel = "tracks" then closePanel()
+            end if
+            m.aiWantMade = false
         end if
         return
     end if
@@ -2175,6 +2891,8 @@ sub onVideoPosition()
         dur = m.video.duration
         if dur <> invalid and dur > 0 then m.durMs = int(dur * 1000.0) * 1&
     end if
+    ' the drawn server subtitles follow the position
+    paintCues()
 end sub
 
 sub onVideoState()
@@ -2249,6 +2967,11 @@ sub onTick()
     item = m.cur
     if item = invalid then return
     now = psNowMs()
+    ' the subtitle delay's debounced save, when its
+    ' 600 ms are up (DelaySaveDebouncer on the tick)
+    if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
+    ' the AI job poll, on its 3-second spacing
+    ssPollAi()
     ' the live playlist wait's next probe, on its spacing
     lw = m.liveWait
     if lw <> invalid and not lw.inFlight and now >= lw.nextMs then fireLiveProbe()
@@ -2783,6 +3506,10 @@ sub closePlayer()
     end if
     m.closing = true
     m.liveWait = invalid
+    ' a delay save still owed goes out with the close
+    ' (the debouncer's flush on dispose)
+    ssFlushDelay()
+    m.aiPolling = false
     stopHlsSession()
     m.video.control = "stop"
     if item.itemType = "live_tv"
@@ -3151,6 +3878,9 @@ sub showHud(b as boolean)
     if not b then m.popup = ""
     wasHud = m.hud
     m.hud = b
+    ' the drawn cues lift clear of the deck (and settle
+    ' back) with it
+    paintCues()
     if b
         m.hudGroup.visible = true
         if not wasHud
@@ -4909,9 +5639,10 @@ end sub
 ' carries one audio stream and no subtitles, so the
 ' node's lists could never offer another &audio= or any
 ' &burn=); these lists remain the sheet's fallback when
-' the server's list didn't load. The audio-sync (delay)
+' the server's list didn't load. The AUDIO-sync (delay)
 ' machinery of Android's sheet is not carried,
-' player.md §9.
+' player.md §9 — the SUBTITLE delay is carried, in the
+' server-subtitle section (ssSelect and friends).
 sub refreshTracks()
     m.audioTracks = []
     m.subTracks = []
@@ -4934,6 +5665,12 @@ sub openPanel(kind as string)
     m.panel = kind
     m.panelIdx = 0
     m.panelScroll = 0
+    if kind = "tracks"
+        ' the sheet always opens on its Tracks tab
+        ' (AudioSubsSheet's tab state starts there)
+        m.panelTab = "tracks"
+        m.panelSubIdx = 0
+    end if
     if kind = "chapters"
         ' the chapters sheet is its own bottom sheet;
         ' focus starts on the chapter playing
@@ -4953,10 +5690,12 @@ sub openPanel(kind as string)
         return
     end if
     buildPanelRows()
-    ' land on the first selectable row
+    ' land on the first selectable row (the tab toggle
+    ' is reachable with Up from there, as the sheet's
+    ' other headers are)
     for i = 0 to m.panelRowsData.Count() - 1
         k = m.panelRowsData[i].kind
-        if k <> "header" and k <> "note" and k <> "suboff"
+        if k <> "header" and k <> "note" and k <> "suboff" and k <> "substatus" and k <> "delayhead" and k <> "tabs"
             m.panelIdx = i
             exit for
         end if
@@ -4988,6 +5727,11 @@ sub openPanel(kind as string)
             anFade(g, 1.0, 200.0)
         end for
     end if
+    ' the tracks refresh rides the sheet opening too
+    ' (the overlay refreshes its subtitle state when it
+    ' opens; the fetch is a no-op while the list is
+    ' already current for the item)
+    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo then fetchServerTracks(m.cur)
     ' the versions fetch rides the sheet opening (the
     ' overlay fetches them for its sheet the same way)
     if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.versionsLoaded and not m.versionsLoading
@@ -5066,9 +5810,38 @@ end sub
 ' The tracks sheet's sections run in AudioSubsSheet's
 ' order: VIDEO QUALITY, AUDIO TRACKS, SUBTITLES, then
 ' the port's VERSIONS.
+' the selected server sub's delay block (its cue
+' state line, then SubtitleDelayControl): the LAST
+' items of the SUBTITLES section in Android's
+' tracksItems order, present only while a server sub
+' is selected
+sub ssDelayRows(rows as object)
+    if m.ssSel = invalid then return
+    if m.ssLoadingCues
+        rows.Push({ kind: "substatus", label: "Loading subtitle…", value: "", tone: "soft" })
+    else if m.ssCueError <> ""
+        rows.Push({ kind: "substatus", label: m.ssCueError, value: "", tone: "accent" })
+    end if
+    rows.Push({ kind: "delayhead", label: "SUBTITLE TIMING", value: pbSsDelayDescribe(m.ssDelayMs), delayMs: m.ssDelayMs })
+    rows.Push({ kind: "delaypills", label: "", value: "" })
+    if m.ssDelayMs <> 0 then rows.Push({ kind: "delayreset", label: "Back in sync", value: "", sel: false })
+end sub
+
 sub buildPanelRows()
     rows = []
     if m.panel = "tracks"
+        ' the sheet's header toggle (AudioSubsSheet's
+        ' Tracks / Find Subtitles switch): shown only
+        ' when the item can search — a movie or episode
+        ' with a numeric id, not live. A conversion CAN
+        ' search: canSearchSubs carries no transcode
+        ' gate, and the server's text subtitles work on
+        ' a converted stream too
+        canTab = false
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+            canTab = pbCanSubsTab(m.cur.itemType, m.cur.itemId)
+        end if
+        if canTab then rows.Push({ kind: "tabs", label: "", value: "" })
         if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
             ' VIDEO QUALITY (AudioSubsSheet's first
             ' section): Direct Play, then the server's
@@ -5090,13 +5863,44 @@ sub buildPanelRows()
                 end if
             end if
         end if
-        if onConversion() and m.serverTracksLoaded
+        if canTab and m.panelTab = "search"
+            ' the Find Subtitles tab (AudioSubsSheet's
+            ' search side): the language chips, the AI
+            ' row, the status line and the candidates.
+            ' The tab replaces the tracks content on a
+            ' conversion too (canSearchSubs has no
+            ' transcode gate), so it is tested first.
+            for each code in pbSubLangs()
+                rows.Push({ kind: "langchip", lang: code, label: ucase(code), value: "", sel: (code = m.subLang) })
+            end for
+            rows.Push(ssAiRow())
+            ' the status line reads in AccentLight
+            ' whatever it says (SubtitleSearch renders
+            ' subStatus in the one tone); the searching
+            ' and no-matches lines are separate rows with
+            ' their own words and tones
+            if m.subStatus <> ""
+                rows.Push({ kind: "substatus", label: m.subStatus, value: "", tone: "accent" })
+            else if m.subSearching
+                rows.Push({ kind: "substatus", label: "Searching subtitle providers…", value: "", tone: "soft" })
+            end if
+            for each cand in m.subCandidates
+                rows.Push({ kind: "candidate", cand: cand, label: cand.head, value: cand.meta, sel: false })
+            end for
+            if not m.subSearching and m.subCandidates.Count() = 0 and m.subStatus = ""
+                rows.Push({ kind: "substatus", label: "No subtitle matches found for " + ucase(m.subLang) + ".", value: "", tone: "secondary" })
+            end if
+        else if onConversion() and m.serverTracksLoaded
             ' a conversion's sheet: the FILE's tracks from
             ' the server, rows carrying the server indices
             ' the picks reload with (&audio= / &burn=).
-            ' A subtitle that can't be burned (a text sub,
-            ' a sidecar) lists as a dimmed row — it can't
-            ' be drawn on a conversion at all.
+            ' The SUBTITLES section runs in tracksItems'
+            ' order: Off, the server's text subs (drawn by
+            ' the app over the converted picture — they
+            ' work on a converted stream too), then the
+            ' file's own burnable picture subs, then the
+            ' delay block. A picture sub that can't be
+            ' burned lists as a dimmed row.
             rows.Push({ kind: "header", label: "AUDIO TRACKS", value: "" })
             rows.Push({ kind: "audio", idx: -1, label: "Default audio stream", value: "", sel: (m.tcAudio = -1) })
             for i = 0 to m.serverAudio.Count() - 1
@@ -5104,18 +5908,22 @@ sub buildPanelRows()
                 rows.Push({ kind: "audio", idx: t.index, label: t.label, value: t.detail, sel: (m.tcAudio = t.index) })
             end for
             rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
-            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.tcBurn = -1) })
+            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.tcBurn = -1 and m.ssSel = invalid) })
+            for each s in pbSsTextSubs(m.ssSubs)
+                rows.Push({ kind: "ssub", subId: s.id, label: s.label, value: s.detail, sel: (m.ssSel <> invalid and m.ssSel.id = s.id) })
+            end for
             for i = 0 to m.serverSubs.Count() - 1
                 t = m.serverSubs[i]
                 if t.burn >= 0
                     rows.Push({ kind: "sub", idx: t.burn, label: t.label, value: t.detail, sel: (m.tcBurn = t.burn) })
-                else
+                else if t.kind <> "text"
                     dv = t.detail
                     if dv <> "" then dv = dv + " · Not burnable"
                     if dv = "" then dv = "Not burnable"
                     rows.Push({ kind: "suboff", idx: -1, label: t.label, value: dv, sel: false })
                 end if
             end for
+            ssDelayRows(rows)
         else
             if onConversion()
                 ' the server's track list didn't load (or
@@ -5129,12 +5937,20 @@ sub buildPanelRows()
                 rows.Push({ kind: "audio", idx: i, label: trackLabel(m.audioTracks[i], i), value: "", sel: (m.audioSel <> invalid and m.audioSel = i) })
             end for
             rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
-            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.subSel = invalid or m.subSel = -1) })
-            for i = 0 to m.subTracks.Count() - 1
-                rows.Push({ kind: "sub", idx: i, label: trackLabel(m.subTracks[i], i), value: "", sel: (m.subSel <> invalid and m.subSel = i) })
+            ' tracksItems' order: the Off row, the
+            ' server's text subs, the player's own tracks
+            ' the server can't send as text, and the
+            ' delay block last (ssDelayRows)
+            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.ssSel = invalid and (m.subSel = invalid or m.subSel = -1)) })
+            for each s in pbSsTextSubs(m.ssSubs)
+                rows.Push({ kind: "ssub", subId: s.id, label: s.label, value: s.detail, sel: (m.ssSel <> invalid and m.ssSel.id = s.id) })
             end for
+            for each ni in pbSsNodeSubRows(m.ssSubs, m.subTracks.Count())
+                rows.Push({ kind: "sub", idx: ni, label: trackLabel(m.subTracks[ni], ni), value: "", sel: (m.ssSel = invalid and m.subSel <> invalid and m.subSel = ni) })
+            end for
+            ssDelayRows(rows)
         end if
-        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv" and not (canTab and m.panelTab = "search")
             ' VERSIONS: the item's copies, fetched when the
             ' sheet opens; a pick replays the item from
             ' that copy at the position reached
@@ -5173,6 +5989,60 @@ sub buildPanelRows()
     end if
     m.panelRowsData = rows
 end sub
+
+' the AI subtitle row's contents (AiSubtitleRow): the
+' title and sub-line follow the job, the made subtitle
+' and the server's ability, in Android's order; the
+' pill is Stop while a job runs, Show when one is made
+' and not showing, Make when the server can and
+' nothing is running (no pill while a start is in
+' flight — Android shows a spinner the port has no
+' glyph for, so the row simply waits)
+function ssAiRow() as object
+    job = m.aiJob
+    made = pbAiSubtitleFor(m.ssSubs, m.aiLang)
+    langName = pbSubLangName(m.aiLang)
+    active = pbAiIsActive(job)
+    title = "Make them with AI"
+    if active
+        title = "Making " + langName + " subtitles with AI"
+    else if made <> invalid
+        title = langName + " subtitles made with AI"
+    end if
+    subLine = ""
+    problem = ""
+    if job <> invalid then problem = pbAiProblem(job)
+    if active
+        subLine = pbAiStatusLine(job)
+    else if made <> invalid
+        if m.ssSel <> invalid and m.ssSel.id = made.id
+            subLine = "Showing now"
+        else
+            subLine = "Ready to show"
+        end if
+    else if problem = ""
+        if not m.aiAvailable
+            if m.aiWhy <> ""
+                subLine = m.aiWhy
+            else
+                subLine = "This server can't make subtitles with AI."
+            end if
+        else
+            subLine = "SoulSync listens to the audio and writes " + langName + " subtitles."
+        end if
+    end if
+    pill = ""
+    if active
+        pill = "Stop"
+    else if made <> invalid
+        if m.ssSel = invalid or m.ssSel.id <> made.id then pill = "Show"
+    else if m.aiAvailable and not m.aiBusy
+        pill = "Make"
+    end if
+    progress = -1
+    if job <> invalid and job.state = "running" then progress = pbAiPercent(job.progress)
+    return { kind: "ai", label: title, value: subLine, pill: pill, progress: progress, problem: problem, message: m.aiMessage, sel: false }
+end function
 
 ' the EQ value's words, Android's format: a plus on a
 ' positive gain, no fraction on a whole one ("+3 dB",
@@ -5242,6 +6112,19 @@ function panelItemHeight(r as object) as integer
     if r.kind = "note" then return 58
     if r.kind = "eqpreset" then return 48
     if r.kind = "eqreset" then return 56
+    if r.kind = "tabs" then return 56
+    if r.kind = "langchip" then return 56
+    if r.kind = "delayhead" then return 38
+    if r.kind = "delaypills" then return 56
+    if r.kind = "delayreset" then return 56
+    if r.kind = "candidate" then return 88
+    if r.kind = "substatus" then return 34 + 26 * (vmWrapLines(r.label, 712, 12.5, "regular", 6) - 1)
+    if r.kind = "ai"
+        h = 92
+        if r.problem <> "" then h = h + 8 + 26 * vmWrapLines(r.problem, 712, 12.5, "regular", 6)
+        if r.message <> "" then h = h + 8 + 26 * vmWrapLines(r.message, 712, 12.5, "regular", 6)
+        return h
+    end if
     if r.kind = "more-eq" or r.kind = "more-sleep" or r.kind = "more-startover" or r.kind = "more-stop"
         if r.value <> "" then return 96
         return 80
@@ -5266,7 +6149,7 @@ sub panelLayout()
             r.y = 40
             r.w = 104
             r.h = 64
-        else if r.kind = "eqpreset"
+        else if r.kind = "eqpreset" or r.kind = "langchip"
             weight = "medium"
             if r.sel then weight = "bold"
             cw = uiTextWidth(r.label, 12.5, weight) + 52
@@ -5381,6 +6264,24 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         group.appendChild(uiParagraph(r.label, x, y + 4, r.w, 12.5, 16, 2, "regular", m.theme.text_secondary))
         return
     end if
+    if kind = "delayhead"
+        ' SUBTITLE TIMING, the delay's words right-aligned
+        ' (SubtitleDelayControl's header line): the words
+        ' are bold, in the soft tone while in sync and
+        ' AccentLight whenever a delay is set
+        group.appendChild(uiLabel(r.label, x, y + 8, r.w, 22, 11, "bold", m.theme.text_secondary, "left"))
+        valCol = m.theme.text_soft
+        if r.delayMs <> invalid and r.delayMs <> 0 then valCol = m.theme.accent_light
+        group.appendChild(uiLabel(r.value, x + r.w - 328, y + 4, 300, 26, 12.5, "bold", valCol, "right"))
+        return
+    end if
+    if kind = "substatus"
+        col = m.theme.text_soft
+        if r.tone = "accent" then col = m.theme.accent_light
+        if r.tone = "secondary" then col = m.theme.text_secondary
+        group.appendChild(uiParagraph(r.label, x, y + 4, r.w, 12.5, 16, 6, "regular", col))
+        return
+    end if
     if kind = "suboff"
         group.appendChild(uiRound(x, y, r.w, r.h, 20, "0xFFFFFF0A"))
         group.appendChild(uiLabel(r.label, x + 28, y, r.w - 56, r.h, 14, "medium", "0xFFFFFF8F", "left"))
@@ -5390,7 +6291,7 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     rg = uiGroup(x, y)
     rg.focusable = true
     parts = {}
-    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version"
+    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub"
         ' TrackOptionRow: radius 20, 14 dp / 11 dp padding,
         ' the label, the detail right-aligned at 11 sp
         parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
@@ -5422,9 +6323,10 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
             rg.appendChild(parts.label)
             parts.detail = invalid
         end if
-    else if kind = "eqpreset"
+    else if kind = "eqpreset" or kind = "langchip"
         ' SmartChip: a text-hugging pill, 13 dp / 7 dp
-        ' padding, 12.5 sp
+        ' padding, 12.5 sp (the subtitle language chips
+        ' are Android's own SubtitleLangChip, same shape)
         parts.bg = uiRound(0, 0, r.w, r.h, 24, "0xFFFFFF0D")
         rg.appendChild(parts.bg)
         parts.ring = uiRing(0, 0, r.w, r.h, 24, 2, "0xFFFFFF14")
@@ -5477,13 +6379,116 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         rg.appendChild(parts.thumb)
         parts.label = invalid
         parts.detail = invalid
-    else if kind = "eqreset"
+    else if kind = "eqreset" or kind = "delayreset"
         parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
         rg.appendChild(parts.bg)
         parts.ring = invalid
         parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14, "medium", m.theme.accent_light, "left")
         rg.appendChild(parts.label)
         parts.detail = invalid
+    else if kind = "tabs"
+        ' the sheet's header toggle: two text segments,
+        ' the current one filled (Android's two
+        ' TextButtons, the active in accent bold)
+        parts.segA = uiGroup(0, 4)
+        parts.segABg = uiRound(0, 0, 200, 48, 16, "0xFFFFFF0D")
+        parts.segA.appendChild(parts.segABg)
+        parts.segALabel = uiLabel("Tracks", 0, 0, 200, 48, 14, "medium", m.theme.text_soft, "center")
+        parts.segA.appendChild(parts.segALabel)
+        rg.appendChild(parts.segA)
+        parts.segB = uiGroup(216, 4)
+        parts.segBBg = uiRound(0, 0, 280, 48, 16, "0xFFFFFF0D")
+        parts.segB.appendChild(parts.segBBg)
+        parts.segBLabel = uiLabel("Find Subtitles", 0, 0, 280, 48, 14, "medium", m.theme.text_soft, "center")
+        parts.segB.appendChild(parts.segBLabel)
+        rg.appendChild(parts.segB)
+        parts.bg = invalid
+        parts.ring = invalid
+        parts.label = invalid
+        parts.detail = invalid
+    else if kind = "delaypills"
+        ' SubtitleDelayControl's four step pills on one
+        ' row: -1 s / Show earlier / Show later / +1 s —
+        ' text-hugging, the sub-focused one filled
+        labels = ["-1 s", "Show earlier", "Show later", "+1 s"]
+        parts.pills = []
+        px = 0
+        for pi = 0 to 3
+            pw = uiTextWidth(labels[pi], 12.5, "medium") + 52
+            pg = uiGroup(px, 4)
+            pbg = uiRound(0, 0, pw, 48, 16, "0xFFFFFF0D")
+            pg.appendChild(pbg)
+            plab = uiLabel(labels[pi], 0, 0, pw, 48, 12.5, "medium", m.theme.text_soft, "center")
+            pg.appendChild(plab)
+            rg.appendChild(pg)
+            parts.pills.Push({ bg: pbg, label: plab })
+            px = px + pw + 14
+        end for
+        parts.bg = invalid
+        parts.ring = invalid
+        parts.label = invalid
+        parts.detail = invalid
+    else if kind = "candidate"
+        ' a search result (CandidateRow): the title in
+        ' white semibold, the meta line under it, a
+        ' download glyph at the end; a hash match takes
+        ' the accent border (the style pass keeps it)
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
+        rg.appendChild(parts.bg)
+        ringCol = "0xFFFFFF14"
+        if r.cand.hashMatch then ringCol = thAlpha(m.theme.accent, "80")
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, ringCol)
+        rg.appendChild(parts.ring)
+        parts.label = uiLabel(r.label, 28, 14, r.w - 140, 30, 13, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        metaCol = m.theme.text_secondary
+        if r.cand.hashMatch then metaCol = m.theme.accent_light
+        parts.detail = uiLabel(r.value, 28, 48, r.w - 140, 26, 11.5, "regular", metaCol, "left")
+        rg.appendChild(parts.detail)
+        parts.icon = uiIcon("download", r.w - 84, (r.h - 40) \ 2, 40, "0xFFFFFFE6")
+        rg.appendChild(parts.icon)
+    else if kind = "ai"
+        ' the AI card (AiSubtitleRow): a surface card —
+        ' the sparkle, the title and its line, the pill;
+        ' a running job's progress under them, then the
+        ' problem and message lines when they exist
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF14")
+        rg.appendChild(parts.ring)
+        parts.icon = uiIcon("auto_awesome", 24, 26, 40, m.theme.accent_light)
+        rg.appendChild(parts.icon)
+        textW = r.w - 112
+        if r.pill <> "" then textW = r.w - 112 - 172
+        parts.label = uiLabel(r.label, 88, 16, textW, 30, 14, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        parts.detail = uiLabel(r.value, 88, 50, textW, 26, 12, "regular", m.theme.text_secondary, "left")
+        rg.appendChild(parts.detail)
+        parts.pillBg = invalid
+        parts.pillLabel = invalid
+        if r.pill <> ""
+            pw = uiTextWidth(r.pill, 12.5, "bold") + 56
+            parts.pillBg = uiRound(r.w - 28 - pw, 22, pw, 48, 16, thAlpha(m.theme.accent, "38"))
+            rg.appendChild(parts.pillBg)
+            parts.pillLabel = uiLabel(r.pill, r.w - 28 - pw, 22, pw, 48, 12.5, "bold", m.theme.accent_light, "center")
+            rg.appendChild(parts.pillLabel)
+        end if
+        parts.progFill = invalid
+        if r.progress >= 0
+            rg.appendChild(uiRound(88, 80, textW, 6, 3, "0xFFFFFF29"))
+            fw = int(textW * r.progress / 100.0)
+            if fw < 6 then fw = 6
+            parts.progFill = uiRound(88, 80, fw, 6, 3, m.theme.accent)
+            rg.appendChild(parts.progFill)
+        end if
+        ly = 92
+        if r.problem <> ""
+            rg.appendChild(uiParagraph(r.problem, 28, ly + 4, r.w - 56, 12.5, 16, 6, "regular", m.theme.accent_light))
+            ly = ly + 8 + 26 * vmWrapLines(r.problem, 712, 12.5, "regular", 6)
+        end if
+        if r.message <> ""
+            rg.appendChild(uiParagraph(r.message, 28, ly + 4, r.w - 56, 12.5, 16, 6, "regular", m.theme.text_soft))
+        end if
     end if
     group.appendChild(rg)
     m.panelNodes.Push({ node: rg, row: r, idx: idx, parts: parts })
@@ -5503,7 +6508,7 @@ sub stylePanelNodes()
         focused = (e.idx = m.panelIdx)
         r = e.row
         p = e.parts
-        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version"
+        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.ring.visible = false
@@ -5539,7 +6544,7 @@ sub stylePanelNodes()
                 p.label.color = "0xFFFFFFFF"
                 if p.detail <> invalid then p.detail.color = "0xFFFFFF8C"
             end if
-        else if r.kind = "eqpreset"
+        else if r.kind = "eqpreset" or r.kind = "langchip"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.ring.visible = false
@@ -5575,7 +6580,7 @@ sub stylePanelNodes()
                 p.thumb.translation = [8, 14]
             end if
             p.ring.visible = focused
-        else if r.kind = "eqreset"
+        else if r.kind = "eqreset" or r.kind = "delayreset"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.label.color = "0x0B0D14FF"
@@ -5583,8 +6588,86 @@ sub stylePanelNodes()
                 uiTint(p.bg, "0xFFFFFF00")
                 p.label.color = m.theme.accent_light
             end if
+        else if r.kind = "tabs"
+            ' the current tab reads selected (accent fill
+            ' + bold white); the sub-focused segment takes
+            ' the focus fill when the row holds focus
+            ssStyleTabSeg(p.segABg, p.segALabel, m.panelTab = "tracks", focused and m.panelSubIdx = 0)
+            ssStyleTabSeg(p.segBBg, p.segBLabel, m.panelTab = "search", focused and m.panelSubIdx = 1)
+        else if r.kind = "delaypills"
+            for pi = 0 to p.pills.Count() - 1
+                pill = p.pills[pi]
+                if focused and m.panelSubIdx = pi
+                    uiTint(pill.bg, "0xFFFFFFFF")
+                    pill.label.color = "0x0B0D14FF"
+                    pill.label.font = uiFont(12.5, "bold")
+                else
+                    uiTint(pill.bg, "0xFFFFFF0D")
+                    pill.label.color = m.theme.text_soft
+                    pill.label.font = uiFont(12.5, "medium")
+                end if
+            end for
+        else if r.kind = "candidate"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.ring.visible = false
+                p.label.color = "0x0B0D14FF"
+                p.detail.color = "0x0B0D14FF"
+                uiTint(p.icon, "0x0B0D14FF")
+            else
+                uiTint(p.bg, "0xFFFFFF0A")
+                p.ring.visible = true
+                if r.cand.hashMatch
+                    uiTint(p.ring, thAlpha(m.theme.accent, "80"))
+                else
+                    uiTint(p.ring, "0xFFFFFF14")
+                end if
+                p.label.color = "0xFFFFFFFF"
+                p.label.font = uiFont(13, "semibold")
+                if r.cand.hashMatch
+                    p.detail.color = m.theme.accent_light
+                else
+                    p.detail.color = m.theme.text_secondary
+                end if
+                uiTint(p.icon, "0xFFFFFFE6")
+            end if
+        else if r.kind = "ai"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.ring.visible = false
+                p.label.color = "0x0B0D14FF"
+                p.detail.color = "0x0B0D14FF"
+                uiTint(p.icon, "0x0B0D14FF")
+            else
+                uiTint(p.bg, "0xFFFFFF0A")
+                p.ring.visible = true
+                uiTint(p.ring, "0xFFFFFF14")
+                p.label.color = "0xFFFFFFFF"
+                p.detail.color = m.theme.text_secondary
+                uiTint(p.icon, m.theme.accent_light)
+            end if
         end if
     end for
+end sub
+
+' one segment of the tracks sheet's tab toggle: the
+' sub-focused segment takes the focus fill, the
+' current tab keeps the accent selection, the other
+' rests quiet
+sub ssStyleTabSeg(bg as object, lbl as object, current as boolean, hot as boolean)
+    if hot
+        uiTint(bg, "0xFFFFFFFF")
+        lbl.color = "0x0B0D14FF"
+        lbl.font = uiFont(14, "bold")
+    else if current
+        uiTint(bg, thAlpha(m.theme.accent, "38"))
+        lbl.color = "0xFFFFFFFF"
+        lbl.font = uiFont(14, "bold")
+    else
+        uiTint(bg, "0xFFFFFF0D")
+        lbl.color = m.theme.text_soft
+        lbl.font = uiFont(14, "medium")
+    end if
 end sub
 
 sub focusPanelRow(idx as integer)
@@ -6498,12 +7581,56 @@ sub panelMove(delta as integer)
     n = m.panelRowsData.Count()
     if n = 0 then return
     idx = m.panelIdx + delta
-    while idx >= 0 and idx < n and (m.panelRowsData[idx].kind = "header" or m.panelRowsData[idx].kind = "note" or m.panelRowsData[idx].kind = "suboff")
+    while idx >= 0 and idx < n and (m.panelRowsData[idx].kind = "header" or m.panelRowsData[idx].kind = "note" or m.panelRowsData[idx].kind = "suboff" or m.panelRowsData[idx].kind = "substatus" or m.panelRowsData[idx].kind = "delayhead")
         idx = idx + delta
     end while
     if idx >= 0 and idx < n
         m.panelIdx = idx
+        ' landing on a tab toggle or a language chip
+        ' points its sub-focus at the current value
+        nr = m.panelRowsData[idx]
+        if nr.kind = "tabs"
+            if m.panelTab = "search" then m.panelSubIdx = 1 else m.panelSubIdx = 0
+        end if
+        if nr.kind = "delaypills" then m.panelSubIdx = 0
         paintPanel()
+    end if
+end sub
+
+' left/right inside a panel row that carries its own
+' sub-focus: the EQ bands keep their adjust; the
+' tracks sheet's toggle, language chips and delay
+' pills take the direction themselves
+sub panelSide(dir as integer)
+    if m.panel = "eq"
+        eqBandAdjust(dir)
+        return
+    end if
+    if m.panel <> "tracks" or m.panelRowsData.Count() = 0 then return
+    r = m.panelRowsData[m.panelIdx]
+    if r.kind = "tabs"
+        want = m.panelSubIdx + dir
+        if want < 0 then want = 0
+        if want > 1 then want = 1
+        if want <> m.panelSubIdx
+            m.panelSubIdx = want
+            if want = 1
+                ssSwitchTab("search")
+            else
+                ssSwitchTab("tracks")
+            end if
+        end if
+    else if r.kind = "langchip"
+        panelMove(dir)
+    else if r.kind = "delaypills"
+        want = m.panelSubIdx + dir
+        if want < 0 then want = 0
+        if want > 3 then want = 3
+        if want <> m.panelSubIdx
+            m.panelSubIdx = want
+            paintPanel()
+            focusPanelRow(m.panelIdx)
+        end if
     end if
 end sub
 
@@ -6536,16 +7663,76 @@ sub panelActivate()
         if onConversion()
             ' on a conversion a subtitle is burned in:
             ' &burn= through the same reload (Off writes
-            ' no param)
+            ' no param). The burn replaces whatever the
+            ' app was drawing, so the server-sub
+            ' selection clears with it
+            ssSelect(invalid)
             m.tcBurn = r.idx
             applyTranscodeTracks()
-        else if r.idx >= 0
-            m.video.subtitleTrack = iplIntStr(r.idx)
         else
-            m.video.subtitleTrack = ""
+            ' a node track (or Off) replaces the drawn
+            ' server subtitle first (the state's own
+            ' pick does the same)
+            ssSelect(invalid)
+            if r.idx >= 0
+                m.video.subtitleTrack = iplIntStr(r.idx)
+            else
+                m.video.subtitleTrack = ""
+            end if
         end if
         buildPanelRows()
         paintPanel()
+    else if r.kind = "ssub"
+        ' a server text subtitle: the state selects it
+        ' (its cues load, the node's own tracks go off)
+        ' and the sheet closes, as Android's pick does
+        picked = invalid
+        for each s in m.ssSubs
+            if s.id = r.subId then picked = s
+        end for
+        if picked <> invalid
+            ssSelect(picked)
+            closePanel()
+        end if
+    else if r.kind = "tabs"
+        if m.panelSubIdx = 1 then ssSwitchTab("search") else ssSwitchTab("tracks")
+    else if r.kind = "langchip"
+        ssPickLang(r.lang)
+        ' keep the focus on the picked chip (the rows
+        ' rebuilt under it)
+        for i = 0 to m.panelRowsData.Count() - 1
+            if m.panelRowsData[i].kind = "langchip" and m.panelRowsData[i].lang = r.lang
+                m.panelIdx = i
+                exit for
+            end if
+        end for
+        paintPanel()
+        focusPanelRow(m.panelIdx)
+    else if r.kind = "delaypills"
+        steps = [-1000, -100, 100, 1000]
+        ssSetDelay(m.ssDelayMs + steps[m.panelSubIdx])
+        buildPanelRows()
+        paintPanel()
+        focusPanelRow(m.panelIdx)
+    else if r.kind = "delayreset"
+        ssSetDelay(0)
+        buildPanelRows()
+        paintPanel()
+        focusPanelRow(m.panelIdx)
+    else if r.kind = "candidate"
+        ssDownload(r.cand)
+    else if r.kind = "ai"
+        if r.pill = "Stop"
+            ssStopAi()
+        else if r.pill = "Show"
+            made = pbAiSubtitleFor(m.ssSubs, m.aiLang)
+            if made <> invalid
+                ssSelect(made)
+                closePanel()
+            end if
+        else if r.pill = "Make"
+            ssStartAi()
+        end if
     else if r.kind = "more-eq"
         openPanel("eq")
     else if r.kind = "more-sleep"
@@ -6637,8 +7824,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         if key = "up" then panelMove(-1)
         if key = "down" then panelMove(1)
-        if key = "left" then eqBandAdjust(-1)
-        if key = "right" then eqBandAdjust(1)
+        if key = "left" then panelSide(-1)
+        if key = "right" then panelSide(1)
         if key = "OK" then panelActivate()
         return true
     end if

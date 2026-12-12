@@ -78,6 +78,11 @@
            undo button, the up-next card, the seek feedback pill,
            the buffering card and the error card -->
       <Group id="chipGroup" />
+      <!-- the app-drawn server-subtitle cues (ServerSubtitleCues):
+           over the picture, under the sheets, painted whole -->
+      <Group id="cueGroup" visible="false">
+        <Group id="cueContent" />
+      </Group>
       <Group id="skipGroup" />
       <Group id="upNextGroup" visible="false" />
       <Group id="seekPillGroup" />
@@ -153,6 +158,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/subslogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />

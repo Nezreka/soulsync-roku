@@ -40,6 +40,7 @@
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
 '            ~/workspace/soulsync-roku/source/player/videologic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/subslogic.brs \
 '            ~/workspace/soulsync-roku/source/player/minilogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_player.brs
 ' All files share one scope; this file's main() is the entry point.
@@ -1070,6 +1071,208 @@ sub tpTestMini()
     tpEq("mini session video key", vinfo.itemKey, "movie:7:2")
 end sub
 
+sub tpTestSubs()
+    print "== server subtitles =="
+    ' languages (SubtitleLanguages)
+    tpEq("lang normalize iso3", pbSubLangNormalize("eng"), "en")
+    tpEq("lang normalize region", pbSubLangNormalize("pt-BR"), "pt")
+    tpEq("lang normalize bibliographic", pbSubLangNormalize("ger"), "de")
+    tpEq("lang normalize empty", pbSubLangNormalize(""), "")
+    tpCheck("lang same en eng", pbSubLangSame("en", "eng"))
+    tpCheck("lang same empty never", not pbSubLangSame("", "en"))
+    tpEq("lang name eng", pbSubLangName("eng"), "English")
+    tpEq("lang name fr", pbSubLangName("fr"), "French")
+    tpEq("lang name unknown code", pbSubLangName("xyz"), "XYZ")
+    tpEq("lang name empty", pbSubLangName(""), "Unknown language")
+    tpEq("lang name und", pbSubLangName("und"), "Unknown language")
+    ' the bool rule (a real boolean, or the text "1")
+    tpCheck("ssbool true", pbSsBool(true))
+    tpCheck("ssbool one", pbSsBool(1))
+    tpCheck("ssbool two is false", not pbSsBool(2))
+    tpCheck("ssbool text one", pbSsBool("1"))
+    tpCheck("ssbool text true is false", not pbSsBool("true"))
+    tpCheck("ssbool invalid", not pbSsBool(invalid))
+    ' the tracks answer (ServerSubtitlesTest's fixture)
+    tracksJson = "{""audio"":[{""index"":0,""language"":""eng"",""title"":""English"",""default"":true}],""subtitles"":[{""id"":""s0"",""language"":""en"",""title"":""Commentary"",""kind"":""text""},{""id"":""s1"",""language"":""en"",""kind"":""image""},{""id"":""x0"",""language"":""eng"",""kind"":""text"",""external"":true,""ai"":true,""low_confidence"":true,""delay_ms"":-1200},{""id"":""x1"",""language"":""fr"",""kind"":""text"",""external"":true,""delay_ms"":99999},{""language"":""de"",""kind"":""text""}]}"
+    parsed = pbParseServerSubs(ParseJson(tracksJson))
+    tpCheck("subs has", parsed.has)
+    tpEq("subs count (no-id dropped)", parsed.subs.Count(), 4)
+    tpEq("sub label title", parsed.subs[0].label, "English · Commentary")
+    tpEq("sub label ai", parsed.subs[2].label, "English (AI)")
+    tpEq("sub detail ai low confidence", parsed.subs[2].detail, "low confidence")
+    tpEq("sub detail file", parsed.subs[3].detail, "File")
+    tpEq("sub delay kept", parsed.subs[2].delayMs, -1200)
+    tpEq("sub delay clamped at parse", parsed.subs[3].delayMs, 30000)
+    texts = pbSsTextSubs(parsed.subs)
+    tpEq("text subs count", texts.Count(), 3)
+    tpEq("text subs first", texts[0].id, "s0")
+    tpEq("text subs last", texts[2].id, "x1")
+    ' the node's own rows beside server text subs
+    rows2 = pbSsNodeSubRows(parsed.subs, 2)
+    tpEq("node rows image only count", rows2.Count(), 1)
+    tpEq("node rows image only idx", rows2[0], 1)
+    rowsAll = pbSsNodeSubRows(parsed.subs, 3)
+    tpEq("node rows count mismatch offers all", rowsAll.Count(), 3)
+    rowsNone = pbSsNodeSubRows([], 2)
+    tpEq("node rows no server subs offers all", rowsNone.Count(), 2)
+    ' the saved download + the made AI sub
+    saved = pbSsSavedDownload(parsed.subs, "fr")
+    tpCheck("saved download found", saved <> invalid)
+    if saved <> invalid then tpEq("saved download id", saved.id, "x1")
+    tpCheck("saved download none for en", pbSsSavedDownload(parsed.subs, "en") = invalid)
+    made = pbAiSubtitleFor(parsed.subs, "en")
+    tpCheck("ai sub found", made <> invalid)
+    if made <> invalid then tpEq("ai sub id", made.id, "x0")
+    ' delay words + body (SubtitleDelay)
+    tpEq("delay describe zero", pbSsDelayDescribe(0), "In sync")
+    tpEq("delay describe later", pbSsDelayDescribe(1200), "1.2 s later")
+    tpEq("delay describe earlier", pbSsDelayDescribe(-300), "0.3 s earlier")
+    tpEq("delay describe half up", pbSsDelayDescribe(1250), "1.3 s later")
+    ' the tenths come off the seconds as a double, the
+    ' way %.1f sees them: 150 ms is 0.14999… s in
+    ' binary and reads "0.1", not "0.2"
+    tpEq("delay describe 150ms", pbSsDelayDescribe(150), "0.1 s later")
+    tpEq("delay describe -150ms", pbSsDelayDescribe(-150), "0.1 s earlier")
+    tpEq("delay describe 1050ms", pbSsDelayDescribe(1050), "1.1 s later")
+    ' every tie value in the delay's range, against
+    ' the %.1f ground truth (the doubles' exact
+    ' values, enumerated once with decimal
+    ' arithmetic): the ties in this set have their
+    ' double below the decimal tie and round down,
+    ' the rest round up
+    tieBelow = ",150,350,850,950,1150,1450,1650,1950,2050,2150,2550,2650,3050,3150,3550,3650,4050,4350,4550,4850,5050,5350,5550,5850,6050,6350,6550,6850,7050,7350,7550,7850,8350,8450,8850,8950,9350,9450,9850,9950,10350,10450,10850,10950,11350,11450,11850,11950,12350,12450,12850,12950,13350,13450,13850,13950,14350,14450,14850,14950,15350,15450,15850,15950,16150,16450,16650,16950,17150,17450,17650,17950,18150,18450,18650,18950,19150,19450,19650,19950,20150,20450,20650,20950,21150,21450,21650,21950,22150,22450,22650,22950,23150,23450,23650,23950,24150,24450,24650,24950,25150,25450,25650,25950,26150,26450,26650,26950,27150,27450,27650,27950,28150,28450,28650,28950,29150,29450,29650,29950,"
+    tieBad = 0
+    tieA = 50
+    while tieA <= 29950
+        tt = (tieA + 50) \ 100
+        if InStr(1, tieBelow, "," + iplIntStr(tieA) + ",") > 0 then tt = tt - 1
+        wantTie = iplIntStr(tt \ 10) + "." + iplIntStr(tt mod 10) + " s later"
+        if pbSsDelayDescribe(tieA) <> wantTie then tieBad = tieBad + 1
+        tieA = tieA + 100
+    end while
+    tpEq("delay describe all ties", tieBad, 0)
+    tpEq("delay body clamps", pbSsDelayBody(-45000), "{""delay_ms"":-30000}")
+    tpEq("subtitle path", pbSubtitlePath("movie", "42", "x0"), "/api/player/subtitle/movie/42?sub=x0")
+    tpEq("delay path", pbSubtitleDelayPath("movie", "42", "x0"), "/api/player/subtitle-delay/movie/42?sub=x0")
+    ' WebVTT (WebVtt's fixture): a BOM, a NOTE block, an
+    ' empty cue dropped, tags and entities cleaned
+    tpEq("vtt time full", pbVttTime("01:02:03.456"), 3723456&)
+    tpEq("vtt time short", pbVttTime("02:03.456"), 123456&)
+    tpEq("vtt time comma", pbVttTime("00:01,500"), 1500&)
+    tpEq("vtt time bad", pbVttTime("abc"), -1&)
+    ' a space-padded component still reads (Android
+    ' trims each bit before reading it)
+    tpEq("vtt time padded bit", pbVttTime("00: 01.000"), 1000&)
+    tpEq("vtt time padded hour", pbVttTime("01:02 :03.500"), 3723500&)
+    ' (ServerSubtitlesTest.parsesWebVtt, verbatim: a
+    ' BOM, CRLF endings, a NOTE block, a cue identifier,
+    ' settings after the end time, a comma decimal, a
+    ' backwards cue dropped, the sort by start)
+    crlf = chr(13) + chr(10)
+    lf = chr(10)
+    vtt = chr(65279) + "WEBVTT" + crlf + crlf
+    vtt = vtt + "NOTE made by ffmpeg" + crlf + crlf
+    vtt = vtt + "1" + crlf + "00:00:01.000 --> 00:00:02.500 align:start" + crlf + "<i>Hello</i> &amp; welcome" + crlf + crlf
+    vtt = vtt + "00:03.000 --> 00:04,000" + lf + "Second" + lf + "line two" + lf + lf
+    vtt = vtt + "00:00:05.000 --> 00:00:04.000" + lf + "backwards, dropped" + lf + lf
+    vtt = vtt + "00:00:02.000 --> 00:00:06.000" + lf + "overlap"
+    cues = pbVttParse(vtt)
+    tpEq("vtt cue count", cues.Count(), 3)
+    tpEq("vtt cue first start", cues[0].startMs, 1000&)
+    tpEq("vtt cue first end", cues[0].endMs, 2500&)
+    tpEq("vtt cue text cleaned", cues[0].text, "Hello & welcome")
+    tpEq("vtt cue sorted last", cues[2].text, "Second" + lf + "line two")
+    at2200 = pbVttActiveAt(cues, 2200&)
+    tpEq("vtt active at 2200 count", at2200.Count(), 2)
+    tpEq("vtt active at 2200 first", at2200[0].text, "Hello & welcome")
+    tpEq("vtt active at 2200 second", at2200[1].text, "overlap")
+    at3500 = pbVttActiveAt(cues, 3500&)
+    tpEq("vtt active at 3500 count", at3500.Count(), 2)
+    tpEq("vtt active at 3500 first", at3500[0].text, "overlap")
+    tpEq("vtt active at 3500 second", at3500[1].text, "Second" + lf + "line two")
+    tpEq("vtt active before first", pbVttActiveAt(cues, 500&).Count(), 0)
+    tpEq("vtt active at last end", pbVttActiveAt(cues, 6000&).Count(), 0)
+    tpEq("vtt lines at clock", pbSsLinesAt(cues, 4700&, 1200), "overlap" + lf + "Second" + lf + "line two")
+    tpEq("vtt lines none", pbSsLinesAt(cues, 9000&, 0), "")
+    ' lone-\r endings normalize to \n before the read
+    ' (Android replaces them up front)
+    crOnly = chr(13)
+    vttCr = "WEBVTT" + crOnly + crOnly + "00:00:01.000 --> 00:00:02.000" + crOnly + "Solo CR line" + crOnly + crOnly + "00:00:03.000 --> 00:00:04.000" + crOnly + "Second CR cue"
+    cuesCr = pbVttParse(vttCr)
+    tpEq("vtt cr-only cue count", cuesCr.Count(), 2)
+    tpEq("vtt cr-only first text", cuesCr[0].text, "Solo CR line")
+    tpEq("vtt cr-only second text", cuesCr[1].text, "Second CR cue")
+    ' Find Subtitles (the search tab's gates + rows)
+    tpCheck("subs tab movie", pbCanSubsTab("movie", "42"))
+    tpCheck("subs tab episode", pbCanSubsTab("episode", "7"))
+    tpCheck("subs tab show no", not pbCanSubsTab("show", "42"))
+    tpCheck("subs tab text id no", not pbCanSubsTab("movie", "abc"))
+    tpEq("search path", pbSubSearchPath("movie", "42", "en"), "/api/video/subtitles/search/movie/42?lang=en")
+    candJson = "{""candidates"":[{""candidate_id"":""c1"",""provider"":""OpenSubtitles"",""title"":"""",""score"":87.6,""hash_match"":true,""download_count"":1200,""language"":""en"",""hi"":true,""forced"":false},{""candidate_id"":""c2"",""provider"":""Podnapisi"",""title"":""Movie.en.srt"",""score"":0,""language"":""en""}]}"
+    cands = pbParseSubCandidates(ParseJson(candJson))
+    tpCheck("candidates has", cands.has)
+    tpEq("candidate head fallback", cands.candidates[0].head, "OpenSubtitles (en)")
+    tpEq("candidate meta", cands.candidates[0].meta, "OpenSubtitles · HASH MATCH · HI · 88%")
+    tpEq("candidate head title", cands.candidates[1].head, "Movie.en.srt")
+    tpEq("candidate meta plain", cands.candidates[1].meta, "Podnapisi")
+    tpEq("download body", pbSubDownloadBody("movie", 42, "en", "c1"), "{""kind"":""movie"",""item_id"":42,""lang"":""en"",""candidate_id"":""c1""}")
+    ' a readable answer with no candidates list is an
+    ' empty result (the envelope's default), which the
+    ' caller turns into the "No subtitle matches" line
+    noCands = pbParseSubCandidates(ParseJson("{""success"":true}"))
+    tpEq("search no candidates key count", noCands.candidates.Count(), 0)
+    tpCheck("search no candidates key not has", not noCands.has)
+    ' AI jobs (AiSubtitleJob's words)
+    tpEq("ai jobs path", pbAiJobsPath("episode", "9"), "/api/video/subtitles/ai/jobs?kind=episode&item_id=9")
+    tpEq("ai start body filters lang", pbAiStartBody("movie", 42, "en-US!"), "{""kind"":""movie"",""item_id"":42,""lang"":""en-US"",""origin"":""player""}")
+    tpEq("ai cancel path", pbAiCancelPath("17"), "/api/video/subtitles/ai/jobs/17/cancel")
+    jobsJson = "{""jobs"":[{""id"":3,""state"":""failed"",""language"":""fr"",""error"":""the model crashed""},{""id"":4,""state"":""queued"",""language"":""en"",""position"":2}],""available"":true}"
+    jobs = pbParseAiJobs(ParseJson(jobsJson))
+    tpCheck("ai jobs has", jobs.has)
+    tpCheck("ai jobs available", jobs.available)
+    ' available is booleanOrNull ?: true: only a real
+    ' boolean counts — a string leaves the default true
+    tpCheck("ai available string is true", pbParseAiJobs(ParseJson("{""jobs"":[],""available"":""false""}")).available)
+    tpCheck("ai available real false", not pbParseAiJobs(ParseJson("{""jobs"":[],""available"":false}")).available)
+    tpCheck("ai available absent is true", pbParseAiJobs(ParseJson("{""jobs"":[]}")).available)
+    ' the poll's by-id look
+    byId = pbAiJobById(jobs.jobs, "4")
+    tpCheck("ai job by id found", byId <> invalid)
+    if byId <> invalid then tpEq("ai job by id state", byId.state, "queued")
+    tpCheck("ai job by id missing", pbAiJobById(jobs.jobs, "99") = invalid)
+    enJob = pbAiJobForLanguage(jobs.jobs, "en")
+    tpCheck("ai job en found", enJob <> invalid)
+    if enJob <> invalid then tpEq("ai job queued line", pbAiStatusLine(enJob), "2nd in line")
+    frJob = pbAiJobForLanguage(jobs.jobs, "fr")
+    if frJob <> invalid then tpEq("ai job problem is error", pbAiProblem(frJob), "the model crashed")
+    runJob = pbParseAiJob(ParseJson("{""id"":5,""state"":""running"",""language"":""en"",""progress"":0.42,""eta_seconds"":360}"))
+    tpEq("ai running line", pbAiStatusLine(runJob), "Making subtitles · 42% · about 6 min left")
+    tpEq("ai percent clamps high", pbAiPercent(1.4), 100)
+    tpEq("ai percent clamps low", pbAiPercent(-0.2), 0)
+    tpEq("ai eta under a minute", pbAiEtaText(20&), "less than a minute left")
+    tpEq("ai eta hours", pbAiEtaText(6000&), "about 1 h 40 min left")
+    tpEq("ai eta none", pbAiEtaText(0&), "")
+    tpEq("ai ordinal 11th", pbAiOrdinal(11), "11th")
+    tpEq("ai ordinal 21st", pbAiOrdinal(21), "21st")
+    tpEq("ai ordinal 23rd", pbAiOrdinal(23), "23rd")
+    tpEq("ai line next", pbAiStatusLine(pbParseAiJob(ParseJson("{""id"":6,""state"":""queued"",""position"":1}"))), "Next in line")
+    tpEq("ai line waiting", pbAiStatusLine(pbParseAiJob(ParseJson("{""id"":6,""state"":""queued""}"))), "Waiting in line")
+    tpEq("ai line paused", pbAiStatusLine(pbParseAiJob(ParseJson("{""id"":6,""state"":""paused""}"))), "Waiting while someone else watches")
+    tpEq("ai problem failed default", pbAiProblem(pbParseAiJob(ParseJson("{""id"":6,""state"":""failed""}"))), "Making them didn't work.")
+    tpEq("ai problem no match", pbAiProblem(pbParseAiJob(ParseJson("{""id"":6,""state"":""no_match""}"))), "The audio isn't in that language.")
+    tpEq("ai problem discarded", pbAiProblem(pbParseAiJob(ParseJson("{""id"":6,""state"":""discarded""}"))), "What came out looked made up, so it wasn't kept.")
+    tpCheck("ai job no id dropped", pbParseAiJob(ParseJson("{""state"":""queued""}")) = invalid)
+    ' the two clients' error words
+    tpEq("ss error 401", pbSsErrorMessage(401, invalid), "Not signed in. Pick your profile again.")
+    tpEq("ss error 403", pbSsErrorMessage(403, invalid), "This profile can't do that.")
+    tpEq("ss error 404", pbSsErrorMessage(404, invalid), "This isn't on the server any more.")
+    tpEq("ss error body message wins", pbSsErrorMessage(500, ParseJson("{""message"":""Nope, broken.""}")), "Nope, broken.")
+    tpEq("ss error body error sentence", pbSsErrorMessage(500, ParseJson("{""error"":""some sentence here""}")), "some sentence here")
+    tpEq("ss error body error code word", pbSsErrorMessage(500, ParseJson("{""error"":""oneword""}")), "The server couldn't do that. Try again.")
+    tpEq("player error 401", pbPlayerApiErrorMessage(401), "Not signed in to SoulSync. Pick your profile again.")
+    tpEq("player error 500", pbPlayerApiErrorMessage(500), "Server returned HTTP 500")
+end sub
+
 sub main()
     print "== queues =="
     tpTestQueues()
@@ -1106,6 +1309,7 @@ sub main()
     print "== video more panel =="
     tpTestVmPanel()
     tpTestMini()
+    tpTestSubs()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub

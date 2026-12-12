@@ -963,10 +963,13 @@ end function
 ' The tracks answer shaped for the sheet: audio rows
 ' {index, label, detail} in the file's order (an entry
 ' with no explicit index takes its position, Android's
-' own fallback), subtitle rows {burn, label, detail}
-' with burn -1 for the unburnable. has=false when the
-' answer carries neither list — the caller then keeps
-' the node's own lists and says so on the sheet.
+' own fallback), subtitle rows {burn, label, detail,
+' kind, id} with burn -1 for the unburnable (kind/id
+' ride along so the sheet can tell a text sub — which
+' the server-subtitle rows cover — from an unburnable
+' picture one). has=false when the answer carries
+' neither list — the caller then keeps the node's own
+' lists and says so on the sheet.
 function pbParseServerTracks(data as dynamic) as object
     out = { has: false, audio: [], subs: [] }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
@@ -987,7 +990,7 @@ function pbParseServerTracks(data as dynamic) as object
     if subs <> invalid and rkType(subs) = "roArray"
         for each t in subs
             if t <> invalid and rkType(t) = "roAssociativeArray"
-                out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t) })
+                out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t), kind: hmPrimStr(t.kind), id: hmPrimStr(t.id) })
             end if
         end for
     end if
