@@ -67,6 +67,44 @@ sub init()
     m.background = m.top.findNode("background")
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
+    m.sessionHost = m.top.findNode("sessionHost")
+    m.miniGroup = m.top.findNode("miniGroup")
+    ' the parked-session (mini player) state: playerParked
+    ' while a PlayerScreen lives under sessionHost with its
+    ' session running; miniInfo is its last published
+    ' sessionInfo snapshot; the bar's focus model mirrors
+    ' the exit confirm's (real focus on the stop groups,
+    ' miniIdx tracked through the card's focusedChild)
+    m.playerParked = false
+    m.miniInfo = invalid
+    m.miniCard = invalid
+    m.miniStops = []
+    m.miniIdx = 0
+    m.miniFocused = false
+    m.miniFocusSrc = ""
+    ' the mini bar's persistent nodes (built once by
+    ' buildMiniBar, repainted in place by paintMiniBar):
+    ' the card's structure never wipes, so a repaint can
+    ' never destroy the stop that holds focus
+    m.miniBgNode = invalid
+    m.miniRingNode = invalid
+    m.miniCoverGroup = invalid
+    m.miniCoverFill = invalid
+    m.miniCoverPoster = invalid
+    m.miniTitleLbl = invalid
+    m.miniSubLbl = invalid
+    m.miniToggleGroup = invalid
+    m.miniToggleBg = invalid
+    m.miniToggleIcon = invalid
+    m.miniNextGroup = invalid
+    m.miniNextBg = invalid
+    m.miniNextIcon = invalid
+    m.miniStopGroup = invalid
+    m.miniStopBg = invalid
+    m.miniStopIcon = invalid
+    m.miniProgTrack = invalid
+    m.miniProgFill = invalid
+    m.miniArtUri = ""
     m.pairingScreen = m.top.findNode("pairingScreen")
     m.exitGroup = m.top.findNode("exitConfirm")
     m.exitBody = m.top.findNode("exitBody")
@@ -298,6 +336,10 @@ end sub
 ' composition-level state does. (Revocation is the full
 ' clear: onHomeRevoked's resetShellState.)
 function refreshShell() as boolean
+    ' the parked session dies with the profile (no audio
+    ' leaks across profiles); an on-stack player is dropped
+    ' by clearStack below, as before
+    teardownPlayer()
     m.shellEpoch = m.shellEpoch + 1
     keepSettings = m.shellSettings
     keepPrefs = m.serverPrefs
@@ -614,7 +656,11 @@ sub ensureHome()
     home.observeField("navigateRequest", "onNavigateEvent")
     home.observeField("playRequest", "onPlayEvent")
     home.observeField("ownPageLibraries", "onOwnPageLibraries")
+    home.observeField("miniAction", "onHomeMiniAction")
     m.homeScreen = home
+    ' a session parked before Home existed (a play straight
+    ' from a cold start's first screen) reserves its HUD room
+    applyMiniHome()
 end sub
 
 sub ensureStub()
@@ -666,6 +712,32 @@ sub activateNode(node as object)
     ' the guide's warm trigger hangs off Home's hide —
     ' the one funnel every navigation away passes
     if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then kickGuideWarm()
+end sub
+
+' activateNode without the page transition: the incoming
+' node becomes the active node at its rest state — no
+' fade-in, no scale swell, no fade-out flight on the
+' outgoing node. For the changes of the active page that
+' are not navigations: the parked player handing its stage
+' back (parkPlayer) — the page beneath never hid, the
+' player only covered it, so there is nothing to "enter",
+' and Android's sheet dismissal does not re-animate the
+' page under it. A flight still running ON the incoming
+' node is ended at its rest values first: it may be the
+' nav-out node of the player's own entrance (parked within
+' 140 ms of the player opening), and an un-snapped fade
+' would land it at opacity 0 with the navout handler
+' refusing to restore it (it IS the active node by then).
+sub activateNodeSilent(node as object)
+    if node = invalid then return
+    if m.navOutNode <> invalid and m.navOutNode.isSameNode(node)
+        anSnap(m.navOutNode, "opacity", 1.0)
+        m.navOutNode = invalid
+    end if
+    anSnap(node, "opacity", 1.0)
+    anSnap(node, "scale", [1.0, 1.0])
+    node.visible = true
+    m.activeNode = node
 end sub
 
 sub anTimerFired()
@@ -3272,6 +3344,9 @@ end sub
 ' out from under the screen that replaced it.
 function isLiveScreen(node as object) as boolean
     if node = invalid then return false
+    ' the parked player is live too: its late events (a play
+    ' hand-off it surfaces, a navigation ask) still count
+    if m.playerParked and m.playerScreen <> invalid and rkSameNode(node, m.playerScreen) then return true
     if rkSameNode(node, m.homeScreen) or rkSameNode(node, m.baseLibrary) or rkSameNode(node, m.baseMusic) or rkSameNode(node, m.baseListening) or rkSameNode(node, m.baseUtility) or rkSameNode(node, m.baseDownloads) or rkSameNode(node, m.baseSettings) or rkSameNode(node, m.baseSearch) or rkSameNode(node, m.baseVideoPlaylists) or rkSameNode(node, m.stubScreen) then return true
     for each entry in m.screenStack
         if rkSameNode(entry.node, node) then return true
@@ -3294,6 +3369,7 @@ sub unpairToPairing()
     ' FRESH pairing screen (the old one may hold a spent code).
     ' The home-layout screen id is NOT part of the pairing
     ' record and survives (vaultClear leaves it).
+    teardownPlayer()
     vaultClear()
     ' the epoch bump drops every shell fetch still in
     ' flight from the revoked session
@@ -3479,6 +3555,17 @@ sub onNavigateEvent(event as object)
     ' a popped screen's late request must not navigate:
     ' the same liveness guard as revocation
     if not isLiveScreen(node) then return
+    if m.playerScreen <> invalid and rkSameNode(node, m.playerScreen) and not m.playerParked
+        ' an in-player navigation ask (Android's onOpenPage /
+        ' onOpenChannel): the session parks first — a video
+        ' minimizes into the PiP, the audio sheet dismisses —
+        ' and plays on under the destination. The park runs
+        ' synchronously here (parkPlayer ahead of the push
+        ' below); the parkState observer's later fire finds
+        ' the session already parked and no-ops
+        m.playerScreen.callFunc("parkSession")
+        if m.playerScreen.parkState = true and not m.playerParked then parkPlayer()
+    end if
     req = node.navigateRequest
     if req = invalid or rkType(req) <> "roAssociativeArray" then return
     dest = ""
@@ -3666,6 +3753,19 @@ end sub
 ' sidebar hides while the player is up — Android's video
 ' overlay and now-playing surface cover the rail too.
 sub pushPlayer(req as object)
+    if m.playerParked and m.playerScreen <> invalid and isLiveScreen(m.playerScreen)
+        ' a play request while the session is parked under
+        ' browsing (Android: the coordinator just plays it):
+        ' an audio pick restarts the parked player in place
+        ' and the bar retitles; a video pick first returns
+        ' the player to the full screen, then restarts it
+        built = pbQueueFromRequest(req)
+        if built <> invalid and built.first <> invalid and built.first.isVideo
+            unparkPlayer()
+        end if
+        m.playerScreen.playRequest = req
+        return
+    end if
     if m.playerScreen <> invalid and isLiveScreen(m.playerScreen)
         if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, m.playerScreen)
             m.playerScreen.playRequest = req
@@ -3682,6 +3782,11 @@ sub pushPlayer(req as object)
     m.contentRoot.appendChild(ply)
     ply.observeField("deviceRevoked", "onScreenRevoked")
     ply.observeField("playerClosed", "onPlayerClosed")
+    ply.observeField("parkState", "onParkState")
+    ply.observeField("sessionInfo", "onSessionInfo")
+    ply.observeField("miniAction", "onMiniAction")
+    ply.observeField("pipFocus", "onPipFocus")
+    ply.observeField("navigateRequest", "onNavigateEvent")
     m.playerScreen = ply
     if m.sidebar <> invalid then m.sidebar.visible = false
     pushScreen(ply, "player")
@@ -3694,10 +3799,503 @@ sub onPlayerClosed(event as object)
     if event <> invalid then node = event.getRoSGNode()
     if node = invalid or not rkSameNode(node, m.playerScreen) then return
     if node.playerClosed <> true then return
+    if m.playerParked
+        ' the parked player closed itself (a server stop
+        ' order lands here): the session is over
+        destroyParkedPlayer()
+        return
+    end if
     if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
     end if
 end sub
+
+' ------------------------------------------------------------ the parked session (mini player)
+'
+' Android's PlayerShell keeps the PlaybackCoordinator alive
+' under browsing and draws TvTopRightMiniPlayer (audio) /
+' TvMiniVideo (video) over the pages. The port's session is
+' the PlayerScreen itself: parking reparents it from
+' contentRoot to sessionHost — the Video node's own parent
+' never changes, only its ancestor — and the shell renders
+' the audio bar from the player's published sessionInfo.
+
+sub onParkState(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or not rkSameNode(node, m.playerScreen) then return
+    if node.parkState = true and not m.playerParked then parkPlayer()
+end sub
+
+sub onSessionInfo(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or not rkSameNode(node, m.playerScreen) then return
+    info = node.sessionInfo
+    if info = invalid then return
+    if not info.active
+        if m.playerParked then destroyParkedPlayer()
+        return
+    end if
+    m.miniInfo = info
+    if m.playerParked
+        paintMiniBar()
+        applyMiniHome()
+    end if
+end sub
+
+sub onMiniAction(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or not rkSameNode(node, m.playerScreen) then return
+    if node.miniAction = "expand" and m.playerParked then unparkPlayer()
+end sub
+
+sub onPipFocus(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or not rkSameNode(node, m.playerScreen) then return
+    if node.pipFocus = true
+        m.miniFocusSrc = "pip"
+    else if m.miniFocusSrc = "pip"
+        m.miniFocusSrc = ""
+    end if
+end sub
+
+sub onHomeMiniAction(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or m.homeScreen = invalid or not rkSameNode(node, m.homeScreen) then return
+    if node.miniAction = "focus" then focusMini()
+end sub
+
+' The player parked itself: lift it out of the stack into the
+' session host and give the page beneath the stage back.
+sub parkPlayer()
+    ply = m.playerScreen
+    if ply = invalid then return
+    if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, ply)
+        m.screenStack.Pop()
+    end if
+    m.contentRoot.removeChild(ply)
+    m.sessionHost.appendChild(ply)
+    m.playerParked = true
+    if m.sidebar <> invalid then m.sidebar.visible = true
+    ' NOT activateNode: its transition would fade the
+    ' outgoing node — the parked player — out and replay
+    ' the page's enter fade/scale under it. The silent
+    ' variant makes the page beneath the active node at
+    ' its rest state (it never hid; the player covered
+    ' it), which is Android's sheet dismissal: the page
+    ' simply is there again, unanimated.
+    activateNodeSilent(activeScreenNode())
+    paintMiniBar()
+    applyMiniHome()
+    focusContent()
+end sub
+
+' Re-enter the full player (the bar's cover, the PiP's OK, a
+' video pick, a sheet or error that needs the screen).
+sub unparkPlayer()
+    if not m.playerParked or m.playerScreen = invalid then return
+    ply = m.playerScreen
+    m.sessionHost.removeChild(ply)
+    m.contentRoot.appendChild(ply)
+    m.playerParked = false
+    hideMiniBar()
+    applyMiniHome()
+    if m.sidebar <> invalid then m.sidebar.visible = false
+    pushScreen(ply, "player")
+    ply.callFunc("unparkPlayer")
+    focusContent()
+end sub
+
+' The parked session ended (its Stop, its own close): drop
+' the node and every trace of the bar.
+sub destroyParkedPlayer()
+    hadFocus = m.miniFocused or m.miniFocusSrc <> ""
+    if m.playerScreen <> invalid
+        m.sessionHost.removeChild(m.playerScreen)
+        m.playerScreen = invalid
+    end if
+    m.playerParked = false
+    m.miniInfo = invalid
+    m.miniFocused = false
+    m.miniFocusSrc = ""
+    hideMiniBar()
+    applyMiniHome()
+    if hadFocus then focusContent()
+end sub
+
+' Profile switches and unpairing tear the session down
+' (called at the top of refreshShell and unpairToPairing,
+' before the stack and base screens are rebuilt): no audio
+' may leak across profiles. A player on the stack keeps the
+' shell's existing destruction (clearStack removes it); a
+' parked one is stopped with Android's stopPlayback
+' semantics and removed from the host.
+sub teardownPlayer()
+    if not m.playerParked or m.playerScreen = invalid then return
+    ply = m.playerScreen
+    ply.callFunc("stopSession")
+    m.sessionHost.removeChild(ply)
+    m.playerScreen = invalid
+    m.playerParked = false
+    m.miniInfo = invalid
+    m.miniFocused = false
+    m.miniFocusSrc = ""
+    hideMiniBar()
+    applyMiniHome()
+end sub
+
+' Home's top-right HUD makes room for the bar while an audio
+' session is parked (Android's Home draws the mini player in
+' its own HUD row and the row shifts): the shell hands Home
+' the snapshot, Home reserves the width in drawHud. The
+' bar's expansion rides along (miniExpanded): the focused
+' bar is wider than the rest bar, and Home's reserve grows
+' with it instead of the expanded bar covering the clock
+' strip. Called on every park-state and bar-focus change
+' (onMiniCardFocus syncs it), so the reserve always matches
+' the bar's current width.
+sub applyMiniHome()
+    if m.homeScreen = invalid then return
+    if m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
+        m.homeScreen.miniSession = m.miniInfo
+        m.homeScreen.miniExpanded = m.miniFocused
+    else
+        m.homeScreen.miniSession = invalid
+        m.homeScreen.miniExpanded = false
+    end if
+end sub
+
+sub hideMiniBar()
+    m.miniGroup.visible = false
+end sub
+
+' TvTopRightMiniPlayer (PlayerShell.kt:2828): a 52 dp card
+' (280 dp wide, 396 dp with focus within), the cover and
+' titles as one focus stop, the play/pause button always,
+' Next and Stop revealed by focus within, and the 2 dp
+' progress line at the card's foot. Android tweens the
+' width 180 ms between the two states; the port snaps
+' between the end states.
+'
+' The card's structure is built ONCE (buildMiniBar) and
+' paintMiniBar updates the contents in place — the pattern
+' PlayerScreen's paintPip uses for its hit target. The
+' session publishes about once a second while parked, and
+' the old wipe-and-rebuild paint destroyed the focused
+' stop node mid-paint on every publish (the card's
+' focusedChild went invalid inside the repaint, which the
+' collapse path then answered with a second repaint) and
+' re-created the cover Poster every second, re-decoding
+' the same artwork. Persistent nodes end both: a repaint
+' never removes a node from the card.
+sub buildMiniBar()
+    card = CreateObject("roSGNode", "Group")
+    card.focusable = false
+    h = mnBarHeight()
+    m.miniBgNode = uiRound(0, 0, 560, h, 28, "0x121420F2")
+    card.appendChild(m.miniBgNode)
+    m.miniRingNode = uiRing(0, 0, 560, h, 28, 2, "0xFFFFFF1A")
+    card.appendChild(m.miniRingNode)
+    ' the cover stop: artwork + the two text lines (its click
+    ' opens the full player, Android's cover/words onClick)
+    cover = uiGroup(0, 0)
+    cover.focusable = true
+    m.miniCoverFill = uiRound(4, 4, 100, h - 8, 24, "0xFFFFFF14")
+    m.miniCoverFill.visible = false
+    cover.appendChild(m.miniCoverFill)
+    art = uiArt("", 14, 14, 76, 76, 16, "0xFFFFFF14")
+    m.miniCoverPoster = art.poster
+    cover.appendChild(art.group)
+    m.miniTitleLbl = uiLabel("", 106, 22, 100, 30, 13, "semibold", "0xFFFFFFFF", "left")
+    cover.appendChild(m.miniTitleLbl)
+    m.miniSubLbl = uiLabel("", 106, 56, 100, 24, 10.5, "regular", m.theme.text_secondary, "left")
+    cover.appendChild(m.miniSubLbl)
+    card.appendChild(cover)
+    m.miniCoverGroup = cover
+    ' play / pause
+    toggle = uiGroup(0, 16)
+    toggle.focusable = true
+    m.miniToggleBg = uiRound(0, 0, 72, 72, 36, "0xFFFFFF24")
+    toggle.appendChild(m.miniToggleBg)
+    m.miniToggleIcon = uiIcon("play_arrow", 16, 16, 40, "0xFFFFFFFF")
+    toggle.appendChild(m.miniToggleIcon)
+    card.appendChild(toggle)
+    m.miniToggleGroup = toggle
+    ' Next and Stop: in the card from the start, hidden and
+    ' unfocusable until focus within reveals them
+    nextBtn = uiGroup(0, 16)
+    nextBtn.focusable = false
+    nextBtn.visible = false
+    m.miniNextBg = uiRound(0, 0, 72, 72, 36, "0xFFFFFFFF")
+    m.miniNextBg.visible = false
+    nextBtn.appendChild(m.miniNextBg)
+    m.miniNextIcon = uiIcon("skip_next", 18, 18, 36, "0xFFFFFFFF")
+    nextBtn.appendChild(m.miniNextIcon)
+    card.appendChild(nextBtn)
+    m.miniNextGroup = nextBtn
+    stopBtn = uiGroup(0, 16)
+    stopBtn.focusable = false
+    stopBtn.visible = false
+    m.miniStopBg = uiRound(0, 0, 72, 72, 36, "0xFFFFFFFF")
+    m.miniStopBg.visible = false
+    stopBtn.appendChild(m.miniStopBg)
+    m.miniStopIcon = uiIcon("stop", 18, 18, 36, m.theme.text_soft)
+    stopBtn.appendChild(m.miniStopIcon)
+    card.appendChild(stopBtn)
+    m.miniStopGroup = stopBtn
+    ' the progress line at the card's foot
+    m.miniProgTrack = uiRect(14, h - 4, 100, 4, "0xFFFFFF14")
+    card.appendChild(m.miniProgTrack)
+    m.miniProgFill = uiRect(14, h - 4, 0, 4, m.theme.accent_light)
+    m.miniProgFill.visible = false
+    card.appendChild(m.miniProgFill)
+    m.miniGroup.appendChild(card)
+    m.miniCard = card
+    card.observeField("focusedChild", "onMiniCardFocus")
+end sub
+
+sub paintMiniBar()
+    info = m.miniInfo
+    if not m.playerParked or info = invalid or not info.active or info.isVideo
+        hideMiniBar()
+        return
+    end if
+    if m.miniCard = invalid then buildMiniBar()
+    card = m.miniCard
+    focused = m.miniFocused
+    isHome = m.homeScreen <> invalid and rkSameNode(activeScreenNode(), m.homeScreen)
+    w = mnBarWidth(focused)
+    h = mnBarHeight()
+    x = mnBarX(focused, isHome)
+    y = mnBarTop(isHome)
+    ' the right edge stays pinned in both states (Android
+    ' tweens the width itself over 180 ms; the port snaps
+    ' between the two end states — a slide would overshoot
+    ' the pinned edge mid-flight)
+    card.translation = [x, y]
+    m.miniBgNode.width = w
+    m.miniBgNode.height = h
+    m.miniRingNode.width = w
+    m.miniRingNode.height = h
+    stops = mnBarStops(focused)
+    ' button geometry from the right edge: 12 px end padding,
+    ' 72 px circles, 4 px gaps; at rest the toggle sits alone
+    toggleX = w - 12 - 72
+    nextX = toggleX - 76
+    stopX = nextX - 76
+    ' the cover stop: artwork + the two text lines (its click
+    ' opens the full player, Android's cover/words onClick)
+    coverW = toggleX - 8
+    if focused then coverW = nextX - 8
+    m.miniCoverFill.visible = focused and m.miniIdx = 0
+    m.miniCoverFill.width = coverW - 4
+    m.miniCoverFill.height = h - 8
+    ' the cover's poster swaps only when the artwork itself
+    ' changes — the same uri re-set every publish would
+    ' re-decode the image every second
+    if info.artwork <> m.miniArtUri
+        m.miniArtUri = info.artwork
+        rkArt(m.miniCoverPoster, info.artwork)
+    end if
+    m.miniTitleLbl.text = info.title
+    m.miniTitleLbl.width = coverW - 114
+    m.miniSubLbl.text = mnSubLine(info.subtitle, info.posMs, info.durMs)
+    m.miniSubLbl.width = coverW - 114
+    m.miniSubLbl.color = m.theme.text_secondary
+    ' play / pause: white at 0.14 under a white glyph at rest,
+    ' the port's focused treatment (white fill, dark glyph)
+    m.miniToggleGroup.translation = [toggleX, 16]
+    iconName = "play_arrow"
+    if info.playing then iconName = "pause"
+    iconUri = "pkg:/images/icons/" + iconName + ".png"
+    if m.miniToggleIcon.uri <> iconUri then m.miniToggleIcon.uri = iconUri
+    if focused and m.miniIdx = 1
+        uiTint(m.miniToggleBg, "0xFFFFFFFF")
+        uiTint(m.miniToggleIcon, "0x14141CFF")
+    else
+        uiTint(m.miniToggleBg, "0xFFFFFF24")
+        uiTint(m.miniToggleIcon, "0xFFFFFFFF")
+    end if
+    ' Next and Stop join the stop walk only while focus is
+    ' within the card (Android composes them only then);
+    ' their groups stay in the card either way — hidden and
+    ' unfocusable at rest — so revealing them destroys
+    ' nothing
+    m.miniNextGroup.translation = [nextX, 16]
+    m.miniNextGroup.visible = focused
+    m.miniNextGroup.focusable = focused
+    m.miniNextBg.visible = focused and m.miniIdx = 2
+    if focused and m.miniIdx = 2
+        uiTint(m.miniNextIcon, "0x14141CFF")
+    else
+        uiTint(m.miniNextIcon, "0xFFFFFFFF")
+    end if
+    m.miniStopGroup.translation = [stopX, 16]
+    m.miniStopGroup.visible = focused
+    m.miniStopGroup.focusable = focused
+    m.miniStopBg.visible = focused and m.miniIdx = 3
+    if focused and m.miniIdx = 3
+        uiTint(m.miniStopIcon, "0x14141CFF")
+    else
+        uiTint(m.miniStopIcon, m.theme.text_soft)
+    end if
+    m.miniStops = [{ id: "cover", node: m.miniCoverGroup }, { id: "toggle", node: m.miniToggleGroup }]
+    if focused
+        m.miniStops.Push({ id: "next", node: m.miniNextGroup })
+        m.miniStops.Push({ id: "stop", node: m.miniStopGroup })
+    end if
+    ' the progress line at the card's foot (inset, not
+    ' full-bleed: the card is a plain group and does not
+    ' clip its children, so a full-width line's square
+    ' corners would poke outside the rounded card —
+    ' Android clips its line to the card's shape)
+    frac = mnFraction(info.posMs, info.durMs)
+    m.miniProgTrack.width = w - 28
+    m.miniProgFill.color = m.theme.accent_light
+    fillW = int((w - 28) * frac)
+    if frac > 0.0 and fillW > 0
+        m.miniProgFill.width = fillW
+        m.miniProgFill.visible = true
+    else
+        m.miniProgFill.visible = false
+    end if
+    m.miniGroup.visible = true
+    ' a repaint while the bar holds focus must not strand
+    ' the focus: the stop nodes persist across paints, so
+    ' the focused stop is still in the tree — re-assert it
+    if focused and m.miniIdx < m.miniStops.Count()
+        m.miniStops[m.miniIdx].node.setFocus(true)
+    end if
+    ' keep the tracked stop inside the visible set
+    if m.miniIdx >= stops.Count() then m.miniIdx = stops.Count() - 1
+end sub
+
+' The card's focus sync (the exit confirm's pattern): the
+' tracked stop follows the card's focused child; focus
+' entering expands the card, focus leaving collapses it.
+sub onMiniCardFocus(event as object)
+    node = invalid
+    if event <> invalid then node = event.getRoSGNode()
+    if node = invalid or m.miniCard = invalid or not rkSameNode(node, m.miniCard) then return
+    fc = node.focusedChild
+    if fc = invalid
+        if m.miniFocused
+            m.miniFocused = false
+            if m.miniFocusSrc = "bar" then m.miniFocusSrc = ""
+            paintMiniBar()
+            applyMiniHome()
+        end if
+        return
+    end if
+    idx = -1
+    for i = 0 to m.miniStops.Count() - 1
+        if rkSameNode(fc, m.miniStops[i].node)
+            idx = i
+            exit for
+        end if
+    end for
+    if idx < 0 then return
+    ' repaint only on a real change (gaining focus, or the
+    ' stop moving): paintMiniBar's own focus restore lands
+    ' here too and must not loop
+    changed = false
+    if not m.miniFocused
+        m.miniFocused = true
+        m.miniFocusSrc = "bar"
+        changed = true
+    end if
+    if idx <> m.miniIdx
+        m.miniIdx = idx
+        changed = true
+    end if
+    if changed
+        paintMiniBar()
+        applyMiniHome()
+    end if
+end sub
+
+' Up from a browse page's top (or Home's HUD ask): focus the
+' parked session's surface — the bar's cover, or the PiP.
+sub focusMini()
+    if not m.playerParked or m.playerScreen = invalid then return
+    info = m.miniInfo
+    if info <> invalid and info.active and info.isVideo
+        m.playerScreen.callFunc("focusPip")
+        ' the focus source is published NOW, synchronously:
+        ' the player's own word (pipFocus, flipped by
+        ' paintPip's hasFocus poll) lands up to a tick later,
+        ' and a Down/Left/Right pressed in between would be
+        ' routed as a page key while focus already sits on
+        ' the PiP. The poll stays as the backstop — it
+        ' clears the source when the PiP's focus goes away
+        ' (onPipFocus) and re-asserts it if it ever drifts.
+        m.miniFocusSrc = "pip"
+        return
+    end if
+    if m.miniCard = invalid then paintMiniBar()
+    if m.miniStops.Count() > 0
+        m.miniIdx = 0
+        m.miniStops[0].node.setFocus(true)
+    end if
+end sub
+
+sub activateMiniStop()
+    if m.playerScreen = invalid then return
+    stopId = ""
+    if m.miniIdx < m.miniStops.Count() then stopId = m.miniStops[m.miniIdx].id
+    if stopId = "cover"
+        unparkPlayer()
+    else if stopId = "toggle"
+        m.playerScreen.callFunc("miniToggle")
+    else if stopId = "next"
+        m.playerScreen.callFunc("miniNext")
+    else if stopId = "stop"
+        ' stopSession publishes an inactive sessionInfo; the
+        ' shell destroys the parked node as it lands
+        m.playerScreen.callFunc("stopSession")
+    end if
+end sub
+
+' Keys while the mini bar holds focus (the scene routes them
+' here before its own back/shuttle logic): Left walks the
+' stops and leaves to the sidebar at the cover, Right leaves
+' to the page at the last stop, Down and Back return to the
+' page, OK activates.
+function miniBarKey(key as string) as boolean
+    if key = "left"
+        if m.miniIdx > 0
+            m.miniStops[m.miniIdx - 1].node.setFocus(true)
+        else
+            focusSidebar()
+        end if
+        return true
+    end if
+    if key = "right"
+        if m.miniIdx < m.miniStops.Count() - 1
+            m.miniStops[m.miniIdx + 1].node.setFocus(true)
+        else
+            focusContent()
+        end if
+        return true
+    end if
+    if key = "down" or key = "back"
+        focusContent()
+        return true
+    end if
+    if key = "OK"
+        activateMiniStop()
+        return true
+    end if
+    if key = "play" or key = "fastforward" or key = "rewind"
+        if m.playerScreen <> invalid then m.playerScreen.callFunc("miniMediaKey", key)
+        return true
+    end if
+    return true
+end function
 
 sub handleDeepLink(args as dynamic)
     ' A pairing link delivered with the launch — the Roku
@@ -3946,6 +4544,32 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.credOpen then return credKey(key)
     if m.gateOpen then return gateKey(key)
     if m.sheetOpen then return sheetKey(key)
+    ' The parked session's surfaces: the mini bar's keys are
+    ' its own while it holds focus; the PiP releases focus
+    ' back to the page on Down/Left/Right (its OK is the
+    ' player's, its Back is the page's own Back below)
+    if m.miniFocusSrc = "bar" then return miniBarKey(key)
+    if m.miniFocusSrc = "pip"
+        if key = "down" or key = "left" or key = "right"
+            focusContent()
+            return true
+        end if
+    end if
+    ' Media keys reach the parked session when the page
+    ' leaves them unhandled (Android's media session drives
+    ' the coordinator from anywhere)
+    if m.playerParked and (key = "play" or key = "fastforward" or key = "rewind")
+        if m.playerScreen <> invalid then m.playerScreen.callFunc("miniMediaKey", key)
+        return true
+    end if
+    ' Up at a page's top edge, left unhandled by the page,
+    ' lands on the parked session's surface (the bar, or
+    ' the PiP) — Android's floating header takes focus the
+    ' same way
+    if key = "up" and m.playerParked and m.miniFocusSrc = "" and m.focusTarget = "content"
+        focusMini()
+        return true
+    end if
     ' Focus shuttle between the sidebar and the page: the
     ' page returns left-at-row-start unhandled, the sidebar
     ' returns right unhandled, and the scene moves focus

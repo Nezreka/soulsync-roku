@@ -29,6 +29,19 @@
     <field id="openEditorInitially" type="boolean" value="false" onChange="onOpenEditorInitially" />
     <!-- the unread notifications: the bell's badge (the shell sets it) -->
     <field id="notifyCount" type="integer" value="0" onChange="onNotifyCount" />
+    <!-- the parked audio session (the shell's mini player):
+         while set, the HUD row makes room for the shell's
+         mini bar at the frame's right edge (Android's Home
+         draws TvTopRightMiniPlayer in this same row) and Up
+         from the top shelf asks the shell for the bar via
+         miniAction -->
+    <field id="miniSession" type="assocarray" onChange="onMiniSession" />
+    <!-- the mini bar's expansion (focus within widens it
+         560 -> 792): the shell keeps this in step with the
+         bar's focus so drawHud's reserve matches the bar's
+         live width -->
+    <field id="miniExpanded" type="boolean" value="false" onChange="onMiniExpanded" />
+    <field id="miniAction" type="string" value="" alwaysNotify="true" />
     <function name="startHome" />
     <function name="reloadHome" />
     <function name="openEditor" />

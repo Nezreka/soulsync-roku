@@ -136,6 +136,7 @@ sub init()
     m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
     m.stillContent = m.top.findNode("stillContent")
+    m.pipGroup = m.top.findNode("pipGroup")
     m.tickTimer = m.top.findNode("tickTimer")
     m.hudTimer = m.top.findNode("hudTimer")
 
@@ -144,6 +145,23 @@ sub init()
     m.sessionId = ""
     m.revoked = false
     m.attempt = 0
+
+    ' the parked (mini player) session state: false while this
+    ' player owns the screen; enterPark flips it when the audio
+    ' face's Back dismisses the "sheet" (Android keeps the
+    ' session alive under browsing — PlaybackCoordinator outlives
+    ' the sheet) or when an in-player navigation parks a video.
+    ' While parked the shell reparents this node under its
+    ' session host and renders the mini surfaces from
+    ' sessionInfo; the tick keeps running (presence, saves,
+    ' end-of-item advance all continue, exactly like Android's
+    ' coordinator ticking under browse screens).
+    m.parked = false
+    m.sessionKey = ""
+    m.pipKey = ""
+    m.pipFocused = false
+    m.pipHit = invalid
+    m.parkArtStash = [] ' remote posters released while parked (releaseParkArt)
 
     ' engine state (PlaybackCoordinator's fields)
     m.queue = []
@@ -1333,6 +1351,14 @@ end sub
 sub showFace()
     item = m.cur
     if item = invalid then return
+    if m.parked
+        ' a new item starting under browsing: the parked visuals
+        ' re-assert for its kind (audio hides the Video node, a
+        ' video takes the PiP rect) and the shell's mini surfaces
+        ' repaint from the fresh session snapshot
+        applyParkVisuals()
+        return
+    end if
     if item.isVideo
         m.audioFace.visible = false
         m.video.visible = true
@@ -1346,6 +1372,351 @@ sub showFace()
         paintTransport()
     end if
     paintSeek()
+    publishSession()
+end sub
+
+' ------------------------------------------------------------ the parked session (mini player)
+'
+' Android's split (PlaybackCoordinator + PlayerShell): the
+' session lives in the shell, the full player is a sheet over
+' browsing. Back on the audio sheet dismisses the sheet only
+' (PlayerShell.kt:472); a video leaves full screen when an
+' in-player navigation minimizes it (PlaybackCoordinator
+' .kt:794). Here the player stays the engine: parking hides its
+' chrome, shrinks (video) or hides (audio) the Video node, and
+' flips parkState — the shell observes that, reparents this node
+' under its session host, and renders TvTopRightMiniPlayer /
+' the PiP focus from sessionInfo while the tick keeps the
+' session's beats, saves and queue advance running.
+'
+' Residency, stated plainly: the PlayerScreen node tree
+' stays resident for the whole park — the node structure,
+' its labels and shapes, and the Video node itself (which
+' is the session; it is never touched). That mirrors
+' Android keeping its coordinator and player alive under
+' browsing. What parking does NOT keep is the heavy
+' artwork: every remote poster in the hidden chrome (the
+' audio face's 800x800 cover and queue art, the up-next
+' card, the chapter thumbs) has its uri released by
+' releaseParkArt and restored by restoreParkArt on
+' unpark, so the decoded bitmaps are the firmware's to
+' reclaim while the user browses. Home's history is a
+' hard memory limit, so this trade is deliberate — but
+' the residual cost of the resident tree itself is
+' device-unverified: only the TV can prove the firmware
+' actually frees the released textures and that the tree
+' plus a browsing Home stays under the limit.
+
+' The session snapshot for the shell, change-gated (mnSessionKey:
+' item, playing, whole seconds) so the shell repaints its mini
+' surfaces at most once a second.
+sub publishSession()
+    info = mnSessionInfo(m.cur, m.playing, m.posMs, m.durMs)
+    key = mnSessionKey(info)
+    if key = m.sessionKey then return
+    m.sessionKey = key
+    m.top.sessionInfo = info
+end sub
+
+' The shell's park verb: an in-player navigation ask
+' (onOpenPage) parks the session before the destination
+' opens — a video minimizes, the audio sheet dismisses.
+sub parkSession()
+    enterPark()
+end sub
+
+' Park: the audio face's Back (Android: dismiss the sheet, the
+' session continues) and the in-player navigation path for a
+' video. The shell does the reparenting when parkState lands.
+sub enterPark()
+    if m.parked or m.cur = invalid then return
+    ' an open side panel closes first (the in-player
+    ' navigation that parks a video is picked from the
+    ' More panel); its exit flight is superseded by the
+    ' chrome wipe in applyParkVisuals
+    if m.panel <> "" then closePanel()
+    m.parked = true
+    m.sessionKey = ""
+    applyParkVisuals()
+    publishSession()
+    m.top.parkState = true
+end sub
+
+' Everything the full player paints goes away; what remains is
+' the session itself: a video keeps playing in the PiP rect
+' (TvMiniVideo), audio keeps playing with the Video node hidden
+' (the standard Roku music pattern — the node decodes with
+' visible=false; the TV proves it, the harness cannot run SG).
+sub applyParkVisuals()
+    hidePlayerChrome()
+    releaseParkArt()
+    item = m.cur
+    if item = invalid then return
+    if item.isVideo
+        rect = mnPipRect()
+        m.video.visible = true
+        m.video.translation = [rect.x, rect.y]
+        m.video.width = rect.w
+        m.video.height = rect.h
+        ' the focus swell (1.05) turns around the PiP's centre
+        m.video.scaleRotateCenter = [rect.w \ 2, rect.h \ 2]
+        m.pipGroup.scaleRotateCenter = [rect.w \ 2, rect.h \ 2]
+        m.pipGroup.translation = [rect.x, rect.y]
+        m.pipGroup.visible = true
+        m.pipKey = ""
+        paintPip()
+    else
+        m.pipGroup.visible = false
+        m.video.visible = false
+    end if
+end sub
+
+sub hidePlayerChrome()
+    m.audioFace.visible = false
+    m.hudGroup.visible = false
+    m.hud = false
+    m.chipGroup.visible = false
+    m.skipGroup.visible = false
+    m.upNextGroup.visible = false
+    m.seekPillGroup.visible = false
+    m.bufferGroup.visible = false
+    m.errGroup.visible = false
+    m.panelGroup.visible = false
+    m.chapGroup.visible = false
+    m.askGroup.visible = false
+    m.choiceGroup.visible = false
+    m.stillGroup.visible = false
+    m.centerLabel.visible = false
+    m.hudTimer.control = "stop"
+end sub
+
+' The parked player's artwork release (see the residency
+' note at the top of this section): walk the whole player
+' tree and clear the uri of every Poster pointed at a
+' remote image (anything not pkg:/ — the icons, 9-patches,
+' gradients and the spinner are package assets and stay),
+' stashing { node, uri } so unpark can restore them. The
+' Video node is not a Poster and is never touched; the
+' PiP group is skipped outright (it is the one surface
+' still live while parked, and its chrome is all pkg:/
+' anyway). Idempotent: a poster already cleared reads
+' uri "" and is not stashed twice, so the parked
+' showFace re-assert (a new item starting under browsing)
+' can run this again safely.
+sub releaseParkArt()
+    stashParkArtIn(m.top)
+end sub
+
+sub stashParkArtIn(node as object)
+    for i = 0 to node.getChildCount() - 1
+        child = node.getChild(i)
+        if not rkSameNode(child, m.video) and not rkSameNode(child, m.pipGroup)
+            if child.subtype() = "Poster"
+                u = child.uri
+                if u <> "" and lcase(left(u, 5)) <> "pkg:/"
+                    m.parkArtStash.Push({ node: child, uri: u })
+                    child.uri = ""
+                end if
+            end if
+            if child.getChildCount() > 0 then stashParkArtIn(child)
+        end if
+    end for
+end sub
+
+' Unpark: point the released posters back at their artwork
+' (rkArt re-applies the server http agent with the uri).
+' A stashed node a repaint has since dropped from the
+' tree is harmless to re-point — it is simply not drawn —
+' and the face's own repaint (showFace) rebuilds the
+' audio face from the item either way.
+sub restoreParkArt()
+    for each e in m.parkArtStash
+        rkArt(e.node, e.uri)
+    end for
+    m.parkArtStash = []
+end sub
+
+' TvMiniVideo's chrome (MiniVideoPlayers.kt:186-247), painted in
+' the PiP group's local frame: the border ring (1 dp white at
+' 0.18, 3 dp solid white focused), the bottom gradient (84 dp,
+' transparent into black at 0.85 — the port's grad_v ramp under a
+' black tint at 0xD9), the title, the 3 dp progress line and,
+' focused, the "OK to go back" chip. Repainted on the tick,
+' change-gated like the shell's bar.
+sub paintPip()
+    if not m.parked or m.cur = invalid or not m.cur.isVideo then return
+    focused = false
+    if m.pipHit <> invalid then focused = m.pipHit.hasFocus()
+    if focused <> m.pipFocused
+        m.pipFocused = focused
+        m.top.pipFocus = focused
+        if focused
+            anScaleTo(m.video, 1.05, 160.0)
+            anScaleTo(m.pipGroup, 1.05, 160.0)
+        else
+            anScaleTo(m.video, 1.0, 160.0)
+            anScaleTo(m.pipGroup, 1.0, 160.0)
+        end if
+    end if
+    key = m.cur.title + "|" + (m.posMs \ 1000&).ToStr() + "|" + (m.durMs \ 1000&).ToStr() + "|" + focused.ToStr()
+    if key = m.pipKey then return
+    m.pipKey = key
+    rect = mnPipRect()
+    group = m.pipGroup
+    ' the focus target persists across repaints (it may hold
+    ' focus right now); the painted chrome wipes around it
+    if m.pipHit = invalid
+        m.pipHit = uiGroup(0, 0)
+        m.pipHit.focusable = true
+    end if
+    ci = group.getChildCount() - 1
+    while ci >= 0
+        child = group.getChild(ci)
+        if not rkSameNode(child, m.pipHit) then group.removeChild(child)
+        ci = ci - 1
+    end while
+    if focused
+        group.appendChild(uiRing(0, 0, rect.w, rect.h, 32, 6, "0xFFFFFFFF"))
+    else
+        group.appendChild(uiRing(0, 0, rect.w, rect.h, 32, 2, "0xFFFFFF2E"))
+    end if
+    group.appendChild(uiGradient("grad_v", 0, 120, rect.w, 168, "0x000000D9"))
+    group.appendChild(uiLabel(m.cur.title, 24, 224, 464, 34, 13, "bold", "0xFFFFFFFF", "left"))
+    group.appendChild(uiRound(24, 264, 464, 6, 3, "0xFFFFFF40"))
+    frac = mnFraction(m.posMs, m.durMs)
+    if frac > 0.0
+        fillW = int(464 * frac)
+        if fillW < 6 then fillW = 6
+        group.appendChild(uiRound(24, 264, fillW, 6, 3, m.theme.accent_light))
+    end if
+    if focused
+        chipText = "OK to go back"
+        chipW = uiTextWidth(chipText, 11, "semibold") + 28
+        chipX = rect.w - 16 - chipW
+        group.appendChild(uiRound(chipX, 16, chipW, 30, 12, "0x00000099"))
+        group.appendChild(uiLabel(chipText, chipX, 16, chipW, 30, 11, "semibold", "0xFFFFFFFF", "center"))
+    end if
+    group.appendChild(m.pipHit)
+end sub
+
+' Keys while parked. Focus sits either on the page (keys never
+' reach here) or on the PiP's hit target: OK expands back to the
+' full player (TvMiniVideo's click), the media keys drive the
+' session like Android's media session, and everything else
+' falls through so the shell can release focus to the page.
+function parkKey(key as string) as boolean
+    if key = "OK"
+        if m.cur <> invalid and m.cur.isVideo
+            m.top.miniAction = "expand"
+            return true
+        end if
+        return false
+    end if
+    if key = "play"
+        togglePlayPause()
+        publishSession()
+        return true
+    end if
+    if key = "fastforward"
+        skipBy(10000&)
+        return true
+    end if
+    if key = "rewind"
+        skipBy(-10000&)
+        return true
+    end if
+    return false
+end function
+
+' The shell re-entered the full player (OK on the PiP or the
+' mini bar's cover): restore the full-frame picture and face.
+' A sheet that was pending when the player parked (resume ask,
+' 4K choice, an error card) re-shows — parked, those ran their
+' timers invisibly and auto-answered on schedule.
+sub unparkPlayer()
+    if not m.parked then return
+    m.parked = false
+    m.pipGroup.visible = false
+    anSnap(m.video, "scale", [1.0, 1.0])
+    anSnap(m.pipGroup, "scale", [1.0, 1.0])
+    m.video.translation = [0, 0]
+    m.video.width = 1920
+    m.video.height = 1080
+    m.video.visible = true
+    if m.pipFocused
+        m.pipFocused = false
+        m.top.pipFocus = false
+    end if
+    m.top.parkState = false
+    restoreParkArt()
+    showFace()
+    if m.errorCard <> invalid
+        m.errGroup.visible = true
+        focusErrorPill(m.errorCard.idx)
+    end if
+    if m.ask <> invalid then showAsk()
+    if m.choice <> invalid then showChoice()
+    if m.stillWatching then m.stillGroup.visible = true
+    publishSession()
+end sub
+
+' The session ends for real (the mini bar's Stop, a profile
+' switch, unpair): Android's stopPlayback (PlaybackCoordinator
+' .kt:958) — stop, drop the item, clear the server presence.
+' No progress save: Android saves on item close, not on stop,
+' and the close handshake's reads belong to the full player's
+' own exits. The shell destroys this node when sessionInfo
+' lands inactive.
+sub stopSession()
+    m.closing = true
+    stopHlsSession()
+    m.liveWait = invalid
+    m.video.control = "stop"
+    m.tickTimer.control = "stop"
+    if m.sessionId <> "" then fireApi("clearpres", "delete", pbClearPresencePath(m.sessionId), "", m.attempt)
+    m.cur = invalid
+    m.queue = []
+    m.playing = false
+    m.parked = false
+    m.sessionKey = "stopped"
+    m.top.parkState = false
+    m.top.sessionInfo = { active: false }
+end sub
+
+' The mini bar's verbs (shell-called).
+sub miniToggle()
+    if m.cur = invalid then return
+    togglePlayPause()
+    publishSession()
+end sub
+
+sub miniNext()
+    if m.cur = invalid then return
+    if m.cur.isVideo
+        playNextVideo(false, false)
+    else
+        audioNext()
+    end if
+    publishSession()
+end sub
+
+sub miniMediaKey(key as string)
+    if m.cur = invalid then return
+    if key = "play"
+        togglePlayPause()
+        publishSession()
+    else if key = "fastforward"
+        skipBy(10000&)
+    else if key = "rewind"
+        skipBy(-10000&)
+    end if
+end sub
+
+' The shell routes Up to the parked video: focus the PiP.
+sub focusPip()
+    if m.parked and m.cur <> invalid and m.cur.isVideo and m.pipHit <> invalid
+        m.pipHit.setFocus(true)
+    end if
 end sub
 
 ' ------------------------------------------------------------ api plumbing
@@ -1868,17 +2239,25 @@ sub onTick()
     end if
 
     ' the up-next card + the resumed chips + the skip
-    ' button's session rules
+    ' button's session rules — parked, the popups stay
+    ' unpainted (their groups are hidden and their change
+    ' keys stay stale, so the first unparked tick repaints
+    ' them fresh); the session snapshot and the PiP publish
+    ' instead
     if item.isVideo
-        paintUpNextCard()
-        paintChip()
-        updateSkipState(now)
+        if not m.parked
+            paintUpNextCard()
+            paintChip()
+            updateSkipState(now)
+        end if
     else
-        paintAudioChip()
-        ' the sleep chip's countdown text moves once a
-        ' second; the face repaints when it does (the
-        ' chip rides paintAudioFace)
-        if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
+        if not m.parked
+            paintAudioChip()
+            ' the sleep chip's countdown text moves once a
+            ' second; the face repaints when it does (the
+            ' chip rides paintAudioFace)
+            if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
+        end if
     end if
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
         m.centerLabel.visible = false
@@ -1886,6 +2265,10 @@ sub onTick()
     end if
     paintBuffering()
     paintSeek()
+    if m.parked
+        publishSession()
+        paintPip()
+    end if
 end sub
 
 ' ------------------------------------------------------------ item end + advance
@@ -1919,7 +2302,10 @@ sub onItemEnded()
         playNextVideo(false, true)
         return
     end if
-    if pbAsksStillWatching(m.autoRun, m.settings.still_watching_after)
+    ' parked, no prompt can render over a browse page:
+    ' the run plays on (Android's minimized player never
+    ' raises the sheet either)
+    if pbAsksStillWatching(m.autoRun, m.settings.still_watching_after) and not m.parked
         m.stillWatching = true
         m.stillIdx = 0
         m.stillGroup.visible = true
@@ -2174,6 +2560,7 @@ sub togglePlayPause()
         if m.cur <> invalid and not m.cur.isVideo then reportPresence(false)
     end if
     paintTransport()
+    publishSession()
 end sub
 
 sub seekToMs(ms as longinteger)
@@ -2372,9 +2759,18 @@ sub showAsk()
     m.askBg.appendChild(uiRing(1120, 0, 848, 1080, 48, 2, "0xFFFFFF24"))
     m.askBg.appendChild(uiLabel(ask.item.title, 1172, 72, 696, 34, 16, "bold", "0xFFFFFFFF", "left"))
     m.askBg.appendChild(uiLabel("You're partway through", 1172, 112, 696, 30, 12.5, "regular", m.theme.text_secondary, "left"))
-    m.askGroup.visible = true
+    ' parked: the sheet stays invisible and unfocused (its
+    ' 10 s auto-answer still runs on the tick); unparkPlayer
+    ' re-shows it if it is still pending. A person's own pick
+    ' (no auto-answer) pulls the full player up instead of
+    ' hanging invisibly behind the browse page
+    m.askGroup.visible = not m.parked
     paintAskButtons()
-    focusAskRow(0)
+    if not m.parked
+        focusAskRow(0)
+    else if m.askAutoMs = 0&
+        m.top.miniAction = "expand"
+    end if
     ' sheet entrance (AdaptiveTvSheet): fade in over
     ' 200 ms while sliding in from half the panel's
     ' width over 240 ms
@@ -2390,7 +2786,7 @@ sub answerAsk(resume as boolean)
     m.ask = invalid
     m.askAutoMs = 0&
     anFade(m.askGroup, 0.0, 160.0, "askout")
-    m.top.setFocus(true)
+    if not m.parked then m.top.setFocus(true)
     it = {}
     for each k in ask.item
         it[k] = ask.item[k]
@@ -2418,7 +2814,7 @@ sub cancelAsk()
     m.ask = invalid
     m.askAutoMs = 0&
     anFade(m.askGroup, 0.0, 160.0, "askout")
-    m.top.setFocus(true)
+    if not m.parked then m.top.setFocus(true)
     if ask = invalid then return
     if m.launchedKey = invalid
         finishClose()
@@ -2465,9 +2861,16 @@ sub showChoice()
     for i = 0 to ch.buttons.Count() - 1
         if ch.buttons[i].id = ch.defaultPick then m.choiceIdx = i
     end for
-    m.choiceGroup.visible = true
+    ' parked: invisible and unfocused like the resume ask;
+    ' unparkPlayer re-shows a still-pending sheet. A sheet
+    ' with no auto-answer pulls the full player up
+    m.choiceGroup.visible = not m.parked
     paintChoiceButtons()
-    focusChoiceRow(m.choiceIdx)
+    if not m.parked
+        focusChoiceRow(m.choiceIdx)
+    else if ch.autoMs = 0&
+        m.top.miniAction = "expand"
+    end if
     ' dialog entrance (the shell overlay spec — the
     ' Android dialog names none of its own): fade in
     ' over 240 ms, the card swells from 0.97 over
@@ -2543,7 +2946,7 @@ sub answerChoice(pick as string)
     if ch = invalid then return
     m.choice = invalid
     anFade(m.choiceGroup, 0.0, 180.0, "choiceout")
-    m.top.setFocus(true)
+    if not m.parked then m.top.setFocus(true)
     m.confirmAnswer = pick
     np = { item: ch.item, seq: m.attempt, autoplay: false }
     if ch.isReload then np.resumeAtMs = ch.atMs
@@ -2556,7 +2959,7 @@ sub cancelChoice()
     ch = m.choice
     m.choice = invalid
     anFade(m.choiceGroup, 0.0, 180.0, "choiceout")
-    m.top.setFocus(true)
+    if not m.parked then m.top.setFocus(true)
     if ch = invalid then return
     if ch.isReload
         if m.fallbackUrl <> "" and not m.fallbackUsed
@@ -2630,6 +3033,7 @@ sub showCenter(msg as string)
 end sub
 
 sub showCenterTimed(msg as string, ms as longinteger)
+    if m.parked then return
     m.centerLabel.text = msg
     m.centerLabel.visible = true
     m.centerUntilMs = psNowMs() + ms
@@ -3959,6 +4363,12 @@ end sub
 ' load is in flight or the node buffers; repainted only
 ' when its words change.
 sub paintBuffering()
+    if m.parked
+        ' the spinner never shows over a browse page; the
+        ' first unparked tick repaints it from live state
+        if m.bufferGroup.visible then m.bufferGroup.visible = false
+        return
+    end if
     active = false
     item = m.cur
     if item <> invalid and m.errorCard = invalid and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.panel = ""
@@ -4046,6 +4456,15 @@ end function
 sub showErrorCard(msg as string)
     m.errorCard = { msg: msg, idx: 0 }
     m.loading = false
+    if m.parked
+        ' an error under browsing can't render here: the
+        ' session asks the shell for the full player, and
+        ' unparkPlayer re-shows the card from m.errorCard
+        paintErrorCard()
+        m.errGroup.visible = false
+        m.top.miniAction = "expand"
+        return
+    end if
     paintErrorCard()
     paintBuffering()
     ' dialog entrance (the shell overlay spec): fade in
@@ -4115,7 +4534,9 @@ sub paintErrorCard()
     end for
     m.errGroup.visible = true
     styleErrorPills()
-    focusErrorPill(ec.idx)
+    ' parked: showErrorCard hides the group again and asks
+    ' the shell for the full player — no focus steal here
+    if not m.parked then focusErrorPill(ec.idx)
 end sub
 
 ' the error pills' paint: each pill group repainted with
@@ -5308,6 +5729,10 @@ end sub
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.closing then return true
+    ' parked: only the PiP's own keys live here (the sheets that
+    ' may be pending run their timers invisibly and auto-answer;
+    ' their key routes would paint and focus invisible chrome)
+    if m.parked then return parkKey(key)
     if m.ask <> invalid then return askKey(key)
     if m.choice <> invalid then return choiceKey(key)
     if m.stillWatching then return stillKey(key)
@@ -5594,7 +6019,12 @@ function audioKey(key as string) as boolean
         return true
     end if
     if key = "back"
-        closePlayer()
+        ' Android: Back on the audio sheet dismisses the sheet
+        ' only (PlayerShell.kt:472 — showAudioSheet = false);
+        ' the session keeps playing under browsing and the
+        ' shell draws the mini bar. The session's real exits
+        ' are the bar's Stop and the More panel's Stop.
+        enterPark()
         return true
     end if
     if key = "play"

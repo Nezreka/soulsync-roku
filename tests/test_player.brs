@@ -40,6 +40,7 @@
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
 '            ~/workspace/soulsync-roku/source/player/videologic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/minilogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_player.brs
 ' All files share one scope; this file's main() is the entry point.
 
@@ -947,6 +948,66 @@ sub tpTestTrickplayScrub()
     tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
 end sub
 
+' The mini player session logic (minilogic.brs): Android's clock,
+' the bar's second line, the progress fraction, the card geometry
+' and the session snapshot the shell renders from.
+sub tpTestMini()
+    print "== mini player =="
+    tpEq("mini clock zero", mnClockText(0&), "0:00")
+    tpEq("mini clock pads seconds", mnClockText(187000&), "3:07")
+    tpEq("mini clock exact minute", mnClockText(60000&), "1:00")
+    tpEq("mini clock folds hours", mnClockText(3723000&), "62:03")
+    tpEq("mini clock negative clamps", mnClockText(-5000&), "0:00")
+    tpEq("mini clock subsecond floors", mnClockText(61999&), "1:01")
+    tpCheck("mini fraction half", mnFraction(30000&, 60000&) > 0.49 and mnFraction(30000&, 60000&) < 0.51)
+    tpEq("mini fraction no duration", mnFraction(30000&, 0&), 0.0)
+    tpEq("mini fraction at start", mnFraction(0&, 60000&), 0.0)
+    tpEq("mini fraction clamps over", mnFraction(90000&, 60000&), 1.0)
+    tpEq("mini subline full", mnSubLine("Artist - Album", 187000&, 245000&), "Artist - Album  ·  3:07 / 4:05")
+    tpEq("mini subline no duration", mnSubLine("Artist - Album", 187000&, 0&), "Artist - Album")
+    tpEq("mini subline no subtitle", mnSubLine("", 187000&, 245000&), "3:07 / 4:05")
+    tpEq("mini subline both empty", mnSubLine("", 0&, 0&), "")
+    tpEq("mini bar width rest", mnBarWidth(false), 560)
+    tpEq("mini bar width focused", mnBarWidth(true), 792)
+    tpEq("mini bar height", mnBarHeight(), 104)
+    tpEq("mini bar x home rest", mnBarX(false, true), 1312)
+    tpEq("mini bar x home focused", mnBarX(true, true), 1080)
+    tpEq("mini bar x page rest", mnBarX(false, false), 1108)
+    tpEq("mini bar x page focused", mnBarX(true, false), 876)
+    tpEq("mini bar top home", mnBarTop(true), 32)
+    tpEq("mini bar top page", mnBarTop(false), 32)
+    stops = mnBarStops(false)
+    tpEq("mini stops rest count", stops.Count(), 2)
+    tpEq("mini stops rest first", stops[0], "cover")
+    tpEq("mini stops rest last", stops[1], "toggle")
+    stopsF = mnBarStops(true)
+    tpEq("mini stops focused count", stopsF.Count(), 4)
+    tpEq("mini stops focused next", stopsF[2], "next")
+    tpEq("mini stops focused stop", stopsF[3], "stop")
+    pip = mnPipRect()
+    tpEq("mini pip x", pip.x, 1336)
+    tpEq("mini pip y", pip.y, 184)
+    tpEq("mini pip w", pip.w, 512)
+    tpEq("mini pip h", pip.h, 288)
+    none = mnSessionInfo(invalid, false, 0&, 0&)
+    tpCheck("mini session none inactive", not none.active)
+    tpEq("mini session none key", mnSessionKey(none), "")
+    item = { isVideo: false, title: "Song", subtitle: "Artist", artwork: "http://x/a.jpg", itemType: "track", itemId: "42", part: 0 }
+    info = mnSessionInfo(item, true, 61000&, 245000&)
+    tpCheck("mini session active", info.active)
+    tpCheck("mini session audio", not info.isVideo)
+    tpEq("mini session title", info.title, "Song")
+    tpEq("mini session key item", info.itemKey, "track:42:0")
+    k1 = mnSessionKey(info)
+    tpEq("mini session gate stable", mnSessionKey(mnSessionInfo(item, true, 61500&, 245000&)), k1)
+    tpCheck("mini session gate second ticks", mnSessionKey(mnSessionInfo(item, true, 62000&, 245000&)) <> k1)
+    tpCheck("mini session gate pause ticks", mnSessionKey(mnSessionInfo(item, false, 61000&, 245000&)) <> k1)
+    vitem = { isVideo: true, title: "Movie", subtitle: "", artwork: "", itemType: "movie", itemId: "7", part: 2 }
+    vinfo = mnSessionInfo(vitem, false, 0&, 3600000&)
+    tpCheck("mini session video", vinfo.isVideo)
+    tpEq("mini session video key", vinfo.itemKey, "movie:7:2")
+end sub
+
 sub main()
     print "== queues =="
     tpTestQueues()
@@ -980,6 +1041,7 @@ sub main()
     tpTestHlsVersions()
     print "== trickplay + scrub =="
     tpTestTrickplayScrub()
+    tpTestMini()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub

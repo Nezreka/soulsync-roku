@@ -220,6 +220,8 @@ MASKS = (
     (104, 104, 16),
     # the tv calendar shelf card (TvCinemaCalendarCard: 248x142 dp, r 12 dp)
     (496, 284, 24),
+    # the mini player (TvTopRightMiniPlayer): the cover (38 dp, r 8 dp)
+    (76, 76, 16),
 )
 
 
