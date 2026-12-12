@@ -963,10 +963,13 @@ end function
 ' The tracks answer shaped for the sheet: audio rows
 ' {index, label, detail} in the file's order (an entry
 ' with no explicit index takes its position, Android's
-' own fallback), subtitle rows {burn, label, detail}
-' with burn -1 for the unburnable. has=false when the
-' answer carries neither list — the caller then keeps
-' the node's own lists and says so on the sheet.
+' own fallback), subtitle rows {burn, label, detail,
+' kind, id} with burn -1 for the unburnable (kind/id
+' ride along so the sheet can tell a text sub — which
+' the server-subtitle rows cover — from an unburnable
+' picture one). has=false when the answer carries
+' neither list — the caller then keeps the node's own
+' lists and says so on the sheet.
 function pbParseServerTracks(data as dynamic) as object
     out = { has: false, audio: [], subs: [] }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
@@ -987,7 +990,7 @@ function pbParseServerTracks(data as dynamic) as object
     if subs <> invalid and rkType(subs) = "roArray"
         for each t in subs
             if t <> invalid and rkType(t) = "roAssociativeArray"
-                out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t) })
+                out.subs.Push({ burn: pbServerSubBurn(t), label: pbServerSubLabel(t), detail: pbServerSubDetail(t), kind: hmPrimStr(t.kind), id: hmPrimStr(t.id) })
             end if
         end for
     end if
@@ -2344,4 +2347,288 @@ end function
 function pbRemainingText(ms as longinteger) as string
     if ms < 0& then ms = 0&
     return "-" + vdClock(ms)
+end function
+
+' ------------------------------------------------------------ the music More rows' data
+'
+' The rows tvMusicMoreActions adds over the port's first
+' More list (TvMusicNowPlaying.kt:401): Add to a playlist,
+' Start a radio from this song, Sonic adventure, the
+' visualizer pair, Song info, Report a problem. The pure
+' halves live here; PlayerScreen drives them.
+
+' One ArtistTopTrack out of a radio / adventure answer
+' (PlayerApiClient.topTrackFrom): the id is track_id
+' when the entry carries one, else id — a carried
+' track_id that doesn't read as an int drops the entry
+' (no fallback to id); the title is title, else name.
+' An entry with no readable id or a blank title is
+' dropped (topTrackFrom returns null and the lists
+' mapNotNull it away). artist / album / album_id /
+' duration_ms (or duration) / image_url (or artwork /
+' thumb_url) ride along.
+function pbParseTopTrack(raw as dynamic) as object
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    idv = invalid
+    if raw.DoesExist("track_id")
+        idv = hmIntOrInvalid(raw.track_id)
+    else
+        idv = hmIntOrInvalid(raw.id)
+    end if
+    if idv = invalid then return invalid
+    title = ""
+    if raw.DoesExist("title")
+        title = hmPrimStr(raw.title)
+    else
+        title = hmPrimStr(raw.name)
+    end if
+    if hmTrim(title) = "" then return invalid
+    dur = pbLongOf(raw.duration_ms)
+    if dur = 0& then dur = pbLongOf(raw.duration)
+    img = ""
+    for each k in ["image_url", "artwork", "thumb_url"]
+        if raw.DoesExist(k) and raw[k] <> invalid
+            img = hmPrimStr(raw[k])
+            exit for
+        end if
+    end for
+    albId = hmIntOrInvalid(raw.album_id)
+    albVal = -1
+    if albId <> invalid then albVal = albId
+    return {
+        id: idv, idStr: iplIntStr(idv),
+        title: title, artist: hmPrimStr(raw.artist),
+        album: hmStrOrNull(raw.album), albumId: albVal,
+        durationMs: dur, imageUrl: img
+    }
+end function
+
+function pbParseTopTracks(rawArr as dynamic) as object
+    out = []
+    if rawArr = invalid or rkType(rawArr) <> "roArray" then return out
+    for each raw in rawArr
+        t = pbParseTopTrack(raw)
+        if t <> invalid then out.Push(t)
+    end for
+    return out
+end function
+
+' TrackRadioStarter.playable: a radio / adventure song
+' as a playable — the artwork resolves against the
+' base, the album's art stands in when the song carries
+' none, the stream address is the player's own.
+function pbTopTrackPlayable(t as object, base as string) as object
+    art = pbAbsolutize(base, t.imageUrl)
+    if art = "" and t.albumId >= 0 then art = hmAlbumArtwork(base, t.albumId)
+    parent = ""
+    if t.albumId >= 0 then parent = iplIntStr(t.albumId)
+    return pbNormalizePlayable({
+        itemType: "track", itemId: t.idStr, title: t.title,
+        subtitle: t.artist, artwork: art,
+        streamUrl: hmStreamUrl(base, "track", t.idStr),
+        durationMs: t.durationMs, parentId: parent
+    })
+end function
+
+' TrackRadioStarter.start's seed title: the server's
+' seed when the answer carries one (its title, blank
+' and all — the message's blank check reads it as
+' "this song"), else the caller's song title.
+function pbRadioSeedTitle(seed as dynamic, fallbackTitle as string) as string
+    if seed <> invalid then return seed.title
+    return fallbackTitle
+end function
+
+' PlayerApiClient.parseTrackRadio: {kind (default
+' "none"), seed, tracks}.
+function pbParseTrackRadio(data as dynamic) as object
+    out = { kind: "none", seed: invalid, tracks: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    k = hmPrimStr(data.kind)
+    if k <> "" then out.kind = k
+    out.seed = pbParseTopTrack(data.seed)
+    out.tracks = pbParseTopTracks(data.tracks)
+    return out
+end function
+
+' TrackRadioStarter.message: the line the radio answers
+' with. The seed's name wears curly quotes; no seed
+' title reads "this song".
+function pbRadioMessage(kind as string, seedTitle as string) as string
+    name = "this song"
+    if hmTrim(seedTitle) <> "" then name = "“" + seedTitle + "”"
+    if kind = "sonic" then return "Sonic radio from " + name
+    if kind = "artist" then return "Artist radio from " + name
+    return "No songs to make a radio from " + name
+end function
+
+' PlayerApiClient.parseSonicAdventure: {kind (default
+' "none"), reason, tracks} — both ends included.
+function pbParseSonicAdventure(data as dynamic) as object
+    out = { kind: "none", reason: "", tracks: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    k = hmPrimStr(data.kind)
+    if k <> "" then out.kind = k
+    out.reason = hmStrOrNull(data.reason)
+    out.tracks = pbParseTopTracks(data.tracks)
+    return out
+end function
+
+' SonicAdventureText.result: the journey's answer, in
+' its words. A failed fetch (adv invalid) reads as the
+' couldn't-plan line.
+function pbAdventureResultText(adv as dynamic, toTitle as string) as string
+    if adv = invalid then return "Couldn't plan that journey"
+    if adv.tracks.Count() >= 2 then return "A journey of " + iplIntStr(adv.tracks.Count()) + " songs to “" + toTitle + "”"
+    if adv.reason = "not_analysed" then return "The sound analysis hasn't reached one of these songs yet. Try another."
+    if adv.reason = "not_playable" then return "That song isn't one this profile can play"
+    return "No journey between these two yet"
+end function
+
+' SonicAdventureText.playable: at least the two ends.
+function pbAdventurePlayable(adv as dynamic) as boolean
+    if adv = invalid then return false
+    return adv.tracks.Count() >= 2
+end function
+
+' The adventure sheet's search (quickSearchMusic with
+' artists = 0, albums = 0, songs = 15): the songs of a
+' MusicQuickSearch answer, LibSong-shaped, with the
+' sheet's own filter (the journey's start is not a
+' destination).
+function pbAdventureSearchSongs(data as dynamic, fromId as integer) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    songs = data.songs
+    if songs = invalid or rkType(songs) <> "roArray" then return out
+    for each raw in songs
+        if rkType(raw) = "roAssociativeArray"
+            idv = hmIntOrInvalid(raw.id)
+            if idv <> invalid and idv <> fromId
+                out.Push({
+                    id: idv, idStr: iplIntStr(idv),
+                    title: hmPrimStr(raw.title),
+                    artistName: hmStrOrNull(raw.artist_name),
+                    albumTitle: hmStrOrNull(raw.album_title)
+                })
+            end if
+        end if
+    end for
+    return out
+end function
+
+' A search song's second line (SonicAdventureUi): the
+' artist and album that exist, joined " · ".
+function pbAdventureSongSub(song as object) as string
+    parts = []
+    if song.artistName <> "" then parts.Push(song.artistName)
+    if song.albumTitle <> "" then parts.Push(song.albumTitle)
+    return hmJoinParts(parts, " · ")
+end function
+
+' ItemInfoTypes.serverType: the app's type names to the
+' info route's; "" when the kind has no info sheet (a
+' whole show, season, album or artist).
+function pbInfoServerType(appType as string) as string
+    t = lcase(hmTrim(appType))
+    if t = "movie" then return "movie"
+    if t = "episode" or t = "tv_episode" then return "episode"
+    if t = "track" or t = "song" then return "track"
+    if t = "audiobook" or t = "book" then return "audiobook"
+    if t = "podcast_episode" or t = "podcast" then return "podcast_episode"
+    if t = "home" or t = "home_video" then return "home"
+    if t = "youtube" or t = "youtube_video" then return "youtube"
+    return ""
+end function
+
+' ItemInfoSheet's watched pill gate: the kinds that can
+' be marked (a track is not one of them).
+function pbInfoCanWatch(itemType as string) as boolean
+    return itemType = "movie" or itemType = "show" or itemType = "season" or itemType = "episode" or itemType = "youtube" or itemType = "podcast_episode" or itemType = "audiobook"
+end function
+
+' ------------------------------------------------------------ the visualizer
+'
+' DIVERGENCE (marked): Android's DesktopSoulSync
+' Visualizer draws 17 Canvas themes from a LIVE
+' spectrum — ExoPlayer's PCM tapped into a 64-band log
+' FFT with spectral-flux beat detection
+' (AudioSpectrumBus). Roku's Video node exposes no PCM,
+' no FFT and no level metering, so the live data source
+' does not exist on this platform and the path /
+' particle / gradient painters (Scope, Waves, Spikes,
+' Aurora, Vinyl, Plasma, Stardust, Battery, Alchemy,
+' Fountain, Kaleidoscope, Warp, Nebula, Bloom) have no
+' SceneGraph equivalent. What ports is the surface and
+' the rectangle-native painters — Barscope (Android's
+' default theme), Tunnel and Dot Plane, in Android's
+' enum order — fed by Android's OWN fallback data:
+' AudioSpectrumBus's idleSynth, the deterministic
+' synthesis it runs whenever no live PCM exists (a
+' paused or silent player). On Roku that fallback is
+' the only source, so the bars move with the synth, not
+' with the song. The frame math below is idleSynth
+' translated line for line.
+
+' The portable themes, in DesktopVisualizerTheme's
+' order; the Visual style row cycles these.
+function pbVizThemes() as object
+    return [
+        { id: "barscope", label: "Barscope" },
+        { id: "tunnel", label: "Tunnel" },
+        { id: "dotplane", label: "Dot Plane" }
+    ]
+end function
+
+' A fresh visualizer state: 64 smoothed bands at rest,
+' 56 peak caps, no beat.
+function pbVizState() as object
+    bands = []
+    for i = 0 to 63
+        bands.Push(0.0)
+    end for
+    peaks = []
+    for i = 0 to 55
+        peaks.Push(0.0)
+    end for
+    return { bands: bands, peaks: peaks, beat: 0.0, timeSec: 0.0 }
+end function
+
+' One idleSynth frame (AudioSpectrumBus.sampleFrame's
+' not-live branch): the bands ease toward their sine
+' targets, the beat envelope decays, and the peaks fall
+' at 0.55 / s (DesktopVizRuntime's cap update, which
+' runs on every frame, live or idle). dt clamps the way
+' sampleFrame clamps it. Mutates and returns state,
+' with the frame's metrics riding along.
+function pbVizFrame(state as object, dtSec as float, playing as boolean) as object
+    dt = dtSec
+    if dt < 0.001 then dt = 0.001
+    if dt > 0.1 then dt = 0.1
+    ' the render loop's clock runs whether or not the
+    ' song does (DesktopSoulSyncVisualizer's timeSec)
+    state.timeSec = state.timeSec + dt
+    t = state.timeSec
+    alpha = dt * 6.0
+    if alpha > 1.0 then alpha = 1.0
+    for i = 0 to 63
+        v = 0.5 + 0.5 * sin(t * 0.6 + i * 0.55) * sin(t * 0.23 + i * 0.21)
+        target = 0.15 + v * 0.22
+        state.bands[i] = state.bands[i] + (target - state.bands[i]) * alpha
+    end for
+    beat = state.beat - dt * 2.4
+    if beat < 0.0 then beat = 0.0
+    state.beat = beat
+    for i = 0 to 55
+        b = (i * 64) \ 56
+        pk = state.bands[b]
+        fallen = state.peaks[i] - 0.55 * dt
+        if fallen > pk then pk = fallen
+        state.peaks[i] = pk
+    end for
+    state.energy = 0.22
+    state.bass = state.bands[2]
+    state.mid = state.bands[24]
+    state.treble = state.bands[50]
+    return state
 end function
