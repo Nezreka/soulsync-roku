@@ -49,13 +49,22 @@
              horizAlign="center" vertAlign="center" color="0xFFFFFFFF"
              font="font:MediumBoldSystemFont" text="Exit App" />
     </Group>
-    <!-- the profile sheet (ProfileMenuSheet): a modal over
-         the current page; its rows are built by MainScene.brs
-         into sheetRows. -->
+    <!-- the profile sheet (ProfileMenuSheet in an
+         AdaptiveTvSheet): on tv android docks a 440 dp panel
+         to the right edge over a black 0.56 scrim; the panel's
+         gradient fill, rounded left corners (r 24 dp) and
+         1 dp border are one baked sprite (sheet_panel.png,
+         tools/make_assets.py) since scenegraph has no
+         one-sided rounding. its rows are built by
+         MainScene.brs into sheetRows, which starts at the
+         panel's content corner (8 + 24 dp in, 22 + 6 dp
+         down) and clips the content's radial glow to the
+         panel box. -->
     <Group id="profileSheet" visible="false">
-      <Rectangle width="1920" height="1080" color="0x000000B2" />
-      <Rectangle id="sheetPanel" translation="[510,120]" width="900" height="840" color="0x14181FFF" />
-      <Group id="sheetRows" translation="[510,120]" />
+      <Rectangle width="1920" height="1080" color="0x0000008F" />
+      <Poster id="sheetPanel" translation="[1040,0]" width="880" height="1080"
+              uri="pkg:/images/ui/sheet_panel.png" />
+      <Group id="sheetRows" translation="[1104,56]" clippingRect="[-64,-56,880,1080]" />
     </Group>
     <!-- the "Who's watching?" launch gate (WhoIsWatching):
          stands in for the whole shell until a profile is

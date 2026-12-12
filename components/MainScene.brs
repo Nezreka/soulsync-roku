@@ -2057,11 +2057,14 @@ end sub
 ' painted at 0x3A alpha, and a setFocus on the sheet's
 ' plain group; on a real Roku the remote did nothing
 ' at all and profiles could not be switched.) Each
-' entry in m.sheetNodes is { node, wash, action, data }
-' in visual order; the wash is the old painted focus
-' rect (accent at 0x3A, 5 px past the row on every
-' side), now the row's own top child, shown only while
-' its row holds focus (styleSheetNodes). Keys still
+' entry in m.sheetNodes is { node, bg, ring, lbl, lead,
+' trail, kind, action, data } in visual order; the
+' row's look is Android's (ProfileMenuSheet, Android
+' main ee39d5e6): a rounded fill and 1 dp ring per row,
+' restyled by styleSheetNodes as focus moves — the
+' focused row fills solid white and its text and icons
+' go ink, exactly Android's focus treatment; there is
+' no painted wash anymore. Keys still
 ' route through the scene's onKeyEvent -> sheetKey —
 ' the row nodes have no onKeyEvent of their own, so
 ' keys bubble up exactly like the gate's tiles — and
@@ -2071,27 +2074,75 @@ end sub
 ' comparing nodes.
 
 ' Begin one focusable sheet row: a group at (x, y)
-' holding the row's panel-solid background; the caller
-' appends the row's content to the returned entry's
-' node, then finishes with sheetRowEnd (the wash goes
-' on last so it draws over the content, the old
-' painted rect's order).
-function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, action as string, data as dynamic) as object
+' holding the row's rounded fill and 1 dp ring in
+' Android's idle tints for its kind (a switch row rests
+' at white 0.05 / 0.10, an action row at 0.04 / 0.08,
+' radius 14 dp — the PIN keys 0.05 / 0.10 at 10 dp);
+' the caller appends the row's content to the returned
+' entry's node, records the styleable parts on the
+' entry (lbl, lead, trail), then finishes with
+' sheetRowEnd. styleSheetNodes repaints the parts as
+' focus moves.
+function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, action as string, data as dynamic, kind as string) as object
     g = uiGroup(x, y)
-    g.appendChild(msRect(0, 0, w, h, m.theme.panel_solid))
-    entry = { node: g, wash: invalid, w: w, h: h, action: action, data: data }
+    radius = 28
+    bgC = "0xFFFFFF0D"
+    ringC = "0xFFFFFF1A"
+    if kind = "action" or kind = "credback"
+        bgC = "0xFFFFFF0A"
+        ringC = "0xFFFFFF14"
+    else if kind = "pinkey"
+        radius = 20
+    end if
+    bg = uiRound(0, 0, w, h, radius, bgC)
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, h, radius, 2, ringC)
+    g.appendChild(ring)
+    entry = { node: g, bg: bg, ring: ring, lbl: invalid, lead: invalid, trail: invalid, kind: kind, action: action, data: data }
     g.observeField("focusedChild", "onSheetFocus")
     return entry
 end function
 
 sub sheetRowEnd(entry as object)
-    wash = msRect(-5, -5, entry.w + 10, entry.h + 10, thAlpha(m.theme.accent, "3A"))
-    wash.visible = false
-    entry.node.appendChild(wash)
-    entry.wash = wash
     m.sheetRows.appendChild(entry.node)
     m.sheetNodes.Push(entry)
 end sub
+
+' Android's letter-spaced caps (the ACTIVE chip at
+' 0.7 sp, the SWITCH PROFILE header at 1.1 sp): hair
+' spaces between the letters, the sidebar's sbTracked
+' trick — scenegraph labels have no letterSpacing.
+function msTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+' ProfileAvatarCircle: the real artwork clipped round
+' when there is a URL (a single MaskGroup — the gate's
+' device lesson: never stack the initial disc under a
+' photo), else the initial on its container disc,
+' extrabold. discC / iniC / fontSp are the caller's
+' (hero: the accent disc, black initial, 19 sp; switch
+' row: white 0.14, white initial, 15 sp).
+function sheetAvatar(url as string, name as string, size as integer, discC as string, iniC as string, fontSp as float) as object
+    g = uiGroup(0, 0)
+    if url <> ""
+        art = uiArt(url, 0, 0, size, size, size \ 2, "")
+        g.appendChild(art.group)
+        return g
+    end if
+    disc = msDisc(0, 0, size, discC)
+    disc.opacity = 0.99
+    g.appendChild(disc)
+    iniText = msInitial(name)
+    if iniText = "" then iniText = "S"
+    g.appendChild(uiLabel(iniText, 0, 0, size, size, fontSp, "extrabold", iniC, "center"))
+    return g
+end function
 
 sub focusSheetNode(idx as integer)
     if m.sheetNodes.count() = 0 then return
@@ -2106,7 +2157,7 @@ sub onSheetFocus()
     ' Focus landed on (or moved between) rows without
     ' focusSheetNode driving — the credential overlay
     ' handing focus back above all: sync the tracked
-    ' index and the washes to the node that holds it.
+    ' index and the styles to the node that holds it.
     for i = 0 to m.sheetNodes.count() - 1
         if m.sheetNodes[i].node.hasFocus()
             m.sheetIdx = i
@@ -2116,10 +2167,58 @@ sub onSheetFocus()
     end for
 end sub
 
+' Android's focus treatment, per row kind: the focused
+' row's fill and ring go solid white and its label and
+' icons go ink (the switch row's lock and the action
+' row's chevron go 0xFF475569, Android's focused tint
+' for them); idle rows fall back to their kind's rest
+' tints. The loading entry (kind "") has no parts and
+' is skipped.
 sub styleSheetNodes()
     for i = 0 to m.sheetNodes.count() - 1
         entry = m.sheetNodes[i]
-        if entry.wash <> invalid then entry.wash.visible = (i = m.sheetIdx)
+        focused = (i = m.sheetIdx)
+        if entry.kind = "switch"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+                if entry.trail <> invalid then uiTint(entry.trail, "0x475569FF")
+            else
+                uiTint(entry.bg, "0xFFFFFF0D")
+                uiTint(entry.ring, "0xFFFFFF1A")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+                if entry.trail <> invalid then uiTint(entry.trail, "0xFFFFFF94")
+            end if
+        else if entry.kind = "action"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+                if entry.lead <> invalid then uiTint(entry.lead, m.theme.ink)
+                if entry.trail <> invalid then uiTint(entry.trail, "0x475569FF")
+            else
+                uiTint(entry.bg, "0xFFFFFF0A")
+                uiTint(entry.ring, "0xFFFFFF14")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+                if entry.lead <> invalid then uiTint(entry.lead, "0xFFFFFFCC")
+                if entry.trail <> invalid then uiTint(entry.trail, "0xFFFFFF73")
+            end if
+        else if entry.kind = "pinkey" or entry.kind = "credback"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+            else if entry.kind = "pinkey"
+                uiTint(entry.bg, "0xFFFFFF0D")
+                uiTint(entry.ring, "0xFFFFFF1A")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+            else
+                uiTint(entry.bg, "0xFFFFFF0A")
+                uiTint(entry.ring, "0xFFFFFF14")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+            end if
+        end if
     end for
 end sub
 
@@ -2155,7 +2254,13 @@ end sub
 ' wide one; this is the panel-sized builder):
 ' slots of max(4, len) dots, the 1-9 / del / 0 / ok
 ' grid — every key a real focusable node registered
-' into m.sheetNodes in panel space.
+' into m.sheetNodes in panel space. The pad sits in
+' Android's credential panel (ProfileMenuSheet: r 16
+' dp, white 0.06 fill, white 0.28 ring, 14 dp padding,
+' the "Enter PIN for X" title at 13.5 sp, the error in
+' 0xFFFF6B6B under it) and the ok key carries
+' Android's verb ("Switch", from its "Switch to X"
+' button). Returns the panel's bottom edge.
 ' DIVERGENCE (marked): the SHEET's PIN entry on Android
 ' is an inline masked text field (ProfileMenuSheet's
 ' OutlinedTextField with PasswordVisualTransformation
@@ -2164,10 +2269,10 @@ end sub
 ' (digits in, the same switch call out); the form is
 ' not Android's. Same family as the password
 ' MiniKeyboard divergence in openCred.
-sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string)
-    heading = "Enter " + profile.name + "'s PIN"
-    hw = 828
-    hd = msLabel(heading, x0, y0, hw, 24, m.theme.text_primary, true, "center")
+function renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string) as integer
+    rows.appendChild(uiRound(x0, y0, 752, 500, 32, "0xFFFFFF0F"))
+    rows.appendChild(uiRing(x0, y0, 752, 500, 32, 2, "0xFFFFFF47"))
+    hd = uiLabel("Enter PIN for " + profile.name, x0 + 28, y0 + 28, 696, 33, 13.5, "bold", "0xFFFFFFFF", "left")
     rows.appendChild(hd)
     slots = len(pin)
     if slots < 4 then slots = 4
@@ -2179,31 +2284,36 @@ sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object
             dots = dots + "○ "
         end if
     end for
-    dt = msLabel(hmTrim(dots), x0, y0 + 48, hw, 26, m.theme.text_primary, true, "center")
+    dt = msLabel(hmTrim(dots), x0 + 28, y0 + 76, 696, 26, "0xFFFFFFFF", true, "left")
     rows.appendChild(dt)
-    ey = y0 + 92
     if errText <> ""
-        er = msLabel(errText, x0, ey, hw, 16, m.theme.danger, false, "center")
+        er = uiLabel(errText, x0 + 28, y0 + 120, 696, 29, 12, "regular", "0xFF6B6BFF", "left")
         rows.appendChild(er)
     end if
     keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
     gridW = 3 * 110 + 2 * 14
-    gx = x0 + (hw - gridW) \ 2
-    gy = ey + 30
+    gx = x0 + (752 - gridW) \ 2
+    gy = y0 + 150
     for i = 0 to keys.count() - 1
         col = i mod 3
         rowI = i \ 3
         kx = gx + col * 124
         ky = gy + rowI * 84
-        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i])
+        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i], "pinkey")
         kLabel = keys[i]
+        kSp = 16.0
         if kLabel = "del" then kLabel = "Del"
-        if kLabel = "ok" then kLabel = "OK"
-        kl = msLabel(kLabel, 0, 16, 110, 22, m.theme.text_primary, true, "center")
+        if kLabel = "ok"
+            kLabel = "Switch"
+            kSp = 13.0
+        end if
+        kl = uiLabel(kLabel, 0, 0, 110, 70, kSp, "bold", "0xFFFFFFFF", "center")
         entry.node.appendChild(kl)
+        entry.lbl = kl
         sheetRowEnd(entry)
     end for
-end sub
+    return y0 + 500
+end function
 
 function gateKey(key as string) as boolean
     if m.gateMode = "pin"
@@ -2304,6 +2414,17 @@ sub gateChoose(p as object)
 end sub
 
 ' ------------------------------------------------------------ the sheet
+' ProfileMenuSheet in an AdaptiveTvSheet (Android main
+' ee39d5e6): a 440 dp panel docked to the right edge of
+' the frame over a black 0.56 scrim, its fill a baked
+' sprite (MainScene.xml); the content is renderSheet's.
+' DIVERGENCE (marked): Android glides the panel in
+' (fade 200 ms + slide 240 ms); the port snaps it, the
+' standing no-motion note. Android's switch list also
+' stays on screen while its credential step is open
+' (the tapped row takes the pending tint); the port's
+' established flow replaces the list with the pad, so
+' the pending tint has no surface here.
 
 sub openProfileSheet()
     record = vaultLoad()
@@ -2320,7 +2441,8 @@ sub openProfileSheet()
     m.sheetCredFor = invalid
     m.sheetPin = ""
     m.sheetIdx = 0
-    m.sheetPanel.color = m.theme.panel_solid
+    ' no panel color to set: the panel is the baked
+    ' sheet_panel.png sprite (see MainScene.xml)
     m.sheetGroup.visible = true
     renderSheet()
     fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
@@ -2349,29 +2471,61 @@ sub settleSheetList(outcome as string, data as dynamic)
     renderSheet()
 end sub
 
+' The sheet's content column (ProfileMenuSheet's
+' Column, Android main ee39d5e6): the hero card, the
+' switch list or the credential pad, a divider, the
+' two action rows — Android's 14 dp (28 px) gaps
+' throughout. The column is 376 dp wide (the 440 dp
+' panel minus its 8 dp frame padding and the column's
+' 24 dp side padding) = 752 px at sheetRows' origin,
+' over the column's radial accent glow (sheetAddGlow).
 sub renderSheet()
     m.sheetRows.removeChildrenIndex(m.sheetRows.getChildCount(), 0)
     m.sheetNodes = []
-    y = 36
-    ' hero: avatar, name, ACTIVE chip, server · fingerprint
-    av = msRect(36, y, 72, 72, thAlpha(m.theme.accent, "66"))
-    m.sheetRows.appendChild(av)
-    ini = msLabel(msInitial(m.profileName), 36, y + 16, 72, 30, m.theme.text_primary, true, "center")
-    m.sheetRows.appendChild(ini)
-    nm = msLabel(m.profileName, 128, y + 2, 560, 26, m.theme.text_primary, true, "left")
+    ' hero card: r 18 dp, white 0.06 fill, 1 dp white
+    ' 0.12 ring, 14 dp padding
+    m.sheetRows.appendChild(uiRound(0, 0, 752, 164, 36, "0xFFFFFF0F"))
+    m.sheetRows.appendChild(uiRing(0, 0, 752, 164, 36, 2, "0xFFFFFF1F"))
+    ' the avatar: a 54 dp box ringed 2 dp white 0.65,
+    ' the 50 dp circle inside it (ProfileAvatarCircle:
+    ' the accent disc and black initial under the real
+    ' artwork, the shell's resolved URL first, the
+    ' server's generated avatar behind it)
+    ringG = uiGroup(28, 28)
+    ringG.appendChild(uiRing(0, 0, 108, 108, 54, 4, "0xFFFFFFA6"))
+    heroUrl = m.avatarUrl
+    if heroUrl = "" and m.profileId <> "" then heroUrl = m.baseUrl + "/api/profiles/" + m.profileId + "/avatar"
+    hav = sheetAvatar(heroUrl, m.profileName, 100, m.theme.accent, "0x000000FF", 19)
+    hav.translation = [4, 4]
+    ringG.appendChild(hav)
+    m.sheetRows.appendChild(ringG)
+    ' the name (19 sp extrabold) with the ACTIVE chip
+    ' beside it (mint on mint: 0x2E34D399 fill, 0x66
+    ' ring, 0xFF6EE7B7 caps), server · fingerprint
+    ' under it at white 0.58
+    chipText = msTracked("ACTIVE")
+    chipW = uiTextWidth(chipText, 9, "extrabold") + 28
+    nameW = uiTextWidth(m.profileName, 19, "extrabold")
+    maxNameW = 560 - chipW - 16
+    if nameW > maxNameW then nameW = maxNameW
+    nm = uiLabel(m.profileName, 164, 41, nameW + 12, 46, 19, "extrabold", "0xFFFFFFFF", "left")
     m.sheetRows.appendChild(nm)
-    chip = msLabel("ACTIVE", 128, y + 42, 200, 14, m.theme.accent_light, true, "left")
-    m.sheetRows.appendChild(chip)
-    meta = msLabel(m.sheetServerName + " · " + plFormatFingerprint(left(m.sheetLookupId, 12)), 500, y + 8, 364, 15, m.theme.text_secondary, false, "right")
+    chipX = 164 + nameW + 16
+    m.sheetRows.appendChild(uiRound(chipX, 50, chipW, 28, 14, "0x34D3992E"))
+    m.sheetRows.appendChild(uiRing(chipX, 50, chipW, 28, 14, 2, "0x34D39966"))
+    m.sheetRows.appendChild(uiLabel(chipText, chipX, 50, chipW, 28, 9, "extrabold", "0x6EE7B7FF", "center"))
+    meta = uiLabel(m.sheetServerName + " · " + plFormatFingerprint(left(m.sheetLookupId, 12)), 164, 93, 560, 29, 12, "regular", "0xFFFFFF94", "left")
     m.sheetRows.appendChild(meta)
-    y = y + 104
+    y = 164
     if m.sheetCredFor <> invalid
-        renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError)
-        backY = y + 92 + 30 + 4 * 84 + 16
-        entry = sheetRowBegin(36, backY, 828, 54, "credback", invalid)
-        bl = msLabel("Back", 0, 10, 828, 17, m.theme.text_primary, true, "center")
+        panelBottom = renderPinPad(m.sheetRows, 0, y + 28, m.sheetCredFor, m.sheetPin, m.sheetError)
+        backY = panelBottom + 20
+        entry = sheetRowBegin(0, backY, 752, 92, "credback", invalid, "credback")
+        bl = uiLabel("Back", 0, 0, 752, 92, 15, "bold", "0xFFFFFFFF", "center")
         entry.node.appendChild(bl)
+        entry.lbl = bl
         sheetRowEnd(entry)
+        sheetAddGlow(backY + 92)
         focusSheetNode(m.sheetIdx)
         return
     end if
@@ -2381,60 +2535,89 @@ sub renderSheet()
         ' focusable group holding the label (action "",
         ' so OK on it does nothing), replaced by the
         ' first row's focus when the list lands.
-        lg = uiGroup(36, y)
-        ld = msLabel("Loading…", 0, 0, 828, 18, m.theme.text_secondary, false, "left")
+        lg = uiGroup(0, y + 28)
+        ld = uiLabel("Loading…", 0, 0, 752, 29, 12, "regular", "0xFFFFFF8A", "left")
         lg.appendChild(ld)
         lg.observeField("focusedChild", "onSheetFocus")
         m.sheetRows.appendChild(lg)
-        m.sheetNodes.Push({ node: lg, wash: invalid, action: "", data: invalid })
+        m.sheetNodes.Push({ node: lg, bg: invalid, ring: invalid, lbl: invalid, lead: invalid, trail: invalid, kind: "", action: "", data: invalid })
+        sheetAddGlow(y + 28 + 29)
         focusSheetNode(0)
         return
     end if
     others = pfOthers(m.sheetProfiles, m.profileId)
     if others.count() > 0
-        sec = msLabel("SWITCH PROFILE", 36, y, 828, 14, m.theme.text_secondary, true, "left")
+        y = y + 28
+        sec = uiLabel(msTracked("SWITCH PROFILE"), 0, y, 752, 26, 10.5, "extrabold", "0xFFFFFF85", "left")
         m.sheetRows.appendChild(sec)
-        y = y + 34
+        y = y + 26
         for each p in others
-            entry = sheetRowBegin(36, y, 828, 64, "switch", p)
-            av2 = msRect(18, 12, 40, 40, thAlpha(m.theme.accent, "66"))
-            entry.node.appendChild(av2)
-            ini2 = msLabel(msInitial(p.name), 18, 18, 40, 20, m.theme.text_primary, true, "center")
-            entry.node.appendChild(ini2)
-            nm2 = msLabel(p.name, 76, 16, 560, 20, m.theme.text_primary, true, "left")
+            y = y + 28
+            entry = sheetRowBegin(0, y, 752, 120, "switch", p, "switch")
+            pav = sheetAvatar(pfGateAvatarUrl(m.baseUrl, p), p.name, 76, "0xFFFFFF24", "0xFFFFFFFF", 15)
+            pav.translation = [28, 22]
+            entry.node.appendChild(pav)
+            nm2 = uiLabel(p.name, 128, 0, 520, 120, 15.5, "bold", "0xFFFFFFFF", "left")
             entry.node.appendChild(nm2)
+            entry.lbl = nm2
             if p.needs <> "" or p.isAdmin
-                lockText = "Password"
-                if p.needs = "pin" then lockText = "PIN"
-                lk = msLabel(lockText, 628, 20, 180, 15, m.theme.text_secondary, false, "right")
+                lk = uiIcon("lock", 692, 44, 32, "0xFFFFFF94")
                 entry.node.appendChild(lk)
+                entry.trail = lk
             end if
             sheetRowEnd(entry)
-            y = y + 76
+            y = y + 120
         end for
     else if m.sheetProfiles.count() <= 1
-        only = msLabel("Signed in as the only profile available on this device.", 36, y, 828, 16, m.theme.text_secondary, false, "left")
+        y = y + 28
+        only = uiLabel("Signed in as the only profile available on this device.", 0, y, 752, 29, 12, "regular", "0xFFFFFF8A", "left")
         m.sheetRows.appendChild(only)
-        y = y + 40
+        y = y + 29
     end if
     if m.sheetError <> ""
-        er = msLabel(m.sheetError, 36, y, 828, 16, m.theme.danger, false, "left")
+        y = y + 28
+        er = uiLabel(m.sheetError, 0, y, 752, 29, 12, "regular", "0xFF6B6BFF", "left")
         m.sheetRows.appendChild(er)
-        y = y + 36
+        y = y + 29
     end if
-    y = y + 12
+    y = y + 28
+    m.sheetRows.appendChild(uiRect(0, y, 752, 2, "0xFFFFFF1A"))
+    y = y + 2
     acts = [
-        { label: "Customize Home", action: "customize" },
-        { label: "Player Settings", action: "settings" }
+        { label: "Customize Home", action: "customize", icon: "tune" },
+        { label: "Player Settings", action: "settings", icon: "settings" }
     ]
     for each a in acts
-        entry = sheetRowBegin(36, y, 828, 56, a.action, invalid)
-        al = msLabel(a.label, 20, 12, 700, 18, m.theme.text_primary, true, "left")
+        y = y + 28
+        entry = sheetRowBegin(0, y, 752, 92, a.action, invalid, "action")
+        ic = uiIcon(a.icon, 28, 26, 40, "0xFFFFFFCC")
+        entry.node.appendChild(ic)
+        entry.lead = ic
+        al = uiLabel(a.label, 96, 0, 500, 92, 15, "bold", "0xFFFFFFFF", "left")
         entry.node.appendChild(al)
+        entry.lbl = al
+        ch = uiIcon("chevron_right", 688, 28, 36, "0xFFFFFF73")
+        entry.node.appendChild(ch)
+        entry.trail = ch
         sheetRowEnd(entry)
-        y = y + 68
+        y = y + 92
     end for
+    sheetAddGlow(y)
     focusSheetNode(m.sheetIdx)
+end sub
+
+' The column's radial accent glow (Android's
+' radialGradient: the accent at 0.14 falling to clear
+' at a 650 px radius, centered on the column): the
+' grad_radial sprite tinted with the theme accent,
+' inserted under everything built so far; sheetRows'
+' clippingRect keeps it inside the panel. The caller
+' passes the bottom edge of the column's last element;
+' the column's 28 dp bottom padding completes its
+' height for the centering.
+sub sheetAddGlow(contentBottom as integer)
+    glow = uiGradient("grad_radial", -274, (contentBottom + 56) \ 2 - 650, 1300, 1300, thAlpha(m.theme.accent, "24"))
+    m.sheetRows.insertChild(glow, 0)
 end sub
 
 function sheetKey(key as string) as boolean

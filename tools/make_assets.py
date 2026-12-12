@@ -24,7 +24,7 @@ tools/sky_sources/ (android's drawable-nodpi holiday art), so
 `--sky` regenerates byte-identical output without an android tree.
 """
 import os, re, sys
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS, KOTLIN = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ("", "")
@@ -172,6 +172,9 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the profile sheet (ProfileMenuSheet): the hero avatar (50 dp
+    # circle) and the switch row's avatar (38 dp circle)
+    (100, 100, 50), (76, 76, 38),
 )
 
 
@@ -251,6 +254,39 @@ def radial(path, n=512):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             px[x, y] = (255, 255, 255, 0 if d >= 1 else round(255 * (1 - d)))
     im.save(path, optimize=True)
+
+
+def sheetpanel():
+    # AdaptiveTvSheet's tv panel as ProfileMenuSheet fills it: 440 dp
+    # wide, full height, docked right, left corners r 24 dp, a
+    # vertical gradient (the sheet's fixed container 0xF60C101E at
+    # 0.97 over 0xFA0B0F1A) and a 1 dp white 0.14 border on the
+    # shape. baked whole: scenegraph has no one-sided rounding and
+    # no two-stop fills, and the panel's size never changes.
+    W, H, R, S = 880, 1080, 48, 2
+    w, h, r = W * S, H * S, R * S
+    shape = Image.new("L", (w, h), 0)
+    ds = ImageDraw.Draw(shape)
+    ds.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
+    ds.rectangle([w // 2, 0, w - 1, h - 1], fill=255)
+    top = (12, 16, 30, 247)
+    bot = (11, 15, 26, 250)
+    grad = Image.new("RGBA", (1, H))
+    for yy in range(H):
+        t = yy / float(H - 1)
+        grad.putpixel((0, yy), tuple(int(round(a + (b - a) * t)) for a, b in zip(top, bot)))
+    im = grad.resize((W, H)).convert("RGBA")
+    edge = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    de = ImageDraw.Draw(edge)
+    bcol = (255, 255, 255, int(round(0.14 * 255)))
+    de.rounded_rectangle([S, S, w - 1 - S, h - 1 - S], radius=max(0, r - S), outline=bcol, width=2 * S)
+    de.line([w // 2, S, w - 1, S], fill=bcol, width=2 * S)
+    de.line([w // 2, h - 1 - S, w - 1, h - 1 - S], fill=bcol, width=2 * S)
+    de.line([w - 1 - S, 0, w - 1 - S, h - 1], fill=bcol, width=2 * S)
+    im = Image.alpha_composite(im, edge.resize((W, H), Image.LANCZOS))
+    alpha = ImageChops.multiply(im.split()[3], shape.resize((W, H), Image.LANCZOS))
+    im.putalpha(alpha)
+    im.save(out("images", "ui", "sheet_panel.png"), optimize=True)
 
 
 # ---------------------------------------------------------------- sky
@@ -685,4 +721,5 @@ if __name__ == "__main__":
         patches()
         masks()
         gradients()
+        sheetpanel()
         sky()
