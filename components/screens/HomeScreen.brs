@@ -629,6 +629,10 @@ sub onRefreshTimer()
     ' Home revalidates every 60 s while on screen (the server's
     ' own cache is fine: what's new shows up within the minute).
     if not m.loaded or m.editorOpen or m.loading then return
+    ' hidden under another page: no catalog re-download (a second
+    ' 3 MB catalog alongside the guide's put the app over the
+    ' memory limit, Dec 11 2026); the next tick on screen catches up
+    if not m.top.visible then return
     if m.refreshPending > 0 then return
     m.refreshPending = 3
     fireLoadCall("continue")

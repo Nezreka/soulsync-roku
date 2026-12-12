@@ -210,6 +210,11 @@ sub resetUtilityState()
         m.top.removeChild(m.buildTask)
     end if
     m.buildTask = invalid
+    if m.guideTask <> invalid
+        m.guideTask.control = "STOP"
+        m.top.removeChild(m.guideTask)
+    end if
+    m.guideTask = invalid
     m.guideBuildDirty = false
     m.pendingGuideCatalogData = invalid
     m.guideWinStart = 0&
@@ -1077,12 +1082,19 @@ end sub
 
 sub openMakeForm()
     g = guideStore()
-    catalog = g.catalog
+    ' g.catalog holds the build task's summary (the decoded
+    ' catalog stays on the task's thread)
+    genreOptions = []
+    ytOptions = []
+    if g.catalog <> invalid
+        genreOptions = g.catalog.genreOptions
+        ytOptions = g.catalog.ytOptions
+    end if
     m.makeForm = {
         name: "", kinds: ["movies", "tv"], genres: [], decades: [], yt: [],
         kids: false, order: "shuffle", error: "",
-        genreOptions: utMakeChannelGenres(catalog),
-        ytOptions: utMakeChannelYoutubeChannels(catalog)
+        genreOptions: genreOptions,
+        ytOptions: ytOptions
     }
     m.makeSaving = false
     rebuildLines()
@@ -1248,19 +1260,23 @@ sub startGuideBuild()
         m.guideChannels = []
         return
     end if
-    task = CreateObject("roSGNode", "UtilityBuildTask")
+    task = m.guideTask
     if task = invalid
-        ' No task, no guide: fall back to the old inline
-        ' build rather than sit on the loading state.
-        buildGuideChannelsInline()
-        return
+        task = CreateObject("roSGNode", "UtilityBuildTask")
+        if task = invalid
+            ' No task, no guide: fall back to the old inline
+            ' build rather than sit on the loading state.
+            buildGuideChannelsInline()
+            return
+        end if
+        m.top.appendChild(task)
+        task.observeField("done", "onGuideBuildDone")
+        task.mode = "guide"
     end if
-    m.top.appendChild(task)
-    task.observeField("done", "onGuideBuildDone")
-    task.mode = "guide"
     task.base = m.baseUrl
-    task.catalogData = m.pendingGuideCatalogData
-    task.catalogIn = g.catalog
+    ' the raw catalog crosses only when it changed; the task
+    ' keeps the decoded one between builds
+    if m.pendingGuideCatalogData <> invalid then task.catalogData = m.pendingGuideCatalogData
     task.homeItems = g.homeItems
     task.songs = g.songs
     task.playlistDetails = g.playlistDetails
@@ -1277,7 +1293,12 @@ sub startGuideBuild()
     m.pendingGuideCatalogData = invalid
     m.buildTask = task
     m.guideBuildDirty = false
-    task.control = "RUN"
+    if m.guideTask = invalid
+        m.guideTask = task
+        task.control = "RUN"
+    else
+        task.request = true
+    end if
 end sub
 
 sub onGuideBuildDone(event as object)
@@ -1292,10 +1313,10 @@ sub onGuideBuildDone(event as object)
         return
     end if
     m.buildTask = invalid
-    m.top.removeChild(task)
     if m.revoked then return
     g = guideStore()
-    if task.catalogOut <> invalid then g.catalog = task.catalogOut
+    sum = task.catalogSummary
+    if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
     m.guideRaw = task.guideRaw
     m.guideChannels = task.guideChannels
     m.guideWinStart = task.guideWinStart
@@ -1319,6 +1340,12 @@ sub buildGuideChannelsInline()
     if g.catalog = invalid
         m.guideChannels = []
         return
+    end if
+    if not g.catalog.DoesExist("genreOptions")
+        ' the inline build keeps the whole catalog: give it the
+        ' summary's fields so the Make-a-Channel form reads it
+        g.catalog.genreOptions = utMakeChannelGenres(g.catalog)
+        g.catalog.ytOptions = utMakeChannelYoutubeChannels(g.catalog)
     end if
     ns = nowSec()
     offMin = g.clock.offsetMin

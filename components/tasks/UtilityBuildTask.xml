@@ -36,7 +36,7 @@
     <field id="mode" type="string" value="" />
     <field id="base" type="string" value="" />
     <field id="catalogData" type="assocarray" />
-    <field id="catalogIn" type="assocarray" />
+    <field id="request" type="boolean" value="false" alwaysNotify="true" />
     <field id="homeItems" type="array" />
     <field id="songs" type="array" />
     <field id="playlistDetails" type="array" />
@@ -51,7 +51,7 @@
     <field id="clock" type="assocarray" />
     <field id="offsetHours" type="integer" value="0" />
     <!-- outputs -->
-    <field id="catalogOut" type="assocarray" />
+    <field id="catalogSummary" type="assocarray" />
     <field id="guideRaw" type="array" />
     <field id="guideChannels" type="array" />
     <field id="guideWinStart" type="longinteger" value="0" />
@@ -59,7 +59,7 @@
     <field id="guideDayStartMs" type="longinteger" value="0" />
     <field id="movieTitles" type="assocarray" />
     <field id="showTitles" type="assocarray" />
-    <field id="done" type="boolean" value="false" />
+    <field id="done" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/UtilityBuildTask.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />

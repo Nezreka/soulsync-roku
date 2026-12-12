@@ -11,16 +11,38 @@ end sub
 sub runTask()
     if m.top.mode = "watchlist"
         runWatchlistBuild()
-    else
-        runGuideBuild()
+        return
     end if
+    ' the guide task stays alive and KEEPS the decoded catalog:
+    ' each assocarray field crossing is a full deep copy, and
+    ' shipping it back to the screen put the guide over the
+    ' channel memory limit on a 9016-movie library
+    ' (EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026). Rebuilds flip
+    ' `request`; the screen gets catalogSummary instead.
+    port = CreateObject("roMessagePort")
+    m.top.observeField("request", port)
+    m.catalog = invalid
+    runGuideBuild()
+    while true
+        msg = wait(0, port)
+        if type(msg) = "roSGNodeEvent" and msg.getField() = "request" then runGuideBuild()
+    end while
 end sub
 
 sub runGuideBuild()
-    catalog = m.top.catalogIn
-    if m.top.catalogData <> invalid
-        catalog = hmDecodeCatalog(m.top.catalogData)
+    data = m.top.catalogData
+    if data <> invalid and data.Count() > 0
+        m.catalog = invalid
+        m.catalog = hmDecodeCatalog(data)
+        data = invalid
+        m.top.catalogData = {}
+        m.top.catalogSummary = {
+            genreOptions: utMakeChannelGenres(m.catalog),
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+        }
     end if
+    data = invalid
+    catalog = m.catalog
     if catalog = invalid
         ' No catalog at all: hand back a complete, empty
         ' result set — the screen applies the outputs
@@ -49,7 +71,7 @@ sub runGuideBuild()
     for each c in chans
         all.Push(c)
     end for
-    m.top.catalogOut = catalog
+    catalog = invalid
     m.top.guideRaw = raw
     m.top.guideChannels = all
     m.top.guideWinStart = winStart

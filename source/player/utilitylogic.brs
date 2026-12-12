@@ -58,7 +58,12 @@ function utU32(x as longinteger) as longinteger
 end function
 
 function utXor32(a as longinteger, b as longinteger) as longinteger
-    ' xor via cxXor8 per byte.
+    ' native bitwise on the device: the per-byte software xor below
+    ' made the guide's commercial scheduling grind for minutes on one
+    ' core (Dec 11 2026). Checked bit for bit on the TV for 32-bit
+    ' edge values. The desktop harness can't NOT a LongInteger, so
+    ' its tests set m.utSoftBits and keep the software path.
+    if m.utSoftBits = invalid then return (a or b) and (not (a and b))
     out = 0&
     mul = 1&
     x = a
@@ -77,10 +82,12 @@ end function
 function utAnd32(a as longinteger, b as longinteger) as longinteger
     ' and/or derived arithmetically:
     ' a + b = (a xor b) + 2 * (a and b).
+    if m.utSoftBits = invalid then return a and b
     return (a + b - utXor32(a, b)) \ 2&
 end function
 
 function utOr32(a as longinteger, b as longinteger) as longinteger
+    if m.utSoftBits = invalid then return a or b
     return utXor32(a, b) + utAnd32(a, b)
 end function
 

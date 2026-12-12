@@ -92,6 +92,8 @@ function tuCatalog() as object
 end function
 
 sub main()
+    ' the harness can't NOT a LongInteger: keep utilitylogic's software bit ops
+    m.utSoftBits = true
     ' -------------------------------- seeded math
     tuEq("fnv empty", utFnv1a(""), 2166136261&)
     tuEq("fnv a", utFnv1a("a"), 3826002220&)
