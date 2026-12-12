@@ -39,8 +39,10 @@ sub init()
     m.kbTitle = m.top.findNode("kbTitle")
     m.kbDoneBtn = m.top.findNode("kbDoneBtn")
     m.kbDoneLabel = m.top.findNode("kbDoneLabel")
+    m.kbDoneBg = m.top.findNode("kbDoneBg")
     m.kbCancelBtn = m.top.findNode("kbCancelBtn")
     m.kbCancelLabel = m.top.findNode("kbCancelLabel")
+    m.kbCancelBg = m.top.findNode("kbCancelBg")
     m.theme = thDefaultTheme()
     ' the static chrome's fonts: the loading line is
     ' PartyWaiting's words (18 sp semibold, TextSoft), the
@@ -996,6 +998,12 @@ sub pressFocused(row as object)
 end sub
 
 ' ------------------------------------------------------------ keyboard
+' The MiniKeyboard takes focus. The Done/Cancel buttons
+' under it are reached by the DetailScreen keyboard
+' pattern (see onKeyEvent): a Down the keyboard cannot
+' use (its bottom row) bubbles up and moves focus to
+' Done, Left/Right walk the two buttons, Up hands
+' focus back to the keyboard.
 
 function ptTextBox() as dynamic
     if m.kb = invalid then return invalid
@@ -1003,6 +1011,46 @@ function ptTextBox() as dynamic
     if tbox = invalid then tbox = m.kb.findNode("textEditBox")
     return tbox
 end function
+
+' True while either keyboard button holds focus.
+function ptKbButtonFocused() as boolean
+    if m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus() then return true
+    if m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus() then return true
+    return false
+end function
+
+' The keyboard buttons' focus dress (DetailScreen's
+' dtStyleKbDone, widened to the two buttons): the
+' focused button grows slightly and takes its
+' focused fill — Done takes AccentLight, Cancel a
+' plain white fill with ink words; at rest both sit
+' plain (the keyboard shows its own cursor then).
+' which is "done", "cancel", or "" when the keyboard
+' itself holds focus.
+sub ptStyleKbButtons(which as string)
+    if m.kbDoneBtn <> invalid
+        if which = "done"
+            m.kbDoneBtn.scaleRotateCenter = [110, 28]
+            m.kbDoneBtn.scale = [1.08, 1.08]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = m.theme.accent_light
+        else
+            m.kbDoneBtn.scale = [1.0, 1.0]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = "0xFFFFFFFF"
+        end if
+    end if
+    if m.kbCancelBtn <> invalid
+        if which = "cancel"
+            m.kbCancelBtn.scaleRotateCenter = [110, 28]
+            m.kbCancelBtn.scale = [1.08, 1.08]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFFFF"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0x04140AFF"
+        else
+            m.kbCancelBtn.scale = [1.0, 1.0]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFF1F"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0xFFFFFFFF"
+        end if
+    end if
+end sub
 
 sub openKeyboard(mode as string)
     m.kbMode = mode
@@ -1033,6 +1081,7 @@ sub openKeyboard(mode as string)
         end if
     end if
     if m.kb <> invalid then m.kb.setFocus(true)
+    ptStyleKbButtons("")
 end sub
 
 sub closeKeyboard(commit as boolean)
@@ -1069,6 +1118,37 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.kbOpen
         if key = "back"
             closeKeyboard(false)
+            return true
+        end if
+        if key = "down" and not ptKbButtonFocused()
+            ' the keyboard node keeps the direction keys
+            ' it can use; a Down it cannot (its bottom
+            ' row) bubbles up here — move focus to the
+            ' Done button explicitly (the DetailScreen
+            ' keyboard pattern)
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                ptStyleKbButtons("done")
+            end if
+            return true
+        end if
+        if key = "up" and ptKbButtonFocused()
+            if m.kb <> invalid then m.kb.setFocus(true)
+            ptStyleKbButtons("")
+            return true
+        end if
+        if key = "right" and m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus()
+            if m.kbCancelBtn <> invalid
+                m.kbCancelBtn.setFocus(true)
+                ptStyleKbButtons("cancel")
+            end if
+            return true
+        end if
+        if key = "left" and m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus()
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                ptStyleKbButtons("done")
+            end if
             return true
         end if
         if key = "OK"
