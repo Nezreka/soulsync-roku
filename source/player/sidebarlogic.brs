@@ -834,7 +834,7 @@ function sbPrimitiveContent(v as dynamic) as dynamic
         return "false"
     end if
     if t = "Integer" or t = "LongInteger" then return iplIntStr(v)
-    if t = "Float" or t = "Double" then return Trim(Str(v))
+    if t = "Float" or t = "Double" then return Str(v).Trim()
     return invalid
 end function
 

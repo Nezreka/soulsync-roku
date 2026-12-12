@@ -3517,7 +3517,8 @@ sub dtOpenMore()
     if not m.top.guestFlag and not m.socialLoaded
         fireApi("socialhome", "get", "/api/player/social", "")
     end if
-    dtOpenSheet(dtMoreSheetData())
+    sheet = dtMoreSheetData()
+    if sheet <> invalid then dtOpenSheet(sheet)
 end sub
 
 ' An open More sheet rebuilt in place (the social home
@@ -3526,7 +3527,9 @@ sub dtRebuildMore()
     focusId = ""
     cur = dtFocusedMoreItem()
     if cur <> invalid then focusId = cur.id
-    dtOpenSheet(dtMoreSheetData())
+    sheet = dtMoreSheetData()
+    if sheet = invalid then return
+    dtOpenSheet(sheet)
     if focusId <> "" and m.sheet <> invalid and m.sheet.kind = "more"
         for i = 0 to m.sheetItems.Count() - 1
             if m.sheetItems[i].id = focusId
@@ -3552,7 +3555,7 @@ function dtMoreSheetData() as object
     if m.view = "season"
         ep = focusedEpisode()
         s = currentSeason()
-        if ep = invalid or s = invalid then return
+        if ep = invalid or s = invalid then return invalid
         title = epTitle(ep)
         kindLabel = "Episode"
         subtitle = m.detail.title + " · S" + iplIntStr(s.seasonNumber) + "E" + iplIntStr(ep.episodeNumber)

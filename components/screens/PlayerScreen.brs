@@ -1323,10 +1323,10 @@ end function
 ' "tracks") picks the saved sidecar up. The AI row's
 ' jobs load with the tab and poll while one is active.
 
-sub ssSwitchTab(tab as string)
-    if m.panelTab = tab then return
-    m.panelTab = tab
-    if tab = "search"
+sub ssSwitchTab(tabName as string)
+    if m.panelTab = tabName then return
+    m.panelTab = tabName
+    if tabName = "search"
         m.panelSubIdx = 1
         ssEnterSearch()
     else
