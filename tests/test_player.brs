@@ -1009,6 +1009,15 @@ sub tpTestVmPanel()
     tpCheck("vm embedded: junk list", not emb3.found)
     emb4 = pbVmEmbeddedNotes(invalid)
     tpCheck("vm embedded: invalid", not emb4.found)
+    ' the episode-context fallback: a failed context
+    ' fetch falls back to the playable's parentId
+    ' (loadMorePanel's ctx?.showId ?: parentId)
+    tpEq("vm fallback: plain id", pbVmFallbackShowId("1234"), 1234)
+    tpEq("vm fallback: empty", pbVmFallbackShowId(""), 0)
+    tpEq("vm fallback: zero", pbVmFallbackShowId("0"), 0)
+    tpEq("vm fallback: negative", pbVmFallbackShowId("-5"), 0)
+    tpEq("vm fallback: junk", pbVmFallbackShowId("show-9"), 0)
+    tpEq("vm fallback: float text", pbVmFallbackShowId("12.5"), 0)
 end sub
 
 ' The video More panel's Cast + Related shaping
