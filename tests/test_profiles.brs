@@ -180,6 +180,22 @@ sub main()
     profAbs = { avatarUrl: "https://cdn.example.com/a.png", idStr: "3" }
     tpEq("avatar absolute passes", pfGateAvatarUrl("http://srv:8008", profAbs), "https://cdn.example.com/a.png")
 
+    ' ---------------- picker backdrop (PickerBackdrop)
+    ' positional rows: fields [id, title, content_rating, has_backdrop];
+    ' family = G/PG/TV-*/… with a backdrop; first match in
+    ' catalog order wins; the URL asks w=450 (300 * 3/2, TV).
+    bdFields = ["id", "title", "content_rating", "has_backdrop"]
+    bdCatalog = { fields: { movie: bdFields }, movies: [
+        [11, "R Film", "R", true],
+        [12, "PG No Art", "PG", false],
+        [13, "Family One", "G", true],
+        [14, "Family Two", "PG", true]
+    ] }
+    tpEq("backdrop first family", pfPickerBackdropUrl(bdCatalog, "http://srv:8008"), "http://srv:8008/api/video/backdrop/movie/13?w=450")
+    bdNone = { fields: { movie: bdFields }, movies: [[11, "R Film", "R", true]] }
+    tpEq("backdrop none family", pfPickerBackdropUrl(bdNone, "http://srv:8008"), "")
+    tpEq("backdrop invalid root", pfPickerBackdropUrl(invalid, "http://srv:8008"), "")
+
     st = tpState()
     print "RESULT passed="; st.passed; " failed="; st.failed
 end sub

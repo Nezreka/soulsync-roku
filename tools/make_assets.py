@@ -240,6 +240,17 @@ def gradients():
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
     # peak is node opacity on roku, so the png carries the pure ramp)
     radial(out("images", "ui", "grad_radial.png"))
+    # ProfilePicker's PickerBackdrop vignettes: a radial (center alpha
+    # 0x88 -> edge 0xF2, drawn on the frame box) and a vertical (top
+    # 0x66 -> mid transparent -> bottom 0xCC), both in the #07080D page
+    # color: white-alpha ramps, tinted 0x07080DFF in-scene.
+    radial_stops([(0, 0x88 / 255.0), (1, 0xF2 / 255.0)], out("images", "ui", "grad_picker_radial.png"))
+    gradient([(0, 0x66 / 255.0), (0.5, 0), (1, 0xCC / 255.0)], False, out("images", "ui", "grad_picker_v.png"))
+    # TvCinemaExitConfirmDialog's panel: a two-stop vertical gradient,
+    # #FA141828 over #FA0B0E18 — a two-color ramp cannot be tinted
+    # in-scene, so the colors (alpha included) are baked directly,
+    # at the panel's exact frame (840x480).
+    grad_rgb(840, 480, [(0, (0x14, 0x18, 0x28, 0xFA)), (1, (0x0B, 0x0E, 0x18, 0xFA))], out("images", "ui", "exit_panel.png"))
 
 
 def radial(path, n=512):
@@ -250,6 +261,37 @@ def radial(path, n=512):
         for x in range(n):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             px[x, y] = (255, 255, 255, 0 if d >= 1 else round(255 * (1 - d)))
+    im.save(path, optimize=True)
+
+
+def radial_stops(stops, path, n=512):
+    # a radial ramp between arbitrary alpha stops: d is the
+    # normalized center distance, clamped to the last stop
+    # past the inscribed circle (the corners of the box).
+    vals = ramp(stops, n)
+    im = Image.new("RGBA", (n, n), (255, 255, 255, 0))
+    px = im.load()
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            i = n - 1 if d >= 1 else int(d * (n - 1))
+            px[x, y] = (255, 255, 255, round(vals[i] * 255))
+    im.save(path, optimize=True)
+
+
+def grad_rgb(w, h, stops, path):
+    # a vertical two-color (RGBA) ramp: each channel ramps
+    # between the stops independently.
+    chans = []
+    for ch in range(4):
+        chans.append(ramp([(t, s[ch] / 255.0) for t, s in stops], h))
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(h):
+        pxrow = tuple(round(chans[ch][y] * 255) for ch in range(4))
+        for x in range(w):
+            px[x, y] = pxrow
     im.save(path, optimize=True)
 
 

@@ -69,31 +69,34 @@ sub init()
     m.contentRoot = m.top.findNode("contentRoot")
     m.pairingScreen = m.top.findNode("pairingScreen")
     m.exitGroup = m.top.findNode("exitConfirm")
-    m.exitStayBg = m.top.findNode("exitStayBg")
-    m.exitStayLabel = m.top.findNode("exitStayLabel")
-    m.exitExitBg = m.top.findNode("exitExitBg")
-    m.exitExitLabel = m.top.findNode("exitExitLabel")
+    m.exitBody = m.top.findNode("exitBody")
+    m.exitBuilt = false
+    m.exitStayBtn = invalid
+    m.exitExitBtn = invalid
+    m.exitStayBg = invalid
+    m.exitStayLabel = invalid
+    m.exitExitBg = invalid
+    m.exitExitLabel = invalid
+    m.exitStayRing = invalid
+    m.exitExitRing = invalid
     m.sheetGroup = m.top.findNode("profileSheet")
     m.sheetPanel = m.top.findNode("sheetPanel")
     m.sheetRows = m.top.findNode("sheetRows")
     m.gateGroup = m.top.findNode("profileGate")
     m.gateBg = m.top.findNode("gateBg")
     m.gateRows = m.top.findNode("gateRows")
+    m.gateBackdropGroup = m.top.findNode("gateBackdrop")
     m.credGroup = m.top.findNode("credOverlay")
-    m.credPanel = m.top.findNode("credPanel")
-    m.credHeading = m.top.findNode("credHeading")
-    m.credErrorLabel = m.top.findNode("credError")
+    m.credBody = m.top.findNode("credBody")
+    m.credHeading = invalid
+    m.credErrorLabel = invalid
     m.credKeyboard = m.top.findNode("credKeyboard")
     m.credBox = msTextBox(m.credKeyboard)
     if m.credBox <> invalid then m.credBox.secureMode = true
-    m.credSubmitBtn = m.top.findNode("credSubmitBtn")
-    m.credSubmitBg = m.top.findNode("credSubmitBg")
-    m.credSubmitLabel = m.top.findNode("credSubmitLabel")
-    m.credCancelBtn = m.top.findNode("credCancelBtn")
-    m.credCancelBg = m.top.findNode("credCancelBg")
-    m.credCancelLabel = m.top.findNode("credCancelLabel")
-    m.credSubmitBtn.observeField("focusedChild", "onCredFocusChanged")
-    m.credCancelBtn.observeField("focusedChild", "onCredFocusChanged")
+    m.credSubmitBtn = invalid
+    m.credSubmitBg = invalid
+    m.credSubmitRing = invalid
+    m.credSubmitLabel = invalid
     m.homeScreen = invalid
     m.stubScreen = invalid
     m.baseLibrary = invalid
@@ -1450,6 +1453,7 @@ sub onProfileTaskState(event as object)
     m.top.removeChild(task)
     if epoch <> m.shellEpoch then return
     if tag = "pfGateList" then settleGateList(outcome, data)
+    if tag = "pfBackdrop" then settleGateBackdrop(outcome, data)
     if tag = "pfSheetList" then settleSheetList(outcome, data)
     if tag = "pfSwitch" then settleSwitch(outcome, data, code)
 end sub
@@ -1480,9 +1484,17 @@ sub beginGate(record as object)
     end while
     m.baseUrl = base
     rkPublishArtAccess(base, record.device_token)
+    m.gateBackdropGroup.removeChildrenIndex(m.gateBackdropGroup.getChildCount(), 0)
     m.gateGroup.visible = true
     renderGate()
     fireProfileTask("pfGateList", "get", "/api/devices/me/switch-profiles", "")
+    ' The PickerBackdrop's catalog (ProfilePicker.kt:
+    ' HomeWarmCache else the video-catalog fetch). The port
+    ' has no shared warm cache (Home keeps its own catalog),
+    ' so the gate fires its own fetch under its own tag; the
+    ' backdrop lands when it lands and the picker never
+    ' waits on it.
+    fireProfileTask("pfBackdrop", "get", "/api/player/video-catalog", "")
     ' No setFocus here: the loading state has nothing
     ' focusable, and a focus call inside init() (the
     ' paired-launch path runs beginGate from init) does
@@ -1502,6 +1514,27 @@ sub resolveGateSkip()
     m.gateOpen = false
     m.gateGroup.visible = false
     proceedShell()
+end sub
+
+' The backdrop's settle (PickerBackdrop, ProfilePicker.kt):
+' on success the first family movie's backdrop goes up
+' behind the picker at Android's 0.55 alpha with the two
+' vignettes over it — the END STATE of Android's crossfade
+' (the fade itself and the zoom drift are motion, not
+' ported). A failure or an empty pick leaves the flat gate
+' background, as Android's does when its picks are empty.
+sub settleGateBackdrop(outcome as string, data as dynamic)
+    if not m.gateOpen then return
+    if outcome <> "success" then return
+    url = pfPickerBackdropUrl(data, m.baseUrl)
+    if url = "" then return
+    grp = CreateObject("roSGNode", "Group")
+    art = uiArt(url, 0, 0, 1920, 1080, 0, "")
+    art.poster.opacity = 0.55
+    grp.appendChild(art.group)
+    grp.appendChild(uiGradient("grad_picker_radial", 0, 0, 1920, 1080, "0x07080DFF"))
+    grp.appendChild(uiGradient("grad_picker_v", 0, 0, 1920, 1080, "0x07080DFF"))
+    m.gateBackdropGroup.appendChild(grp)
 end sub
 
 sub onGateRetryTimer()
@@ -1556,10 +1589,10 @@ end sub
 ' glow; a staggered rise-and-fade as the tiles enter).
 ' SceneGraph gets the same end states, snapped — no
 ' motion anywhere in this port yet (the sidebar's
-' standing note). The backdrop is likewise still the
-' flat gateBg: Android's PickerBackdrop (the library's
-' family-rated backdrops, blurred and crossfading) is
-' not ported.
+' standing note). The PickerBackdrop IS ported as its
+' end state (settleGateBackdrop: the first family
+' backdrop at 0.55 under the two vignettes); only its
+' crossfade and zoom drift — motion — are not.
 
 sub renderGate()
     m.gateRows.removeChildrenIndex(m.gateRows.getChildCount(), 0)
@@ -1673,13 +1706,20 @@ end function
 function buildGateTile(p as object, i as integer) as object
     tile = uiGroup(i * 448, 0)
     tile.scaleRotateCenter = [190, 227]
-    ' no radial glow poster behind the focused tile:
-    ' on Boulder's Roku TV the focused tile painted a
-    ' black square over the ring (Dec 11 2026) — the
-    ' glow layer is the prime suspect and the ring
-    ' alone carries the focus read for now. The glow
-    ' returns with the design pass once the tile's
-    ' compositing is understood.
+    ' The focused tile's glow (ProfileTile: a 164 dp
+    ' radial disc in AccentLight behind the ring, its
+    ' alpha the focus amount): grad_radial was baked for
+    ' exactly this (make_assets.py: "ProfilePicker's
+    ' focused-tile glow"). It rides INSIDE the tile group,
+    ' which styleGateTiles holds at 0.99 (the buffered
+    ' path) when focused — the black-square failure the
+    ' earlier note feared came from the DIRECT path; the
+    ' ring disc in this same group already renders fine
+    ' through the buffer. styleGateTiles sets its opacity
+    ' (0.55 focused / 0 otherwise, Android's peak).
+    glow = uiGradient("grad_radial", 26, 0, 328, 328, m.theme.accent_light)
+    glow.opacity = 0.0
+    tile.appendChild(glow)
     ring = msDisc(44, 18, 292, m.theme.accent_light)
     ring.opacity = 0.0
     tile.appendChild(ring)
@@ -1703,7 +1743,7 @@ function buildGateTile(p as object, i as integer) as object
     end if
     tile.observeField("focusedChild", "onGateTileFocus")
     m.gateTiles.Push(tile)
-    m.gateTileParts.Push({ group: tile, ring: ring, nameLbl: nameLbl })
+    m.gateTileParts.Push({ group: tile, glow: glow, ring: ring, nameLbl: nameLbl })
     return tile
 end function
 
@@ -1751,11 +1791,13 @@ sub styleGateTiles()
             parts.group.opacity = 0.99
             parts.group.scale = [1.12, 1.12]
             parts.ring.opacity = 1.0
+            parts.glow.opacity = 0.55
             parts.nameLbl.font = uiFont(17, "bold")
         else
             parts.group.opacity = 0.62
             parts.group.scale = [1.0, 1.0]
             parts.ring.opacity = 0.0
+            parts.glow.opacity = 0.0
             parts.nameLbl.font = uiFont(17, "semibold")
         end if
     end for
@@ -2165,42 +2207,79 @@ end sub
 ' not Android's. Same family as the password
 ' MiniKeyboard divergence in openCred.
 sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string)
-    heading = "Enter " + profile.name + "'s PIN"
     hw = 828
-    hd = msLabel(heading, x0, y0, hw, 24, m.theme.text_primary, true, "center")
+    ' The pad's chrome is PinPad's (ProfilePicker.kt): the
+    ' "Enter PIN for X" heading (13.5 sp bold — the sheet
+    ' branch's inline panel uses the same copy), the slot
+    ' boxes with a drawn dot in each filled one, the error
+    ' line, and the circular keys. The layout contract with
+    ' renderSheet is unchanged: the heading sits at y0 and
+    ' the key grid's bottom lands at y0 + 444.
+    ' DIVERGENCE (scale): the chrome's SIZES are not
+    ' PinPad's — at this port's 2x scale PinPad's slots
+    ' are 108x124 and its key discs 136 px, but the pad
+    ' region renderSheet reserves is a frozen 444 px
+    ' tall, which true-size rows cannot fit (four key
+    ' rows alone would run ~628 px). The slots (64x72)
+    ' and key discs (72 px) are drawn at ~0.55x PinPad's
+    ' scale so the layout contract holds; colors, type
+    ' and states are PinPad's exactly.
+    hd = uiLabel("Enter PIN for " + profile.name, x0, y0, hw, 34, 13.5, "bold", "0xFFFFFFFF", "center")
     rows.appendChild(hd)
     slots = len(pin)
     if slots < 4 then slots = 4
-    dots = ""
-    for i = 1 to slots
-        if i <= len(pin)
-            dots = dots + "● "
-        else
-            dots = dots + "○ "
+    slotW = 64
+    slotGap = 20
+    totalW = slots * slotW + (slots - 1) * slotGap
+    sx = x0 + (hw - totalW) \ 2
+    for i = 0 to slots - 1
+        bx = sx + i * (slotW + slotGap)
+        slotBox = uiRound(bx, y0 + 42, slotW, 72, 28, "0xFFFFFF12")
+        rows.appendChild(slotBox)
+        ringColor = "0xFFFFFF2E"
+        if errText <> "" then ringColor = "0xFCA5A5FF"
+        if i = len(pin) and errText = "" then ringColor = "0xFFFFFFCC"
+        ring = uiRing(bx, y0 + 42, slotW, 72, 28, 3, ringColor)
+        rows.appendChild(ring)
+        if i < len(pin)
+            dot = uiRound(bx + 18, y0 + 64, 28, 28, 14, "0xFFFFFFFF")
+            rows.appendChild(dot)
         end if
     end for
-    dt = msLabel(hmTrim(dots), x0, y0 + 48, hw, 26, m.theme.text_primary, true, "center")
-    rows.appendChild(dt)
-    ey = y0 + 92
     if errText <> ""
-        er = msLabel(errText, x0, ey, hw, 16, m.theme.danger, false, "center")
+        er = uiLabel(errText, x0, y0 + 120, hw, 26, 12, "regular", "0xFF6B6BFF", "center")
         rows.appendChild(er)
     end if
     keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
     gridW = 3 * 110 + 2 * 14
     gx = x0 + (hw - gridW) \ 2
-    gy = ey + 30
+    gy = y0 + 152
     for i = 0 to keys.count() - 1
         col = i mod 3
         rowI = i \ 3
         kx = gx + col * 124
-        ky = gy + rowI * 84
-        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i])
-        kLabel = keys[i]
-        if kLabel = "del" then kLabel = "Del"
-        if kLabel = "ok" then kLabel = "OK"
-        kl = msLabel(kLabel, 0, 16, 110, 22, m.theme.text_primary, true, "center")
-        entry.node.appendChild(kl)
+        ky = gy + rowI * 76
+        entry = sheetRowBegin(kx, ky, 110, 64, "pinkey", keys[i])
+        ' the key is a 72 px circle (PadKey), not the row
+        ' block: hide the block sheetRowBegin drew and draw
+        ' the circle centered in the cell.
+        entry.node.getChild(0).color = "0x00000000"
+        fill = "0xFFFFFF17"
+        if keys[i] = "ok" then fill = thAlpha(m.theme.accent, "B3")
+        disc = msDisc(19, -4, 72, fill)
+        entry.node.appendChild(disc)
+        ring2 = uiRing(19, -4, 72, 72, 36, 2, "0xFFFFFF1F")
+        entry.node.appendChild(ring2)
+        if keys[i] = "del"
+            ic = uiIcon("backspace", 41, 18, 28, "0xFFFFFFFF")
+            entry.node.appendChild(ic)
+        else if keys[i] = "ok"
+            kl = uiLabel("OK", 0, 12, 110, 40, 16, "bold", "0xFFFFFFFF", "center")
+            entry.node.appendChild(kl)
+        else
+            kl = uiLabel(keys[i], 0, 8, 110, 48, 24, "semibold", "0xFFFFFFFF", "center")
+            entry.node.appendChild(kl)
+        end if
         sheetRowEnd(entry)
     end for
 end sub
@@ -2542,14 +2621,49 @@ end sub
 ' text-entry surface) — the credential contract is
 ' Android's, the widget is Roku's.
 
+' ------------------------------------------------------------ credential overlay
+' The overlay's FORM is PasswordEntry's (ProfilePicker.kt):
+' a bare centered column — the "<name>'s password" heading
+' (20 sp bold), the field, the error (13 sp, #FCA5A5), and
+' the PadKey-style OK circle below, enabled only with a
+' value in and no switch running. There is no panel and no
+' Cancel button: Back dismisses (Android's onBack).
+' DIVERGENCE (marked): Android's field is an
+' OutlinedTextField; the port's field is Roku's
+' MiniKeyboard with its secure text box (PairingScreen's
+' established text-entry surface) — the credential
+' contract is Android's, the widget is Roku's.
+
+sub buildCredBody()
+    ' Built once, lazily (m.theme exists by the first open):
+    ' heading and error labels plus the OK circle, all in
+    ' the 420 dp (840 px) column PasswordEntry centers.
+    m.credHeading = uiLabel("", 540, 240, 840, 48, 20, "bold", "0xFFFFFFFF", "center")
+    m.credBody.appendChild(m.credHeading)
+    m.credErrorLabel = uiLabel("", 540, 700, 840, 32, 13, "regular", "0xFCA5A5FF", "center")
+    m.credBody.appendChild(m.credErrorLabel)
+    btn = CreateObject("roSGNode", "Group")
+    btn.translation = [892, 752]
+    btn.focusable = true
+    m.credSubmitBg = msDisc(0, 0, 136, thAlpha(m.theme.accent, "B3"))
+    btn.appendChild(m.credSubmitBg)
+    m.credSubmitRing = uiRing(0, 0, 136, 136, 68, 3, "0xFFFFFF1F")
+    btn.appendChild(m.credSubmitRing)
+    m.credSubmitLabel = uiLabel("OK", 0, 44, 136, 48, 16, "bold", "0xFFFFFFFF", "center")
+    btn.appendChild(m.credSubmitLabel)
+    btn.observeField("focusedChild", "onCredFocusChanged")
+    m.credBody.appendChild(btn)
+    m.credSubmitBtn = btn
+end sub
+
 sub openCred(context as string, p as object)
     m.credOpen = true
     m.credContext = context
     m.credProfile = p
+    if m.credSubmitBtn = invalid then buildCredBody()
     m.credHeading.text = p.name + "'s password"
     m.credErrorLabel.text = ""
     if m.credBox <> invalid then m.credBox.text = ""
-    m.credPanel.color = m.theme.panel_solid
     m.credGroup.visible = true
     styleCredButtons()
     m.credKeyboard.setFocus(true)
@@ -2565,18 +2679,21 @@ sub onCredFocusChanged()
     styleCredButtons()
 end sub
 
+' PadKey's states (ProfilePicker.kt): the border is
+' white@0.12 at rest and alpha 0 when focused; the
+' focused button also fills white with an ink label,
+' and at rest the fill is the accent at 0.7 with a
+' white label.
 sub styleCredButtons()
+    if m.credSubmitBtn = invalid then return
     if m.credSubmitBtn.hasFocus()
-        m.credSubmitBg.color = m.theme.accent_light
+        m.credSubmitBg.getChild(0).color = "0xFFFFFFFF"
+        m.credSubmitRing.color = "0x00000000"
+        m.credSubmitLabel.color = m.theme.ink
     else
-        m.credSubmitBg.color = m.theme.accent
-    end if
-    if m.credCancelBtn.hasFocus()
-        m.credCancelBg.color = "0x2A2A2AFF"
-        m.credCancelLabel.color = "0xF4F5F7FF"
-    else
-        m.credCancelBg.color = "0x1E1E2EFF"
-        m.credCancelLabel.color = "0xB3B3B3FF"
+        m.credSubmitBg.getChild(0).color = thAlpha(m.theme.accent, "B3")
+        m.credSubmitRing.color = "0xFFFFFF1F"
+        m.credSubmitLabel.color = "0xFFFFFFFF"
     end if
 end sub
 
@@ -2595,13 +2712,26 @@ function credKey(key as string) as boolean
         return true
     end if
     if key = "OK"
-        if m.credSubmitBtn.hasFocus()
+        if m.credSubmitBtn <> invalid and m.credSubmitBtn.hasFocus()
             submitCred()
             return true
         end if
-        if m.credCancelBtn.hasFocus()
-            closeCred()
-            refocusCredContext()
+        return false
+    end if
+    if key = "down"
+        ' the keyboard's own down stops at its last row;
+        ' the OK circle sits below it (PasswordEntry's
+        ' column order), so down from the keyboard lands
+        ' on the circle.
+        if m.credKeyboard.hasFocus() and m.credSubmitBtn <> invalid
+            m.credSubmitBtn.setFocus(true)
+            return true
+        end if
+        return false
+    end if
+    if key = "up"
+        if m.credSubmitBtn <> invalid and m.credSubmitBtn.hasFocus()
+            m.credKeyboard.setFocus(true)
             return true
         end if
         return false
@@ -3260,12 +3390,85 @@ end function
 ' first) returns focus to the sidebar, Exit App ends the
 ' channel (main.brs observes exitApp), and Back dismisses
 ' to Stay, as the dialog's onDismissRequest = onStay.
+' TvCinemaExitConfirmDialog (PlayerShell.kt): Back on the
+' TV sidebar asks "Exit SoulSync?" before the app closes —
+' Stay (focused first) returns focus to the sidebar, Exit
+' App ends the channel (main.brs observes exitApp), and
+' Back dismisses to Stay, as the dialog's
+' onDismissRequest = onStay. The dialog is built in code
+' with REAL focus on its two pill buttons (the gate /
+' profile-sheet pattern), not a painted index.
+sub buildExitConfirm()
+    ' Built once, lazily (m.theme exists by the first
+    ' show): the panel is Android's two-stop vertical
+    ' gradient (#FA141828 over #FA0B0E18), baked at the
+    ' panel's exact frame by make_assets.py (exit_panel
+    ' .png — a two-color ramp cannot be tinted in-scene),
+    ' with the 1 dp white@0.16 border as a ring over it.
+    panel = CreateObject("roSGNode", "Poster")
+    panel.uri = "pkg:/images/ui/exit_panel.png"
+    panel.width = 840
+    panel.height = 480
+    panel.loadWidth = 840
+    panel.loadHeight = 480
+    panel.loadDisplayMode = "scaleToFit"
+    m.exitBody.appendChild(panel)
+    ring = uiRing(0, 0, 840, 480, 48, 2, "0xFFFFFF29")
+    m.exitBody.appendChild(ring)
+    brand = CreateObject("roSGNode", "Poster")
+    brand.uri = "pkg:/images/logo_mark.png"
+    brand.translation = [374, 52]
+    brand.width = 92
+    brand.height = 92
+    brand.loadWidth = 184
+    brand.loadHeight = 184
+    brand.loadDisplayMode = "scaleToFit"
+    m.exitBody.appendChild(brand)
+    ttl = uiLabel("Exit SoulSync?", 56, 168, 728, 56, 22, "extrabold", "0xFFFFFFFF", "center")
+    m.exitBody.appendChild(ttl)
+    sub2 = uiLabel("Are you sure you want to close the app?", 56, 248, 728, 34, 13.5, "regular", "0xFFFFFFAD", "center")
+    m.exitBody.appendChild(sub2)
+    m.exitStayBtn = buildExitButton(56, 318, "Stay")
+    m.exitStayBg = m.exitStayBtn.getChild(0)
+    m.exitStayRing = m.exitStayBtn.getChild(1)
+    m.exitStayLabel = m.exitStayBtn.getChild(2)
+    m.exitStayBtn.observeField("focusedChild", "onExitFocus")
+    m.exitBody.appendChild(m.exitStayBtn)
+    m.exitExitBtn = buildExitButton(432, 318, "Exit App")
+    m.exitExitBg = m.exitExitBtn.getChild(0)
+    m.exitExitRing = m.exitExitBtn.getChild(1)
+    m.exitExitLabel = m.exitExitBtn.getChild(2)
+    m.exitExitBtn.observeField("focusedChild", "onExitFocus")
+    m.exitBody.appendChild(m.exitExitBtn)
+    m.exitBuilt = true
+end sub
+
+' One of the dialog's weight-1 pill buttons (CircleShape):
+' a focusable group holding fill, border ring and label,
+' 352 wide, ~88 tall (12 dp vertical padding around the
+' 14 sp line).
+function buildExitButton(x as integer, y as integer, text as string) as object
+    btn = CreateObject("roSGNode", "Group")
+    btn.translation = [x, y]
+    btn.focusable = true
+    bg = uiRound(0, 0, 352, 88, 44, "0xFFFFFF24")
+    btn.appendChild(bg)
+    ring = uiRing(0, 0, 352, 88, 44, 2, "0xFFFFFF47")
+    btn.appendChild(ring)
+    lbl = uiLabel(text, 0, 22, 352, 44, 14, "extrabold", "0xFFFFFFFF", "center")
+    btn.appendChild(lbl)
+    return btn
+end function
+
 sub showExitConfirm()
     m.exitOpen = true
     m.exitChoice = "stay"
+    if not m.exitBuilt then buildExitConfirm()
     styleExitButtons()
     m.exitGroup.visible = true
-    m.exitGroup.setFocus(true)
+    ' REAL focus on Stay (Android: Stay's requester wins
+    ' the dialog's initial focus).
+    m.exitStayBtn.setFocus(true)
 end sub
 
 sub hideExitConfirm()
@@ -3273,33 +3476,61 @@ sub hideExitConfirm()
     m.exitGroup.visible = false
 end sub
 
+sub onExitFocus()
+    ' Focus moved between the buttons: keep the tracked
+    ' choice in step with the node that actually holds it
+    ' (the gate's OK rule).
+    if m.exitExitBtn <> invalid and m.exitExitBtn.hasFocus()
+        m.exitChoice = "exit"
+    else if m.exitStayBtn <> invalid and m.exitStayBtn.hasFocus()
+        m.exitChoice = "stay"
+    end if
+    styleExitButtons()
+end sub
+
 sub styleExitButtons()
-    ' TvCinemaExitConfirmDialog's colors: the focused Stay
-    ' label is SoulSyncColors.Ink (the canvas' ink), the
-    ' Exit button is the Danger token at 0x28 alpha until
-    ' focused fills it; the rest is the dialog's fixed
-    ' white / panel literals, as on Android.
+    ' TvCinemaExitConfirmDialog's colors: Stay rests at
+    ' white@0.14 with a white@0.28 border and fills white
+    ' (ink label) when focused; Exit App rests at Danger
+    ' 0x28 with a Danger 0x66 border and fills Danger
+    ' (border #FCA5A5) when focused.
+    if m.exitStayBg = invalid then return
     if m.exitChoice = "stay"
         m.exitStayBg.color = "0xFFFFFFFF"
+        m.exitStayRing.color = "0xFFFFFFFF"
         m.exitStayLabel.color = m.theme.ink
         m.exitExitBg.color = thAlpha(m.theme.danger, "28")
+        m.exitExitRing.color = thAlpha(m.theme.danger, "66")
         m.exitExitLabel.color = "0xFFFFFFFF"
     else
         m.exitStayBg.color = "0xFFFFFF24"
+        m.exitStayRing.color = "0xFFFFFF47"
         m.exitStayLabel.color = "0xFFFFFFFF"
         m.exitExitBg.color = m.theme.danger
+        m.exitExitRing.color = "0xFCA5A5FF"
         m.exitExitLabel.color = "0xFFFFFFFF"
     end if
 end sub
 
 function onExitKey(key as string) as boolean
     if key = "left" or key = "right"
-        if m.exitChoice = "stay" then m.exitChoice = "exit" else m.exitChoice = "stay"
+        if m.exitChoice = "stay"
+            m.exitChoice = "exit"
+            if m.exitExitBtn <> invalid then m.exitExitBtn.setFocus(true)
+        else
+            m.exitChoice = "stay"
+            if m.exitStayBtn <> invalid then m.exitStayBtn.setFocus(true)
+        end if
         styleExitButtons()
         return true
     end if
     if key = "OK"
-        if m.exitChoice = "exit"
+        ' the node holding focus decides (the gate's OK
+        ' rule); the tracked choice is the fallback.
+        choice = m.exitChoice
+        if m.exitExitBtn <> invalid and m.exitExitBtn.hasFocus() then choice = "exit"
+        if m.exitStayBtn <> invalid and m.exitStayBtn.hasFocus() then choice = "stay"
+        if choice = "exit"
             hideExitConfirm()
             m.top.exitApp = true
         else

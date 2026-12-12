@@ -247,3 +247,29 @@ function pfGateAvatarUrl(baseUrl as string, p as object) as string
     if p.avatarUrl <> "" then return hmResolveArtwork(baseUrl, p.avatarUrl)
     return baseUrl + "/api/profiles/" + p.idStr + "/avatar"
 end function
+
+' ------------------------------------------------------------ picker backdrop (ProfilePicker.kt PickerBackdrop)
+'
+' Android: family = movies with a content rating in
+' {G, PG, TV-G, TV-Y, TV-Y7, TV-PG} AND a backdrop, shuffled,
+' take 8, crossfaded behind the picker. The crossfade and
+' the zoom drift are motion; per the standing no-motion
+' rule the port renders the END STATE: the first pick, full
+' frame. DIVERGENCE (selection): Android shuffles before
+' taking, so its first visible pick is random; the port
+' takes the first family movie in catalog order —
+' deterministic, and the same set of candidates. The URL
+' is PlayerArtwork.movieBackdrop(id, width = 300): on TV
+' largeScreen is set, so w() asks for 300 * 3 / 2 = 450.
+function pfPickerBackdropUrl(data as dynamic, baseUrl as string) as string
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return ""
+    catalog = hmDecodeCatalog(data)
+    family = { "G": true, "PG": true, "TV-G": true, "TV-Y": true, "TV-Y7": true, "TV-PG": true }
+    for each mv in catalog.movies
+        if mv.hasBackdrop
+            r = hmTrim(mv.contentRating)
+            if family.DoesExist(r) then return hmMovieBackdropW(baseUrl, mv.id, 450)
+        end if
+    end for
+    return ""
+end function
