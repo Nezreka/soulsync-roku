@@ -172,6 +172,14 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # search (SearchScreen): the poster card (136 dp, r 10), the square
+    # card (140 dp, r 10), the artist medallion (108 dp circle), the
+    # song row's art (48 dp, r 8), the top result's art (62x92 dp and
+    # 74 dp, r 12; the artist's 74 dp circle) and its card backdrop
+    # (full content width, r 18, at both card heights)
+    (272, 408, 20), (280, 280, 20), (216, 216, 108), (96, 96, 16),
+    (124, 184, 24), (148, 148, 24), (148, 148, 74),
+    (1824, 240, 36), (1824, 204, 36),
 )
 
 
@@ -240,6 +248,11 @@ def gradients():
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
     # peak is node opacity on roku, so the png carries the pure ramp)
     radial(out("images", "ui", "grad_radial.png"))
+    # the search top result's shade over its (unblurred) artwork: android
+    # runs a horizontal brush over the blurred art, 0xD610121E at the
+    # left, 0xC2131626 at .55, 0xE80C0E18 at the right; the png carries
+    # the alpha stops (.84 / .76 / .91), the tint carries 0x10121E
+    gradient([(0, .84), (.55, .76), (1, .91)], True, out("images", "ui", "grad_top_shade.png"))
 
 
 def radial(path, n=512):
