@@ -2308,8 +2308,10 @@ end sub
 sub openProfileSheet()
     record = vaultLoad()
     if record = invalid then return
-    m.sheetServerName = record.server_name
-    if m.sheetServerName = "" then m.sheetServerName = "SoulSync"
+    ' server_name is optional: a server that sends none leaves it off the
+    ' saved pairing (vault.brs), and invalid + " · " froze the sheet
+    m.sheetServerName = "SoulSync"
+    if record.DoesExist("server_name") and record.server_name <> invalid and record.server_name <> "" then m.sheetServerName = record.server_name
     m.sheetLookupId = record.lookup_id
     m.sheetOpen = true
     m.sheetProfiles = []

@@ -153,8 +153,9 @@ sub startSettings()
     m.profileName = record.profile_name
     m.profileId = record.profile_id
     m.lookupId = record.lookup_id
-    m.serverName = record.server_name
-    if m.serverName = "" then m.serverName = "SoulSync"
+    ' optional on the saved pairing (vault.brs): absent means SoulSync
+    m.serverName = "SoulSync"
+    if record.DoesExist("server_name") and record.server_name <> invalid and record.server_name <> "" then m.serverName = record.server_name
     m.railProfile.text = m.profileName
     m.devicePrefs = dpLoad()
     m.saveError = ""
