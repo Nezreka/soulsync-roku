@@ -371,6 +371,37 @@ sub main()
     tuEq("request mode show wins", utCalRequestMode({ show: "ask", movie: "download", youtube: "none" }), "ask")
     tuEq("request mode movie fallback", utCalRequestMode({ show: "none", movie: "download", youtube: "none" }), "download")
     tuCheck("calendar bad element fails", utParseCalendar({ episodes: [{ season_number: "one" }] }) = invalid)
+    ' day pill dots: distinct status colours per day,
+    ' first-appearance order, capped at 3
+    dotCards = [
+        { dateKey: "2026-12-10", acq: "missing" },
+        { dateKey: "2026-12-10", acq: "owned" },
+        { dateKey: "2026-12-10", acq: "missing" },
+        { dateKey: "2026-12-10", acq: "wishlist" },
+        { dateKey: "2026-12-10", acq: "upcoming" },
+        { dateKey: "2026-12-11", acq: "downloading" }
+    ]
+    dots = utCalDayDots(dotCards)
+    tuEq("calendar day dots capped distinct", dots["2026-12-10"].Count(), 3)
+    tuEq("calendar day dots order", dots["2026-12-10"][0] + "," + dots["2026-12-10"][1] + "," + dots["2026-12-10"][2], "0xF59E0BFF,0x22C55EFF,0x818CF8FF")
+    tuEq("calendar day dots other day", dots["2026-12-11"][0], "0x38BDF8FF")
+    ' logo batches: chunks of 30 keys, each call capped
+    ' at its first 12 items (fetchLogos' take(12))
+    logoKeys = []
+    for li = 1 to 35
+        logoKeys.Push("show:" + iplIntStr(li))
+    end for
+    batches = utCalLogoBatches(logoKeys)
+    tuEq("calendar logo batch count", batches.Count(), 2)
+    tuEq("calendar logo batch one size", batches[0].Split(",").Count(), 12)
+    tuEq("calendar logo batch two items", batches[1], "show:31,show:32,show:33,show:34,show:35")
+    tuEq("calendar logo batches empty", utCalLogoBatches([]).Count(), 0)
+    ' logos answer: only non-blank primitive values land
+    logoMap = utParseCalLogos({ logos: { "show:1": "http://x/l1.png", "show:2": "", "movie:3": "http://x/l3.png" } })
+    tuEq("calendar logos parsed", logoMap.Count(), 2)
+    tuEq("calendar logos value", logoMap["movie:3"], "http://x/l3.png")
+    tuEq("calendar logos bad shape", utParseCalLogos({ nope: 1 }).Count(), 0)
+    tuEq("calendar logos invalid", utParseCalLogos(invalid).Count(), 0)
 
     ' -------------------------------- review fixes
     ' guide window: 240 minutes end to end

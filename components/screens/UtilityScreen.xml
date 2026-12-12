@@ -48,6 +48,25 @@
       <Rectangle translation="[93,406]" width="1428" height="92" color="0x14141CFF" />
       <Rectangle translation="[93,514]" width="1428" height="92" color="0x14141CFF" />
     </Group>
+    <!-- the calendar's own full-frame surface
+         (TvCinemaCalendar's cinema layout), the guide
+         group's pattern: shifted back to the frame
+         origin, everything inside built by the .brs
+         (cal* functions). It sits BEFORE the modal
+         group so the shared calendar modal still draws
+         above it. -->
+    <Group id="calGroup" translation="[-300,0]" visible="false">
+      <Rectangle id="calBg" width="1920" height="1080" color="0x151326FF" />
+      <Group id="calBackdropGroup" />
+      <Group id="calSpotGroup" />
+      <Group id="calRibbonGroup" />
+      <Group id="calFilterGroup" />
+      <Group id="calShelfClip" clippingRect="[0,630,1920,450]">
+        <Group id="calShelfGroup" />
+      </Group>
+      <Group id="calShelfMsgGroup" />
+      <Group id="calClockGroup" />
+    </Group>
     <Group id="modalGroup" visible="false">
       <Rectangle width="1620" height="1080" color="0x000000B8" />
       <Rectangle id="modalCard" translation="[360,240]" width="900" height="600" color="0x14141CFF" />

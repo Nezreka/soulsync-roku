@@ -41,9 +41,21 @@
 ' other modes keep the 1620 canvas). The Make-a-
 ' Channel form still renders through the list engine
 ' (renderGuide delegates to it while the form is open).
-' DIVERGENCE: calendar cards don't fetch the TMDB
-' clear-logo overlay (GET /api/player/logos) — the
-' cards carry artwork, title and status only.
+' The calendar is NOT the line/stop list either: it
+' is TvCinemaCalendar's cinema layout (ambient
+' canvas, spotlight stage, 7-day ribbon with week
+' navigation, filter row, release shelf) on its own
+' full-frame surface (calGroup in the XML, shifted
+' back to the frame origin), built by the cal*
+' section of this file, with the spotlight's TMDB
+' wordmark logos fetched like Android's.
+' DIVERGENCE: Android extracts the ambient colour
+' from the active backdrop's own pixels
+' (extractCinemaAmbientColor); SceneGraph cannot
+' sample bitmap pixels, so the calendar sits on
+' Android's own starting ambient (0x151326) — the
+' standing divergence the Home/Detail spotlights
+' already carry.
 ' DIVERGENCE: notifications' Settings gear lands on
 ' the shell's Settings stub (Player Settings is a
 ' later milestone).
@@ -81,6 +93,21 @@ sub init()
     m.gdKb = m.top.findNode("gdKb")
     m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
     m.gdKbClearBtn = m.top.findNode("gdKbClearBtn")
+    m.calGroup = m.top.findNode("calGroup")
+    m.calBackdropGroup = m.top.findNode("calBackdropGroup")
+    m.calSpotGroup = m.top.findNode("calSpotGroup")
+    m.calRibbonGroup = m.top.findNode("calRibbonGroup")
+    m.calFilterGroup = m.top.findNode("calFilterGroup")
+    m.calShelfGroup = m.top.findNode("calShelfGroup")
+    m.calShelfMsgGroup = m.top.findNode("calShelfMsgGroup")
+    m.calClockGroup = m.top.findNode("calClockGroup")
+    ' the spotlight's settled-focus timer
+    ' (rememberSettledFocus' 170 ms rest)
+    m.calSettleTimer = CreateObject("roSGNode", "Timer")
+    m.calSettleTimer.duration = 0.17
+    m.calSettleTimer.repeat = false
+    m.calSettleTimer.observeField("fire", "onCalSettleTimer")
+    m.top.appendChild(m.calSettleTimer)
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
@@ -164,6 +191,11 @@ sub onClockTimer()
         else
             rebuildLines()
         end if
+    end if
+    if m.mode = "calendar" and m.calChrome
+        ' the calendar's HUD clock pill is measured to
+        ' its text, so a minute change rebuilds just it
+        calBuildClock()
     end if
 end sub
 
@@ -280,6 +312,7 @@ sub resetUtilityState()
     m.lastResponseBody = ""
     ' calendar state
     m.cal = invalid
+    m.calFollowed = invalid
     m.calEntries = []
     m.calDay = ""
     m.calFilter = "all"
@@ -287,6 +320,40 @@ sub resetUtilityState()
     m.calRequested = {}
     m.calReqState = {}
     m.pendingReqKey = ""
+    ' calendar cinema state (the cal* section): the
+    ' week window and the server's today, the focus
+    ' model's three zone lists, the settled spotlight
+    ' and the logo session map
+    m.calWeekStart = ""
+    m.calTodayIso = ""
+    m.calWeekLoading = false
+    m.calChrome = false
+    m.calRibbonF = []
+    m.calFilterF = []
+    m.calCardF = []
+    m.calFocus = invalid
+    m.calFocusKey = ""
+    m.calFocusZone = ""
+    m.calFocusIdx = 0
+    m.calShelfScroll = 0
+    m.calVisCards = []
+    m.calAllCards = []
+    m.calSpotKey = ""
+    m.calPendKey = ""
+    m.calLogos = {}
+    m.calLogoAsked = {}
+    m.calLogoBad = {}
+    m.calLogoQueue = []
+    m.calLogoFlying = false
+    m.calLogoBatchKeys = []
+    ' the outgoing week's entries, held for the
+    ' render while a week shift is in flight (the
+    ' atomic swap: the live set is a hybrid merge
+    ' until the new week's reads are all in)
+    m.calHeldEntries = invalid
+    m.calLogoPoster = invalid
+    if m.calGroup <> invalid then m.calGroup.visible = false
+    if m.calSettleTimer <> invalid then m.calSettleTimer.control = "stop"
     ' watchlist state
     m.wlItems = []
     m.wlTab = "all"
@@ -345,6 +412,14 @@ sub startUtility()
         gdSetChrome(true)
         gdShowLoad(true)
     end if
+    if m.mode = "calendar"
+        ' the calendar shows its cinema surface from
+        ' the first frame (the fallback spotlight and
+        ' the shelf's loading row), not the skeleton
+        m.loadingGroup.visible = false
+        calSetChrome(true)
+        calRender()
+    end if
 end sub
 
 sub startLoads()
@@ -367,6 +442,7 @@ sub startLoads()
         wk = utIsoAddDays(todayIso(), -5)
         m.calWeekStart = wk
         m.calDay = todayIso()
+        m.calTodayIso = todayIso()
         fireApi("ccal", "get", "/api/video/calendar?start=" + wk + "&days=7&scope=watchlist", "")
         fireApi("cfol", "get", "/api/video/calendar/followed?start=" + wk + "&days=7", "")
         fireApi("copt", "get", "/api/video/requests/options", "")
@@ -444,9 +520,33 @@ end sub
 
 sub settle(tag as string)
     if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
-    if not m.loaded and m.pending <> invalid and m.pending.Count() = 0
-        finishLoad()
-    else if m.loaded
+    if not m.loaded
+        checkLoadComplete()
+    else
+        rebuildLines()
+    end if
+end sub
+
+' the load-completion checks, in one place so every
+' path that drains m.pending runs the same ones:
+' settle (the reads), the calendar's week tail, and
+' the calendar's logo handler. A logo batch is not
+' a read, but its tag rides m.pending, so when a
+' batch is the last thing in flight its landing is
+' what empties the map — the checks must run there
+' too, or the load (and a week shift's spinner)
+' never completes. The logo handler calls this
+' before firing the next batch, so the load itself
+' never waits on logos.
+sub checkLoadComplete()
+    if m.pending = invalid or m.pending.Count() > 0 then return
+    if not m.loaded then finishLoad()
+    if m.calWeekLoading
+        ' the shifted week's reads are all in: the
+        ' shelf swaps its spinner for the new cards,
+        ' and the held week's render set is released
+        m.calWeekLoading = false
+        m.calHeldEntries = invalid
         rebuildLines()
     end if
 end sub
@@ -676,12 +776,18 @@ sub rebuildLines()
         gdBuildView()
         return
     end if
+    if m.mode = "calendar"
+        ' the calendar's cinema surface is its own
+        ' rendering path (the cal* section), not the
+        ' line/stop list
+        calRender()
+        return
+    end if
     if m.gdChrome then gdSetChrome(false)
+    if m.calChrome then calSetChrome(false)
     usBeginLines()
     if m.mode = "guide"
         renderGuide()
-    else if m.mode = "calendar"
-        renderCalendar()
     else if m.mode = "watchlist"
         renderWatchlist()
     else if m.mode = "watching"
@@ -843,6 +949,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         return true
     end if
+    if m.mode = "calendar" and m.calChrome
+        ' the calendar cinema has its own focus model
+        ' (the cal* section); the modal above still
+        ' owns its keys first
+        return calOnKey(key)
+    end if
     if m.mode = "guide" and m.makeForm = invalid and m.gdBuilt
         ' the guide grid has its own focus model (the
         ' gd* section); the line engine below serves
@@ -935,21 +1047,6 @@ sub activateStop(stp as object)
     a = stp.action
     if m.mode = "guide"
         activateGuideStop(stp)
-    else if m.mode = "calendar"
-        if a = "cday"
-            ' a day pill toggles: the picked day again
-            ' goes back to the whole week
-            if m.calDay = stp.data then m.calDay = "" else m.calDay = stp.data
-            rebuildLines()
-        else if a = "calldays"
-            m.calDay = ""
-            rebuildLines()
-        else if a = "cfilter"
-            m.calFilter = stp.data
-            rebuildLines()
-        else if a = "ccard"
-            openCalendarModal(stp.data)
-        end if
     else if m.mode = "watchlist"
         activateWatchlistStop(stp)
     else if m.mode = "watching"
@@ -2997,10 +3094,54 @@ end sub
 
 sub onCalendarResult(tag as string, outcome as string, data as dynamic)
     ok = outcome = "success" and data <> invalid
+    if tag = "clogo"
+        ' logo answers feed the spotlight only: the
+        ' tag leaves pending here (it never settles),
+        ' so a batch in flight can't drain the load —
+        ' or a week shift's spinner — early. But when
+        ' the batch is the LAST thing in flight, its
+        ' landing is what empties pending, so the
+        ' completion checks run here too — before the
+        ' next batch fires, so the load never waits
+        ' on logos, and never wedges on them either
+        if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
+        checkLoadComplete()
+        if ok
+            found = utParseCalLogos(data)
+            for each k in found
+                resolved = hmResolveArtwork(m.baseUrl, found[k])
+                if resolved <> "" then m.calLogos[k] = resolved
+            end for
+        end if
+        ' a key this batch answered without a logo
+        ' (absent from the answer, or resolving to
+        ' nothing) is un-asked: Android's prefetch
+        ' filters only on keys that HAVE a logo, so
+        ' the next data change asks for it again. A
+        ' key that yielded one sits in m.calLogos
+        ' and is never re-asked.
+        for each k in m.calLogoBatchKeys
+            if not m.calLogos.DoesExist(k) and m.calLogoAsked.DoesExist(k) then m.calLogoAsked.Delete(k)
+        end for
+        m.calLogoBatchKeys = []
+        m.calLogoFlying = false
+        calFireLogoBatch()
+        if m.calChrome then calRenderSpotlight()
+        return
+    end if
     if tag = "ccal"
         if ok
             parsed = utParseCalendar(data)
-            if parsed <> invalid then m.cal = parsed
+            if parsed <> invalid
+                m.cal = parsed
+                ' "today" is the server's once the read
+                ' lands (CalendarScreen keeps both: the
+                ' window opens on the device's today,
+                ' and the response's today drives the
+                ' today tests and jump-to-today from
+                ' then on — calToday() is that switch)
+                if parsed.today <> "" then m.calTodayIso = parsed.today
+            end if
         end if
     else if tag = "cfol"
         if ok
@@ -3037,64 +3178,957 @@ sub onCalendarResult(tag as string, outcome as string, data as dynamic)
         if m.calFollowed <> invalid then fol = m.calFollowed
         merged = utMergeCalendarEpisodes(m.cal.episodes, fol)
         m.calEntries = utCalEntries(merged, m.cal.movies)
+        calPrefetchLogos()
     end if
     settle(tag)
+    ' the shifted week's completion (a no-op unless
+    ' the shift's reads have all landed)
+    checkLoadComplete()
 end sub
 
-sub renderCalendar()
-    if m.cal = invalid
-        usAddText("Couldn't load the calendar.", true)
-        return
+' ------------------------------------------------------------ calendar cinema
+'
+' TvCinemaCalendar (Android ee39d5e6), translated
+' function by function: the ambient canvas with the
+' active item's feathered backdrop, the spotlight
+' stage (status pill, TMDB wordmark logo or title,
+' subtitle, runtime/rating, overview), the 7-day
+' ribbon with week navigation, the filter row and
+' the release shelf of 248x142 dp cards. Focus is
+' the gd* idiom: descriptor lists per zone (ribbon /
+' filters / shelf), restored by key across rebuilds;
+' the spotlight follows SETTLED card focus
+' (rememberSettledFocus: focus rests 170 ms before
+' the swap). All geometry is Android's dp x 2 on the
+' 1920x1080 frame.
+'
+' DIVERGENCE: the ambient colour is not extracted
+' from the backdrop's pixels (SceneGraph cannot
+' sample them); the canvas is Android's own starting
+' ambient, 0xFF151326, and the cross-fades / the
+' 480 ms ambient animation are not ported (the
+' house no-motion rule) — the settled-focus delay
+' that paces them is. The HUD's mini music player
+' is not drawn: the port has no shell playback
+' session for it to read (the standing mini-player
+' gap); the live clock pill beside it is.
+
+function calAmbient() as string
+    return "0x151326FF"
+end function
+
+function calToday() as string
+    ' the response's "today" once it has landed, the
+    ' device's until then
+    if m.calTodayIso <> "" then return m.calTodayIso
+    return todayIso()
+end function
+
+sub calSetChrome(on as boolean)
+    m.calChrome = on
+    if m.calGroup <> invalid then m.calGroup.visible = on
+    if on
+        if m.headerGroup <> invalid then m.headerGroup.visible = false
+        if m.clockGroup <> invalid then m.clockGroup.visible = false
+        m.rowsClip.visible = false
+        if m.loadingGroup <> invalid then m.loadingGroup.visible = false
+    else
+        if m.headerGroup <> invalid then m.headerGroup.visible = true
+        if m.clockGroup <> invalid then m.clockGroup.visible = true
+        if m.loaded then m.rowsClip.visible = true
     end if
+end sub
+
+sub calClearGroup(grp as object)
+    if grp = invalid then return
+    while grp.getChildCount() > 0
+        grp.removeChild(grp.getChild(0))
+    end while
+end sub
+
+' a single-line label with Android's ellipsis (the
+' gdTextLabel shape)
+function calText(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    lbl = CreateObject("roSGNode", "Label")
+    lbl.font = uiFont(sp, weight)
+    lbl.text = text
+    lbl.translation = [x, y]
+    lbl.width = w
+    lbl.height = h
+    lbl.color = color
+    lbl.horizAlign = "left"
+    lbl.vertAlign = "center"
+    lbl.wrap = true
+    lbl.maxLines = 1
+    lbl.ellipsizeOnBoundary = true
+    return lbl
+end function
+
+' Android's 0.6 sp letter tracking on the pill caps:
+' hair spaces between the letters (the sidebar's
+' sbTracked idiom)
+function calTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+sub calRender()
+    ' while a week shift is in flight the render
+    ' reads the held (outgoing) week's entries: the
+    ' live set is a hybrid merge until the new
+    ' week's reads are all in, and Android holds
+    ' its old lists whole until the reload lands,
+    ' then swaps atomically. The spotlight and the
+    ' ribbon dots therefore keep showing the old
+    ' week until the swap (the shelf masks itself
+    ' with its loading row either way).
+    renderEntries = m.calEntries
+    if m.calWeekLoading and m.calHeldEntries <> invalid then renderEntries = m.calHeldEntries
     ' TvCinemaCalendar's auto-deselect: a picked day
     ' that ended up with nothing on it falls back to
-    ' the whole week once the entries are in
-    if m.calDay <> "" and m.calEntries.Count() > 0
+    ' the whole week once the entries are in. The
+    ' test is gated on the load being complete (the
+    ' Kotlin gates it on !loading): a mid-load render
+    ' sees a partial merge whose missing day may
+    ' simply not have landed yet, and dropping the
+    ' selection then loses it for good.
+    if m.loaded and not m.calWeekLoading and m.calDay <> "" and renderEntries.Count() > 0
         dayHas = false
-        for each e in m.calEntries
+        for each e in renderEntries
             if e.dateKey = m.calDay then dayHas = true
         end for
         if not dayHas then m.calDay = ""
     end if
-    today = todayIso()
-    dayChips = [{ label: "All 7 Days", selected: m.calDay = "", action: "calldays", data: "" }]
-    for i = 0 to 6
-        iso = utIsoAddDays(m.calWeekStart, i)
-        dt = vdParseIsoDate(iso)
-        lbl = iso
-        if dt <> invalid
-            lbl = left(utFormatDayLabel(iso), 3) + " " + iplIntStr(dt.d)
-            if iso = today then lbl = "Today"
-        end if
-        dayChips.Push({ label: lbl, selected: m.calDay = iso, action: "cday", data: iso })
-    end for
-    usAddChips(dayChips)
-    counts = utCalCounts(m.calEntries)
-    filtChips = []
-    for each f in [{ key: "all", label: "All", n: counts.all }, { key: "owned", label: "Ready", n: counts.owned }, { key: "wishlist", label: "Wishlist", n: counts.wishlist }, { key: "missing", label: "Missing", n: counts.missing }, { key: "upcoming", label: "Upcoming", n: counts.upcoming }]
-        filtChips.Push({ label: f.label + " " + iplIntStr(f.n), selected: m.calFilter = f.key, action: "cfilter", data: f.key })
-    end for
-    usAddChips(filtChips)
-    m.metaLabel.text = utCalRangeLabel(m.calWeekStart)
+    m.calAllCards = utCalTvCards(renderEntries, m.baseUrl)
     dayEntries = []
-    for each e in m.calEntries
+    for each e in renderEntries
         if m.calDay = "" or e.dateKey = m.calDay then dayEntries.Push(e)
     end for
-    visible = utCalFilter(dayEntries, m.calFilter)
-    cards = utCalTvCards(visible, m.baseUrl)
-    if cards.Count() = 0
-        usAddText("Nothing out on this day for this filter. Pick another day, or All 7 Days.", false)
+    m.calVisCards = utCalTvCards(utCalFilter(dayEntries, m.calFilter), m.baseUrl)
+    calRenderSpotlight()
+    calBuildRibbon()
+    calBuildFilters()
+    calBuildShelf()
+    calBuildClock()
+    calRestoreFocus()
+end sub
+
+' ------------------------------------------------------------ spotlight
+
+' the active item: the settled card when it is still
+' visible, else the first visible card, else the
+' first card of the week (TvCinemaCalendar's
+' activeItem derivation)
+function calActiveCard() as dynamic
+    if m.calSpotKey <> ""
+        for each c in m.calVisCards
+            if c.key = m.calSpotKey then return c
+        end for
+    end if
+    if m.calVisCards.Count() > 0 then return m.calVisCards[0]
+    if m.calAllCards.Count() > 0 then return m.calAllCards[0]
+    return invalid
+end function
+
+sub calRenderSpotlight()
+    if m.calBackdropGroup = invalid then return
+    active = calActiveCard()
+    ' the backdrop: the active item's backdrop (its
+    ' card art when it has none of its own), anchored
+    ' top-right at 74% x 64% of the frame, feathered
+    ' into the ambient by the house gradient stack
+    calClearGroup(m.calBackdropGroup)
+    if active <> invalid
+        art = active.backdropUrl
+        if art = "" then art = active.cardArtUrl
+        if art <> ""
+            p = CreateObject("roSGNode", "Poster")
+            rkArt(p, art)
+            p.width = 1421
+            p.height = 691
+            p.loadWidth = 1280
+            p.loadHeight = 720
+            p.loadDisplayMode = "scaleToZoom"
+            p.translation = [499, 0]
+            m.calBackdropGroup.appendChild(p)
+        end if
+    end if
+    amb = calAmbient()
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, amb))
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, amb))
+    calBuildSpotMeta(active)
+end sub
+
+sub calBuildSpotMeta(active as dynamic)
+    if m.calSpotGroup = invalid then return
+    calClearGroup(m.calSpotGroup)
+    m.calLogoPoster = invalid
+    g = m.calSpotGroup
+    if active = invalid
+        ' the empty week's stage (TvCinemaCalendar's
+        ' else branch, verbatim): the screen's name
+        ' and what it does
+        g.appendChild(calText("Release Calendar", 156, 340, 1100, 68, 30, "extrabold", "0xFFFFFFFF"))
+        g.appendChild(calText("Track upcoming episodes, new drops, and missing releases across your watchlist.", 156, 416, 1500, 32, 13.5, "regular", "0xFFFFFFB8"))
         return
     end if
-    for each card in cards
-        right = utCalShortLabel(card.acq, card.hasProgress, card.progress)
-        usAddCard({
-            art: card.cardArtUrl, title: card.title,
-            line1: card.subtitle, line2: card.timeLabel,
-            right: right, rightColor: utCalStatusColor(card.acq),
-            mainAction: "ccard", mainData: card, buttons: []
-        })
+    ' the rows, top to bottom at 6 dp spacing: the
+    ' status / when pill row, the logo or the title,
+    ' the subtitle, the runtime/rating line, the
+    ' overview. The column's bottom sits at the
+    ' stage's bottom (43% of the frame, 8 dp up).
+    statusCol = utCalStatusColor(active.acq)
+    statusTxt = calTracked(ucase(utCalStatusLabel(active.acq, active.hasProgress, active.progress, true)))
+    pillW = 18 + 12 + 10 + uiTextWidth(statusTxt, 10, "extrabold") + 18
+    whenParts = []
+    dl = utCalDateLabel(active.dateKey, calToday())
+    if dl <> "" then whenParts.Push(dl)
+    if active.timeLabel <> "" then whenParts.Push(active.timeLabel)
+    if active.networkOrStudio <> "" then whenParts.Push(active.networkOrStudio)
+    whenTxt = ""
+    for each wp in whenParts
+        if whenTxt <> "" then whenTxt = whenTxt + "  ·  "
+        whenTxt = whenTxt + wp
     end for
+    logoUrl = ""
+    if active.logoKey <> "" and m.calLogos.DoesExist(active.logoKey) and not m.calLogoBad.DoesExist(active.logoKey) then logoUrl = m.calLogos[active.logoKey]
+    metaBits = ""
+    if active.runtimeLabel <> "" then metaBits = active.runtimeLabel
+    if active.ratingText <> ""
+        if metaBits <> "" then metaBits = metaBits + "  ·  "
+        metaBits = metaBits + active.ratingText
+    end if
+    rows = [{ kind: "pill", h: 36 }]
+    if logoUrl <> "" then rows.Push({ kind: "logo", h: 120 }) else rows.Push({ kind: "title", h: 136 })
+    if active.subtitle <> "" then rows.Push({ kind: "sub", h: 36 })
+    if metaBits <> "" then rows.Push({ kind: "meta", h: 30 })
+    if active.overview <> "" then rows.Push({ kind: "over", h: 72 })
+    total = 0
+    for each r in rows
+        total = total + r.h
+    end for
+    total = total + 12 * (rows.Count() - 1)
+    y = 448 - total
+    for each r in rows
+        if r.kind = "pill"
+            pill = uiGroup(156, y)
+            pill.appendChild(uiRound(0, 0, pillW, 36, 18, thAlpha(statusCol, "38")))
+            pill.appendChild(uiRing(0, 0, pillW, 36, 18, 2, thAlpha(statusCol, "8C")))
+            pill.appendChild(uiRound(18, 12, 12, 12, 6, statusCol))
+            pill.appendChild(calText(statusTxt, 40, 0, pillW - 58, 36, 10, "extrabold", "0xFFFFFFFF"))
+            g.appendChild(pill)
+            if whenTxt <> ""
+                g.appendChild(calText(whenTxt, 156 + pillW + 16, y, 1864 - (156 + pillW + 16), 36, 12.5, "semibold", "0xFFFFFFD9"))
+            end if
+        else if r.kind = "logo"
+            lp = CreateObject("roSGNode", "Poster")
+            rkArt(lp, logoUrl)
+            lp.width = 832
+            lp.height = 120
+            lp.loadWidth = 900
+            lp.loadDisplayMode = "scaleToFit"
+            lp.translation = [156, y]
+            lp.observeField("loadStatus", "onCalLogoStatus")
+            m.calLogoPoster = lp
+            g.appendChild(lp)
+        else if r.kind = "title"
+            g.appendChild(uiParagraph(active.title, 156, y, 990, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
+        else if r.kind = "sub"
+            g.appendChild(calText(active.subtitle, 156, y, 990, 36, 15, "semibold", "0xFFFFFFEB"))
+        else if r.kind = "meta"
+            g.appendChild(calText(metaBits, 156, y, 990, 30, 12.5, "bold", "0xFBBF24FF"))
+        else if r.kind = "over"
+            g.appendChild(uiParagraph(active.overview, 156, y, 990, 13, 18, 2, "regular", "0xFFFFFFD1"))
+        end if
+        y = y + r.h + 12
+    end for
+end sub
+
+sub onCalLogoStatus()
+    lp = m.calLogoPoster
+    if lp = invalid then return
+    if lp.loadStatus <> "failed" then return
+    ' a wordmark that fails falls back to the title
+    ' text (the Android image's error slot): mark it
+    ' and rebuild the stage with the title row
+    active = calActiveCard()
+    if active <> invalid and active.logoKey <> "" then m.calLogoBad[active.logoKey] = true
+    calBuildSpotMeta(active)
+end sub
+
+' ------------------------------------------------------------ ribbon + filters
+
+sub calBuildRibbon()
+    if m.calRibbonGroup = invalid then return
+    calClearGroup(m.calRibbonGroup)
+    m.calRibbonF = []
+    g = m.calRibbonGroup
+    dots = utCalDayDots(m.calAllCards)
+    today = calToday()
+    x = calAddIconPill(g, 156, 478, "keyboard_arrow_left", "cprev")
+    x = calAddChipPill(g, x, 472, "All 7 Days", m.calAllCards.Count(), m.calDay = "", "call")
+    for i = 0 to 6
+        iso = utIsoAddDays(m.calWeekStart, i)
+        x = calAddDayPill(g, x, 464, iso, iso = today, dots)
+    end for
+    x = calAddIconPill(g, x, 478, "keyboard_arrow_right", "cnext")
+    calAddChipPill(g, x, 472, "Today", -1, false, "ctoday")
+end sub
+
+function calAddIconPill(parent as object, x as integer, y as integer, iconName as string, key as string) as integer
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, 80, 80, 40, "0x00000057")
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, 80, 80, 40, 2, "0xFFFFFF24")
+    grp.appendChild(ring)
+    ic = uiIcon(iconName, 20, 20, 40, "0xFFFFFFFF")
+    grp.appendChild(ic)
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: ic, lbl: invalid, lbl2: invalid, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "icon", zone: "ribbon", key: key, data: invalid, selected: false, isToday: false,
+        x: x, y: y, w: 80, h: 80, cx: x + 40.0, cy: y + 40.0, idx: m.calRibbonF.Count()
+    })
+    return x + 80 + 16
+end function
+
+function calAddChipPill(parent as object, x as integer, y as integer, label as string, count as integer, selected as boolean, key as string) as integer
+    lw = uiTextWidth(label, 12.5, "bold")
+    cw = 0
+    if count >= 0 then cw = 12 + uiTextWidth(iplIntStr(count), 11.5, "bold")
+    w = 28 + lw + cw + 28
+    bgC = "0x00000052"
+    ringC = "0xFFFFFF24"
+    if selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, w, 92, 28, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, w, 92, 28, 2, ringC)
+    grp.appendChild(ring)
+    lbl = calText(label, 28, 0, lw + 4, 92, 12.5, "bold", "0xFFFFFFFF")
+    grp.appendChild(lbl)
+    lbl2 = invalid
+    if count >= 0
+        lbl2 = calText(iplIntStr(count), 28 + lw + 12, 0, cw, 92, 11.5, "bold", "0xFFFFFFA6")
+        grp.appendChild(lbl2)
+    end if
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: lbl, lbl2: lbl2, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "chip", zone: "ribbon", key: key, data: invalid, selected: selected, isToday: false,
+        x: x, y: y, w: w, h: 92, cx: x + w / 2.0, cy: y + 46.0, idx: m.calRibbonF.Count()
+    })
+    return x + w + 16
+end function
+
+function calAddDayPill(parent as object, x as integer, y as integer, iso as string, isToday as boolean, dots as object) as integer
+    dt = vdParseIsoDate(iso)
+    dow = ""
+    num = ""
+    if dt <> invalid
+        wd = int((lnEpochDays(dt.y, dt.m, dt.d) + 4) mod 7)
+        if wd < 0 then wd = wd + 7
+        weekdays = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        dow = weekdays[wd]
+        num = iplIntStr(dt.d)
+    end if
+    if isToday then dow = "TODAY"
+    selected = m.calDay = iso
+    bgC = "0x00000052"
+    ringC = "0xFFFFFF1F"
+    if selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+    else if isToday
+        bgC = "0xFFFFFF24"
+        ringC = "0xFFFFFF59"
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, 136, 108, 28, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, 136, 108, 28, 2, ringC)
+    grp.appendChild(ring)
+    dowLbl = uiLabel(calTracked(dow), 0, 14, 136, 24, 9.5, "extrabold", "0xFFFFFFAD", "center")
+    grp.appendChild(dowLbl)
+    numLbl = uiLabel(num, 0, 40, 136, 40, 16, "extrabold", "0xFFFFFFFF", "center")
+    grp.appendChild(numLbl)
+    dayDots = []
+    if dots.DoesExist(iso) then dayDots = dots[iso]
+    emptyDot = invalid
+    if dayDots.Count() = 0
+        emptyDot = uiRound(64, 86, 8, 8, 4, "0xFFFFFF29")
+        grp.appendChild(emptyDot)
+    else
+        dw = dayDots.Count() * 10 + (dayDots.Count() - 1) * 6
+        dx = (136 - dw) \ 2
+        for each col in dayDots
+            grp.appendChild(uiRound(dx, 85, 10, 10, 5, col))
+            dx = dx + 16
+        end for
+    end if
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: numLbl, lbl2: dowLbl, emptyDot: emptyDot,
+        focusRing: invalid, idleRing: invalid,
+        kind: "day", zone: "ribbon", key: "cday-" + iso, data: iso, selected: selected, isToday: isToday,
+        x: x, y: y, w: 136, h: 108, cx: x + 68.0, cy: y + 54.0, idx: m.calRibbonF.Count()
+    })
+    return x + 136 + 16
+end function
+
+sub calBuildFilters()
+    if m.calFilterGroup = invalid then return
+    calClearGroup(m.calFilterGroup)
+    m.calFilterF = []
+    g = m.calFilterGroup
+    if m.calDay <> ""
+        heading = utCalDateLabel(m.calDay, calToday())
+    else
+        heading = utCalRangeLabel(m.calWeekStart)
+    end if
+    hw = uiTextWidth(heading, 15, "bold")
+    g.appendChild(calText(heading, 156, 596, hw + 8, 40, 15, "bold", "0xFFFFFFFF"))
+    n = m.calVisCards.Count()
+    cntTxt = "· " + iplIntStr(n) + " release"
+    if n <> 1 then cntTxt = cntTxt + "s"
+    g.appendChild(calText(cntTxt, 156 + hw + 16, 596, 320, 40, 12.5, "medium", "0xFFFFFF9E"))
+    ' the five status chips, right-aligned to the
+    ' stage's end inset (Android's order: All, Ready,
+    ' Missing, Wanted, Upcoming)
+    defs = [
+        { key: "all", label: "All", dot: "" },
+        { key: "owned", label: "Ready", dot: "owned" },
+        { key: "missing", label: "Missing", dot: "missing" },
+        { key: "wishlist", label: "Wanted", dot: "wishlist" },
+        { key: "upcoming", label: "Upcoming", dot: "upcoming" }
+    ]
+    widths = []
+    total = 0
+    for each d in defs
+        w = 22 + uiTextWidth(d.label, 11.5, "semibold") + 22
+        if d.dot <> "" then w = w + 22
+        widths.Push(w)
+        total = total + w
+    end for
+    total = total + 16 * (defs.Count() - 1)
+    x = 1864 - total
+    for i = 0 to defs.Count() - 1
+        calAddFilterChip(g, x, 592, defs[i], widths[i])
+        x = x + widths[i] + 16
+    end for
+end sub
+
+sub calAddFilterChip(parent as object, x as integer, y as integer, def as object, w as integer)
+    selected = m.calFilter = def.key
+    bgC = "0x00000047"
+    ringC = "0xFFFFFF1F"
+    if selected
+        bgC = "0xFFFFFF2E"
+        ringC = "0xFFFFFF73"
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, w, 48, 24, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, w, 48, 24, 2, ringC)
+    grp.appendChild(ring)
+    tx = 22
+    if def.dot <> ""
+        grp.appendChild(uiRound(tx, 18, 12, 12, 6, utCalStatusColor(def.dot)))
+        tx = tx + 22
+    end if
+    lbl = calText(def.label, tx, 0, w - tx - 18, 48, 11.5, "semibold", "0xFFFFFFFF")
+    grp.appendChild(lbl)
+    parent.appendChild(grp)
+    m.calFilterF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: lbl, lbl2: invalid, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "filter", zone: "filters", key: "cfilter-" + def.key, data: def.key, selected: selected, isToday: false,
+        x: x, y: y, w: w, h: 48, cx: x + w / 2.0, cy: y + 24.0, idx: m.calFilterF.Count()
+    })
+end sub
+
+' ------------------------------------------------------------ shelf
+
+sub calBuildShelf()
+    if m.calShelfGroup = invalid then return
+    calClearGroup(m.calShelfGroup)
+    calClearGroup(m.calShelfMsgGroup)
+    m.calCardF = []
+    if not m.loaded or m.calWeekLoading
+        ' the shelf's loading row (the ribbon and the
+        ' spotlight still render)
+        calShelfMessage(true)
+        return
+    end if
+    if m.calVisCards.Count() = 0
+        calShelfMessage(false)
+        return
+    end if
+    x = 156
+    for each card in m.calVisCards
+        calAddCard(m.calShelfGroup, x, 704, card)
+        x = x + 496 + 32
+    end for
+    calClampScroll()
+    m.calShelfGroup.translation = [-m.calShelfScroll, 0]
+end sub
+
+sub calShelfMessage(loading as boolean)
+    g = m.calShelfMsgGroup
+    if g = invalid then return
+    if loading
+        bs = CreateObject("roSGNode", "BusySpinner")
+        bs.translation = [156, 832]
+        bs.poster.uri = "pkg:/images/spinner.png"
+        bs.poster.width = 44
+        bs.poster.height = 44
+        uiTint(bs.poster, m.theme.accent_light)
+        g.appendChild(bs)
+        g.appendChild(calText("Loading releases…", 224, 832, 700, 44, 14, "medium", "0xFFFFFFC7"))
+    else
+        g.appendChild(uiIcon("calendar_month", 156, 832, 44, "0xFFFFFF73"))
+        g.appendChild(calText("Nothing out on this day for this filter. Pick another day, or All 7 Days.", 220, 832, 1500, 44, 14, "regular", "0xFFFFFFB3"))
+    end if
+end sub
+
+sub calAddCard(parent as object, x as integer, y as integer, card as object)
+    grp = uiGroup(x, y)
+    grp.scaleRotateCenter = [248, 142]
+    ' Panel2 ground under the art (Android's card
+    ' colour; the art covers it when it loads)
+    grp.appendChild(uiRound(0, 0, 496, 284, 24, m.theme.panel2))
+    icName = "tv"
+    if card.isMovie then icName = "movie"
+    if card.cardArtUrl <> ""
+        art = uiArt(card.cardArtUrl, 0, 0, 496, 284, 24, m.theme.card_raised)
+        ' SoulSyncArtwork's fallback glyph, centred
+        ' between the placeholder and the poster: it
+        ' shows when there is no art or the art fails
+        art.group.insertChild(uiIcon(icName, 224, 118, 48, m.theme.text_secondary), 1)
+        grp.appendChild(art.group)
+    else
+        grp.appendChild(uiRound(0, 0, 496, 284, 24, m.theme.card_raised))
+        grp.appendChild(uiIcon(icName, 224, 118, 48, m.theme.text_secondary))
+    end if
+    ' the lower-third scrim (Android's four stops,
+    ' baked as grad_cal_scrim)
+    grp.appendChild(uiGradient("grad_cal_scrim", 0, 0, 496, 284, "0x000000FF"))
+    ' the status pill, top-left
+    statusCol = utCalStatusColor(card.acq)
+    shortTxt = utCalShortLabel(card.acq, card.hasProgress, card.progress)
+    pw = 16 + 12 + 10 + uiTextWidth(shortTxt, 10, "bold") + 16
+    pill = uiGroup(16, 16)
+    pill.appendChild(uiRound(0, 0, pw, 36, 18, "0x000000AD"))
+    pill.appendChild(uiRing(0, 0, pw, 36, 18, 2, thAlpha(statusCol, "8C")))
+    pill.appendChild(uiRound(16, 12, 12, 12, 6, statusCol))
+    pill.appendChild(calText(shortTxt, 38, 0, pw - 50, 36, 10, "bold", "0xFFFFFFFF"))
+    grp.appendChild(pill)
+    ' the date/time badge, top-right: the date (up to
+    ' its comma) and the time when the whole week is
+    ' on show, the time alone on a picked day
+    badge = ""
+    if m.calDay = ""
+        dl = utCalDateLabel(card.dateKey, calToday())
+        comma = instr(dl, ",")
+        if comma > 0 then dl = left(dl, comma - 1)
+        badge = dl
+        if card.timeLabel <> ""
+            if badge <> "" then badge = badge + " · "
+            badge = badge + card.timeLabel
+        end if
+    else
+        badge = card.timeLabel
+    end if
+    if badge <> ""
+        bw = uiTextWidth(badge, 10, "semibold") + 28
+        bgrp = uiGroup(496 - 16 - bw, 16)
+        bgrp.appendChild(uiRound(0, 0, bw, 36, 12, "0x000000A3"))
+        bgrp.appendChild(calText(badge, 14, 0, bw - 28, 36, 10, "semibold", "0xFFFFFFEB"))
+        grp.appendChild(bgrp)
+    end if
+    ' the title and subtitle along the bottom
+    grp.appendChild(calText(card.title, 22, 202, 452, 34, 14, "bold", "0xFFFFFFFF"))
+    if card.subtitle <> ""
+        grp.appendChild(calText(card.subtitle, 22, 240, 452, 26, 11, "regular", "0xFFFFFFC7"))
+    end if
+    ' the borders ride above everything: a hairline
+    ' at rest, the white ring under focus
+    idleRing = uiRing(0, 0, 496, 284, 24, 2, "0xFFFFFF1A")
+    grp.appendChild(idleRing)
+    focusRing = uiRing(0, 0, 496, 284, 24, 5, "0xFFFFFFFF")
+    focusRing.visible = false
+    grp.appendChild(focusRing)
+    parent.appendChild(grp)
+    m.calCardF.Push({
+        node: grp, bg: invalid, ring: invalid, icon: invalid, lbl: invalid, lbl2: invalid, emptyDot: invalid,
+        focusRing: focusRing, idleRing: idleRing,
+        kind: "card", zone: "shelf", key: "ccard-" + card.key, data: card, selected: false, isToday: false,
+        x: x, y: y, w: 496, h: 284, cx: x + 248.0, cy: y + 142.0, idx: m.calCardF.Count()
+    })
+end sub
+
+' ------------------------------------------------------------ clock
+
+sub calBuildClock()
+    if m.calClockGroup = invalid then return
+    calClearGroup(m.calClockGroup)
+    txt = ""
+    if m.clockLabel <> invalid then txt = m.clockLabel.text
+    if txt = "" then return
+    ' the live clock pill, top-right (Android's HUD:
+    ' black 34%, a white 10% ring, 12x5 dp padding)
+    w = uiTextWidth(txt, 13, "semibold") + 48
+    grp = uiGroup(1920 - 48 - w, 36)
+    grp.appendChild(uiRound(0, 0, w, 42, 21, "0x00000057"))
+    grp.appendChild(uiRing(0, 0, w, 42, 21, 2, "0xFFFFFF1A"))
+    lbl = calText(txt, 0, 0, w, 42, 13, "semibold", "0xFFFFFFEB")
+    lbl.horizAlign = "center"
+    grp.appendChild(lbl)
+    m.calClockGroup.appendChild(grp)
+end sub
+
+' ------------------------------------------------------------ focus model
+
+sub calPaintFocus(desc as dynamic, on as boolean)
+    if desc = invalid then return
+    if desc.kind = "card"
+        if desc.focusRing <> invalid then desc.focusRing.visible = on
+        if desc.idleRing <> invalid then desc.idleRing.visible = not on
+        if on then desc.node.scale = [1.055, 1.055] else desc.node.scale = [1.0, 1.0]
+        return
+    end if
+    ' the pills invert under focus: white ground, ink
+    ' content (TvCalDayPill / TvCalChipPill /
+    ' TvCalIconPill / TvCalFilterChip share the rule)
+    if on
+        bgC = "0xFFFFFFFF"
+        ringC = "0xFFFFFFFF"
+        fgC = m.theme.ink
+    else if desc.selected and desc.kind = "filter"
+        bgC = "0xFFFFFF2E"
+        ringC = "0xFFFFFF73"
+        fgC = "0xFFFFFFFF"
+    else if desc.selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "day" and desc.isToday
+        bgC = "0xFFFFFF24"
+        ringC = "0xFFFFFF59"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "icon"
+        bgC = "0x00000057"
+        ringC = "0xFFFFFF24"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "filter"
+        bgC = "0x00000047"
+        ringC = "0xFFFFFF1F"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "day"
+        bgC = "0x00000052"
+        ringC = "0xFFFFFF1F"
+        fgC = "0xFFFFFFFF"
+    else
+        bgC = "0x00000052"
+        ringC = "0xFFFFFF24"
+        fgC = "0xFFFFFFFF"
+    end if
+    if desc.bg <> invalid then gdTint(desc.bg, bgC)
+    if desc.ring <> invalid then gdTint(desc.ring, ringC)
+    if desc.kind = "icon"
+        if desc.icon <> invalid then gdTint(desc.icon, fgC)
+    else if desc.kind = "day"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+        if desc.lbl2 <> invalid
+            if on then desc.lbl2.color = "0x334155FF" else desc.lbl2.color = "0xFFFFFFAD"
+        end if
+        if desc.emptyDot <> invalid
+            if on then gdTint(desc.emptyDot, "0x0000002E") else gdTint(desc.emptyDot, "0xFFFFFF29")
+        end if
+    else if desc.kind = "chip"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+        if desc.lbl2 <> invalid
+            if on then desc.lbl2.color = "0x475569FF" else desc.lbl2.color = "0xFFFFFFA6"
+        end if
+    else if desc.kind = "filter"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+    end if
+end sub
+
+sub calSetFocus(desc as dynamic, grab as boolean)
+    if desc = invalid then return
+    if m.calFocus <> invalid and m.calFocus.key <> desc.key then calPaintFocus(m.calFocus, false)
+    m.calFocus = desc
+    m.calFocusKey = desc.key
+    m.calFocusZone = desc.zone
+    m.calFocusIdx = desc.idx
+    calPaintFocus(desc, true)
+    if desc.zone = "shelf" then calScrollShelf(desc)
+    if desc.kind = "card"
+        ' the spotlight follows settled focus: the
+        ' swap waits for focus to come to rest
+        m.calPendKey = desc.data.key
+        if m.calSettleTimer <> invalid
+            m.calSettleTimer.control = "stop"
+            m.calSettleTimer.control = "start"
+        end if
+    end if
+    if grab then desc.node.setFocus(true)
+end sub
+
+sub onCalSettleTimer()
+    if m.calPendKey = "" then return
+    if m.calPendKey = m.calSpotKey then return
+    m.calSpotKey = m.calPendKey
+    if m.calChrome then calRenderSpotlight()
+end sub
+
+sub calScrollShelf(desc as object)
+    sx = desc.x - m.calShelfScroll
+    if sx < 156 then m.calShelfScroll = desc.x - 156
+    if sx + desc.w > 1856 then m.calShelfScroll = desc.x + desc.w - 1856
+    calClampScroll()
+    if m.calShelfGroup <> invalid then m.calShelfGroup.translation = [-m.calShelfScroll, 0]
+end sub
+
+sub calClampScroll()
+    n = m.calVisCards.Count()
+    maxS = 0
+    if n > 0 then maxS = 156 + n * 496 + (n - 1) * 32 + 72 - 1920
+    if maxS < 0 then maxS = 0
+    if m.calShelfScroll > maxS then m.calShelfScroll = maxS
+    if m.calShelfScroll < 0 then m.calShelfScroll = 0
+end sub
+
+function calFindKey(key as string) as dynamic
+    for each lst in [m.calRibbonF, m.calFilterF, m.calCardF]
+        for each d in lst
+            if d.key = key then return d
+        end for
+    end for
+    return invalid
+end function
+
+function calFirstOf(lists as object) as dynamic
+    for each lst in lists
+        if lst.Count() > 0 then return lst[0]
+    end for
+    return invalid
+end function
+
+function calZoneIdx(lst as object, idx as integer) as dynamic
+    if lst.Count() = 0 then return invalid
+    if idx < 0 then idx = 0
+    if idx >= lst.Count() then idx = lst.Count() - 1
+    return lst[idx]
+end function
+
+function calZoneList(zone as string) as object
+    if zone = "ribbon" then return m.calRibbonF
+    if zone = "filters" then return m.calFilterF
+    return m.calCardF
+end function
+
+sub calRestoreFocus()
+    target = invalid
+    if m.calFocusKey <> "" then target = calFindKey(m.calFocusKey)
+    if target = invalid
+        if m.calFocusZone = "shelf"
+            target = calFirstOf([m.calCardF, m.calFilterF, m.calRibbonF])
+        else if m.calFocusZone = "filters"
+            target = calZoneIdx(m.calFilterF, m.calFocusIdx)
+            if target = invalid then target = calFirstOf([m.calCardF, m.calRibbonF])
+        else if m.calFocusZone = "ribbon"
+            target = calZoneIdx(m.calRibbonF, m.calFocusIdx)
+            if target = invalid then target = calFirstOf([m.calCardF, m.calFilterF])
+        else
+            ' focus starts on the first card, not on
+            ' the ribbon (TvCinemaCalendar's
+            ' firstCardFocus)
+            target = calFirstOf([m.calCardF, m.calFilterF, m.calRibbonF])
+        end if
+    end if
+    if target <> invalid then calSetFocus(target, true)
+end sub
+
+function calOnKey(key as string) as boolean
+    if key = "back" then return false
+    cur = m.calFocus
+    if cur = invalid
+        if key = "OK" or key = "up" or key = "down" or key = "left" or key = "right"
+            calRestoreFocus()
+            return true
+        end if
+        return false
+    end if
+    if key = "left" or key = "right"
+        lst = calZoneList(cur.zone)
+        ni = cur.idx
+        if key = "left" then ni = ni - 1 else ni = ni + 1
+        if ni < 0 or ni >= lst.Count() then return false
+        calSetFocus(lst[ni], true)
+        return true
+    end if
+    if key = "up" or key = "down"
+        zones = ["ribbon", "filters", "shelf"]
+        zi = 0
+        for i = 0 to 2
+            if zones[i] = cur.zone then zi = i
+        end for
+        if key = "up" then zi = zi - 1 else zi = zi + 1
+        if zi < 0 or zi > 2 then return true
+        lst = calZoneList(zones[zi])
+        if lst.Count() = 0 then return true
+        ' the nearest centre column in the next zone
+        best = invalid
+        bestD = 0.0
+        for each d in lst
+            dd = abs(d.cx - cur.cx)
+            if best = invalid or dd < bestD
+                best = d
+                bestD = dd
+            end if
+        end for
+        if best <> invalid then calSetFocus(best, true)
+        return true
+    end if
+    if key = "OK"
+        calActivate(cur)
+        return true
+    end if
+    return false
+end function
+
+sub calActivate(desc as object)
+    k = desc.key
+    if k = "cprev"
+        calShiftWeek(-7)
+    else if k = "cnext"
+        calShiftWeek(7)
+    else if k = "ctoday"
+        calJumpToday()
+    else if k = "call"
+        if m.calDay <> ""
+            m.calDay = ""
+            rebuildLines()
+        end if
+    else if desc.kind = "day"
+        ' a day pill toggles: the picked day again
+        ' goes back to the whole week
+        if m.calDay = desc.data then m.calDay = "" else m.calDay = desc.data
+        rebuildLines()
+    else if desc.kind = "filter"
+        if m.calFilter <> desc.data
+            m.calFilter = desc.data
+            rebuildLines()
+        end if
+    else if desc.kind = "card"
+        openCalendarModal(desc.data)
+    end if
+end sub
+
+' ------------------------------------------------------------ week navigation
+
+' CalendarScreen's onShiftWeek / onJumpToday: the
+' window moves, the day selection resets (a jump
+' selects today), and the week's reads fire again —
+' the same load the screen opened with
+sub calShiftWeek(delta as integer)
+    calLoadWeek(utIsoAddDays(m.calWeekStart, delta), "")
+end sub
+
+sub calJumpToday()
+    t = calToday()
+    calLoadWeek(utIsoAddDays(t, -5), t)
+end sub
+
+sub calLoadWeek(newStart as string, newDay as string)
+    if newStart = m.calWeekStart
+        ' the same window (a Today jump from the
+        ' opening week): only the selection moves —
+        ' Android's load keys on the week start, so
+        ' nothing refetches
+        if m.calDay <> newDay
+            m.calDay = newDay
+            rebuildLines()
+        end if
+        return
+    end if
+    m.calWeekStart = newStart
+    m.calDay = newDay
+    ' the old week's followed set must never merge
+    ' into the new week; the entries themselves stay
+    ' until the new read lands (Android keeps its
+    ' lists across the reload, with the shelf on its
+    ' loading row). The render reads a held snapshot
+    ' of the outgoing week's entries until the swap,
+    ' so the spotlight and ribbon dots never show
+    ' the hybrid merge — a shift fired mid-shift
+    ' keeps the original hold (the live set is
+    ' already a hybrid then)
+    if not m.calWeekLoading then m.calHeldEntries = m.calEntries
+    m.calFollowed = invalid
+    m.calWeekLoading = true
+    fireApi("ccal", "get", "/api/video/calendar?start=" + newStart + "&days=7&scope=watchlist", "")
+    fireApi("cfol", "get", "/api/video/calendar/followed?start=" + newStart + "&days=7", "")
+    fireApi("copt", "get", "/api/video/requests/options", "")
+    rebuildLines()
+end sub
+
+' ------------------------------------------------------------ logos
+
+' the spotlight's TMDB wordmarks: every distinct
+' logoKey in the week is asked for in Android's
+' chunk pattern (utCalLogoBatches); the calls run
+' one at a time (the screen's epoch guard drops a
+' same-tag answer that lands after a newer call was
+' fired) and the answers wait, resolved, in
+' m.calLogos
+sub calPrefetchLogos()
+    cards = utCalTvCards(m.calEntries, m.baseUrl)
+    keys = []
+    seen = {}
+    for each c in cards
+        k = c.logoKey
+        if k <> "" and not seen.DoesExist(k) and not m.calLogos.DoesExist(k) and not m.calLogoAsked.DoesExist(k)
+            seen[k] = true
+            keys.Push(k)
+        end if
+    end for
+    if keys.Count() = 0 then return
+    for each b in utCalLogoBatches(keys)
+        m.calLogoQueue.Push(b)
+        for each k in b.Split(",")
+            m.calLogoAsked[k] = true
+        end for
+    end for
+    calFireLogoBatch()
+end sub
+
+sub calFireLogoBatch()
+    if m.calLogoFlying then return
+    if m.calLogoQueue.Count() = 0 then return
+    items = m.calLogoQueue[0]
+    rest = []
+    for i = 1 to m.calLogoQueue.Count() - 1
+        rest.Push(m.calLogoQueue[i])
+    end for
+    m.calLogoQueue = rest
+    m.calLogoFlying = true
+    ' the batch's keys ride along so its answer can
+    ' un-ask the ones it yields no logo for
+    m.calLogoBatchKeys = items.Split(",")
+    fireApi("clogo", "get", "/api/player/logos?items=" + items, "")
 end sub
 
 sub openCalendarModal(card as object)
@@ -3104,7 +4138,7 @@ sub openCalendarModal(card as object)
     body.Push(utCalStatusLabel(card.acq, card.hasProgress, card.progress, true))
     if card.overview <> "" then body.Push(card.overview)
     stops = []
-    today = todayIso()
+    today = calToday()
     if card.isMovie
         mv = card.mv
         key = utCalRequestKey(true, mv.tmdbId, 0, 0)

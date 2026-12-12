@@ -172,6 +172,8 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the tv calendar shelf card (TvCinemaCalendarCard: 248x142 dp, r 12 dp)
+    (496, 284, 24),
 )
 
 
@@ -235,6 +237,9 @@ def gradients():
     # (black .55 -> transparent)
     gradient([(0, 0), (.28, .72), (.65, .90), (1, .96)], False, out("images", "ui", "grad_deck.png"))
     gradient([(0, .55), (1, 0)], False, out("images", "ui", "grad_vignette.png"))
+    # the tv calendar card's lower-third scrim (TvCinemaCalendarCard:
+    # black .20 at the top, clear at .42, .72 at .72, .92 at the bottom)
+    gradient([(0, .20), (.42, 0), (.72, .72), (1, .92)], False, out("images", "ui", "grad_cal_scrim.png"))
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], True, out("images", "ui", "grad_h_ease.png"))
     # ProfilePicker's focused-tile glow: a radial falloff, white alpha
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55

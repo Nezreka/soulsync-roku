@@ -4823,6 +4823,70 @@ function utCalRequestBody(kind as string, tmdbId as integer, title as string, ye
     return body + "}"
 end function
 
+function utCalDayDots(cards as object) as object
+    ' TvCalDayPill's dot row: per day, the distinct
+    ' status colours of that day's items in first-
+    ' appearance order, at most 3 (the cards arrive in
+    ' the TV sort, so first appearance is the day's
+    ' earliest items first).
+    out = {}
+    for each c in cards
+        lst = []
+        if out.DoesExist(c.dateKey) then lst = out[c.dateKey]
+        if lst.Count() < 3
+            col = utCalStatusColor(c.acq)
+            seen = false
+            for each x in lst
+                if x = col then seen = true
+            end for
+            if not seen then lst.Push(col)
+        end if
+        out[c.dateKey] = lst
+    end for
+    return out
+end function
+
+function utCalLogoBatches(keys as object) as object
+    ' The TV calendar's logo prefetch (TvCinemaCalendar):
+    ' the distinct logoKeys are chunked by 30 and each
+    ' chunk makes one fetchLogos call — and fetchLogos
+    ' itself truncates its items to the first 12
+    ' (PlayerApiClient.fetchLogos: items.take(12)), so a
+    ' chunk contributes at most its first 12 keys.
+    ' Ported as written, cap included. Returns the
+    ' "items" query value of each call, in order.
+    out = []
+    i = 0
+    while i < keys.Count()
+        items = ""
+        j = i
+        while j < keys.Count() and j < i + 12
+            if items <> "" then items = items + ","
+            items = items + keys[j]
+            j = j + 1
+        end while
+        if items <> "" then out.Push(items)
+        i = i + 30
+    end while
+    return out
+end function
+
+function utParseCalLogos(data as dynamic) as object
+    ' fetchLogos' answer: {"logos": {key: url}} — a
+    ' value counts only when it is a non-blank primitive
+    ' (a JSON null or a blank string is no logo).
+    out = {}
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("logos") then return out
+    logos = data.logos
+    if logos = invalid or rkType(logos) <> "roAssociativeArray" then return out
+    for each k in logos
+        v = hmPrimStr(logos[k])
+        if v <> "" then out[k] = v
+    end for
+    return out
+end function
+
 ' ------------------------------------------------------------ make-a-channel (MakeGuideChannelDialog)
 '
 ' TRANSLATION: GuideScreen.kt's MakeGuideChannelDialog
