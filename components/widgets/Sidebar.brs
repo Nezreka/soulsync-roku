@@ -703,7 +703,9 @@ sub activateFocused()
     if m.focusPos < 0 or m.focusPos >= m.focusables.Count() then return
     f = m.focusables[m.focusPos]
     if f.isProfile
+        print "[sheetprobe] sidebar: before profile field set"
         m.top.selectedDestination = { dest: "Profile", id: "", mediaType: "", label: m.profileName }
+        print "[sheetprobe] sidebar: after profile field set"
         return
     end if
     row = m.listRows[f.row]

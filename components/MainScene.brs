@@ -1433,7 +1433,9 @@ sub fireProfileTask(tag as string, op as string, path as string, body as string)
     task.body = body
     task.observeField("outcome", "onProfileTaskState")
     m.pfTasks[tag] = task
+    print "[sheetprobe] fireProfileTask before RUN tag="; tag
     task.control = "RUN"
+    print "[sheetprobe] fireProfileTask after RUN"
 end sub
 
 sub onProfileTaskState(event as object)
@@ -2094,15 +2096,20 @@ sub sheetRowEnd(entry as object)
 end sub
 
 sub focusSheetNode(idx as integer)
+    print "[sheetprobe] focusSheetNode entry idx="; idx
     if m.sheetNodes.count() = 0 then return
     if idx < 0 then idx = 0
     if idx > m.sheetNodes.count() - 1 then idx = m.sheetNodes.count() - 1
     m.sheetIdx = idx
+    print "[sheetprobe] before setFocus"
     m.sheetNodes[idx].node.setFocus(true)
+    print "[sheetprobe] after setFocus"
     styleSheetNodes()
+    print "[sheetprobe] focusSheetNode end"
 end sub
 
 sub onSheetFocus()
+    print "[sheetprobe] onSheetFocus fired"
     ' Focus landed on (or moved between) rows without
     ' focusSheetNode driving — the credential overlay
     ' handing focus back above all: sync the tracked
@@ -2306,7 +2313,9 @@ end sub
 ' ------------------------------------------------------------ the sheet
 
 sub openProfileSheet()
+    print "[sheetprobe] openProfileSheet entry"
     record = vaultLoad()
+    print "[sheetprobe] after vaultLoad"
     if record = invalid then return
     m.sheetServerName = record.server_name
     if m.sheetServerName = "" then m.sheetServerName = "SoulSync"
@@ -2320,8 +2329,11 @@ sub openProfileSheet()
     m.sheetIdx = 0
     m.sheetPanel.color = m.theme.panel_solid
     m.sheetGroup.visible = true
+    print "[sheetprobe] after visible=true, before renderSheet"
     renderSheet()
+    print "[sheetprobe] after renderSheet, before fireProfileTask"
     fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
+    print "[sheetprobe] openProfileSheet end"
     ' No setFocus on the sheet's plain group: the
     ' loading render's focusable node holds focus until
     ' the list lands, and renderSheet moves real focus
@@ -2335,6 +2347,7 @@ sub closeProfileSheet()
 end sub
 
 sub settleSheetList(outcome as string, data as dynamic)
+    print "[sheetprobe] settleSheetList entry outcome="; outcome
     if not m.sheetOpen then return
     if outcome = "success"
         m.sheetProfiles = pfParseSwitchProfiles(data)
@@ -2847,6 +2860,7 @@ end sub
 ' ------------------------------------------------------------ routing
 
 sub onDestinationSelected()
+    print "[sheetprobe] onDestinationSelected entry"
     sel = m.sidebar.selectedDestination
     if sel = invalid or rkType(sel) <> "roAssociativeArray" then return
     dest = ""
