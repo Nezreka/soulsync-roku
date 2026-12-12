@@ -24,6 +24,7 @@ sub runTask()
     m.top.observeField("tuneRequest", port)
     m.catalog = invalid
     m.musicPools = {}
+    guideBitsSelfCheck()
     runGuideBuild()
     while true
         msg = wait(0, port)
@@ -168,4 +169,37 @@ sub runWatchlistBuild()
     m.top.movieTitles = movieTitles
     m.top.showTitles = showTitles
     m.top.done = true
+end sub
+
+' The guide's seeded math runs on native bit ops on the device
+' (utilitylogic.brs); the desktop harness can only test the
+' software path. Compare the two here, once per guide task, and
+' keep the software path if they ever disagree (the schedule
+' must match every other device's).
+sub guideBitsSelfCheck()
+    ok = true
+    for each seed in [0&, 12345&, 4294967295&, 2166136261&, 1831565813&]
+        stN = { a: seed }
+        stS = { a: seed }
+        for k = 0 to 3
+            n = utMbNextNative(stN)
+            m.utSoftBits = true
+            s = utMbNext(stS)
+            m.utSoftBits = invalid
+            if n <> s or stN.a <> stS.a then ok = false
+        end for
+    end for
+    for each w in ["abc", "netflix|2026-12-11|brk|1797026090733", ""]
+        hn = utFnv1a(w)
+        m.utSoftBits = true
+        hs = utFnv1a(w)
+        m.utSoftBits = invalid
+        if hn <> hs then ok = false
+    end for
+    if ok
+        print "[guide] native bit math matches the software path"
+    else
+        print "[guide] native bit math MISMATCH: using the software path"
+        m.utSoftBits = true
+    end if
 end sub
