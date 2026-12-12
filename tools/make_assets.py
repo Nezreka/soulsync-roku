@@ -172,6 +172,10 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # downloads (RemoteDeviceCard / DownloadSheet): waiting art
+    # (40 dp square, r 8), group art (40x56 dp, r 8), the sheet
+    # header art (56 dp square / 46x56 dp video, r 10)
+    (80, 80, 16), (80, 112, 16), (112, 112, 20), (92, 112, 20),
 )
 
 
