@@ -172,6 +172,10 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the watch party screens (TvPartyStart): the title picker's grid
+    # tile (132 dp adaptive cell at the 1920 frame, r 10) and the start
+    # layout's title poster (0.7 of the 0.28-weight column, r 12)
+    (316, 474, 20), (326, 489, 24),
 )
 
 
