@@ -172,6 +172,11 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # pairing (PairingScreen): the profile bubbles' ring discs
+    # (216 dp disc, 1.5 dp and 3.5 dp rings) and the credential
+    # dialog's avatar ring disc (124 dp avatar, 2 dp ring) — true
+    # discs via MaskGroup, the gate's ring-disc mechanism
+    (222, 222, 111), (230, 230, 115), (132, 132, 66),
 )
 
 
@@ -240,6 +245,79 @@ def gradients():
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
     # peak is node opacity on roku, so the png carries the pure ramp)
     radial(out("images", "ui", "grad_radial.png"))
+
+
+def _lerp_rgba(c0, c1, f):
+    return tuple(round(c0[i] + (c1[i] - c0[i]) * f) for i in range(4))
+
+
+def _stops_rgba(stops, t):
+    for (a, ca), (b, cb) in zip(stops, stops[1:]):
+        if a <= t <= b:
+            return _lerp_rgba(ca, cb, 0 if b == a else (t - a) / (b - a))
+    return stops[-1][1]
+
+
+def pairing_assets():
+    # PairingScreen.kt's brushes, baked (roku has no brush engine; the
+    # profile sheet's panel set the precedent). colours are android's
+    # own (feature/pairing PairingScreen.kt + SoulSyncTheme.kt).
+    # the page backdrop: Brush.radialGradient(Accent @ 0.24 ->
+    # 0xFF0B0E18 -> BgPrimary, radius 1350 px on the 1920x1080 frame),
+    # composited over black (the window behind the brush), baked at
+    # half size and stretched by the Poster
+    W, H, R = 960, 540, 1350.0
+    stops = [(0.0, (29, 185, 84, 61)), (0.5, (11, 14, 24, 255)), (1.0, (7, 7, 10, 255))]
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    px = im.load()
+    for y in range(H):
+        for x in range(W):
+            fx, fy = x * 2 + 1, y * 2 + 1
+            d = min(1.0, ((fx - 960) ** 2 + (fy - 540) ** 2) ** 0.5 / R)
+            r, g, b, a = _stops_rgba(stops, d)
+            px[x, y] = (r * a // 255, g * a // 255, b * a // 255, 255)
+    im.save(out("images", "ui", "pairing_bg.png"), optimize=True)
+    # the cards' vertical two-stop fills (alpha in the png)
+    for name, top, bot in (("pairing_card", (20, 26, 43, 245), (11, 15, 26, 245)),
+                           ("pairing_dialog", (20, 25, 42, 250), (12, 16, 27, 250))):
+        im = Image.new("RGBA", (16, 256), (0, 0, 0, 0))
+        px = im.load()
+        for y in range(256):
+            c = _lerp_rgba(top, bot, y / 255.0)
+            for x in range(16):
+                px[x, y] = c
+        im.save(out("images", "ui", name + ".png"), optimize=True)
+    # the fingerprint shield emblem: radial Accent 0.36 -> 0.10
+    n = 136
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    px = im.load()
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            d = min(1.0, ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c)
+            px[x, y] = (29, 185, 84, round(255 * (0.36 + (0.10 - 0.36) * d)))
+    im.save(out("images", "ui", "pairing_shield.png"), optimize=True)
+    # PROFILE_GRADIENTS (PairingScreen.kt): diagonal linear pairs,
+    # baked at the bubble size (216 px) and stretched for the
+    # credential dialog's 124 px mini avatar
+    pairs = (((124, 58, 237), (79, 70, 229)), ((236, 72, 153), (244, 63, 94)),
+             ((6, 182, 212), (37, 99, 235)), ((245, 158, 11), (234, 88, 12)),
+             ((16, 185, 129), (13, 148, 136)), ((139, 92, 246), (236, 72, 153)))
+    for i, (c0, c1) in enumerate(pairs):
+        n = 216
+        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        px = im.load()
+        c = (n - 1) / 2.0
+        for y in range(n):
+            for x in range(n):
+                f = (x + y) / (2.0 * (n - 1))
+                d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+                a = max(0.0, min(1.0, (c + 0.5 - d) / 2.0))
+                px[x, y] = (round(c0[0] + (c1[0] - c0[0]) * f),
+                            round(c0[1] + (c1[1] - c0[1]) * f),
+                            round(c0[2] + (c1[2] - c0[2]) * f), round(255 * a))
+        im.save(out("images", "ui", "pairing_grad_%d.png" % i), optimize=True)
+    print("pairing assets done")
 
 
 def radial(path, n=512):
@@ -685,4 +763,5 @@ if __name__ == "__main__":
         patches()
         masks()
         gradients()
+        pairing_assets()
         sky()

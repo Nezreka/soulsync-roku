@@ -11,11 +11,25 @@
   persistPairedRecord) so the parallel-built RendezvousTask / AdmitTask /
   Vault layer can be rewired in exactly one place per call.
 
+  The design is Android 0.8.5's (PairingScreen.kt at ee39d5e6),
+  translated element by element in PairingScreen.brs: the radial
+  backdrop, the logo + Pair/Verify/Profile step pills, the gradient
+  cards, the code tiles, the fingerprint tiles, the gradient profile
+  bubbles and the credential dialog. This XML carries only the
+  backdrop, the state groups and the two MiniKeyboards; every other
+  node is built by the screen's builders so sizes and text are
+  measured, never estimated.
+
   SceneGraph limits vs the Compose original (flagged, not hidden):
-  no rounded corners or 1px card borders (approximated with layered
-  rectangles), no Material icons (accent bar / glyph labels stand in),
-  no monospace font or letter-spacing for the fingerprint, and the
-  on-screen keyboard uses Roku's MiniKeyboard chrome.
+  no monospace font or letter-spacing is bundled, so the code /
+  fingerprint tiles draw in Roboto at Android's sizes; the text fields are Roku's
+  MiniKeyboard widget (its own chrome) where Android draws an
+  OutlinedTextField over a system IME; and Roku's MiniKeyboard is an
+  in-layout widget roughly two thirds of the frame tall where
+  Android's IME is an overlay, so the code step keeps the port's
+  side-by-side card interior and a compact header row, and the
+  credential prompt keeps the port's wide panel — Android's elements,
+  order and styling inside both.
 -->
 <component name="PairingScreen" extends="Group">
   <interface>
@@ -24,135 +38,32 @@
     <function name="applyPairingLink" />
   </interface>
   <children>
-    <Rectangle width="1920" height="1080" color="0x07070AFF" />
+    <Poster id="bgPoster" width="1920" height="1080"
+            uri="pkg:/images/ui/pairing_bg.png" loadDisplayMode="scaleToFill" />
 
-    <!-- Header: logo + tagline + optional notice (warning color) -->
-    <Poster id="logo" translation="[916,12]" width="88" height="96"
-            uri="pkg:/images/logo_mark.png" loadDisplayMode="scaleToFit" />
-    <Label id="tagline" text="Direct, private music streaming from your server"
-           translation="[360,110]" width="1200" height="40" horizAlign="center"
-           color="0xB3B3B3FF" font="font:MediumSystemFont" />
-    <Label id="noticeLabel" translation="[360,148]" width="1200" height="36"
-           horizAlign="center" color="0xFBBF24FF" font="font:SmallSystemFont"
-           visible="false" />
+    <!-- Header variants (built in .brs): a compact row over the code
+         card; the stacked logo + steps over the other steps -->
+    <Group id="headerRow" />
+    <Group id="headerStack" visible="false" />
 
     <!-- ============ State: code entry ============ -->
     <Group id="codeGroup">
-      <Rectangle translation="[158,186]" width="1604" height="834" color="0xFFFFFF1F" />
-      <Rectangle translation="[160,188]" width="1600" height="830" color="0x14141CFF" />
-      <Label text="Pair with your SoulSync server"
-             translation="[224,240]" width="820" height="56"
-             color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-      <Label text="Open SoulSync Settings -> Remote Connect and enter the 16-character pairing code."
-             translation="[224,308]" width="820" height="130" wrap="true"
-             color="0xB3B3B3FF" font="font:MediumSystemFont" />
-      <Label id="localFoundLabel" translation="[224,458]" width="820" height="72" wrap="true"
-             color="0x1ED760FF" font="font:SmallSystemFont"
-             visible="false" />
-      <Label id="codeError" translation="[224,542]" width="820" height="160" wrap="true"
-             color="0xEF4444FF" font="font:SmallSystemFont" visible="false" />
       <MiniKeyboard id="codeKeyboard" translation="[1120,216]" showTextEditBox="true" />
-      <Group id="continueBtn" translation="[1120,920]">
-        <Rectangle id="continueBtnBg" width="576" height="72" color="0x1A1A24FF" />
-        <Label id="continueBtnLabel" text="Continue" width="576" height="72"
-               horizAlign="center" vertAlign="center"
-               color="0x9AA0AAFF" font="font:MediumBoldSystemFont" />
-        <BusySpinner id="continueSpinner" translation="[264,8]" visible="false" />
-      </Group>
     </Group>
 
-    <!-- ============ State: fingerprint verify ============ -->
-    <Group id="fingerprintGroup" visible="false">
-      <Rectangle translation="[458,250]" width="1004" height="684" color="0xFFFFFF1F" />
-      <Rectangle translation="[460,252]" width="1000" height="680" color="0x14141CFF" />
-      <Label text="✓" translation="[460,282]" width="1000" height="72"
-             horizAlign="center" color="0x1DB954FF" font="font:LargeBoldSystemFont" />
-      <Label text="Verify server fingerprint"
-             translation="[460,362]" width="1000" height="56" horizAlign="center"
-             color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-      <Label id="fpServerName" translation="[460,422]" width="1000" height="44"
-             horizAlign="center" color="0xF4F5F7FF" font="font:MediumSystemFont"
-             visible="false" />
-      <Label text="Confirm this code matches the fingerprint shown in SoulSync Settings:"
-             translation="[516,474]" width="888" height="84" wrap="true"
-             horizAlign="center" color="0xB3B3B3FF" font="font:MediumSystemFont" />
-      <Rectangle translation="[596,574]" width="728" height="104" color="0x07070AFF" />
-      <Label id="fpValue" translation="[596,574]" width="728" height="104"
-             horizAlign="center" vertAlign="center"
-             color="0x1ED760FF" font="font:LargeBoldSystemFont" />
-      <Label id="fpError" translation="[516,690]" width="888" height="108" wrap="true"
-             horizAlign="center" color="0xEF4444FF" font="font:SmallSystemFont"
-             visible="false" />
-      <Group id="doesntBtn" translation="[516,812]">
-        <Rectangle id="doesntBtnBg" width="428" height="80" color="0x14141CFF" />
-        <Label id="doesntBtnLabel" text="Doesn't match" width="428" height="80"
-               horizAlign="center" vertAlign="center"
-               color="0xB3B3B3FF" font="font:MediumBoldSystemFont" />
-      </Group>
-      <Group id="matchesBtn" translation="[976,812]">
-        <Rectangle id="matchesBtnBg" width="428" height="80" color="0x1DB954FF" />
-        <Label id="matchesBtnLabel" text="Matches" width="428" height="80"
-               horizAlign="center" vertAlign="center"
-               color="0x04140AFF" font="font:MediumBoldSystemFont" />
-        <BusySpinner id="matchesSpinner" translation="[182,8]" visible="false" />
-      </Group>
-    </Group>
+    <!-- ============ State: fingerprint verify (built in .brs) ============ -->
+    <Group id="fingerprintGroup" visible="false" />
 
-    <!-- ============ State: profile pick ============ -->
-    <Group id="profileGroup" visible="false">
-      <Rectangle translation="[458,250]" width="1004" height="684" color="0xFFFFFF1F" />
-      <Rectangle translation="[460,252]" width="1000" height="680" color="0x14141CFF" />
-      <Label text="Choose your profile"
-             translation="[516,292]" width="888" height="56"
-             color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-      <Label text="Profiles permitted for music apps on this server:"
-             translation="[516,358]" width="888" height="44"
-             color="0xB3B3B3FF" font="font:MediumSystemFont" />
-      <Label id="profileError" translation="[516,410]" width="888" height="42"
-             color="0xEF4444FF" font="font:MediumSystemFont" visible="false" />
-      <Group id="profileRows" translation="[516,466]" />
-      <Label id="profileEmpty" text="No profiles are available for this device yet."
-             translation="[516,466]" width="888" height="88" wrap="true"
-             color="0xB3B3B3FF" font="font:MediumSystemFont" visible="false" />
-      <Group id="profileEmptyBtn" translation="[516,586]" visible="false">
-        <Rectangle id="profileEmptyBtnBg" width="428" height="80" color="0x1DB954FF" />
-        <Label id="profileEmptyBtnLabel" text="OK" width="428" height="80"
-               horizAlign="center" vertAlign="center"
-               color="0x04140AFF" font="font:MediumBoldSystemFont" />
-      </Group>
-      <BusySpinner id="profileSpinner" translation="[928,560]" visible="false" />
-    </Group>
+    <!-- ============ State: profile pick (built in .brs) ============ -->
+    <Group id="profileGroup" visible="false" />
 
     <!-- ============ Overlay: profile credential prompt ============ -->
     <Group id="credGroup" visible="false">
-      <Rectangle width="1920" height="1080" color="0x07070ACC" />
-      <Rectangle translation="[258,134]" width="1404" height="844" color="0xFFFFFF1F" />
-      <Rectangle translation="[260,136]" width="1400" height="840" color="0x1E1E2EFF" />
-      <Label id="credTitle" translation="[320,188]" width="680" height="56" wrap="true"
-             color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
-      <Label id="credCaption" translation="[320,260]" width="680" height="80" wrap="true"
-             color="0x9AA0AAFF" font="font:SmallSystemFont" />
-      <Label id="credError" translation="[320,360]" width="680" height="84" wrap="true"
-             color="0xEF4444FF" font="font:MediumSystemFont" visible="false" />
       <MiniKeyboard id="credKeyboard" translation="[1040,168]" showTextEditBox="true" />
-      <Group id="cancelBtn" translation="[1040,880]">
-        <Rectangle id="cancelBtnBg" width="276" height="72" color="0x2A2A3CFF" />
-        <Label id="cancelBtnLabel" text="Cancel" width="276" height="72"
-               horizAlign="center" vertAlign="center"
-               color="0xB3B3B3FF" font="font:MediumBoldSystemFont" />
-      </Group>
-      <Group id="unlockBtn" translation="[1340,880]">
-        <Rectangle id="unlockBtnBg" width="276" height="72" color="0x1DB954FF" />
-        <Label id="unlockBtnLabel" text="Unlock" width="276" height="72"
-               horizAlign="center" vertAlign="center"
-               color="0x04140AFF" font="font:MediumBoldSystemFont" />
-      </Group>
     </Group>
 
     <!-- ============ State: paired (spinner until MainScene swaps) ============ -->
-    <Group id="pairedGroup" visible="false">
-      <BusySpinner id="pairedSpinner" translation="[912,492]" />
-    </Group>
+    <Group id="pairedGroup" visible="false" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/screens/PairingScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -168,4 +79,7 @@
   <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
 </component>

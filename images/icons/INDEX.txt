@@ -113,6 +113,7 @@ theaters
 tune
 tv
 undo
+verified_user
 vertical_align_top
 video_library
 videocam
