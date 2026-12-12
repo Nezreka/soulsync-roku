@@ -167,8 +167,9 @@ MASKS = (
     # (46x68 dp, r 7)
     (264, 392, 22), (92, 136, 14),
     # the guide (GuideScreen): channel mosaic tile (36 dp, r 7) and the
-    # preview panel's backdrop art (full panel, r 14)
-    (72, 72, 14), (1864, 296, 28),
+    # preview panel's backdrop art (full panel, r 14) at both rail
+    # gutters (the panel spans the gutter-shifted content width)
+    (72, 72, 14), (1864, 296, 28), (1728, 296, 28),
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),

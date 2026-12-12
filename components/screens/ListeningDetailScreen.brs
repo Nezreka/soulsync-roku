@@ -1740,44 +1740,32 @@ end sub
 ' label is MEASURED (uiTextWidth) — the old pill row
 ' estimated widths from the character count and wrapped
 ' at a fixed edge, which is what cut the buttons off.
-' A def: { icon, label, primary, active, alwaysLabel,
-' kind } — kind "textbtn" is Android's TvStartOverButton
-' (a text pill, no icon, no growth).
+' A def: { icon, label, primary, active, alwaysLabel }.
+' Start over is one of these, NOT a special component:
+' Android's TvStartOverButton IS a TvHeroButton
+' (ResumeControls.kt) — the replay-icon circle, its
+' label showing on focus like every other hero button.
 
 function ytFillButtons(g as object, defs as object) as object
     nodes = []
     for each def in defs
-        if def.DoesExist("kind") and def.kind = "textbtn"
-            w = uiTextWidth(def.label, 15, "bold") + 52
-            btn = uiGroup(0, 9)
-            bg = uiRound(0, 0, w, 50, 25, "0xFFFFFF1A")
-            btn.appendChild(bg)
-            ring = uiRing(0, 0, w, 50, 25, 2, "0xFFFFFF24")
-            ring.visible = false
-            btn.appendChild(ring)
-            lab = uiLabel(def.label, 0, 0, w, 50, 15, "bold", "0xFFFFFFFF", "center")
-            btn.appendChild(lab)
-            g.appendChild(btn)
-            nodes.Push({ kind: "textbtn", group: btn, bg: bg, ring: ring, label: lab, def: def, x: 0, wRest: w, wLabel: w })
-        else
-            btn = uiGroup(0, 0)
-            bg = uiRound(0, 0, 68, 68, 32, "0xFFFFFF1F")
-            btn.appendChild(bg)
-            ringEdge = uiRing(0, 0, 68, 68, 32, 2, m.theme.accent_light)
-            ringEdge.visible = false
-            btn.appendChild(ringEdge)
-            ring = uiRing(0, 0, 68, 68, 32, 5, m.theme.accent_light)
-            ring.visible = false
-            btn.appendChild(ring)
-            icon = uiIcon(def.icon, 17, 17, 34, "0xFFFFFFFF")
-            btn.appendChild(icon)
-            lab = uiLabel(def.label, 61, 0, 300, 68, 12, "bold", "0xFFFFFFFF", "left")
-            btn.appendChild(lab)
-            btn.scaleRotateCenter = [34, 34]
-            g.appendChild(btn)
-            wLabel = 84 + uiTextWidth(def.label, 12, "bold")
-            nodes.Push({ kind: "hbtn", group: btn, bg: bg, ring: ring, ringEdge: ringEdge, icon: icon, label: lab, def: def, x: 0, wRest: 68, wLabel: wLabel })
-        end if
+        btn = uiGroup(0, 0)
+        bg = uiRound(0, 0, 68, 68, 32, "0xFFFFFF1F")
+        btn.appendChild(bg)
+        ringEdge = uiRing(0, 0, 68, 68, 32, 2, m.theme.accent_light)
+        ringEdge.visible = false
+        btn.appendChild(ringEdge)
+        ring = uiRing(0, 0, 68, 68, 32, 5, m.theme.accent_light)
+        ring.visible = false
+        btn.appendChild(ring)
+        icon = uiIcon(def.icon, 17, 17, 34, "0xFFFFFFFF")
+        btn.appendChild(icon)
+        lab = uiLabel(def.label, 61, 0, 300, 68, 12, "bold", "0xFFFFFFFF", "left")
+        btn.appendChild(lab)
+        btn.scaleRotateCenter = [34, 34]
+        g.appendChild(btn)
+        wLabel = 84 + uiTextWidth(def.label, 12, "bold")
+        nodes.Push({ kind: "hbtn", group: btn, bg: bg, ring: ring, ringEdge: ringEdge, icon: icon, label: lab, def: def, x: 0, wRest: 68, wLabel: wLabel })
     end for
     return nodes
 end function
@@ -1792,46 +1780,39 @@ sub ytLayoutButtons(nodes as object, focusIdx as integer, zoneActive as boolean)
         nd = nodes[ni]
         def = nd.def
         focused = zoneActive and ni = focusIdx
-        if nd.kind = "textbtn"
-            nd.group.translation = [x, 9]
-            nd.ring.visible = focused
-            nd.x = x
-            x = x + nd.wRest + 20
+        labelled = def.alwaysLabel or def.primary or focused
+        w = nd.wRest
+        if labelled then w = nd.wLabel
+        nd.group.translation = [x, 0]
+        nd.group.scaleRotateCenter = [w / 2, 34]
+        if focused then nd.group.scale = [1.08, 1.08] else nd.group.scale = [1.0, 1.0]
+        nd.bg.width = w
+        nd.ring.width = w
+        nd.ring.visible = focused
+        nd.ringEdge.width = w
+        uiTint(nd.ringEdge, thAlpha(m.theme.accent_light, "8C"))
+        nd.ringEdge.visible = (def.primary and not focused)
+        nd.label.visible = labelled
+        nd.label.width = w - 70
+        if focused
+            uiTint(nd.bg, "0xFFFFFFFF")
+            uiTint(nd.icon, m.theme.ink)
+            nd.label.color = m.theme.ink
+        else if def.primary
+            uiTint(nd.bg, m.theme.accent)
+            uiTint(nd.icon, "0xFFFFFFFF")
+            nd.label.color = "0xFFFFFFFF"
+        else if def.active
+            uiTint(nd.bg, thAlpha(m.theme.accent, "52"))
+            uiTint(nd.icon, m.theme.accent_light)
+            nd.label.color = m.theme.accent_light
         else
-            labelled = def.alwaysLabel or def.primary or focused
-            w = nd.wRest
-            if labelled then w = nd.wLabel
-            nd.group.translation = [x, 0]
-            nd.group.scaleRotateCenter = [w / 2, 34]
-            if focused then nd.group.scale = [1.08, 1.08] else nd.group.scale = [1.0, 1.0]
-            nd.bg.width = w
-            nd.ring.width = w
-            nd.ring.visible = focused
-            nd.ringEdge.width = w
-            uiTint(nd.ringEdge, thAlpha(m.theme.accent_light, "8C"))
-            nd.ringEdge.visible = (def.primary and not focused)
-            nd.label.visible = labelled
-            nd.label.width = w - 70
-            if focused
-                uiTint(nd.bg, "0xFFFFFFFF")
-                uiTint(nd.icon, m.theme.ink)
-                nd.label.color = m.theme.ink
-            else if def.primary
-                uiTint(nd.bg, m.theme.accent)
-                uiTint(nd.icon, "0xFFFFFFFF")
-                nd.label.color = "0xFFFFFFFF"
-            else if def.active
-                uiTint(nd.bg, thAlpha(m.theme.accent, "52"))
-                uiTint(nd.icon, m.theme.accent_light)
-                nd.label.color = m.theme.accent_light
-            else
-                uiTint(nd.bg, "0xFFFFFF1F")
-                uiTint(nd.icon, "0xFFFFFFFF")
-                nd.label.color = "0xFFFFFFFF"
-            end if
-            nd.x = x
-            x = x + w + 20
+            uiTint(nd.bg, "0xFFFFFF1F")
+            uiTint(nd.icon, "0xFFFFFFFF")
+            nd.label.color = "0xFFFFFFFF"
         end if
+        nd.x = x
+        x = x + w + 20
     end for
 end sub
 
@@ -1896,9 +1877,16 @@ function buildYtChannelHero(title as string, top as integer) as integer
     end if
     ' TvHeroTitleText: 30sp ExtraBold on a 40sp line,
     ' two lines; the row is as tall as the title needs
-    ' (the avatar's 128 floor)
+    ' (the avatar's 128 floor). The line estimate runs
+    ' against 1100, not the label's 1250 width: a title
+    ' whose words wrap early (a long word crossing the
+    ' edge) takes two lines at widths the raw measure
+    ' calls one, and the meta row below must still
+    ' clear the second line — the headroom costs a
+    ' slightly lower meta row on borderline titles,
+    ' never an overlap
     titleW = uiTextWidth(title, 30, "black")
-    lines = int(titleW / 1250) + 1
+    lines = int(titleW / 1100) + 1
     if lines > 2 then lines = 2
     rowH = 128
     if lines * 80 > rowH then rowH = lines * 80
@@ -1956,7 +1944,7 @@ function buildYtChannelHero(title as string, top as integer) as integer
         defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
         if resumeMs > 0&
             m.actions.Push({ id: "startover", label: "Start over", primary: false })
-            defs.Push({ icon: "", label: "Start over", primary: false, active: false, alwaysLabel: true, kind: "textbtn" })
+            defs.Push({ icon: "replay", label: "Start over", primary: false, active: false, alwaysLabel: false })
         end if
     end if
     allW = ytAllWatched()
@@ -2043,7 +2031,7 @@ function buildYtSeasonHero(title as string, top as integer) as integer
         defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
         if resumeMs > 0&
             m.actions.Push({ id: "startovervideo", label: "Start over", primary: false })
-            defs.Push({ icon: "", label: "Start over", primary: false, active: false, alwaysLabel: true, kind: "textbtn" })
+            defs.Push({ icon: "replay", label: "Start over", primary: false, active: false, alwaysLabel: false })
         end if
     else
         res = ytReqResultFor(v, ep)
@@ -2269,14 +2257,15 @@ end function
 
 ' the strip card's TvEpisodeState for one episode: the
 ' vd state machine over a mapped record (airDate from
-' the video's publishedAt; an undated, unowned video
-' reads MISSING, Android's undatedIsMissing)
+' the video's publishedAt), through vdYtEpisodeState —
+' an undated, unowned video reads MISSING, Android's
+' undatedIsMissing (never "Not aired yet")
 function ytEpisodeState(ep as object) as string
     airDate = ""
     v = videoByIntId(ep.intId)
     if v <> invalid then airDate = v.publishedAt
     mapped = { owned: ep.owned, wanted: ep.wanted, airDate: airDate }
-    return vdEpisodeState(mapped, ytTodayKey())
+    return vdYtEpisodeState(mapped, ytTodayKey())
 end function
 
 ' one years-shelf card (TvSeasonsShelf's season card):
@@ -2286,7 +2275,10 @@ end function
 ' video count centered under it
 function buildSeasonCard(s as object) as object
     g = uiGroup(0, 0)
-    g.scaleRotateCenter = [118, 177]
+    ' the focus scale rides the whole column (poster +
+    ' the two labels under it, 417 tall), so the pivot
+    ' is the column's centre, not the poster's
+    g.scaleRotateCenter = [118, 208.5]
     g.appendChild(uiRound(0, 0, 236, 354, 20, m.theme.panel2))
     uri = ytSeasonPoster(s)
     if uri <> ""
@@ -2392,10 +2384,24 @@ function buildStripCard(ep as object) as object
     end if
     if ep.progress >= 0 and not ep.watched
         ' CardProgressBar: full width, ~3dp, riding the
-        ' still's bottom edge
-        g.appendChild(uiRect(0, 228, 416, 6, "0xFFFFFF2E"))
+        ' still's bottom edge. The bar rides INSIDE the
+        ' card's r20 mask (hand-built MaskGroup, the
+        ' gdMosaicTile idiom: 2/3 maskSize, 0.99 opacity)
+        ' — as bare rects its square ends poked past the
+        ' still's rounded bottom corners
         fillW = int(416 * ep.progress)
-        if fillW > 0 then g.appendChild(uiRect(0, 228, fillW, 6, m.theme.accent))
+        if uiHasMask(416, 234, 20)
+            barG = CreateObject("roSGNode", "MaskGroup")
+            barG.maskUri = "pkg:/images/ui/mask_416x234_r20.png"
+            barG.maskSize = [277, 156]
+            barG.opacity = 0.99
+            barG.appendChild(uiRect(0, 228, 416, 6, "0xFFFFFF2E"))
+            if fillW > 0 then barG.appendChild(uiRect(0, 228, fillW, 6, m.theme.accent))
+            g.appendChild(barG)
+        else
+            g.appendChild(uiRect(0, 228, 416, 6, "0xFFFFFF2E"))
+            if fillW > 0 then g.appendChild(uiRect(0, 228, fillW, 6, m.theme.accent))
+        end if
     end if
     ring = uiRing(0, 0, 416, 234, 20, 5, "0xFFFFFFFF")
     ring.visible = false
@@ -3418,7 +3424,10 @@ sub buildYtAskPanel()
     m.ytOverlayInner.appendChild(panel)
     panel.appendChild(uiLabel(a.words.title, 40, 36, 800, 48, 20, "black", "0xFFFFFFFF", "left"))
     panel.appendChild(uiParagraph(a.name + ": " + a.words.body, 40, 96, 800, 15, 23, 3, "regular", "0xFFFFFFE0"))
-    btnGroup = uiGroup(40, 220)
+    ' the buttons sit below the body's full 3 lines
+    ' (96 + 3 x 46 = 234): at 220 a long channel name's
+    ' third line ran under them
+    btnGroup = uiGroup(40, 252)
     panel.appendChild(btnGroup)
     defs = [
         { icon: "check", label: a.words.label, primary: false, active: false, alwaysLabel: true },

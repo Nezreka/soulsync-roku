@@ -673,6 +673,19 @@ function vdEpisodeState(ep as object, todayKey as integer) as string
     return "MISSING"
 end function
 
+' The YouTube channel page's episode state (TvShowSeasonView's
+' undatedIsMissing, which TvYoutubeChannelDetail passes true):
+' same state machine, but an UNDATED video that reads UPCOMING
+' is MISSING — a YouTube video with no publish date is not
+' "not aired yet". A dated future video stays UPCOMING. The
+' TV-show path above keeps its own semantics; this wrapper is
+' the yt path only.
+function vdYtEpisodeState(ep as object, todayKey as integer) as string
+    state = vdEpisodeState(ep, todayKey)
+    if state = "UPCOMING" and vdParseIsoDate(ep.airDate) = invalid then return "MISSING"
+    return state
+end function
+
 ' prettyEpisodeDay: "2026-11-22" reads "Nov 22, 2026".
 function vdPrettyDay(raw as string) as string
     dt = vdParseIsoDate(raw)

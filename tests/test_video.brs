@@ -303,6 +303,15 @@ sub tvTestSeasons()
     nodate = tvEp(5, 5, { owned: false })
     tvEq("no date is upcoming", vdEpisodeState(nodate, today), "UPCOMING")
     tvEq("no date tag", vdEpisodeStateTag(nodate, today), "Not aired yet")
+    ' the yt path (vdYtEpisodeState, Android's undatedIsMissing):
+    ' undated + unowned is MISSING there, never UPCOMING, while
+    ' the TV semantics above stay untouched
+    tvEq("yt no date is missing", vdYtEpisodeState(nodate, today), "MISSING")
+    tvEq("yt bad date is missing", vdYtEpisodeState(tvEp(7, 7, { owned: false, airDate: "2026-13-40" }), today), "MISSING")
+    tvEq("yt future date stays upcoming", vdYtEpisodeState(future, today), "UPCOMING")
+    tvEq("yt past date missing", vdYtEpisodeState(past, today), "MISSING")
+    tvEq("yt owned", vdYtEpisodeState(owned, today), "OWNED")
+    tvEq("yt owned no date", vdYtEpisodeState(tvEp(8, 8, {}), today), "OWNED")
     preview = tvEp(6, 6, { owned: false, airDate: "2026-11-01", wanted: "preview" })
     tvEq("preview has no tag", vdEpisodeStateTag(preview, today), "")
     tvEq("bad date no pretty", vdPrettyDay("2026-13-40"), "")

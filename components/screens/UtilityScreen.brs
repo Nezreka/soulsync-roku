@@ -252,10 +252,12 @@ sub resetUtilityState()
     m.guideQuery = ""
     m.gdChrome = false
     m.gdBuilt = false
-    ' the rail gutter (utGuideGutter): the shell boots
-    ' with the rail shown, so the guide starts padded;
-    ' onRailHiddenChanged keeps it in step
-    m.gdGutter = utGuideGutter(false)
+    ' the rail gutter (utGuideGutter), derived from
+    ' the screen's CURRENT railHidden field — a reset
+    ' can land while the rail is hidden, and no
+    ' corrective event follows; onRailHiddenChanged
+    ' keeps it in step from there
+    m.gdGutter = utGuideGutter(m.top.railHidden)
     if m.gdContentGroup <> invalid then m.gdContentGroup.translation = [m.gdGutter, 0]
     m.gdFocusables = []
     m.gdChromeF = []
@@ -2179,8 +2181,13 @@ sub gdBuildHead(result as object)
     if settled then countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
     cnt = uiLabel(countText, 32, 78, 900, 30, 11, "medium", th.text_secondary, "left")
     m.gdHeadGroup.appendChild(cnt)
-    ' the right cluster is laid out from the right
-    ' edge (x = 1888) leftwards: toggle, Make, Filter
+    ' the right cluster is laid out from the visible
+    ' frame's right edge leftwards: toggle, Make,
+    ' Filter. The head group rides inside gdContent-
+    ' Group (shifted by the rail gutter), so the
+    ' content-space right edge is 1888 minus the
+    ' gutter — laying out to 1888 in content coords
+    ' pushed the toggle half off the TV
     filterText = "Filter"
     if m.guideQuery <> "" then filterText = "Filter: " + m.guideQuery
     filterW = uiTextWidth(filterText, 11, "bold") + 48
@@ -2189,7 +2196,7 @@ sub gdBuildHead(result as object)
     gridSegW = 12 + 28 + 8 + uiTextWidth("Grid", 11, "bold") + 16
     onSegW = 12 + 28 + 8 + uiTextWidth("On now", 11, "bold") + 16
     toggleW = 12 + gridSegW + onSegW
-    toggleX = 1888 - toggleW
+    toggleX = 1888 - m.gdGutter - toggleW
     makeX = toggleX - 16 - makeW
     filterX = makeX - 16 - filterW
     ' Filter pill (TV search: opens the filter keyboard)
@@ -2295,7 +2302,7 @@ sub gdBuildBrowse(y as integer)
         end if
         bx = bx + w + 16
     end for
-    clk = uiLabel(gdClockText(), 1400, y, 488, 40, 11, "bold", th.accent_light, "right")
+    clk = uiLabel(gdClockText(), 1400 - m.gdGutter, y, 488, 40, 11, "bold", th.accent_light, "right")
     m.gdBrowseGroup.appendChild(clk)
     m.gdClockLabel = clk
 end sub
@@ -2687,12 +2694,17 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     ' gdPaintFocus. The shell scales and holds the
     ' mosaic's MaskGroup, so it rides at 0.99 (the
     ' device rule for scaled groups holding a MaskGroup)
-    shell = gdShell(m.gdColumnGroup, 32, cardY, 1856, 144, 24, 6)
-    shell.group.scaleRotateCenter = [928, 72]
+    ' the card spans the gutter-shifted content width
+    ' (32px margins off the visible frame): the full-
+    ' frame 1856 pushed its right edge — and the play
+    ' stop — off the TV while the rail gutter applied
+    cardW = 1856 - m.gdGutter
+    shell = gdShell(m.gdColumnGroup, 32, cardY, cardW, 144, 24, 6)
+    shell.group.scaleRotateCenter = [cardW / 2, 72]
     shell.group.opacity = 0.99
-    fill = uiRound(0, 0, 1856, 144, 24, th.card)
+    fill = uiRound(0, 0, cardW, 144, 24, th.card)
     shell.group.insertChild(fill, 0)
-    border = uiRing(0, 0, 1856, 144, 24, 2, th.line)
+    border = uiRing(0, 0, cardW, 144, 24, 2, th.line)
     shell.group.insertChild(border, 1)
     content = uiGroup(0, 0)
     content.appendChild(gdMosaicTile(ch, 24, 24))
@@ -2713,28 +2725,28 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     track = invalid
     bar = invalid
     if cur <> invalid
-        track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+        track = uiRect(24, 120, cardW - 48, 5, "0xFFFFFF14")
         shell.group.appendChild(track)
         frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-        barW = int(frac * 1808 + 0.5)
+        barW = int(frac * (cardW - 48) + 0.5)
         if barW < 0 then barW = 0
-        if barW > 1808 then barW = 1808
+        if barW > cardW - 48 then barW = cardW - 48
         bar = uiRect(24, 120, barW, 5, th.accent)
         shell.group.appendChild(bar)
     end if
-    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, 1856, 144, { ch: ch, prog: disp })
+    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, cardW, 144, { ch: ch, prog: disp })
     cardDesc = m.gdFocusables[m.gdFocusables.Count() - 1]
     ' the tick rolls this card over in place when its
     ' current programme ends (gdTickOnNowCard): title,
     ' Next line, bar and the pick payload all follow
     ' the live clock, like Android's On-now derivation
     m.gdOnNowCards.Push({ ch: ch, desc: cardDesc, content: content, titleLbl: titleLbl, nextLbl: nextLbl, track: track, bar: bar, prog: cur })
-    pShell = gdShell(shell.group, 1760, 36, 72, 72, 36, 3)
+    pShell = gdShell(shell.group, cardW - 96, 36, 72, 72, 36, 3)
     pFill = uiRound(0, 0, 72, 72, 36, "0xFFFFFF14")
     pShell.group.insertChild(pFill, 0)
     pIcon = uiIcon("play_arrow", 18, 18, 36, th.accent_light)
     pShell.group.insertChild(pIcon, 1)
-    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 1792, cardY + 36, 72, 72, ch)
+    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 32 + cardW - 96, cardY + 36, 72, 72, ch)
 end sub
 
 ' ------------------------------------------------ the preview panel
@@ -2753,16 +2765,21 @@ function gdBuildPanel() as integer
     th = m.theme
     ch = m.gdPick.ch
     prog = m.gdPick.prog
+    ' the panel spans the gutter-shifted content width
+    ' (28px margins off the visible frame): the full-
+    ' frame 1864 bled its right corner, ring and art
+    ' 108px off the TV while the rail gutter applied
+    panelW = 1864 - m.gdGutter
     panel = uiGroup(28, 189)
     m.gdPanelGroup.appendChild(panel)
-    panel.appendChild(uiRound(0, 0, 1864, 296, 28, th.card_raised))
+    panel.appendChild(uiRound(0, 0, panelW, 296, 28, th.card_raised))
     if prog.artworkUrl <> ""
-        art = uiArt(prog.artworkUrl, 0, 0, 1864, 296, 28, "")
+        art = uiArt(prog.artworkUrl, 0, 0, panelW, 296, 28, "")
         panel.appendChild(art.group)
-        panel.appendChild(uiRect(0, 0, 1864, 296, thAlpha(th.bg, "59")))
-        panel.appendChild(uiGradient("grad_spot_h", 0, 0, 1864, 296, th.bg))
+        panel.appendChild(uiRect(0, 0, panelW, 296, thAlpha(th.bg, "59")))
+        panel.appendChild(uiGradient("grad_spot_h", 0, 0, panelW, 296, th.bg))
     end if
-    panel.appendChild(uiRing(0, 0, 1864, 296, 28, 2, thAlpha(th.accent, "73")))
+    panel.appendChild(uiRing(0, 0, panelW, 296, 28, 2, thAlpha(th.accent, "73")))
     ns = nowSec()
     isLive = ns >= prog.startSec and ns < prog.endSec
     eyebrowText = ""
@@ -2770,10 +2787,10 @@ function gdBuildPanel() as integer
     eyebrowText = eyebrowText + "CH " + iplIntStr(ch.number) + " " + ch.name + " · " + fmtClockSec(prog.startSec) + "–" + fmtClockSec(prog.endSec)
     eb = uiLabel(eyebrowText, 28, 28, 1500, 26, 10, "extrabold", th.accent_light, "left")
     panel.appendChild(eb)
-    ttl = gdTextLabel(prog.title, 28, 60, 1700, 40, 17, "extrabold", th.text_primary)
+    ttl = gdTextLabel(prog.title, 28, 60, panelW - 56, 40, 17, "extrabold", th.text_primary)
     panel.appendChild(ttl)
     if prog.subtitle <> ""
-        subLbl = gdTextLabel(prog.subtitle, 28, 108, 1700, 32, 12, "medium", th.text_soft)
+        subLbl = gdTextLabel(prog.subtitle, 28, 108, panelW - 56, 32, 12, "medium", th.text_soft)
         panel.appendChild(subLbl)
     end if
     tuneLabel = "Play now"
@@ -2799,12 +2816,12 @@ function gdBuildPanel() as integer
         dShell.group.insertChild(dLbl, 2)
         gdReg(m.gdChromeF, dShell, "pv:details", "pvDetails", "chrome", 28 + dX, 389, dW, 68, invalid)
     end if
-    cShell = gdShell(panel, 1776, 28, 60, 60, 30, 3)
+    cShell = gdShell(panel, panelW - 88, 28, 60, 60, 30, 3)
     cFill = uiRound(0, 0, 60, 60, 30, "0x00000066")
     cShell.group.insertChild(cFill, 0)
     cIcon = uiIcon("close", 15, 15, 30, "0xFFFFFFFF")
     cShell.group.insertChild(cIcon, 1)
-    gdReg(m.gdChromeF, cShell, "pv:close", "pvClose", "chrome", 1804, 217, 60, 60, invalid)
+    gdReg(m.gdChromeF, cShell, "pv:close", "pvClose", "chrome", 28 + panelW - 88, 217, 60, 60, invalid)
     return 308
 end function
 
@@ -2907,12 +2924,13 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
     else if cur <> invalid and oc.prog <> invalid
         if cur.startSec = oc.prog.startSec and cur.endSec = oc.prog.endSec then same = true
     end if
+    trackW = oc.desc.w - 48
     if same
         if cur <> invalid and oc.bar <> invalid
             frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-            barW = int(frac * 1808 + 0.5)
+            barW = int(frac * trackW + 0.5)
             if barW < 0 then barW = 0
-            if barW > 1808 then barW = 1808
+            if barW > trackW then barW = trackW
             oc.bar.width = barW
         end if
         return
@@ -2943,7 +2961,7 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
     end if
     if cur <> invalid
         if oc.bar = invalid
-            oc.track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+            oc.track = uiRect(24, 120, trackW, 5, "0xFFFFFF14")
             oc.desc.node.appendChild(oc.track)
             oc.bar = uiRect(24, 120, 0, 5, th.accent)
             oc.desc.node.appendChild(oc.bar)
@@ -2951,9 +2969,9 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
         oc.track.visible = true
         oc.bar.visible = true
         frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-        barW = int(frac * 1808 + 0.5)
+        barW = int(frac * trackW + 0.5)
         if barW < 0 then barW = 0
-        if barW > 1808 then barW = 1808
+        if barW > trackW then barW = trackW
         oc.bar.width = barW
     else if oc.bar <> invalid
         oc.track.visible = false
