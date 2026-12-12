@@ -2,41 +2,59 @@
 ' Runs the catalog decode, the copies grouping and the shelf
 ' build on a Task thread so a large library cannot trip the
 ' render thread's watchdog while Home loads.
+'
+' The task stays alive and KEEPS the decoded catalog + copies
+' on its own thread: every assocarray field crossing is a full
+' deep copy, and shipping the decoded catalog back and forth on
+' each rebuild cost ~100 MB on a 9016-movie library, which put
+' Home past the channel memory limit on its first refresh
+' (EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026). The screen gets a
+' small summary instead.
 
 sub init()
     m.top.functionName = "runTask"
 end sub
 
 sub runTask()
-    ' Every read of an assocarray field is a full deep copy, and a
-    ' real catalog is tens of MB: read each big field ONCE, and only
-    ' the one this build needs (two reads per field plus the unused
-    ' catalogIn put Home over the channel memory limit on a real
-    ' library, EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026).
-    decoded = false
+    port = CreateObject("roMessagePort")
+    m.top.observeField("request", port)
+    m.catalog = invalid
+    m.copies = invalid
+    m.summary = hmCatalogSummary(invalid)
+    ' the first request's inputs were set before RUN
+    buildOnce()
+    while true
+        msg = wait(0, port)
+        if type(msg) = "roSGNodeEvent" and msg.getField() = "request" then buildOnce()
+    end while
+end sub
+
+sub buildOnce()
     clock = CreateObject("roTimespan")
     data = m.top.catalogData
     print "[home] task read catalog field "; clock.TotalMilliseconds(); "ms"
+    decoded = false
     if data <> invalid and data.Count() > 0
-        ' The catalog changed: decode and group it here, once.
-        ' (HomeScreen used to decode on the render thread in
-        ' onApiResult AND again in finishLoad.)
         clock.Mark()
-        catalog = hmDecodeCatalog(data)
+        m.catalog = invalid
+        m.copies = invalid
+        m.catalog = hmDecodeCatalog(data)
         print "[home] task decode "; clock.TotalMilliseconds(); "ms"
         data = invalid
         m.top.catalogData = {}
         clock.Mark()
-        copies = hmBuildCopies(catalog)
+        m.copies = hmBuildCopies(m.catalog)
         print "[home] task copies "; clock.TotalMilliseconds(); "ms"
+        m.summary = hmCatalogSummary(m.catalog)
         decoded = true
-    else
-        data = invalid
-        catalog = m.top.catalogIn
-        copies = m.top.copiesIn
+    end if
+    data = invalid
+    if m.catalog = invalid
+        m.catalog = hmDecodeCatalog(invalid)
+        m.copies = hmBuildCopies(m.catalog)
     end if
     ctx = {
-        base: m.top.base, catalog: catalog, copies: copies,
+        base: m.top.base, catalog: m.catalog, copies: m.copies,
         continueItems: m.top.continueItems, watchlist: m.top.watchlist,
         albums: m.top.albums, podcasts: m.top.podcasts, books: m.top.books,
         collections: m.top.collections, discover: m.top.discover,
@@ -44,18 +62,12 @@ sub runTask()
     }
     clock.Mark()
     shelves = hmBuildShelves(m.top.layout, ctx)
+    ctx = invalid
     print "[home] task shelves "; clock.TotalMilliseconds(); "ms "; shelves.Count(); " rows"
     clock.Mark()
-    ' hand the catalog back only when this build decoded it: the
-    ' screen already holds the one it passed in
-    if decoded
-        ctx = invalid
-        m.top.catalogOut = catalog
-        catalog = invalid
-        m.top.copiesOut = copies
-        copies = invalid
-    end if
+    if decoded then m.top.summary = m.summary
     m.top.shelves = shelves
+    shelves = invalid
     print "[home] task publish "; clock.TotalMilliseconds(); "ms"
     m.top.done = true
 end sub

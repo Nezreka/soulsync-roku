@@ -688,6 +688,7 @@ end function
 
 function currentSeason() as object
     if m.detail = invalid then return invalid
+    if not m.detail.DoesExist("seasons") or m.detail.seasons = invalid then return invalid
     for each s in m.detail.seasons
         if s.seasonNumber = m.seasonTab then return s
     end for
@@ -1006,7 +1007,10 @@ sub dtBuildPage()
     else
         y = dtBuildHeroSection(y)
     end if
-    if m.view = "show" and m.detail.seasons.Count() > 0
+    ' m.view starts "show" on every page: a movie's detail has no seasons
+    hasSeasons = m.top.kind = "show" and m.detail.DoesExist("seasons") and m.detail.seasons <> invalid
+    if hasSeasons then hasSeasons = m.detail.seasons.Count() > 0
+    if m.view = "show" and hasSeasons
         y = y + spacing
         y = dtBuildSeasonsSection(y)
     end if

@@ -146,8 +146,9 @@ sub resetState()
     m.layoutShared = true
     m.layoutCatalog = { version: 1, rows: [] }
     m.continueItems = []
-    m.catalog = { movies: [], shows: [], recentEpisodes: [], youtube: [], kinds: { movies: false, shows: false, youtube: false }, libraries: [], watched: { movie: {}, episode: {}, youtube: {} } }
-    m.copies = { movieMain: {}, showMain: {}, movie4k: {}, show4k: {}, moviesById: {}, showsById: {}, showsByEpisodeId: {}, showsByTitle: {} }
+    ' the decoded catalog lives on the build task's thread; the
+    ' screen keeps only hmCatalogSummary (libraries, genres, counts)
+    m.catalogSummary = hmCatalogSummary(invalid)
     ' HomeBuildTask state: the catalog decode / copies /
     ' shelves build runs on a Task thread (see buildContent).
     ' pendingCatalogData is a parsed catalog body waiting for
@@ -160,6 +161,7 @@ sub resetState()
         m.top.removeChild(m.buildTask)
     end if
     m.buildTask = invalid
+    m.buildBusy = false
     m.buildDirty = false
     m.buildPreserve = false
     m.buildHadData = false
@@ -276,15 +278,20 @@ function catalogCacheFresh() as boolean
     ' The cache holds the PARSED catalog body (decoding it is
     ' the build task's job now), so freshness reads the raw
     ' movies / shows arrays.
-    if m.catalogCache = invalid then return false
+    if not hasDecodedCatalog() then return false
     if m.catalogCacheBase <> m.baseUrl then return false
-    mv = 0
-    sh = 0
-    if m.catalogCache.DoesExist("movies") and rkType(m.catalogCache.movies) = "roArray" then mv = m.catalogCache.movies.Count()
-    if m.catalogCache.DoesExist("shows") and rkType(m.catalogCache.shows) = "roArray" then sh = m.catalogCache.shows.Count()
-    if mv = 0 and sh = 0 then return false
     now = CreateObject("roDateTime").AsSeconds()
     return (now - m.catalogCacheAt) < 120
+end function
+
+' Home keeps ONE catalog: the decoded one the build hands back.
+' The raw parsed body is dropped once decoded (holding both, for
+' 9016 movies + 3492 shows, pushed Home past the channel memory
+' limit on refresh, Dec 11 2026); rebuilds send the decoded copy.
+function hasDecodedCatalog() as boolean
+    ' the task holding it must still be alive (a reset drops both)
+    if m.buildTask = invalid or m.catalogSummary = invalid then return false
+    return m.catalogSummary.movies > 0 or m.catalogSummary.shows > 0
 end function
 
 function secondaryStale() as boolean
@@ -366,6 +373,7 @@ sub onApiOutcomeField(event as object)
     homeMark("copied " + tag)
     m.top.removeChild(task)
     onApiResult(tag, outcome, data)
+    m.pendingBody = ""
 end sub
 
 sub onApiResult(tag as string, outcome as string, data as dynamic)
@@ -506,7 +514,6 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         ' the render thread, was half of the double work that
         ' blew the watchdog on large libraries. The build
         ' task decodes it once, off-thread.
-        m.catalogCache = data
         m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
         m.catalogCacheBase = m.baseUrl
         m.catalogHash = hmCatalogBodyHash(m.pendingBody)
@@ -536,7 +543,7 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
         ' still apply from their own results, as Android's do.
         h = hmCatalogBodyHash(m.pendingBody)
         homeMark("catalog hashed")
-        if h <> "" and h = m.catalogHash and m.catalogCache <> invalid
+        if h <> "" and h = m.catalogHash and hasDecodedCatalog()
             m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
             m.catalogCacheBase = m.baseUrl
         else
@@ -544,7 +551,6 @@ sub applyTrioResult(tag as string, outcome as string, data as dynamic)
             ' it to the next build, which decodes it on the
             ' task thread and republishes the libraries
             ' when it lands.
-            m.catalogCache = data
             m.catalogCacheAt = CreateObject("roDateTime").AsSeconds()
             m.catalogCacheBase = m.baseUrl
             m.catalogHash = h
@@ -567,7 +573,7 @@ end sub
 ' revalidation path); an unchanged catalog body skips the
 ' re-decode above, so it never republishes.
 sub publishLibraries()
-    m.top.ownPageLibraries = sbOwnPageLibraries(m.catalog.libraries)
+    m.top.ownPageLibraries = sbOwnPageLibraries(m.catalogSummary.libraries)
 end sub
 
 sub finishLoad()
@@ -588,8 +594,8 @@ sub finishLoad()
         ' No decode here: the parsed body (or the cached
         ' parsed body on the warm path) goes to the build
         ' task, which decodes it once on its own thread.
-        if res.cached = true and m.catalogCache <> invalid
-            m.pendingCatalogData = m.catalogCache
+        if res.cached = true
+            ' the decoded catalog rides to the build as catalogIn
         else
             m.pendingCatalogData = res.data
         end if
@@ -720,7 +726,7 @@ end sub
 ' coalesce into one follow-up build.
 sub buildContent(preserveFocus as boolean)
     if not m.loaded then return
-    if m.buildTask <> invalid
+    if m.buildBusy
         m.buildDirty = true
         if preserveFocus then m.buildPreserve = true
         return
@@ -729,19 +735,33 @@ sub buildContent(preserveFocus as boolean)
 end sub
 
 sub startBuild(preserveFocus as boolean)
-    task = CreateObject("roSGNode", "HomeBuildTask")
+    ' one long-lived build task per load: it keeps the decoded
+    ' catalog between builds (see HomeBuildTask.xml)
+    task = m.buildTask
+    if task = invalid
+        task = CreateObject("roSGNode", "HomeBuildTask")
+        if task <> invalid
+            m.top.appendChild(task)
+            task.observeField("done", "onBuildDone")
+        end if
+    end if
     if task = invalid
         ' No task, no screen: fall back to the old inline
         ' build rather than sit on the loading state.
         if m.pendingCatalogData <> invalid
-            m.catalog = hmDecodeCatalog(m.pendingCatalogData)
+            m.inlineCatalog = hmDecodeCatalog(m.pendingCatalogData)
             m.pendingCatalogData = invalid
-            m.copies = hmBuildCopies(m.catalog)
+            m.inlineCopies = hmBuildCopies(m.inlineCatalog)
+            m.catalogSummary = hmCatalogSummary(m.inlineCatalog)
             publishLibraries()
+        end if
+        if m.inlineCatalog = invalid
+            m.inlineCatalog = hmDecodeCatalog(invalid)
+            m.inlineCopies = hmBuildCopies(m.inlineCatalog)
         end if
         dt = CreateObject("roDateTime")
         ctx = {
-            base: m.baseUrl, catalog: m.catalog, copies: m.copies,
+            base: m.baseUrl, catalog: m.inlineCatalog, copies: m.inlineCopies,
             continueItems: m.continueItems, watchlist: m.watchlist,
             albums: m.albums, podcasts: m.podcasts, books: m.books,
             collections: m.collections, discover: m.discover,
@@ -754,17 +774,10 @@ sub startBuild(preserveFocus as boolean)
         return
     end if
     dt = CreateObject("roDateTime")
-    m.top.appendChild(task)
-    task.observeField("done", "onBuildDone")
     task.base = m.baseUrl
-    ' each assocarray field set is a full deep copy: send the raw
-    ' catalog when it changed, else the decoded one, never both
-    if m.pendingCatalogData <> invalid
-        task.catalogData = m.pendingCatalogData
-    else
-        if m.catalog <> invalid then task.catalogIn = m.catalog
-        if m.copies <> invalid then task.copiesIn = m.copies
-    end if
+    ' the raw catalog crosses only when it changed; the task keeps
+    ' the decoded one between builds
+    if m.pendingCatalogData <> invalid then task.catalogData = m.pendingCatalogData
     task.layout = m.layout
     task.continueItems = m.continueItems
     task.watchlist = m.watchlist
@@ -777,11 +790,16 @@ sub startBuild(preserveFocus as boolean)
     task.dayOfMonth = dt.GetDayOfMonth()
     m.buildHadData = (m.pendingCatalogData <> invalid)
     m.pendingCatalogData = invalid
-    m.buildTask = task
     m.buildPreserve = preserveFocus
     m.buildDirty = false
+    m.buildBusy = true
     homeMark("build task run")
-    task.control = "RUN"
+    if m.buildTask = invalid
+        m.buildTask = task
+        task.control = "RUN"
+    else
+        task.request = true
+    end if
 end sub
 
 sub onBuildDone(event as object)
@@ -795,19 +813,19 @@ sub onBuildDone(event as object)
         m.top.removeChild(task)
         return
     end if
-    m.buildTask = invalid
-    m.top.removeChild(task)
+    m.buildBusy = false
     homeMark("build done")
     if m.revoked then return
-    ' one read per field: each read deep-copies the whole catalog
-    cat = task.catalogOut
-    if cat <> invalid and cat.Count() > 0
-        m.catalog = cat
-        m.copies = task.copiesOut
-    end if
-    cat = invalid
     if m.buildHadData
         m.buildHadData = false
+        sum = task.summary
+        if sum <> invalid and sum.DoesExist("movies") then m.catalogSummary = sum
+        ' the raw body and its parsed form are spent: drop them
+        if m.results.DoesExist("catalog")
+            r = m.results["catalog"]
+            r.data = invalid
+            r.body = ""
+        end if
         publishLibraries()
     end if
     m.shelves = task.shelves
@@ -1349,10 +1367,10 @@ function openEditor() as boolean
     args = {
         layout: hmCopyLayout(m.layout),
         sharedFlag: m.layoutShared,
-        movieGenres: hmDistinctSortedGenres(m.catalog.movies),
-        showGenres: hmDistinctSortedShowGenres(m.catalog.shows),
+        movieGenres: m.catalogSummary.movieGenres,
+        showGenres: m.catalogSummary.showGenres,
         catalog: m.layoutCatalog,
-        libraries: m.catalog.libraries,
+        libraries: m.catalogSummary.libraries,
         theme: m.theme
     }
     m.editor.callFunc("openEditor", args)

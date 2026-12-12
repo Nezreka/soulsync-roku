@@ -778,7 +778,7 @@ sub skyInitState()
 end sub
 
 function skyRnd(a as double, b as double) as double
-    return a + Rnd() * (b - a)
+    return a + Rnd(0) * (b - a)
 end function
 
 function skyHex2(v as integer) as string
@@ -953,7 +953,7 @@ sub buildSkyLayers(cond as object)
     n.starfield = skyPoster("pkg:/images/ui/sky_starfield.png", 528, 904, "0xFFFFFFFF")
     n.starfield.translation = [28, sbSkyTopY()]
     g.appendChild(n.starfield)
-    planetRgb = [[255, 244, 214], [246, 232, 204], [255, 178, 140]][int(Rnd() * 3)]
+    planetRgb = [[255, 244, 214], [246, 232, 204], [255, 178, 140]][int(Rnd(0) * 3)]
     if planetRgb = invalid then planetRgb = [255, 244, 214]
     pc = skyColorA(planetRgb, 255)
     n.planetGlow = skyPoster("pkg:/images/ui/sky_dot.png", 48, 48, pc)
@@ -1162,7 +1162,7 @@ sub seedDrops(cond as object)
         d.grp.visible = i < count
         if i < count
         if kind = "rain"
-            d.near = Rnd() < 0.4
+            d.near = Rnd(0) < 0.4
             fall = skyRnd(420.0, 540.0)
             if d.near then fall = skyRnd(600.0, 780.0)
             d.vy = fall * (0.85 + 0.3 * cond.intensity) * 2.0
@@ -1188,7 +1188,7 @@ sub seedDrops(cond as object)
             d.x = 28 + skyRnd(-120.0, 648.0)
             d.y = 28 + skyRnd(-102.0, 1024.0)
         else
-            d.near = Rnd() < 0.32
+            d.near = Rnd(0) < 0.32
             d.vy = skyRnd(12.0, 26.0)
             if d.near then d.vy = skyRnd(26.0, 50.0)
             d.vy = d.vy * 2.0
@@ -1268,7 +1268,7 @@ sub seedStreams(cond as object)
         l = m.windLeaves[i]
         l.grp.visible = i < lcount
         if i < lcount
-        l.poster.uri = sprites[int(Rnd() * sprites.Count())]
+        l.poster.uri = sprites[int(Rnd(0) * sprites.Count())]
         l.size = skyRnd(10.0, 15.0)
         pw = int(l.size * 1.75 * 2.0)
         ph2 = int(l.size * 2.0)
@@ -1434,7 +1434,7 @@ sub seedDrifters(cond as object)
         d.mode = "leaf"
         if kind = "christmas"
             d.mode = "flake"
-            near = Rnd() < 0.35
+            near = Rnd(0) < 0.35
             d.vy = skyRnd(9.0, 16.0)
             d.sway = 7.0
             d.size = skyRnd(0.8, 1.5)
@@ -1460,7 +1460,7 @@ sub seedDrifters(cond as object)
             d.size = skyRnd(2.4, 3.6)
             d.a = skyRnd(0.5, 0.8)
             d.flipRate = skyRnd(3.0, 6.0)
-            d.kind = int(Rnd() * 5)
+            d.kind = int(Rnd(0) * 5)
             if d.kind > 4 then d.kind = 4
             d.poster.visible = false
             d.rect.visible = true
@@ -1485,7 +1485,7 @@ sub seedDrifters(cond as object)
             end if
             sprites = ["pkg:/images/ui/sky_leaf_a1.png", "pkg:/images/ui/sky_leaf_a2.png", "pkg:/images/ui/sky_leaf_a3.png"]
             if petal then sprites = ["pkg:/images/ui/sky_petal1.png", "pkg:/images/ui/sky_petal2.png"]
-            d.poster.uri = sprites[int(Rnd() * sprites.Count())]
+            d.poster.uri = sprites[int(Rnd(0) * sprites.Count())]
             pw = int(d.size * 1.75 * 2.0)
             ph2 = int(d.size * 2.0)
             d.poster.width = pw
@@ -2195,7 +2195,7 @@ sub skyFrameHoliday(cond as object, dt as double, t as double)
         m.nextBat = m.nextBat - dt
         if m.nextBat <= 0.0 and active < most
             skySpawnBat(cond)
-            if hm.moment > 0.5 and Rnd() < 0.6 then skySpawnBat(cond)
+            if hm.moment > 0.5 and Rnd(0) < 0.6 then skySpawnBat(cond)
             m.nextBat = sbLerpD(skyRnd(5.0, 14.0), skyRnd(1.5, 5.0), hm.moment)
         end if
     end if
@@ -2316,11 +2316,11 @@ sub skySpawnBat(cond as object)
         if not b.active
             b.active = true
             dir = 1.0
-            if Rnd() < 0.5 then dir = -1.0
+            if Rnd(0) < 0.5 then dir = -1.0
             b.vx = dir * skyRnd(36.0, 58.0) * 2.0
             b.x = 28 - 32
             if dir < 0.0 then b.x = 556 + 32
-            byMoon = m.skyNodes.DoesExist("moon") and Rnd() < 0.55
+            byMoon = m.skyNodes.DoesExist("moon") and Rnd(0) < 0.55
             b.baseY = sbSkyTopY() + skyRnd(0.04, 0.5) * 904.0
             if byMoon then b.baseY = 247 + skyRnd(-28.0, 28.0)
             b.y = b.baseY
@@ -2342,7 +2342,7 @@ sub skySpawnFlock(cond as object)
     fl = m.flockSt
     fl.active = true
     dir = 1.0
-    if Rnd() < 0.5 then dir = -1.0
+    if Rnd(0) < 0.5 then dir = -1.0
     fl.vx = dir * skyRnd(22.0, 30.0) * 2.0
     fl.x = 28 - 120
     if dir < 0.0 then fl.x = 556 + 120
@@ -2350,7 +2350,7 @@ sub skySpawnFlock(cond as object)
     fl.grp.scale = [dir, 1.0]
     fl.grp.visible = true
     fl.grp.translation = [int(fl.x), int(fl.y)]
-    nb = 5 + int(Rnd() * 4.0)
+    nb = 5 + int(Rnd(0) * 4.0)
     if nb > 8 then nb = 8
     for i = 0 to fl.birds.Count() - 1
         bird = fl.birds[i]
@@ -2385,7 +2385,7 @@ sub skyFrameFireworks(cond as object, dt as double)
             m.nextRocket = m.nextRocket - dt
             if m.nextRocket <= 0.0
                 rk.active = true
-                rk.rgb = palette[int(Rnd() * palette.Count())]
+                rk.rgb = palette[int(Rnd(0) * palette.Count())]
                 rk.x = 28 + skyRnd(0.18, 0.82) * 528
                 rk.burstAt = sbSkyTopY() + skyRnd(0.08, 0.45) * 904.0
                 climb = 1062.0 - rk.burstAt
@@ -2450,13 +2450,13 @@ sub skyBurst(x as double, y as double, rgb as object, palette as object)
     skySetOp(bu.poster, 0.16)
     bu.poster.visible = true
     second = rgb
-    if Rnd() < 0.4 then second = palette[int(Rnd() * palette.Count())]
+    if Rnd(0) < 0.4 then second = palette[int(Rnd(0) * palette.Count())]
     maxSpeed = skyRnd(120.0, 170.0) * 2.0
     for each s in m.sparks
         if not s.active
             s.active = true
-            ang = Rnd() * 6.28318
-            v = maxSpeed * (0.35 + 0.65 * Sqr(Rnd()))
+            ang = Rnd(0) * 6.28318
+            v = maxSpeed * (0.35 + 0.65 * Sqr(Rnd(0)))
             s.vx = Cos(ang) * v
             s.vy = Sin(ang) * v
             s.x = x
@@ -2464,7 +2464,7 @@ sub skyBurst(x as double, y as double, rgb as object, palette as object)
             s.age = 0.0
             s.life = skyRnd(1.4, 2.4)
             s.rgb = rgb
-            if Rnd() < 0.3 then s.rgb = second
+            if Rnd(0) < 0.3 then s.rgb = second
             uiTint(s.poster, skyColorA(s.rgb, 255))
             s.poster.translation = [int(x - 5), int(y - 5)]
             s.poster.visible = true

@@ -1279,6 +1279,20 @@ function replaceDashes(s as string) as string
     return out
 end function
 
+' What Home's render thread needs from the catalog, small
+' enough to cross a field cheaply: the libraries (sidebar), the
+' genre lists (layout editor) and the counts (freshness).
+function hmCatalogSummary(catalog as dynamic) as object
+    out = { libraries: [], movieGenres: [], showGenres: [], movies: 0, shows: 0 }
+    if catalog = invalid then return out
+    out.libraries = catalog.libraries
+    out.movieGenres = hmDistinctSortedGenres(catalog.movies)
+    out.showGenres = hmDistinctSortedShowGenres(catalog.shows)
+    out.movies = catalog.movies.Count()
+    out.shows = catalog.shows.Count()
+    return out
+end function
+
 function hmDistinctSortedGenres(movies as object) as object
     seen = {}
     out = []

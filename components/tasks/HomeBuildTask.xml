@@ -12,22 +12,24 @@
   Boulder's TV). A Task thread has no such budget; the screen
   shows its loading state until `done` flips.
 
-  Inputs: the parsed catalog JSON rides in `catalogData` when
-  the catalog changed (the task decodes and groups it, once);
-  pass invalid there and the already-decoded `catalogIn` /
-  `copiesIn` are reused as-is for a shelves-only rebuild. The
-  remaining inputs are the shelf builder's context, mirrored
-  from HomeScreen's state at request time.
-  Outputs: catalogOut / copiesOut (the decoded pair the screen
-  should keep), shelves (the built rows), done.
+  The task is long-lived: RUN once, then each rebuild sets the
+  inputs and flips `request`. It keeps the decoded catalog and
+  copies on its own thread (each assocarray field crossing is a
+  full deep copy; shipping them per rebuild cost ~100 MB).
+  Inputs: the parsed catalog JSON rides in `catalogData` only
+  when the catalog changed (the task decodes and keeps it); the
+  rest is the shelf builder's context, mirrored from
+  HomeScreen's state at request time.
+  Outputs: summary (libraries, genres, counts: all the screen
+  reads of the catalog, set when a catalog was decoded),
+  shelves (the built rows), done (fires every build).
 -->
 <component name="HomeBuildTask" extends="Task">
   <interface>
     <!-- inputs -->
     <field id="base" type="string" value="" />
     <field id="catalogData" type="assocarray" />
-    <field id="catalogIn" type="assocarray" />
-    <field id="copiesIn" type="assocarray" />
+    <field id="request" type="boolean" value="false" alwaysNotify="true" />
     <field id="layout" type="assocarray" />
     <field id="continueItems" type="array" />
     <field id="watchlist" type="array" />
@@ -39,10 +41,9 @@
     <field id="month0" type="integer" value="0" />
     <field id="dayOfMonth" type="integer" value="1" />
     <!-- outputs -->
-    <field id="catalogOut" type="assocarray" />
-    <field id="copiesOut" type="assocarray" />
+    <field id="summary" type="assocarray" />
     <field id="shelves" type="array" />
-    <field id="done" type="boolean" value="false" />
+    <field id="done" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/HomeBuildTask.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
