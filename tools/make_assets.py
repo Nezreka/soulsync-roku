@@ -148,6 +148,9 @@ MASKS = (
     (200, 200, 100), (240, 240, 120),
     # detail pages: posters, episode stills, square art
     (336, 504, 24), (552, 310, 22), (520, 292, 24), (360, 360, 24), (280, 420, 22),
+    # the video More panel's stills (TvPlayerMorePanel: episode cards
+    # 236dp wide at 16:9 r10, chapter cards 240dp wide at 16:9 r12)
+    (472, 266, 20), (480, 270, 24),
     (400, 225, 20), (176, 176, 16), (96, 96, 12),
     # the profile gate (ProfilePicker): pad key disc (68 dp), tile avatar
     # (138 dp), its focus ring disc (146 dp), pin avatar (150 dp), glow
@@ -283,6 +286,9 @@ def gradients():
     # (black .55 -> transparent)
     gradient([(0, 0), (.28, .72), (.65, .90), (1, .96)], False, out("images", "ui", "grad_deck.png"))
     gradient([(0, .55), (1, 0)], False, out("images", "ui", "grad_vignette.png"))
+    # the tv video More panel's scrim (TvPlayerMorePanel: transparent at
+    # the top, black .70 at .30, .93 at .45, .97 at the bottom)
+    gradient([(0, 0), (.30, .70), (.45, .93), (1, .97)], False, out("images", "ui", "grad_vmpanel.png"))
     # the tv calendar card's lower-third scrim (TvCinemaCalendarCard:
     # black .20 at the top, clear at .42, .72 at .72, .92 at the bottom)
     gradient([(0, .20), (.42, 0), (.72, .72), (1, .92)], False, out("images", "ui", "grad_cal_scrim.png"))

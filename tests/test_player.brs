@@ -947,6 +947,68 @@ sub tpTestTrickplayScrub()
     tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
 end sub
 
+sub tpTestVmPanel()
+    ' the video More panel's data (TvPlayerMorePanel): notes
+    ' parsing, the add-a-mark body, the playing-file rule and
+    ' the About meta lines
+    tpEq("vm notes path", pbNotesPath("episode", "77"), "/api/player/notes/episode/77")
+    ns = pbParseNotes(ParseJSON("{""notes"":[{""id"":5,""body"":"""",""at"":754.5,""shared"":false,""profile"":{""name"":""Boulder""},""mine"":true},{""id"":6,""body"":""that scene!"",""profile"":null,""mine"":false}]}"))
+    tpEq("vm notes: count", ns.Count(), 2)
+    tpEq("vm notes: mark at", ns[0].atSec, 754.5)
+    tpEq("vm notes: mark author", ns[0].profileName, "Boulder")
+    tpCheck("vm notes: mark mine", ns[0].mine)
+    tpEq("vm notes: comment at", ns[1].atSec, -1.0)
+    tpEq("vm notes: comment body", ns[1].body, "that scene!")
+    tpEq("vm notes: comment author", ns[1].profileName, "")
+    tpEq("vm notes: junk", pbParseNotes(ParseJSON("{""notes"":5}")).Count(), 0)
+    tpEq("vm notes: empty", pbParseNotes(invalid).Count(), 0)
+    tpEq("vm mark body", pbMarkBody(754500&), "{""body"":"""",""at"":754.5,""shared"":false}")
+    tpEq("vm mark body whole", pbMarkBody(120000&), "{""body"":"""",""at"":120,""shared"":false}")
+    vs = [{ itemId: "42", fileId: "f1" }, { itemId: "43", fileId: "f2" }]
+    tpEq("vm playing: part wins", pbVmPlayingFile(vs, "42", "f9"), "f9")
+    tpEq("vm playing: item match", pbVmPlayingFile(vs, "43", ""), "f2")
+    tpEq("vm playing: none", pbVmPlayingFile(vs, "44", ""), "")
+    tpEq("vm movie meta", pbVmMovieMeta({ year: 2024, runtimeMinutes: 125, contentRating: "PG-13" }), "2024  ·  2h 5m  ·  PG-13")
+    tpEq("vm movie meta sparse", pbVmMovieMeta({ year: 0, runtimeMinutes: 0, contentRating: "" }), "")
+    tpEq("vm episode meta", pbVmEpisodeMeta({ airDate: "2024-03-05", runtimeMinutes: 42 }, 2, 3, "TV-MA"), "S2 E3  ·  Mar 5, 2024  ·  42m  ·  TV-MA")
+    tpEq("vm episode meta sparse", pbVmEpisodeMeta({ airDate: "", runtimeMinutes: 0 }, 1, 1, ""), "S1 E1")
+    ' the fix round: the playing copy is the accented
+    ' version and wears the two-space suffix
+    vh = pbVmVersionHeads([{ headline: "4K", fileId: "f1" }, { headline: "1080p", fileId: "f2" }], "f2")
+    tpEq("vm heads: count", vh.Count(), 2)
+    tpEq("vm heads: unplayed head", vh[0].head, "4K")
+    tpCheck("vm heads: unplayed plain", not vh[0].accent and not vh[0].playing)
+    tpEq("vm heads: playing head", vh[1].head, "1080p  (playing)")
+    tpCheck("vm heads: playing accent", vh[1].accent and vh[1].playing)
+    vhNone = pbVmVersionHeads([{ headline: "4K", fileId: "f1" }], "")
+    tpCheck("vm heads: no playing file", not vhNone[0].accent and vhNone[0].head = "4K")
+    ' the episode title fallback (card, pick, About)
+    tpEq("vm ep title: present", pbVmEpTitle({ title: "The One", episodeNumber: 4 }), "The One")
+    tpEq("vm ep title: fallback", pbVmEpTitle({ title: "", episodeNumber: 4 }), "Episode 4")
+    ' the pick's duration clamp: absent runtime is 0,
+    ' never negative
+    tpEq("vm runtime: absent", pbVmRuntimeMs(-1), 0&)
+    tpEq("vm runtime: zero", pbVmRuntimeMs(0), 0&)
+    tpEq("vm runtime: minutes", pbVmRuntimeMs(45), 2700000&)
+    ' the panel's chapters filter drops a lone chapter
+    tpEq("vm chapters rail: none", pbVmChaptersRail([]).Count(), 0)
+    tpEq("vm chapters rail: single dropped", pbVmChaptersRail([{ startMs: 0& }]).Count(), 0)
+    tpEq("vm chapters rail: pair kept", pbVmChaptersRail([{ startMs: 0& }, { startMs: 60000& }]).Count(), 2)
+    ' notes seeded from a detail payload's embedded list
+    emb = pbVmEmbeddedNotes(ParseJSON("{""title"":""X""}"))
+    tpCheck("vm embedded: absent", not emb.found and emb.notes.Count() = 0)
+    emb2 = pbVmEmbeddedNotes(ParseJSON("{""notes"":[{""id"":9,""body"":"""",""at"":12.5,""profile"":{""name"":""Mag""},""mine"":false},{""id"":10,""body"":""hi"",""at"":null,""profile"":null,""mine"":true}]}"))
+    tpCheck("vm embedded: found", emb2.found)
+    tpEq("vm embedded: count", emb2.notes.Count(), 2)
+    tpEq("vm embedded: mark at", emb2.notes[0].atSec, 12.5)
+    tpEq("vm embedded: mark author", emb2.notes[0].profileName, "Mag")
+    tpEq("vm embedded: comment at", emb2.notes[1].atSec, -1.0)
+    emb3 = pbVmEmbeddedNotes(ParseJSON("{""notes"":5}"))
+    tpCheck("vm embedded: junk list", not emb3.found)
+    emb4 = pbVmEmbeddedNotes(invalid)
+    tpCheck("vm embedded: invalid", not emb4.found)
+end sub
+
 sub main()
     print "== queues =="
     tpTestQueues()
@@ -980,6 +1042,8 @@ sub main()
     tpTestHlsVersions()
     print "== trickplay + scrub =="
     tpTestTrickplayScrub()
+    print "== video more panel =="
+    tpTestVmPanel()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub

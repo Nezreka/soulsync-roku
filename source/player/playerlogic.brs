@@ -2087,6 +2087,169 @@ function pbParseVersions(data as dynamic) as object
     return out
 end function
 
+' ------------------------------------------------- video More panel
+'
+' TvPlayerMorePanel's data (the panel's loadMorePanel): the
+' item's notes — marks and comments on one list — and the
+' About block's meta line. Notes: GET
+' /api/player/notes/{type}/{id} -> {notes: [{id, body, at
+' (seconds; null for a comment), shared, profile: {name},
+' created_at, profile_id, mine}]} (PlayerModels.kt's
+' PlayerNote). A mark carries `at`; a comment's is null.
+' Adding a mark POSTs the same path with
+' {body: "", at: <seconds>, shared: false}
+' (NoteCreateRequest, PlayerModels.kt).
+
+function pbNotesPath(itemType as string, itemId as string) as string
+    return "/api/player/notes/" + itemType + "/" + itemId
+end function
+
+function pbParseNote(e as dynamic) as object
+    if e = invalid or rkType(e) <> "roAssociativeArray" then return invalid
+    atSec = -1.0
+    atF = hmFloatOrInvalid(e.at)
+    if atF <> invalid then atSec = atF
+    name = ""
+    prof = e.profile
+    if prof <> invalid and rkType(prof) = "roAssociativeArray" then name = hmPrimStr(prof.name)
+    return {
+        id: hmIntOrDef(e.id, 0),
+        body: hmPrimStr(e.body),
+        atSec: atSec,
+        profileName: name,
+        mine: hmBoolOrDef(e.mine, false)
+    }
+end function
+
+function pbParseNotes(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    list = data.notes
+    if list = invalid or rkType(list) <> "roArray" then return out
+    for each e in list
+        n = pbParseNote(e)
+        if n <> invalid then out.Push(n)
+    end for
+    return out
+end function
+
+' the notes a detail payload carries with it, when it
+' carries any: loadMorePanel's MorePanelData.notes —
+' the panel renders marks and comments from them the
+' moment its data lands, and the notes fetch only
+' overrides them. found=false when the payload has no
+' notes list at all (the fetch is then the only source)
+function pbVmEmbeddedNotes(data as dynamic) as object
+    out = { found: false, notes: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("notes") then return out
+    list = data.notes
+    if list = invalid or rkType(list) <> "roArray" then return out
+    out.found = true
+    for each e in list
+        n = pbParseNote(e)
+        if n <> invalid then out.notes.Push(n)
+    end for
+    return out
+end function
+
+' the Versions rail's note heads: the playing copy is
+' the accented one and wears the suffix (two spaces,
+' TvPlayerMorePanel's "  (playing)"); every other copy
+' rides plain
+function pbVmVersionHeads(versions as object, playingFile as string) as object
+    out = []
+    for each v in versions
+        playing = v.fileId = playingFile
+        head = v.headline
+        if playing then head = head + "  (playing)"
+        out.Push({ head: head, playing: playing, accent: playing })
+    end for
+    return out
+end function
+
+' an episode's display title: the parser's empty title
+' is Android's null, which the panel spells out
+' ("Episode 4" on the card and on the pick)
+function pbVmEpTitle(ep as object) as string
+    if ep.title <> "" then return ep.title
+    return "Episode " + iplIntStr(ep.episodeNumber)
+end function
+
+' the episode pick's duration: an absent runtime (the
+' parser's -1) is Android's null, which plays as 0 —
+' never a negative duration
+function pbVmRuntimeMs(runtimeMinutes as integer) as longinteger
+    if runtimeMinutes <= 0 then return 0&
+    return pbLongOf(runtimeMinutes) * 60000&
+end function
+
+' the chapters the PANEL rails: Android's
+' rememberChapters drops any one-chapter list
+' (takeIf { it.size > 1 }); the chapters sheet keeps
+' its own rule — this filter is the panel's only
+function pbVmChaptersRail(chapters as object) as object
+    if chapters.Count() > 1 then return chapters
+    return []
+end function
+
+' the add-a-mark body: an empty, unshared note at the
+' position (the overlay's addMark call)
+function pbMarkBody(atMs as longinteger) as string
+    out = "{"
+    out = out + chr(34) + "body" + chr(34) + ":" + chr(34) + chr(34)
+    out = out + "," + chr(34) + "at" + chr(34) + ":" + pbSecondsText(atMs)
+    out = out + "," + chr(34) + "shared" + chr(34) + ":false"
+    return out + "}"
+end function
+
+' which file the panel's Versions rail marks "(playing)":
+' the playing part when the item names one, else the copy
+' catalogued as this item (TvPlayerMorePanel's playingFile)
+function pbVmPlayingFile(versions as object, itemId as string, part as string) as string
+    if part <> "" then return part
+    for each v in versions
+        if v.itemId = itemId then return v.fileId
+    end for
+    return ""
+end function
+
+' the panel's About meta line: loadMorePanel joins its
+' parts with "  ·  " (the panel's own separator)
+function pbVmJoinMeta(parts as object) as string
+    out = ""
+    for each p in parts
+        if p <> ""
+            if out <> "" then out = out + "  ·  "
+            out = out + p
+        end if
+    end for
+    return out
+end function
+
+' a movie's meta: year, runtime, content rating
+function pbVmMovieMeta(d as object) as string
+    parts = []
+    if d.year > 0 then parts.Push(iplIntStr(d.year))
+    rt = vdFmtDetailRuntime(d.runtimeMinutes)
+    if rt <> "" then parts.Push(rt)
+    if d.contentRating <> "" then parts.Push(d.contentRating)
+    return pbVmJoinMeta(parts)
+end function
+
+' an episode's meta: S/E, air day, runtime, the show's
+' content rating
+function pbVmEpisodeMeta(ep as object, seasonNum as integer, epNum as integer, showRating as string) as string
+    parts = []
+    parts.Push("S" + iplIntStr(seasonNum) + " E" + iplIntStr(epNum))
+    day = vdPrettyDay(ep.airDate)
+    if day <> "" then parts.Push(day)
+    rt = vdFmtDetailRuntime(ep.runtimeMinutes)
+    if rt <> "" then parts.Push(rt)
+    if showRating <> "" then parts.Push(showRating)
+    return pbVmJoinMeta(parts)
+end function
+
 ' ------------------------------------------------------------ trickplay
 '
 ' Scrub previews (the overlay's trickplay fetch):

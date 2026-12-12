@@ -69,6 +69,13 @@
       </Group>
       <!-- the chapters sheet (a bottom sheet, painted whole) -->
       <Group id="chapGroup" visible="false" />
+      <!-- the video More panel (TvPlayerMorePanel): a gradient
+           scrim and the scrolling section column, painted whole
+           by PlayerScreen.brs -->
+      <Group id="vmGroup" visible="false">
+        <Group id="vmScrim" />
+        <Group id="vmContent" />
+      </Group>
       <!-- the resume ask sheet (AdaptiveTvSheet, painted whole) -->
       <Group id="askGroup" visible="false">
         <Rectangle width="1920" height="1080" color="0x0000008F" />

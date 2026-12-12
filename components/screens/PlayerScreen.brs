@@ -124,6 +124,9 @@ sub init()
     m.panelScrim = m.top.findNode("panelScrim")
     m.panelBgNode = m.top.findNode("panelBg")
     m.chapGroup = m.top.findNode("chapGroup")
+    m.vmGroup = m.top.findNode("vmGroup")
+    m.vmScrim = m.top.findNode("vmScrim")
+    m.vmContent = m.top.findNode("vmContent")
     m.panelRows = m.top.findNode("panelRows")
     m.askGroup = m.top.findNode("askGroup")
     m.askBg = m.top.findNode("askBg")
@@ -293,6 +296,15 @@ sub init()
     m.panel = "" ' "", "tracks", "more", "eq"
     m.panelRowsData = []
     m.panelIdx = 0
+    ' the video More panel's state (invalid while closed)
+    m.vm = invalid
+    m.vmNodes = []
+    m.vmFocus = { section: 0, card: 0 }
+    m.vmCardIdx = {}
+    m.vmRail = {}
+    m.vmKinds = []
+    m.vmScroll = 0
+    m.vmClosedAtMs = 0&
     m.zone = "buttons" ' "seek" or "buttons" or "queue"
     m.btnIdx = 2 ' play/pause
     m.queueIdx = 0
@@ -311,6 +323,7 @@ sub init()
     ' a repaint's restore) syncs the tracked index + style
     m.panelRows.observeField("focusedChild", "onPanelFocus")
     m.chapGroup.observeField("focusedChild", "onChapFocus")
+    m.vmContent.observeField("focusedChild", "onVmFocus")
     m.askButtons.observeField("focusedChild", "onAskFocus")
     m.choiceButtons.observeField("focusedChild", "onChoiceFocus")
     m.stillContent.observeField("focusedChild", "onStillFocus")
@@ -640,6 +653,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.panel = ""
     m.panelGroup.visible = false
     m.chapGroup.visible = false
+    m.vm = invalid
+    m.vmGroup.visible = false
     m.chipShown = false
     m.audioChipShown = false
     m.panelScroll = 0
@@ -1560,6 +1575,84 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
             buildPanelRows()
             paintPanel()
         end if
+        if m.vm <> invalid then paintVm()
+        return
+    end if
+    if tag = "vmdetail"
+        ' the More panel's detail fetch (a movie's own
+        ' detail, or an episode's show detail after its
+        ' context): stale answers (panel closed, item
+        ' moved on) drop on the seq the panel opened with
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success" and data <> invalid
+            if m.vm.itemType = "movie"
+                d = vdParseMovieDetail(data)
+                if d <> invalid
+                    m.vm.title = d.title
+                    m.vm.meta = pbVmMovieMeta(d)
+                    m.vm.overview = d.overview
+                    vmSeedNotes(data)
+                    m.vm.detailOk = true
+                else
+                    vmFailLoad()
+                end if
+            else
+                vmFillShow(data)
+            end if
+        else
+            vmFailLoad()
+        end if
+        vmFinishLoad()
+        paintVm()
+        return
+    end if
+    if tag = "vmepctx"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        ok = false
+        if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray"
+            sid = hmIntOrDef(data.show_id, 0)
+            if sid > 0
+                m.vm.showId = sid
+                m.vm.ctxSeason = hmIntOrDef(data.season_number, 0)
+                m.vm.ctxEpisode = hmIntOrDef(data.episode_number, 0)
+                fireApi("vmdetail", "get", "/api/video/detail/show/" + iplIntStr(sid), "", m.attempt)
+                ok = true
+            end if
+        end if
+        if not ok
+            m.vm.status = "failed"
+            m.vm.justLoaded = true
+            paintVm()
+        end if
+        return
+    end if
+    if tag = "vmnotes"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success"
+            ' the fetch's list replaces whatever the
+            ' panel holds (the detail's embedded seed,
+            ' or the pre-mark list on the refetch)
+            m.vm.notes = pbParseNotes(data)
+            m.vm.notesLoaded = true
+            m.vm.notesDone = true
+        else if not m.vm.notesDone
+            ' a failed fetch still resolves the panel's
+            ' load — with the seed (or nothing) left in
+            ' place, loadMorePanel's orEmpty()
+            m.vm.notesLoaded = true
+            m.vm.notesDone = true
+        end if
+        vmFinishLoad()
+        paintVm()
+        return
+    end if
+    if tag = "vmmark"
+        if m.vm = invalid or seq <> m.vm.seq then return
+        if outcome = "success"
+            m.vm.markSaved = "Marked " + vdClock(m.vm.markAtMs)
+            fireApi("vmnotes", "get", pbNotesPath(m.vm.itemType, m.vm.itemId), "", m.attempt)
+        end if
+        paintVm()
         return
     end if
     if tag = "hlsstart"
@@ -1903,6 +1996,15 @@ sub onItemEnded()
     if not item.isVideo
         audioAdvance(true)
         return
+    end if
+    if m.vm <> invalid
+        ' the item ended under the More panel: the panel
+        ' goes with it and the deck comes straight back,
+        ' so what follows (an advance, the Up Next card,
+        ' the still-watching ask) lands on a clean deck
+        m.vm = invalid
+        m.vmGroup.visible = false
+        anSnap(m.hudGroup, "opacity", 1.0)
     end if
     hasNext = nextVideoItem() <> invalid
     autoplay = m.settings.autoplay_next
@@ -2685,7 +2787,7 @@ end sub
 
 sub onHudTimer()
     ' the 5 s TV auto-hide, while playing with nothing open
-    if m.playing and m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.preview = invalid and m.popup = "" and m.errorCard = invalid
+    if m.playing and m.panel = "" and m.vm = invalid and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.preview = invalid and m.popup = "" and m.errorCard = invalid
         showHud(false)
     end if
 end sub
@@ -3264,6 +3366,21 @@ sub paintVideoTransport(btns as object)
             x = x + btnWidth(b) + 16
         end if
     end for
+    ' the peek row under the buttons (movie / episode
+    ' items only): a centred chevron pill — in the
+    ' overlay, focus landing on it opens the More panel;
+    ' the port's focus never rests on the deck's rows,
+    ' so the pill paints at its rest treatment and Down
+    ' off the buttons opens the panel (videoKey)
+    if m.cur <> invalid and not m.cur.isLiveGuide and (m.cur.itemType = "movie" or m.cur.itemType = "episode")
+        text = "Details & cast"
+        if m.cur.itemType = "episode" then text = "Episodes, details & cast"
+        tw = uiTextWidth(text, 12, "semibold")
+        w = tw + 64 + 36 + 12
+        x = (1920 - w) \ 2
+        group.appendChild(uiIcon("expand_more", x + 32, 1044, 36, "0xFFFFFFB3"))
+        group.appendChild(uiLabel(text, x + 32 + 36 + 12, 1040, tw + 4, 44, 12, "semibold", "0xFFFFFFB3", "left"))
+    end if
 end sub
 
 sub paintAudioTransport(btns as object)
@@ -5192,6 +5309,760 @@ sub chapActivate()
     seekToMs(target)
 end sub
 
+' ------------------------------------------------------------ the video More panel
+'
+' TvPlayerMorePanel (TvPlayerMorePanel.kt): not a list of
+' actions — the panel that covers the picture's lower
+' part while a movie or episode plays: a full-frame
+' gradient scrim (transparent at the top, black 0.70 at
+' 30%, 0.93 at 45%, 0.97 at the bottom; baked as
+' grad_vmpanel), then a scrolling column of sections in
+' the overlay's order — the season's episodes, Versions,
+' About, Chapters, Marks, Comments — each a header and a
+' rail of cards, inset 78 dp at the left, the column's
+' window running from y367 to the frame's bottom edge.
+' It opens on Down off the action bar (the overlay opens
+' it when focus lands on the peek row under the buttons;
+' the port paints that pill in paintVideoTransport and
+' opens the panel on the same Down), closes on Back or
+' on Up from its top row, and while it is open the deck
+' sits faded out (180 ms) and the HUD auto-hide is
+' suspended. The column paints at 0.6 until its data
+' lands, then fades to 1 over 220 ms (the overlay's
+' shown alpha). Focus is real, per the sheets' pattern:
+' focusable card groups, a focusedChild sync, focus
+' restored to play/pause on close before the deck fades
+' back. First focus: the current episode's card (the
+' rail starts one card before it), else the About block.
+'
+' LEFT OUT, on the record: the panel's Cast shelf and
+' Related rails. Their only action in Android is
+' onOpen — minimize the player and navigate to a detail
+' page (PlayerShell.kt's minimizeVideo + navigateTo).
+' The port's player has no minimize and no navigation
+' out (see this screen's header: Back closes with the
+' close save; PlayerScreen declares no navigateRequest
+' and the shell's pushPlayer watches none), so those
+' rails could only be dead cards here. They join the
+' port when a minimize + navigate flow exists.
+' Marks nuance: Android hides the add-a-mark card from
+' guests (canMark); the player receives no guest flag,
+' so the card always shows and a guest's POST simply
+' fails server-side, like every other best-effort
+' player call.
+
+function vmCanOpen() as boolean
+    if m.cur = invalid then return false
+    if m.cur.itemType <> "movie" and m.cur.itemType <> "episode" then return false
+    ' a live-guide movie is still guide playback: the
+    ' overlay's Down-to-open lives in the non-guide
+    ' overlay, so the panel stays shut for it
+    if m.cur.isLiveGuide then return false
+    ' the overlay's re-open debounce: 700 ms after a close
+    if psNowMs() - m.vmClosedAtMs <= 700& then return false
+    return true
+end function
+
+sub openVmPanel()
+    item = m.cur
+    m.vm = {
+        seq: m.attempt,
+        status: "loading",
+        itemType: item.itemType,
+        itemId: item.itemId,
+        title: "",
+        meta: "",
+        overview: "",
+        showId: 0,
+        showTitle: "",
+        ctxSeason: 0,
+        ctxEpisode: 0,
+        season: invalid,
+        ep: invalid,
+        seasonTitle: "",
+        detailOk: false,
+        notesDone: false,
+        notes: [],
+        notesLoaded: false,
+        markSaved: "",
+        markAtMs: 0&,
+        justLoaded: false
+    }
+    m.vmFocus = { section: 0, card: 0 }
+    m.vmCardIdx = {}
+    m.vmRail = {}
+    m.vmKinds = []
+    m.vmScroll = 0
+    while m.vmScrim.getChildCount() > 0
+        m.vmScrim.removeChildIndex(0)
+    end while
+    m.vmScrim.appendChild(uiGradient("grad_vmpanel", 0, 0, 1920, 1080, "0x000000FF"))
+    m.vmGroup.visible = true
+    ' the deck leaves over 180 ms (the overlay's deckAlpha)
+    anFade(m.hudGroup, 0.0, 180.0)
+    if item.itemType = "movie"
+        fireApi("vmdetail", "get", "/api/video/detail/movie/" + item.itemId, "", m.attempt)
+    else
+        fireApi("vmepctx", "get", "/api/player/episode/" + item.itemId + "/context", "", m.attempt)
+    end if
+    fireApi("vmnotes", "get", pbNotesPath(item.itemType, item.itemId), "", m.attempt)
+    if not m.versionsLoaded and not m.versionsLoading
+        m.versionsLoading = true
+        fireApi("versions", "get", pbVersionsPath(item.itemType, item.itemId), "", m.attempt)
+    end if
+    paintVm()
+end sub
+
+sub closeVmPanel()
+    m.vm = invalid
+    m.vmGroup.visible = false
+    m.vmClosedAtMs = psNowMs()
+    ' focus returns to play/pause before the panel goes
+    ' (the overlay's onClose), the deck fades back over
+    ' 180 ms and the auto-hide window restarts
+    for i = 0 to m.btns.Count() - 1
+        if m.btns[i].kind = "play" then m.btnIdx = i
+    end for
+    m.zone = "buttons"
+    if m.hud
+        anFade(m.hudGroup, 1.0, 180.0)
+        paintTransport()
+    end if
+    m.top.setFocus(true)
+    pokeHud()
+end sub
+
+' the panel's load settles: like loadMorePanel, the
+' panel is ready only when the detail AND its notes
+' have both resolved (a failed notes fetch resolves
+' with whatever the panel already holds); a detail
+' failure fails the panel at once, notes or not
+sub vmFinishLoad()
+    vm = m.vm
+    if vm = invalid or vm.status <> "loading" then return
+    if vm.detailOk and vm.notesDone
+        vm.status = "ready"
+        vm.justLoaded = true
+        vmSetInitialFocus()
+    end if
+end sub
+
+sub vmFailLoad()
+    m.vm.status = "failed"
+    m.vm.justLoaded = true
+end sub
+
+' seed the panel's notes from the detail payload's own
+' notes when it carries them (MorePanelData.notes);
+' the notes fetch overrides them when it lands, and a
+' failed fetch leaves the seed in place
+sub vmSeedNotes(data as dynamic)
+    seed = pbVmEmbeddedNotes(data)
+    if seed.found
+        m.vm.notes = seed.notes
+        m.vm.notesDone = true
+        m.vm.notesLoaded = true
+    end if
+end sub
+
+' an episode's show detail lands: find the season holding
+' this episode (else the context's season) and the
+' episode in it, then shape the About block the way
+' loadMorePanel does (TvPlayerMorePanel.kt). Only an
+' unparseable detail fails the panel: with no season
+' located the About block still renders (the playing
+' item's title, the show's overview), and with a season
+' but no episode in it the rail renders and the About
+' falls back the same way — loadMorePanel returns its
+' data either way
+sub vmFillShow(data as dynamic)
+    vm = m.vm
+    sd = vdParseShowDetail(data)
+    if sd = invalid
+        vmFailLoad()
+        return
+    end if
+    vm.showId = sd.id
+    vm.showTitle = sd.title
+    season = invalid
+    for each s in sd.seasons
+        for each e in s.episodes
+            if e.idStr = vm.itemId then season = s
+        end for
+    end for
+    if season = invalid
+        for each s in sd.seasons
+            if s.seasonNumber = vm.ctxSeason then season = s
+        end for
+    end if
+    ep = invalid
+    if season <> invalid
+        for each e in season.episodes
+            if e.idStr = vm.itemId then ep = e
+        end for
+        vm.seasonTitle = season.title
+        if vm.seasonTitle = "" then vm.seasonTitle = "Season " + iplIntStr(season.seasonNumber)
+    end if
+    vm.season = season
+    vm.ep = ep
+    if ep <> invalid
+        vm.title = ep.title
+        if vm.title = "" then vm.title = m.cur.title
+        vm.meta = pbVmEpisodeMeta(ep, season.seasonNumber, ep.episodeNumber, sd.contentRating)
+        ov = ep.overview
+        if ov = "" then ov = sd.overview
+        vm.overview = ov
+    else
+        vm.title = m.cur.title
+        parts = []
+        if season <> invalid
+            epNum = ""
+            if vm.ctxEpisode > 0 then epNum = iplIntStr(vm.ctxEpisode)
+            parts.Push("S" + iplIntStr(season.seasonNumber) + " E" + epNum)
+        end if
+        if sd.contentRating <> "" then parts.Push(sd.contentRating)
+        vm.meta = pbVmJoinMeta(parts)
+        vm.overview = sd.overview
+    end if
+    vmSeedNotes(data)
+    vm.detailOk = true
+end sub
+
+' the sections in the overlay's order, with the geometry
+' each rail paints at (dp x 2 throughout)
+function vmSections() as object
+    vm = m.vm
+    secs = []
+    if vm.itemType = "episode" and vm.season <> invalid and vm.season.episodes.Count() > 0
+        cards = []
+        cardH = 312
+        for each e in vm.season.episodes
+            still = ""
+            if e.hasStill then still = hmEpisodeStill(m.baseUrl, e.id)
+            cards.Push({ kind: "episode", ep: e, current: e.idStr = vm.itemId, owned: e.owned, still: still, label: iplIntStr(e.episodeNumber) + ". " + pbVmEpTitle(e), head: "", body: "" })
+            if not e.owned then cardH = 340
+        end for
+        secs.Push({ kind: "episodes", header: vm.showTitle + " · " + vm.seasonTitle, cards: cards, cardW: 472, cardH: cardH, gap: 32 })
+    end if
+    if m.versionsLoaded and m.versions.Count() > 1
+        playingFile = pbVmPlayingFile(m.versions, vm.itemId, m.cur.part)
+        heads = pbVmVersionHeads(m.versions, playingFile)
+        cards = []
+        for i = 0 to m.versions.Count() - 1
+            v = m.versions[i]
+            h = heads[i]
+            cards.Push({ kind: "version", v: v, playing: h.playing, accent: h.accent, head: h.head, body: v.detail })
+        end for
+        secs.Push({ kind: "versions", header: "Versions", cards: cards, cardW: 560, cardH: 156, gap: 28 })
+    end if
+    sz = vmAboutSize()
+    secs.Push({ kind: "about", header: "", cards: [{ kind: "about", h: sz.h, titleH: sz.titleH, head: "", body: "" }], cardW: 1190, cardH: sz.h, gap: 0 })
+    railChapters = pbVmChaptersRail(m.chapters)
+    if railChapters.Count() > 0
+        cur = pbChapterIndexAt(railChapters, m.posMs)
+        cards = []
+        for i = 0 to railChapters.Count() - 1
+            c = railChapters[i]
+            t = c.title
+            if t = "" then t = "Chapter " + iplIntStr(i + 1)
+            cards.Push({ kind: "chapter", startMs: c.startMs, thumb: c.thumb, current: i = cur, label: iplIntStr(i + 1) + ". " + t, head: "", body: "" })
+        end for
+        secs.Push({ kind: "chapters", header: "Chapters", cards: cards, cardW: 480, cardH: 314, gap: 32 })
+    end if
+    if vm.notesLoaded
+        cards = [{ kind: "addmark", head: "", body: "", accent: true }]
+        comments = []
+        for each n in vm.notes
+            if n.atSec >= 0.0
+                head = vdClock(pbLongOf(n.atSec * 1000.0))
+                if n.profileName <> "" then head = head + "  ·  " + n.profileName
+                body = n.body
+                if body = "" then body = "Jump to this moment"
+                cards.Push({ kind: "mark", atSec: n.atSec, head: head, body: body })
+            else
+                comments.Push(n)
+            end if
+        end for
+        secs.Push({ kind: "marks", header: "Marks", cards: cards, cardW: 560, cardH: 156, gap: 28 })
+        if comments.Count() > 0
+            ccards = []
+            for i = 0 to comments.Count() - 1
+                if i >= 30 then exit for
+                n = comments[i]
+                head = n.profileName
+                if head = "" then head = "Someone"
+                ccards.Push({ kind: "comment", head: head, body: n.body })
+            end for
+            secs.Push({ kind: "comments", header: "Comments", cards: ccards, cardW: 560, cardH: 156, gap: 28 })
+        end if
+    end if
+    return secs
+end function
+
+' the About block's height: 10 dp padding around a title
+' of up to 2 lines (28 sp line), the meta line and an
+' overview of up to 5 lines (20 sp line), 6 dp gaps
+function vmAboutSize() as object
+    titleLines = vmWrapLines(m.vm.title, 1150, 22, "extrabold", 2)
+    h = 20 + titleLines * 56
+    if m.vm.meta <> "" then h = h + 12 + 34
+    if m.vm.overview <> "" then h = h + 12 + vmWrapLines(m.vm.overview, 1150, 14, "regular", 5) * 40
+    return { h: h + 20, titleH: titleLines * 56 }
+end function
+
+' how many lines text wraps to at a width (measured, the
+' uiTextWidth way — never estimated from its length)
+function vmWrapLines(text as string, w as integer, sp as float, weight as string, maxLines as integer) as integer
+    if text = "" then return 0
+    lines = 1
+    cur = ""
+    for each word in text.Split(" ")
+        trial = word
+        if cur <> "" then trial = cur + " " + word
+        if cur = "" or uiTextWidth(trial, sp, weight) <= w
+            cur = trial
+        else
+            lines = lines + 1
+            if lines >= maxLines then return maxLines
+            cur = word
+        end if
+    end for
+    return lines
+end function
+
+' first focus when the data lands: the current episode's
+' card (its rail seeded one card back, the overlay's
+' startIndex - 1), else the About block
+sub vmSetInitialFocus()
+    secs = vmSections()
+    m.vmRail = {}
+    for si = 0 to secs.Count() - 1
+        if secs[si].kind = "episodes"
+            for ci = 0 to secs[si].cards.Count() - 1
+                if secs[si].cards[ci].current
+                    m.vmFocus = { section: si, card: ci }
+                    m.vmCardIdx = {}
+                    m.vmCardIdx[si.toStr()] = ci
+                    back = (ci - 1) * (secs[si].cardW + secs[si].gap)
+                    if back < 0 then back = 0
+                    m.vmRail[si.toStr()] = back
+                    return
+                end if
+            end for
+        end if
+    end for
+    for si = 0 to secs.Count() - 1
+        if secs[si].kind = "about"
+            m.vmFocus = { section: si, card: 0 }
+            m.vmCardIdx = {}
+            return
+        end if
+    end for
+    m.vmFocus = { section: 0, card: 0 }
+    m.vmCardIdx = {}
+end sub
+
+function vmCardFor(si as integer) as integer
+    k = si.toStr()
+    if m.vmCardIdx.DoesExist(k) then return m.vmCardIdx[k]
+    return 0
+end function
+
+' re-key an index-keyed map through a section remap
+' (old index string -> new index), dropping entries
+' whose section is gone
+function vmRekey(map as object, remap as object) as object
+    out = {}
+    for each k in map
+        if remap.DoesExist(k) then out[remap[k].toStr()] = map[k]
+    end for
+    return out
+end function
+
+' a rail's horizontal scroll: kept per section; the
+' focused section's rail keeps its focused card inside
+' the window (the cards run from x156 to the frame's
+' right padding at 1840)
+function vmRailScroll(sec as object, si as integer) as integer
+    k = si.toStr()
+    cur = 0
+    if m.vmRail.DoesExist(k) then cur = m.vmRail[k]
+    if si = m.vmFocus.section
+        ci = vmCardFor(si)
+        cardL = ci * (sec.cardW + sec.gap)
+        cardR = cardL + sec.cardW
+        if cardL - cur < 0 then cur = cardL
+        if cardR - cur > 1684 then cur = cardR - 1684
+        if cur < 0 then cur = 0
+        m.vmRail[k] = cur
+    end if
+    return cur
+end function
+
+sub paintVm()
+    vm = m.vm
+    if vm = invalid then return
+    content = m.vmContent
+    while content.getChildCount() > 0
+        content.removeChildIndex(0)
+    end while
+    m.vmNodes = []
+    if vm.status <> "ready"
+        ' before the data: the one line at the column's
+        ' head, the column dimmed to 0.6 with it; a
+        ' failure fades in the same way the data does
+        text = "Loading…"
+        if vm.status = "failed" then text = "Nothing more to show for this one."
+        content.appendChild(uiLabel(text, 156, 0, 1400, 44, 15, "regular", "0xFFFFFFA6", "left"))
+        content.translation = [0, 367]
+        content.opacity = 0.6
+        if vm.justLoaded
+            vm.justLoaded = false
+            anFade(content, 1.0, 220.0)
+        end if
+        return
+    end if
+    secs = vmSections()
+    ' sections appear as their data lands (versions,
+    ' chapters), which would shift a raw section
+    ' index under the focus: keep the focus on its
+    ' section KIND across the rebuild instead
+    if m.vmKinds.Count() > 0 and m.vmFocus.section < m.vmKinds.Count() and m.vmFocus.section < secs.Count()
+        wantKind = m.vmKinds[m.vmFocus.section]
+        if secs[m.vmFocus.section].kind <> wantKind
+            remap = {}
+            for oi = 0 to m.vmKinds.Count() - 1
+                for nj = 0 to secs.Count() - 1
+                    if secs[nj].kind = m.vmKinds[oi] then remap[oi.toStr()] = nj
+                end for
+            end for
+            if remap.DoesExist(m.vmFocus.section.toStr())
+                m.vmCardIdx = vmRekey(m.vmCardIdx, remap)
+                m.vmRail = vmRekey(m.vmRail, remap)
+                m.vmFocus.section = remap[m.vmFocus.section.toStr()]
+            end if
+        end if
+    end if
+    kinds = []
+    for each s2 in secs
+        kinds.Push(s2.kind)
+    end for
+    m.vmKinds = kinds
+    if m.vmFocus.section > secs.Count() - 1 then m.vmFocus.section = secs.Count() - 1
+    if m.vmFocus.section < 0 then m.vmFocus.section = 0
+    y = 0
+    for si = 0 to secs.Count() - 1
+        sec = secs[si]
+        sec.y = y
+        hdrH = 0
+        if sec.header <> "" then hdrH = 64
+        sec.cardsY = y + hdrH
+        sec.h = hdrH + sec.cardH
+        y = y + sec.h + 40
+    end for
+    contentH = y - 40
+    fsec = secs[m.vmFocus.section]
+    cardIdx = vmCardFor(m.vmFocus.section)
+    if cardIdx > fsec.cards.Count() - 1 then cardIdx = fsec.cards.Count() - 1
+    if cardIdx < 0 then cardIdx = 0
+    m.vmFocus.card = cardIdx
+    ' the column scrolls so the focused section sits in
+    ' the window (44 dp of air above it, the overlay's
+    ' row spec; the window is 66% of the frame from y367)
+    if fsec.y - m.vmScroll < 88 then m.vmScroll = fsec.y - 88
+    if fsec.y + fsec.h - m.vmScroll > 713 then m.vmScroll = fsec.y + fsec.h - 713
+    if m.vmScroll < 0 then m.vmScroll = 0
+    maxScroll = contentH - 713
+    if maxScroll < 0 then maxScroll = 0
+    if m.vmScroll > maxScroll then m.vmScroll = maxScroll
+    content.translation = [0, 367 - m.vmScroll]
+    for si = 0 to secs.Count() - 1
+        sec = secs[si]
+        if sec.header <> ""
+            content.appendChild(uiLabel(sec.header, 156, sec.y, 1600, 44, 17, "bold", "0xFFFFFFFF", "left"))
+        end if
+        railScroll = vmRailScroll(sec, si)
+        for ci = 0 to sec.cards.Count() - 1
+            card = sec.cards[ci]
+            focused = (si = m.vmFocus.section and ci = cardIdx)
+            node = vmPaintCard(sec, card, 156 - railScroll + ci * (sec.cardW + sec.gap), sec.cardsY, focused)
+            content.appendChild(node)
+            m.vmNodes.Push({ node: node, section: si, card: ci })
+        end for
+    end for
+    if vm.justLoaded
+        vm.justLoaded = false
+        content.opacity = 0.6
+        anFade(content, 1.0, 220.0)
+    else
+        content.opacity = 1.0
+    end if
+    focusVmCard()
+end sub
+
+function vmPaintCard(sec as object, card as object, x as integer, y as integer, focused as boolean) as object
+    if sec.kind = "episodes" then return vmPaintEpisodeCard(card, x, y, focused)
+    if sec.kind = "chapters" then return vmPaintChapterCard(card, x, y, focused)
+    if sec.kind = "about" then return vmPaintAboutCard(card, x, y, focused)
+    return vmPaintNoteCard(card, x, y, focused)
+end function
+
+' an episode card: the still (236 dp wide, r10), the
+' "Now playing" badge on the playing one, a play arrow
+' on the focused owned one, the "N. Title" label under
+' it and "Not in your library" under that for a copy
+' the server does not hold (its still rides at 0.45)
+function vmPaintEpisodeCard(card as object, x as integer, y as integer, focused as boolean) as object
+    g = uiGroup(x, y)
+    g.focusable = true
+    if card.still <> ""
+        art = uiArt(card.still, 0, 0, 472, 266, 20, "0xFFFFFF0F")
+        if not card.owned then art.group.opacity = 0.45
+        g.appendChild(art.group)
+    else
+        cardBox = uiRound(0, 0, 472, 266, 20, "0xFFFFFF0F")
+        if not card.owned then cardBox.opacity = 0.45
+        g.appendChild(cardBox)
+        g.appendChild(uiIcon("tv", 196, 93, 80, "0xFFFFFF59"))
+    end if
+    if focused then g.appendChild(uiRing(0, 0, 472, 266, 20, 5, "0xFFFFFFFF"))
+    if card.current
+        bw = uiTextWidth("Now playing", 11, "bold") + 24
+        g.appendChild(uiRound(12, 12, bw, 32, 12, m.theme.accent_light))
+        g.appendChild(uiLabel("Now playing", 12, 12, bw, 32, 11, "bold", "0x000000FF", "center"))
+    else if focused and card.owned
+        g.appendChild(uiIcon("play_arrow", 192, 89, 88, "0xFFFFFFFF"))
+    end if
+    labelColor = "0xFFFFFFCC"
+    if focused then labelColor = "0xFFFFFFFF"
+    g.appendChild(uiLabel(card.label, 0, 278, 472, 34, 13, "semibold", labelColor, "left"))
+    if not card.owned
+        g.appendChild(uiLabel("Not in your library", 0, 312, 472, 28, 11, "regular", "0xFFFFFF80", "left"))
+    end if
+    return g
+end function
+
+' a chapter card at the panel's own width (240 dp —
+' the chapters sheet's cards are 260 dp): the thumb
+' (r12), the time chip at its lower start, the title
+' under it; the playing chapter rings in the accent,
+' the focused one in white
+function vmPaintChapterCard(card as object, x as integer, y as integer, focused as boolean) as object
+    g = uiGroup(x, y)
+    g.focusable = true
+    if card.thumb <> ""
+        art = uiArt(card.thumb, 0, 0, 480, 270, 24, "0xFFFFFF0F")
+        g.appendChild(art.group)
+    else
+        g.appendChild(uiRound(0, 0, 480, 270, 24, "0xFFFFFF0F"))
+        g.appendChild(uiIcon("movie", 200, 95, 80, "0xFFFFFF59"))
+    end if
+    if card.current then g.appendChild(uiRing(0, 0, 480, 270, 24, 4, m.theme.accent))
+    if focused then g.appendChild(uiRing(0, 0, 480, 270, 24, 6, "0xFFFFFFFF"))
+    chipText = vdClock(card.startMs)
+    cw = uiTextWidth(chipText, 11, "bold") + 24
+    g.appendChild(uiRound(12, 226, cw, 32, 12, "0x000000A8"))
+    g.appendChild(uiLabel(chipText, 12, 226, cw, 32, 11, "bold", "0xFFFFFFFF", "center"))
+    titleColor = "0xFFFFFFFF"
+    weight = "semibold"
+    if card.current
+        titleColor = m.theme.accent_light
+        weight = "bold"
+    end if
+    g.appendChild(uiLabel(card.label, 0, 282, 480, 32, 12.5, weight, titleColor, "left"))
+    return g
+end function
+
+' a note card (MorePanelNote): 280 x 78 dp, r12, the
+' head over up to two lines of body; an accented card
+' (the playing version, the add-a-mark card) rides
+' accent-tinted until focused, the focused card fills
+' white 0.16 and rings
+function vmPaintNoteCard(card as object, x as integer, y as integer, focused as boolean) as object
+    head = card.head
+    body = card.body
+    if card.kind = "addmark"
+        if m.vm.markSaved <> ""
+            head = m.vm.markSaved
+            body = "Only you see it unless you share it"
+        else
+            head = "Add a mark at " + vdClock(m.posMs)
+            body = "Saves this moment, just for you"
+        end if
+    end if
+    g = uiGroup(x, y)
+    g.focusable = true
+    bg = "0xFFFFFF12"
+    if focused
+        bg = "0xFFFFFF29"
+    else if card.DoesExist("accent") and card.accent
+        bg = thAlpha(m.theme.accent, "38")
+    end if
+    g.appendChild(uiRound(0, 0, 560, 156, 24, bg))
+    if focused then g.appendChild(uiRing(0, 0, 560, 156, 24, 4, "0xFFFFFFFF"))
+    g.appendChild(uiLabel(head, 24, 22, 512, 34, 13, "bold", "0xFFFFFFFF", "left"))
+    if body <> "" then g.appendChild(uiParagraph(body, 24, 64, 512, 12.5, 17, 2, "regular", "0xFFFFFFD1"))
+    return g
+end function
+
+' the About block: inset 68 dp (the rail's 78 less the
+' block's own 10 dp padding), 62% of the frame wide, a
+' focus stop with no action — its fill (white 0.08)
+' shows only while focused
+function vmPaintAboutCard(card as object, x as integer, y as integer, focused as boolean) as object
+    g = uiGroup(x - 20, y)
+    g.focusable = true
+    if focused then g.appendChild(uiRound(0, 0, 1190, card.h, 24, "0xFFFFFF14"))
+    yy = 20
+    g.appendChild(uiParagraph(m.vm.title, 20, yy, 1150, 22, 28, 2, "extrabold", "0xFFFFFFFF"))
+    yy = yy + card.titleH
+    if m.vm.meta <> ""
+        yy = yy + 12
+        g.appendChild(uiLabel(m.vm.meta, 20, yy, 1150, 34, 13.5, "regular", "0xFFFFFFBF", "left"))
+        yy = yy + 34
+    end if
+    if m.vm.overview <> ""
+        yy = yy + 12
+        g.appendChild(uiParagraph(m.vm.overview, 20, yy, 1150, 14, 20, 5, "regular", "0xFFFFFFE0"))
+    end if
+    return g
+end function
+
+sub focusVmCard()
+    for each rec in m.vmNodes
+        if rec.section = m.vmFocus.section and rec.card = m.vmFocus.card
+            rec.node.setFocus(true)
+            return
+        end if
+    end for
+end sub
+
+sub onVmFocus()
+    fc = m.vmContent.focusedChild
+    if fc = invalid then return
+    for each rec in m.vmNodes
+        if fc.isSameNode(rec.node)
+            if rec.section <> m.vmFocus.section or rec.card <> m.vmFocus.card
+                m.vmFocus = { section: rec.section, card: rec.card }
+                m.vmCardIdx[rec.section.toStr()] = rec.card
+                paintVm()
+            end if
+            return
+        end if
+    end for
+end sub
+
+function vmKey(key as string) as boolean
+    if key = "back"
+        closeVmPanel()
+    else if key = "up"
+        ' Up off the top row closes the panel (the
+        ' overlay's focus exit back to the deck)
+        if m.vmFocus.section = 0
+            closeVmPanel()
+        else
+            vmMoveSection(-1)
+        end if
+    else if key = "down"
+        vmMoveSection(1)
+    else if key = "left"
+        vmMoveCard(-1)
+    else if key = "right"
+        vmMoveCard(1)
+    else if key = "OK"
+        vmActivate()
+    end if
+    return true
+end function
+
+sub vmMoveSection(d as integer)
+    secs = vmSections()
+    ns = m.vmFocus.section + d
+    if ns < 0 or ns > secs.Count() - 1 then return
+    m.vmCardIdx[m.vmFocus.section.toStr()] = m.vmFocus.card
+    m.vmFocus = { section: ns, card: vmCardFor(ns) }
+    paintVm()
+end sub
+
+sub vmMoveCard(d as integer)
+    secs = vmSections()
+    if m.vmFocus.section > secs.Count() - 1 then return
+    sec = secs[m.vmFocus.section]
+    nc = m.vmFocus.card + d
+    if nc < 0 or nc > sec.cards.Count() - 1 then return
+    m.vmFocus.card = nc
+    m.vmCardIdx[m.vmFocus.section.toStr()] = nc
+    paintVm()
+end sub
+
+sub vmActivate()
+    vm = m.vm
+    if vm = invalid or vm.status <> "ready" then return
+    secs = vmSections()
+    if m.vmFocus.section > secs.Count() - 1 then return
+    sec = secs[m.vmFocus.section]
+    if m.vmFocus.card > sec.cards.Count() - 1 then return
+    card = sec.cards[m.vmFocus.card]
+    if card.kind = "episode"
+        ' an owned, not-playing episode plays (the
+        ' overlay's onPlay): a fresh pick of that
+        ' episode, which derives its own up-next
+        ep = card.ep
+        if not card.owned or card.current then return
+        entry = pbNormalizePlayable({
+            itemType: "episode",
+            itemId: ep.idStr,
+            title: pbVmEpTitle(ep),
+            subtitle: vm.showTitle + " • S" + iplIntStr(vm.season.seasonNumber) + "E" + iplIntStr(ep.episodeNumber),
+            artwork: hmShowPoster(m.baseUrl, vm.showId),
+            durationMs: pbVmRuntimeMs(ep.runtimeMinutes),
+            parentId: iplIntStr(vm.showId),
+            isVideo: true
+        })
+        closeVmPanel()
+        saveOutgoingItem(m.cur)
+        m.history = pbPushHistory(m.history, m.cur)
+        m.queue = [entry]
+        m.qIndex = 0
+        startItem(entry, "fresh")
+    else if card.kind = "version"
+        if card.playing then return
+        v = card.v
+        if v.itemId = vm.itemId
+            closeVmPanel()
+            pickVersion(v.fileId)
+        else
+            ' a copy catalogued as its own item plays as
+            ' this item at this position (the overlay's
+            ' item.copy with the version's ids)
+            entry = {}
+            for each k in m.cur
+                entry[k] = m.cur[k]
+            end for
+            entry.itemId = v.itemId
+            entry.part = v.fileId
+            entry.resumeMs = m.posMs
+            closeVmPanel()
+            saveOutgoingItem(m.cur)
+            m.history = pbPushHistory(m.history, m.cur)
+            m.queue = [entry]
+            m.qIndex = 0
+            startItem(entry, "fresh")
+        end if
+    else if card.kind = "chapter"
+        seekToMs(card.startMs)
+        closeVmPanel()
+    else if card.kind = "addmark"
+        vm.markAtMs = m.posMs
+        fireApi("vmmark", "post", pbNotesPath(vm.itemType, vm.itemId), pbMarkBody(m.posMs), m.attempt)
+    else if card.kind = "mark"
+        seekToMs(pbLongOf(card.atSec * 1000.0))
+        closeVmPanel()
+    end if
+    ' the About block and the comment cards are focus
+    ' stops with no action (the overlay's empty handlers)
+end sub
+
 sub panelMove(delta as integer)
     n = m.panelRowsData.Count()
     if n = 0 then return
@@ -5312,6 +6183,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.choice <> invalid then return choiceKey(key)
     if m.stillWatching then return stillKey(key)
     if m.errorCard <> invalid then return errorKey(key)
+    if m.vm <> invalid then return vmKey(key)
     if m.panel <> ""
         if m.panel = "chapters"
             if key = "back" then closePanel()
@@ -5563,6 +6435,12 @@ function videoKey(key as string) as boolean
             m.zone = "buttons"
             paintTransport()
             paintSeek()
+        else if vmCanOpen()
+            ' Down off the action bar opens the video
+            ' More panel (the overlay's peek-row path:
+            ' focus leaving the buttons downward lands
+            ' on the peek row, whose focus opens it)
+            openVmPanel()
         end if
     else if key = "OK"
         if m.zone = "seek"
