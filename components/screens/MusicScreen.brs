@@ -1296,6 +1296,7 @@ function buildSquareCard(item as object, w as integer) as object
     ' and the incomplete badge at the art's bottom-right.
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [w / 2, w / 2]
+    g.opacity = 0.99
     art = uiArt(item.art, 0, 0, w, w, 24, m.theme.panel_solid)
     g.appendChild(art.group)
     restRing = uiRing(0, 0, w, w, 24, 2, "0xFFFFFF17")
@@ -1327,6 +1328,7 @@ function buildStationCardNode(item as object) as object
     h = 232
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [268, 116]
+    g.opacity = 0.99
     g.appendChild(uiRound(0, 0, w, h, 36, "0x131726FF"))
     if card.tiles.Count() > 0
         wash = uiArt(card.tiles[0], 0, 0, w, h, 36, "")
@@ -1371,6 +1373,7 @@ function buildHeroNode(item as object) as object
     h = 216
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [866, 108]
+    g.opacity = 0.99
     g.appendChild(uiRound(0, 0, w, h, 36, "0x111320FF"))
     g.appendChild(uiGradient("grad_h", 0, 0, 1150, h, thAlpha(m.theme.accent, "47")))
     border = uiRing(0, 0, w, h, 36, 2, thAlpha(m.theme.accent, "59"))
@@ -1501,6 +1504,7 @@ function buildShortcutNode(item as object, w as integer) as object
     ' pills (54 dp tall) — art flush left, name + count.
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [w / 2, 54]
+    g.opacity = 0.99
     bgColor = "0xFFFFFF0F"
     ringColor = "0xFFFFFF17"
     if item.DoesExist("liked") and item.liked

@@ -1095,6 +1095,7 @@ function buildDetailSquareCard(item as object, w as integer) as object
     ' the 14 sp / 12 sp title stack.
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [w / 2, w / 2]
+    g.opacity = 0.99
     art = uiArt(item.art, 0, 0, w, w, 24, m.theme.panel_solid)
     g.appendChild(art.group)
     g.appendChild(uiRing(0, 0, w, w, 24, 2, "0xFFFFFF17"))
