@@ -3095,6 +3095,7 @@ end sub
 ' 520 dp. One sheet at a time; Back dismisses.
 
 sub dtOpenSheet(sheet as object)
+    dtSheetFocusHome()
     m.sheet = sheet
     m.sheetIdx = 0
     m.sheetGroup.visible = true
@@ -3102,10 +3103,19 @@ sub dtOpenSheet(sheet as object)
 end sub
 
 sub dtCloseSheet()
+    dtSheetFocusHome()
     m.sheet = invalid
     m.sheetItems = []
     m.sheetGroup.visible = false
     if m.loaded then dtApplyFocus()
+end sub
+
+' The More sheet's rows hold REAL focus (see
+' dtBuildMoreSheet). Before that sheet is replaced or
+' torn down, focus returns to the screen itself, or it
+' dies with the row nodes and the remote goes with it.
+sub dtSheetFocusHome()
+    if m.sheet <> invalid and m.sheet.kind = "more" then m.top.setFocus(true)
 end sub
 
 ' Draw the scrim + panel; returns the panel group.
@@ -3312,23 +3322,50 @@ end sub
 
 ' ------------------------------------------------------------ more sheet
 
-' The More sheet: ONLY the actions this screen can
-' perform end-to-end (see the report for the Android
-' menu's omissions). Hero: trailer, versions, rate,
-' watched, watchlist. Season view (the episode's menu):
-' the episode's watched + rate, the season's watched +
-' rate.
+' The More sheet: a translation of Android's shared
+' context menu (MediaContextMenuSheet over a
+' MediaContextItem with actionsOnly = true), opened by
+' this page's More button with the hero items built in
+' TvCinemaDetailScreens and the episode item in
+' TvShowSeasonView. Rows below are Android's, in
+' Android's order: the item's extraActions first, then
+' the sheet's standard rows. Android rows whose flow
+' exists nowhere in this port are NOT built (content
+' gaps, Boulder's call): "Add to video playlist"
+' (AddToVideoPlaylistSheet — the port's playlist screen
+' never adds an item and has no picker), "Send to a
+' phone" (the send-mode DownloadSheet — the port's send
+' sheet lives inside Downloads and takes no cross-screen
+' seed), "Send to…" (ShareSheet — the port has no
+' social/people or social/send calls), "Info"
+' (ItemInfoSheet — not ported; see the header), and
+' "Report issue" / "Report an issue with season N"
+' (ReportIssueDialog — the port never creates an issue,
+' it only lists and updates them from Settings).
+' Versions and Rate stay as menu rows: on Android they
+' are hero buttons beside More, and this port's hero
+' already carries them there too; the rows keep their
+' existing actions.
 sub dtOpenMore()
     items = []
     guest = m.top.guestFlag
     title = m.detail.title
+    kindLabel = "Movie"
     subtitle = dtTargetSubtitle(m.top.kind)
+    artwork = dtTargetArtwork(m.top.kind)
+    if m.top.kind = "show"
+        kindLabel = "TV Series"
+        ' Android's show item carries no subtitle
+        subtitle = ""
+    end if
     if m.view = "season"
         ep = focusedEpisode()
         s = currentSeason()
         if ep = invalid or s = invalid then return
         title = epTitle(ep)
-        subtitle = "S" + iplIntStr(s.seasonNumber) + " · E" + iplIntStr(ep.episodeNumber)
+        kindLabel = "Episode"
+        subtitle = m.detail.title + " · S" + iplIntStr(s.seasonNumber) + "E" + iplIntStr(ep.episodeNumber)
+        artwork = hmShowPoster(m.baseUrl, m.detail.id)
         if not guest
             epWatched = vdIsEpWatched(ep, m.overrides)
             wLabel = "Mark watched"
@@ -3339,27 +3376,57 @@ sub dtOpenMore()
             end if
             items.Push({ id: "watched", label: wLabel, icon: wIcon })
         end if
+        if not guest
+            sWatched = vdSeasonWatched(s, m.overrides)
+            sLabel = "Mark " + LCase(vdSeasonLabel(s)) + " watched"
+            sIcon = "check_circle"
+            if sWatched
+                sLabel = "Mark " + LCase(vdSeasonLabel(s)) + " unwatched"
+                sIcon = "visibility"
+            end if
+            items.Push({ id: "seasonwatched", label: sLabel, icon: sIcon })
+            items.Push({ id: "party", label: "Start a watch party for this episode", icon: "tv" })
+        end if
+        if s.id > 0 and m.seasonRating <> invalid and m.seasonRating.can.rate
+            items.Push({ id: "seasonrate", label: "Rate " + LCase(vdSeasonLabel(s)), icon: "star_border" })
+        end if
         er = invalid
         if m.epRatings.DoesExist(ep.idStr) then er = m.epRatings[ep.idStr]
         if er <> invalid and er.can.rate
             items.Push({ id: "eprate", label: "Rate episode…", icon: "star" })
         end if
-        if not guest
-            sWatched = vdSeasonWatched(s, m.overrides)
-            sLabel = "Mark " + vdSeasonLabel(s) + " watched"
-            sIcon = "check"
-            if sWatched
-                sLabel = "Mark " + vdSeasonLabel(s) + " as unwatched"
-                sIcon = "check_circle"
-            end if
-            items.Push({ id: "seasonwatched", label: sLabel, icon: sIcon })
+        if ep.owned and m.epResumeMs > 0
+            items.Push({ id: "frombeginning", label: "Play from beginning", icon: "replay" })
         end if
-        if s.id > 0 and m.seasonRating <> invalid and m.seasonRating.can.rate
-            items.Push({ id: "seasonrate", label: "Rate " + vdSeasonLabel(s) + "…", icon: "star" })
-        end if
+        items.Push({ id: "gotoshow", label: "Go to show", icon: "open_in_new" })
     else
         if m.extras <> invalid and m.extras.hasTrailer
             items.Push({ id: "trailer", label: "Watch trailer", icon: "theaters" })
+        end if
+        if not guest
+            items.Push({ id: "party", label: "Start a watch party", icon: "group" })
+        end if
+        ' DIVERGENCE (guest gate on the hero watched row): for
+        ' shows this matches Android exactly (its menu row and
+        ' hero button are both guest-gated), but for MOVIES
+        ' Android's MediaContextMenu adds the watched row
+        ' unconditionally (TvCinemaDetailScreens.kt:476-482);
+        ' only its hero Watched BUTTON is guest-gated
+        ' (kt:442). So movie guests never see this row in the
+        ' port while Android's menu shows it. Gate kept from
+        ' HEAD pending a behavior decision.
+        if not guest
+            watched = false
+            if m.top.kind = "movie" then watched = m.movieWatched else watched = vdShowWatched(m.detail, m.overrides)
+            wLabel2 = "Mark as watched"
+            wIcon2 = "check_circle"
+            if m.top.kind = "show" then wLabel2 = "Mark the show watched"
+            if watched
+                wLabel2 = "Mark as unwatched"
+                if m.top.kind = "show" then wLabel2 = "Mark the show unwatched"
+                wIcon2 = "visibility"
+            end if
+            items.Push({ id: "watched", label: wLabel2, icon: wIcon2 })
         end if
         if m.top.kind = "movie" and m.versions.Count() > 1
             items.Push({ id: "versions", label: "Play version…", icon: "layers" })
@@ -3368,15 +3435,6 @@ sub dtOpenMore()
             items.Push({ id: "rate", label: "Rate…", icon: "star" })
         end if
         if not guest
-            watched = false
-            if m.top.kind = "movie" then watched = m.movieWatched else watched = vdShowWatched(m.detail, m.overrides)
-            wLabel2 = "Mark watched"
-            wIcon2 = "check"
-            if watched
-                wLabel2 = "Mark as unwatched"
-                wIcon2 = "check_circle"
-            end if
-            items.Push({ id: "watched", label: wLabel2, icon: wIcon2 })
             wlLabel = "Add to watchlist"
             wlIcon = "bookmark_add"
             if m.inWatchlist
@@ -3385,32 +3443,149 @@ sub dtOpenMore()
             end if
             items.Push({ id: "watchlist", label: wlLabel, icon: wlIcon })
         end if
+        if m.top.kind = "movie" and m.heroResumeMs > 0
+            items.Push({ id: "frombeginning", label: "Play from beginning", icon: "replay" })
+        end if
+        if m.top.kind = "movie"
+            items.Push({ id: "gotomovie", label: "Go to movie", icon: "open_in_new" })
+        end if
     end if
-    dtOpenSheet({ kind: "more", items: items, title: title, subtitle: subtitle })
+    dtOpenSheet({ kind: "more", items: items, title: title, subtitle: subtitle, kindLabel: kindLabel, artwork: artwork })
 end sub
 
+' MediaContextMenuSheet's layout, at the port's 2x dp:
+' the 440 dp panel (dtSheetPanel), 18 dp content
+' padding, the header (52 dp artwork at r10 over the
+' 0xFF1D2030 box with a white 0.12 ring, the title at
+' 16 sp bold, "Kind · subtitle" at 12.5 sp in
+' TextSecondary), a white 0.08 divider, then
+' ContextMenuRows: r12, 12 dp padding, a 21 dp icon,
+' a 14 dp gap, the label at 14.5 sp medium, icon and
+' label inked white at 0.9. Focus is Android's
+' tvFocusFill (a white fill, ink content) and it is
+' REAL here: each row is a focusable group on the
+' gate/profile-sheet pattern, focus moves node to
+' node, and OK activates the row that holds it.
 sub dtBuildMoreSheet()
     sh = m.sheet
     panel = dtSheetPanel(880)
-    panel.appendChild(uiLabel(sh.title, 40, 48, 760, 48, 20, "extrabold", "0xFFFFFFFF", "left"))
-    if sh.subtitle <> ""
-        panel.appendChild(uiLabel(sh.subtitle, 40, 100, 760, 32, 13, "regular", "0xFFFFFF99", "left"))
-    end if
+    art = uiArt(sh.artwork, 36, 36, 104, 104, 20, "0x1D2030FF")
+    panel.appendChild(art.group)
+    panel.appendChild(uiRing(36, 36, 104, 104, 20, 2, "0xFFFFFF1F"))
+    panel.appendChild(uiLabel(sh.title, 164, 52, 680, 40, 16, "bold", "0xFFFFFFFF", "left"))
+    subText = sh.kindLabel
+    if sh.subtitle <> "" then subText = subText + " · " + sh.subtitle
+    panel.appendChild(uiLabel(subText, 164, 94, 680, 32, 12.5, "regular", "0x9AA0AAFF", "left"))
+    panel.appendChild(uiRect(36, 168, 808, 2, "0xFFFFFF14"))
     m.sheetItems = []
-    y = 160
+    y = 194
     for each it in sh.items
-        rowG = uiGroup(40, y)
-        bg = uiRound(0, 0, 800, 76, 20, "0xFFFFFF0F")
+        rowG = uiGroup(36, y)
+        bg = uiRound(0, 0, 808, 90, 24, "0x00000000")
         rowG.appendChild(bg)
-        icon = uiIcon(it.icon, 24, 21, 34, "0xFFFFFFFF")
+        icon = uiIcon(it.icon, 24, 24, 42, "0xFFFFFFE6")
         rowG.appendChild(icon)
-        lab = uiLabel(it.label, 74, 0, 700, 76, 15, "semibold", "0xFFFFFFFF", "left")
+        lab = uiLabel(it.label, 94, 0, 690, 90, 14.5, "medium", "0xFFFFFFE6", "left")
         rowG.appendChild(lab)
+        rowG.observeField("focusedChild", "onMoreRowFocus")
         panel.appendChild(rowG)
         m.sheetItems.Push({ id: it.id, group: rowG, bg: bg, icon: icon, label: lab })
-        y = y + 88
+        y = y + 98
     end for
-    dtApplySheetFocus()
+    m.sheetIdx = 0
+    dtPaintMoreRows()
+    if m.sheetItems.Count() > 0 then m.sheetItems[0].group.setFocus(true)
+end sub
+
+' The More rows' focus dress (tvFocusFill): the
+' focused row fills white and its content inks; the
+' rest are bare, inked white at 0.9.
+sub dtPaintMoreRows()
+    for i = 0 to m.sheetItems.Count() - 1
+        it = m.sheetItems[i]
+        if i = m.sheetIdx
+            uiTint(it.bg, "0xFFFFFFFF")
+            uiTint(it.icon, m.theme.ink)
+            it.label.color = m.theme.ink
+        else
+            uiTint(it.bg, "0x00000000")
+            uiTint(it.icon, "0xFFFFFFE6")
+            it.label.color = "0xFFFFFFE6"
+        end if
+    end for
+end sub
+
+sub dtFocusMoreRow(idx as integer)
+    if m.sheetItems.Count() = 0 then return
+    if idx < 0 then idx = 0
+    if idx > m.sheetItems.Count() - 1 then idx = m.sheetItems.Count() - 1
+    m.sheetIdx = idx
+    m.sheetItems[idx].group.setFocus(true)
+    dtPaintMoreRows()
+end sub
+
+' A row gaining or losing real focus re-syncs the
+' painted row to the node that actually holds it.
+sub onMoreRowFocus()
+    if m.sheet = invalid or m.sheet.kind <> "more" then return
+    for i = 0 to m.sheetItems.Count() - 1
+        if m.sheetItems[i].group.hasFocus()
+            m.sheetIdx = i
+            dtPaintMoreRows()
+            return
+        end if
+    end for
+end sub
+
+' The row that holds focus wins; the painted index is
+' only the fallback (the gate's OK rule).
+function dtFocusedMoreItem() as dynamic
+    for i = 0 to m.sheetItems.Count() - 1
+        if m.sheetItems[i].group.hasFocus() then return m.sheetItems[i]
+    end for
+    if m.sheetItems.Count() > 0 then return m.sheetItems[m.sheetIdx]
+    return invalid
+end function
+
+' StartWatchParty's seeds, exactly as the Android
+' detail pages hand them to the destination: a movie
+' seeds itself, a show seeds itself (PartyStart
+' resolves it to an episode), an episode seeds itself
+' under its show's art with the "Show · Sx Ey" title.
+' MainScene's pushPartyStart reads the seed fields off
+' the navigateRequest, the shape PartyStartScreen
+' already consumes.
+sub dtStartWatchParty()
+    d = m.detail
+    req = { destination: "WatchPartyCreate" }
+    if m.view = "season"
+        ep = focusedEpisode()
+        s = currentSeason()
+        if ep = invalid or s = invalid then return
+        req.seedType = "episode"
+        req.seedId = ep.idStr
+        req.seedTitle = d.title + " · S" + iplIntStr(s.seasonNumber) + " E" + iplIntStr(ep.episodeNumber)
+        seedSub = "S" + iplIntStr(s.seasonNumber) + " E" + iplIntStr(ep.episodeNumber)
+        if ep.title <> "" then seedSub = seedSub + " · " + ep.title
+        req.seedSubtitle = seedSub
+        req.seedArtwork = hmShowPoster(m.baseUrl, d.id)
+        req.seedBackdrop = hmShowBackdrop(m.baseUrl, d.id)
+        req.seedShowId = d.id
+    else if m.top.kind = "movie"
+        req.seedType = "movie"
+        req.seedId = m.top.itemId
+        req.seedTitle = d.title
+        req.seedArtwork = hmMoviePoster(m.baseUrl, d.id)
+        req.seedBackdrop = hmMovieBackdrop(m.baseUrl, d.id)
+    else
+        req.seedType = "show"
+        req.seedId = m.top.itemId
+        req.seedTitle = d.title
+        req.seedArtwork = hmShowPoster(m.baseUrl, d.id)
+        req.seedBackdrop = hmShowBackdrop(m.baseUrl, d.id)
+        req.seedShowId = d.id
+    end if
+    m.top.navigateRequest = req
 end sub
 
 sub dtPressMoreItem(id as string)
@@ -3438,6 +3613,22 @@ sub dtPressMoreItem(id as string)
     else if id = "watchlist"
         dtCloseSheet()
         toggleWatchlist()
+    else if id = "party"
+        dtCloseSheet()
+        dtStartWatchParty()
+    else if id = "frombeginning"
+        ' the menu's Play from beginning is the hero's
+        ' Start over: playPrimary(true) emits START_OVER
+        ' at the resume point, both views
+        dtCloseSheet()
+        playPrimary(true)
+    else if id = "gotomovie"
+        dtCloseSheet()
+        m.top.navigateRequest = { destination: "MovieDetail", id: m.top.itemId, season: -1, episode: -1, highlightTrackId: "", channelName: "", name: "" }
+    else if id = "gotoshow"
+        ep = focusedEpisode()
+        dtCloseSheet()
+        if ep <> invalid then m.top.navigateRequest = { destination: "EpisodeDetail", id: iplIntStr(m.detail.id), episode: ep.id }
     end if
 end sub
 
@@ -3678,16 +3869,6 @@ sub dtApplySheetFocus()
                 it.head.color = "0xFFFFFFFF"
                 it.det.color = "0xFFFFFF99"
             end if
-        else if m.sheet.kind = "more"
-            if focused
-                uiTint(it.bg, "0xFFFFFFFF")
-                uiTint(it.icon, m.theme.ink)
-                it.label.color = m.theme.ink
-            else
-                uiTint(it.bg, "0xFFFFFF0F")
-                uiTint(it.icon, "0xFFFFFFFF")
-                it.label.color = "0xFFFFFFFF"
-            end if
         else if m.sheet.kind = "composer"
             if it.id = "stars"
                 if focused then it.ring.opacity = 1.0 else it.ring.opacity = 0.35
@@ -3741,7 +3922,20 @@ function dtSheetKey(key as string) as boolean
         if key = "left" then dtRateAdjust(-1)
         return true
     end if
-    ' versions / more / composer: a vertical item list
+    if sh.kind = "more"
+        ' the rows hold real focus: up/down move it node
+        ' to node, OK activates the row that holds it
+        if key = "down"
+            dtFocusMoreRow(m.sheetIdx + 1)
+        else if key = "up"
+            dtFocusMoreRow(m.sheetIdx - 1)
+        else if key = "OK"
+            cur = dtFocusedMoreItem()
+            if cur <> invalid then dtPressMoreItem(cur.id)
+        end if
+        return true
+    end if
+    ' versions / composer: a vertical item list
     if key = "down"
         if m.sheetIdx < m.sheetItems.Count() - 1
             m.sheetIdx = m.sheetIdx + 1
@@ -3768,8 +3962,6 @@ function dtSheetKey(key as string) as boolean
         if sh.kind = "versions"
             v = cur.version
             dtPlayVersion(v)
-        else if sh.kind = "more"
-            dtPressMoreItem(cur.id)
         else if sh.kind = "composer"
             dtPressComposerItem(cur)
         end if
