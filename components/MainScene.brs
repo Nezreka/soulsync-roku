@@ -121,9 +121,8 @@ sub init()
     m.sheetLoaded = false
     m.sheetError = ""
     m.sheetBusy = false
-    m.sheetStops = []
+    m.sheetNodes = []
     m.sheetIdx = 0
-    m.sheetFocusRect = invalid
     m.sheetCredFor = invalid
     m.sheetPin = ""
     m.sheetServerName = ""
@@ -1767,9 +1766,8 @@ end sub
 ' column (the 150 dp avatar, the heading, the slots,
 ' the error, the other-profiles pill) beside the pad.
 ' Every key is a real focusable node (a 68 dp circle),
-' and so is the pill. The sheet keeps its own
-' stops-based pad below (renderPinPad) — migrating it
-' to real focus is a follow-up, not this pass.
+' and so is the pill. The sheet's pad below
+' (renderPinPad) follows the same real-focus model.
 
 sub renderGatePinPad()
     p = m.gateTarget
@@ -2048,10 +2046,116 @@ sub refocusGate()
     end if
 end sub
 
-' The SHEET's PIN pad (the stops-based builder the
-' gate also used until its real-focus rebuild above):
+' ------------------------------------------------------------ the sheet's focus model
+' The sheet's rows and PIN keys are REAL focusable
+' nodes, the gate's model above: a Group per row / key
+' (focusedChild observed), focus set on the actual row
+' once the content has rendered — never on the plain
+' sheetGroup, never before the rows exist. (The first
+' build faked all of it exactly the way the first gate
+' did: a hand-indexed stop list, a focus rectangle
+' painted at 0x3A alpha, and a setFocus on the sheet's
+' plain group; on a real Roku the remote did nothing
+' at all and profiles could not be switched.) Each
+' entry in m.sheetNodes is { node, wash, action, data }
+' in visual order; the wash is the old painted focus
+' rect (accent at 0x3A, 5 px past the row on every
+' side), now the row's own top child, shown only while
+' its row holds focus (styleSheetNodes). Keys still
+' route through the scene's onKeyEvent -> sheetKey —
+' the row nodes have no onKeyEvent of their own, so
+' keys bubble up exactly like the gate's tiles — and
+' up / down move REAL focus from node to node; OK
+' activates the node that actually holds focus,
+' identified by node identity (hasFocus), never by
+' comparing nodes.
+
+' Begin one focusable sheet row: a group at (x, y)
+' holding the row's panel-solid background; the caller
+' appends the row's content to the returned entry's
+' node, then finishes with sheetRowEnd (the wash goes
+' on last so it draws over the content, the old
+' painted rect's order).
+function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, action as string, data as dynamic) as object
+    g = uiGroup(x, y)
+    g.appendChild(msRect(0, 0, w, h, m.theme.panel_solid))
+    entry = { node: g, wash: invalid, w: w, h: h, action: action, data: data }
+    g.observeField("focusedChild", "onSheetFocus")
+    return entry
+end function
+
+sub sheetRowEnd(entry as object)
+    wash = msRect(-5, -5, entry.w + 10, entry.h + 10, thAlpha(m.theme.accent, "3A"))
+    wash.visible = false
+    entry.node.appendChild(wash)
+    entry.wash = wash
+    m.sheetRows.appendChild(entry.node)
+    m.sheetNodes.Push(entry)
+end sub
+
+sub focusSheetNode(idx as integer)
+    if m.sheetNodes.count() = 0 then return
+    if idx < 0 then idx = 0
+    if idx > m.sheetNodes.count() - 1 then idx = m.sheetNodes.count() - 1
+    m.sheetIdx = idx
+    m.sheetNodes[idx].node.setFocus(true)
+    styleSheetNodes()
+end sub
+
+sub onSheetFocus()
+    ' Focus landed on (or moved between) rows without
+    ' focusSheetNode driving — the credential overlay
+    ' handing focus back above all: sync the tracked
+    ' index and the washes to the node that holds it.
+    for i = 0 to m.sheetNodes.count() - 1
+        if m.sheetNodes[i].node.hasFocus()
+            m.sheetIdx = i
+            styleSheetNodes()
+            return
+        end if
+    end for
+end sub
+
+sub styleSheetNodes()
+    for i = 0 to m.sheetNodes.count() - 1
+        entry = m.sheetNodes[i]
+        if entry.wash <> invalid then entry.wash.visible = (i = m.sheetIdx)
+    end for
+end sub
+
+' The sheet entry that actually holds focus (the
+' gate's OK rule); invalid when focus sits nowhere,
+' in which case callers fall back to m.sheetIdx.
+function focusedSheetEntry() as dynamic
+    for i = 0 to m.sheetNodes.count() - 1
+        if m.sheetNodes[i].node.hasFocus() then return m.sheetNodes[i]
+    end for
+    return invalid
+end function
+
+function focusedSheetIndex() as integer
+    for i = 0 to m.sheetNodes.count() - 1
+        if m.sheetNodes[i].node.hasFocus() then return i
+    end for
+    return m.sheetIdx
+end function
+
+' Hand focus back to the sheet's live row after an
+' overlay closes over it (the credential overlay
+' above all): the row at the tracked index. While the
+' list is still loading that row is the loading node
+' (renderSheet) — a real focusable node, so the
+' remote stays alive in every sheet state.
+sub refocusSheet()
+    if not m.sheetOpen then return
+    focusSheetNode(m.sheetIdx)
+end sub
+
+' The SHEET's PIN pad (the gate's pad above is the
+' wide one; this is the panel-sized builder):
 ' slots of max(4, len) dots, the 1-9 / del / 0 / ok
-' grid, stops into m.sheetStops in panel space.
+' grid — every key a real focusable node registered
+' into m.sheetNodes in panel space.
 ' DIVERGENCE (marked): the SHEET's PIN entry on Android
 ' is an inline masked text field (ProfileMenuSheet's
 ' OutlinedTextField with PasswordVisualTransformation
@@ -2059,10 +2163,7 @@ end sub
 ' with this pad instead. The contract is equivalent
 ' (digits in, the same switch call out); the form is
 ' not Android's. Same family as the password
-' MiniKeyboard divergence in openCred. The sheet still
-' navigates this pad by hand (sheetKey / pinPadKey /
-' paintSheetFocus); moving it to real focus like the
-' gate's is a follow-up.
+' MiniKeyboard divergence in openCred.
 sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string)
     heading = "Enter " + profile.name + "'s PIN"
     hw = 828
@@ -2094,14 +2195,13 @@ sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object
         rowI = i \ 3
         kx = gx + col * 124
         ky = gy + rowI * 84
-        bgRect = msRect(kx, ky, 110, 70, m.theme.panel_solid)
-        rows.appendChild(bgRect)
+        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i])
         kLabel = keys[i]
         if kLabel = "del" then kLabel = "Del"
         if kLabel = "ok" then kLabel = "OK"
-        kl = msLabel(kLabel, kx, ky + 16, 110, 22, m.theme.text_primary, true, "center")
-        rows.appendChild(kl)
-        m.sheetStops.Push({ x: kx, y: ky, w: 110, h: 70, action: "pinkey", data: keys[i] })
+        kl = msLabel(kLabel, 0, 16, 110, 22, m.theme.text_primary, true, "center")
+        entry.node.appendChild(kl)
+        sheetRowEnd(entry)
     end for
 end sub
 
@@ -2145,12 +2245,15 @@ function gateKey(key as string) as boolean
 end function
 
 ' Grid navigation + entry over the SHEET's rendered
-' PIN pad (its stops-based builder above; the gate's
-' pad is gatePinKey now).
-function pinPadKey(key as string) as boolean
-    idx = m.sheetIdx
+' PIN pad (its real-focus builder above; the gate's
+' pad is gatePinKey). The keys are m.sheetNodes
+' 0..11; the Back row below them is index 12 and is
+' sheetKey's, not this function's.
+function sheetPinKey(key as string) as boolean
+    ' trust the node that actually holds focus over the
+    ' tracked index (the gate's OK rule)
+    idx = focusedSheetIndex()
     pin = m.sheetPin
-    stops = m.sheetStops
     if key = "left" or key = "right" or key = "up" or key = "down"
         col = idx mod 3
         rowI = idx \ 3
@@ -2158,14 +2261,12 @@ function pinPadKey(key as string) as boolean
         if key = "right" and col < 2 then col = col + 1
         if key = "up" and rowI > 0 then rowI = rowI - 1
         if key = "down" and rowI < 3 then rowI = rowI + 1
-        idx = rowI * 3 + col
-        m.sheetIdx = idx
-        paintSheetFocus()
+        focusSheetNode(rowI * 3 + col)
         return true
     end if
     if key = "OK"
-        if idx < 0 or idx >= stops.count() then return true
-        k = stops[idx].data
+        if idx < 0 or idx >= m.sheetNodes.count() then return true
+        k = m.sheetNodes[idx].data
         if k = "del"
             if len(pin) > 0 then pin = left(pin, len(pin) - 1)
         else if k = "ok"
@@ -2177,6 +2278,7 @@ function pinPadKey(key as string) as boolean
             if len(pin) < 8 then pin = pin + k
         end if
         m.sheetPin = pin
+        m.sheetIdx = idx
         renderSheet()
         return true
     end if
@@ -2220,7 +2322,10 @@ sub openProfileSheet()
     m.sheetGroup.visible = true
     renderSheet()
     fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
-    m.sheetGroup.setFocus(true)
+    ' No setFocus on the sheet's plain group: the
+    ' loading render's focusable node holds focus until
+    ' the list lands, and renderSheet moves real focus
+    ' to the first row when it does (the gate's rule).
 end sub
 
 sub closeProfileSheet()
@@ -2244,8 +2349,7 @@ end sub
 
 sub renderSheet()
     m.sheetRows.removeChildrenIndex(m.sheetRows.getChildCount(), 0)
-    m.sheetStops = []
-    m.sheetFocusRect = invalid
+    m.sheetNodes = []
     y = 36
     ' hero: avatar, name, ACTIVE chip, server · fingerprint
     av = msRect(36, y, 72, 72, thAlpha(m.theme.accent, "66"))
@@ -2262,17 +2366,26 @@ sub renderSheet()
     if m.sheetCredFor <> invalid
         renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError)
         backY = y + 92 + 30 + 4 * 84 + 16
-        bgRect = msRect(36, backY, 828, 54, m.theme.panel_solid)
-        m.sheetRows.appendChild(bgRect)
-        bl = msLabel("Back", 36, backY + 10, 828, 17, m.theme.text_primary, true, "center")
-        m.sheetRows.appendChild(bl)
-        m.sheetStops.Push({ x: 36, y: backY, w: 828, h: 54, action: "credback", data: invalid })
-        paintSheetFocus()
+        entry = sheetRowBegin(36, backY, 828, 54, "credback", invalid)
+        bl = msLabel("Back", 0, 10, 828, 17, m.theme.text_primary, true, "center")
+        entry.node.appendChild(bl)
+        sheetRowEnd(entry)
+        focusSheetNode(m.sheetIdx)
         return
     end if
     if not m.sheetLoaded
-        ld = msLabel("Loading…", 36, y, 828, 18, m.theme.text_secondary, false, "left")
-        m.sheetRows.appendChild(ld)
+        ' the loading state has no rows, but focus
+        ' still needs a real node to rest on: a lone
+        ' focusable group holding the label (action "",
+        ' so OK on it does nothing), replaced by the
+        ' first row's focus when the list lands.
+        lg = uiGroup(36, y)
+        ld = msLabel("Loading…", 0, 0, 828, 18, m.theme.text_secondary, false, "left")
+        lg.appendChild(ld)
+        lg.observeField("focusedChild", "onSheetFocus")
+        m.sheetRows.appendChild(lg)
+        m.sheetNodes.Push({ node: lg, wash: invalid, action: "", data: invalid })
+        focusSheetNode(0)
         return
     end if
     others = pfOthers(m.sheetProfiles, m.profileId)
@@ -2281,21 +2394,20 @@ sub renderSheet()
         m.sheetRows.appendChild(sec)
         y = y + 34
         for each p in others
-            bgRect = msRect(36, y, 828, 64, m.theme.panel_solid)
-            m.sheetRows.appendChild(bgRect)
-            m.sheetStops.Push({ x: 36, y: y, w: 828, h: 64, action: "switch", data: p })
-            av2 = msRect(54, y + 12, 40, 40, thAlpha(m.theme.accent, "66"))
-            m.sheetRows.appendChild(av2)
-            ini2 = msLabel(msInitial(p.name), 54, y + 18, 40, 20, m.theme.text_primary, true, "center")
-            m.sheetRows.appendChild(ini2)
-            nm2 = msLabel(p.name, 112, y + 16, 560, 20, m.theme.text_primary, true, "left")
-            m.sheetRows.appendChild(nm2)
+            entry = sheetRowBegin(36, y, 828, 64, "switch", p)
+            av2 = msRect(18, 12, 40, 40, thAlpha(m.theme.accent, "66"))
+            entry.node.appendChild(av2)
+            ini2 = msLabel(msInitial(p.name), 18, 18, 40, 20, m.theme.text_primary, true, "center")
+            entry.node.appendChild(ini2)
+            nm2 = msLabel(p.name, 76, 16, 560, 20, m.theme.text_primary, true, "left")
+            entry.node.appendChild(nm2)
             if p.needs <> "" or p.isAdmin
                 lockText = "Password"
                 if p.needs = "pin" then lockText = "PIN"
-                lk = msLabel(lockText, 664, y + 20, 180, 15, m.theme.text_secondary, false, "right")
-                m.sheetRows.appendChild(lk)
+                lk = msLabel(lockText, 628, 20, 180, 15, m.theme.text_secondary, false, "right")
+                entry.node.appendChild(lk)
             end if
+            sheetRowEnd(entry)
             y = y + 76
         end for
     else if m.sheetProfiles.count() <= 1
@@ -2314,28 +2426,13 @@ sub renderSheet()
         { label: "Player Settings", action: "settings" }
     ]
     for each a in acts
-        bgRect = msRect(36, y, 828, 56, m.theme.panel_solid)
-        m.sheetRows.appendChild(bgRect)
-        m.sheetStops.Push({ x: 36, y: y, w: 828, h: 56, action: a.action, data: invalid })
-        al = msLabel(a.label, 56, y + 12, 700, 18, m.theme.text_primary, true, "left")
-        m.sheetRows.appendChild(al)
+        entry = sheetRowBegin(36, y, 828, 56, a.action, invalid)
+        al = msLabel(a.label, 20, 12, 700, 18, m.theme.text_primary, true, "left")
+        entry.node.appendChild(al)
+        sheetRowEnd(entry)
         y = y + 68
     end for
-    paintSheetFocus()
-end sub
-
-sub paintSheetFocus()
-    if m.sheetFocusRect <> invalid
-        if m.sheetFocusRect.getParent() <> invalid then m.sheetFocusRect.getParent().removeChild(m.sheetFocusRect)
-        m.sheetFocusRect = invalid
-    end if
-    if m.sheetStops.count() = 0 then return
-    if m.sheetIdx >= m.sheetStops.count() then m.sheetIdx = m.sheetStops.count() - 1
-    if m.sheetIdx < 0 then m.sheetIdx = 0
-    stp = m.sheetStops[m.sheetIdx]
-    fr = msRect(stp.x - 5, stp.y - 5, stp.w + 10, stp.h + 10, thAlpha(m.theme.accent, "3A"))
-    m.sheetRows.appendChild(fr)
-    m.sheetFocusRect = fr
+    focusSheetNode(m.sheetIdx)
 end sub
 
 function sheetKey(key as string) as boolean
@@ -2353,16 +2450,15 @@ function sheetKey(key as string) as boolean
         return true
     end if
     if m.sheetCredFor <> invalid
-        if key = "down" and m.sheetIdx >= 9 and m.sheetIdx <= 11
+        idx = focusedSheetIndex()
+        if key = "down" and idx >= 9 and idx <= 11
             ' the pad's bottom row steps down to Back
-            m.sheetIdx = 12
-            paintSheetFocus()
+            focusSheetNode(12)
             return true
         end if
-        if m.sheetIdx = 12
+        if idx < m.sheetNodes.count() and m.sheetNodes[idx].action = "credback"
             if key = "up"
-                m.sheetIdx = 8
-                paintSheetFocus()
+                focusSheetNode(8)
             else if key = "OK"
                 m.sheetCredFor = invalid
                 m.sheetPin = ""
@@ -2372,25 +2468,23 @@ function sheetKey(key as string) as boolean
             end if
             return true
         end if
-        return pinPadKey(key)
+        return sheetPinKey(key)
     end if
     if key = "up"
-        if m.sheetIdx > 0
-            m.sheetIdx = m.sheetIdx - 1
-            paintSheetFocus()
-        end if
+        idx = focusedSheetIndex()
+        if idx > 0 then focusSheetNode(idx - 1)
         return true
     end if
     if key = "down"
-        if m.sheetIdx < m.sheetStops.count() - 1
-            m.sheetIdx = m.sheetIdx + 1
-            paintSheetFocus()
-        end if
+        idx = focusedSheetIndex()
+        if idx < m.sheetNodes.count() - 1 then focusSheetNode(idx + 1)
         return true
     end if
     if key = "OK"
-        if m.sheetStops.count() > 0 and not m.switchBusy
-            activateSheetStop(m.sheetStops[m.sheetIdx])
+        entry = focusedSheetEntry()
+        if entry = invalid and m.sheetNodes.count() > 0 then entry = m.sheetNodes[m.sheetIdx]
+        if entry <> invalid and entry.action <> "" and not m.switchBusy
+            activateSheetStop(entry)
         end if
         return true
     end if
@@ -2488,7 +2582,7 @@ sub refocusCredContext()
     if m.credContext = "gate"
         refocusGate()
     else
-        m.sheetGroup.setFocus(true)
+        refocusSheet()
     end if
 end sub
 
@@ -2636,7 +2730,7 @@ sub focusContent()
     else if m.gateOpen
         refocusGate()
     else if m.sheetOpen
-        m.sheetGroup.setFocus(true)
+        refocusSheet()
     else
         node = activeScreenNode()
         if node <> invalid then node.setFocus(true)
