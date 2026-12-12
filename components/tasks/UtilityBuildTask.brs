@@ -80,6 +80,7 @@ sub runGuideBuild()
         ' unconditionally.
         m.top.guideRaw = []
         m.top.guideChannels = []
+        m.top.guideTotal = 0
         m.top.guideWinStart = 0&
         m.top.guideWinEnd = 0&
         m.top.guideDayStartMs = 0&
@@ -94,55 +95,73 @@ sub runGuideBuild()
     winStart = utGuideWindowStartSec(ns, m.top.offsetHours)
     winEnd = utGuideWindowEndSec(winStart)
     live = utBuildLiveChannels(m.top.liveChannels, m.top.livePrograms, winStart, winEnd, m.top.base)
-    ' channels schedule in display order: hand the first screenful
-    ' over as soon as it's ready (partialDone), then the rest. A big
-    ' library takes minutes to schedule on a Roku (every channel
-    ' replays its day from guide-midnight, commercial breaks and
-    ' all), so "Tuning channels" sat for the whole build.
+    ' Channels schedule in display order and cross to the
+    ' screen in chunks as they finish (guideDelta): the
+    ' first screenful at 8, then every 24, the remainder
+    ' with the last one (utGuideChunkDue). A big library
+    ' takes minutes to schedule on a Roku (every channel
+    ' replays its day from guide-midnight, commercial
+    ' breaks and all), so the screen fills in while the
+    ' rest schedule — and each channel crosses exactly
+    ' once, where the old full-list field set copied the
+    ' whole lineup again at the end. Each delta carries a
+    ' sequence number: field observers read the value at
+    ' handling time, so a set the screen never saw shows
+    ' up screen-side as a gap in the sequence (and a
+    ' re-read as a duplicate) — the screen taints such a
+    ' build and rebuilds clean rather than show a lineup
+    ' with a hole in it.
     prep = utFinishPrep(raw, m.top.lineup, m.top.premieres, m.top.base)
     commercials = m.top.commercials
     m.musicPools = {}
     chans = []
     n = prep.numbered.Count()
+    m.top.guideTotal = live.Count() + n
+    published = 0
+    deltaSeq = 0
     for i = 0 to n - 1
         chans.Push(utFinishOne(prep, i, commercials, winStart, winEnd, offMin))
-        if i = 7 and n > 8
-            stripMusicPools(chans)
-            first = []
-            for each c in live
-                first.Push(c)
+        if utGuideChunkDue(chans.Count(), published, n)
+            chunk = []
+            if published = 0
+                for each c in live
+                    chunk.Push(c)
+                end for
+            end if
+            for j = published to chans.Count() - 1
+                chunk.Push(chans[j])
             end for
-            for each c in chans
-                first.Push(c)
-            end for
-            m.top.guideChannels = first
-            first = invalid
+            stripMusicPools(chunk)
             m.top.guideWinStart = winStart
             m.top.guideWinEnd = winEnd
             m.top.guideDayStartMs = dayStartMs
-            first = invalid
-            m.top.partialDone = true
+            deltaSeq = deltaSeq + 1
+            m.top.guideDelta = { seq: deltaSeq, channels: chunk }
+            chunk = invalid
+            published = chans.Count()
         end if
     end for
+    if published = 0 and live.Count() > 0
+        ' no numbered channels at all: the live lineup is
+        ' the whole guide and still has to cross
+        chunk = []
+        for each c in live
+            chunk.Push(c)
+        end for
+        stripMusicPools(chunk)
+        m.top.guideWinStart = winStart
+        m.top.guideWinEnd = winEnd
+        m.top.guideDayStartMs = dayStartMs
+        deltaSeq = deltaSeq + 1
+        m.top.guideDelta = { seq: deltaSeq, channels: chunk }
+        chunk = invalid
+    end if
     prep = invalid
-    all = []
-    for each c in live
-        all.Push(c)
-    end for
-    for each c in chans
-        all.Push(c)
-    end for
     catalog = invalid
     ' guideRaw stays on this thread: every channel's whole pool,
     ' and copying it to the screen (which never reads it) pushed
     ' the app over the memory limit as the guide landed
     raw = invalid
-    stripMusicPools(all)
-    m.top.guideChannels = all
-    ' the field holds the copy now: drop this thread's before the
-    ' screen reads its own (three copies at once went over the
-    ' memory limit as the full guide landed)
-    all = invalid
     chans = invalid
     live = invalid
     m.top.guideWinStart = winStart

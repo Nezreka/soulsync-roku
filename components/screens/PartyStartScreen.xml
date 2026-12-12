@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- PartyStartScreen: start a watch party (TvPartyStart.kt
-     at dece11d): the title picker, the show-seed resolving
-     state, and the choices. Text prompts (search / party
+     and TvPartyParts.kt at ee39d5e6, 0.8.5): the title
+     picker, the show-seed resolving state, and the choices
+     over the title's backdrop. Text prompts (search / party
      name) are the MiniKeyboard overlay. -->
 <component name="PartyStartScreen" extends="Group">
   <interface>
@@ -27,24 +28,30 @@
     <function name="startPartyStart" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x0B0D14FF" />
+    <!-- PartyBackdrop (choices phase): the picked title's
+         art under the ink gradient, built by the .brs -->
+    <Group id="bgGroup" />
+    <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
       <Group id="rowsGroup" />
     </Group>
+    <!-- the choices phase's title column: fixed while the
+         choices column scrolls (PartyTitleColumn) -->
+    <Group id="titleGroup" />
     <Group id="loadingGroup">
-      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+      <Label id="loadingLabel" translation="[0,516]" width="1920" height="48" horizAlign="center" color="0xB3B3B3FF" font="font:MediumSystemFont" text="Loading your library…" />
     </Group>
     <Group id="kbGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000D9" />
-      <Label id="kbTitle" translation="[490,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <MiniKeyboard id="kb" translation="[490,240]" showTextEditBox="true" />
-      <Group id="kbDoneBtn" translation="[560,760]">
-        <Rectangle width="220" height="56" color="0xFFFFFFFF" />
+      <Rectangle width="1920" height="1080" color="0x000000B8" />
+      <Label id="kbTitle" translation="[640,180]" width="640" height="48" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <MiniKeyboard id="kb" translation="[640,240]" showTextEditBox="true" />
+      <Group id="kbDoneBtn" translation="[710,760]">
+        <Rectangle id="kbDoneBg" width="220" height="56" color="0xFFFFFFFF" />
         <Label id="kbDoneLabel" width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
       </Group>
-      <Group id="kbCancelBtn" translation="[840,760]">
-        <Rectangle width="220" height="56" color="0xFFFFFF1F" />
-        <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
+      <Group id="kbCancelBtn" translation="[990,760]">
+        <Rectangle id="kbCancelBg" width="220" height="56" color="0xFFFFFF1F" />
+        <Label id="kbCancelLabel" width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
       </Group>
     </Group>
   </children>
@@ -66,6 +73,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

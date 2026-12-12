@@ -2,10 +2,10 @@
 <!-- MusicScreen: the Music page and (with startOnPlaylists)
      the Playlists page — one component, as MusicScreen
      serves both sidebar destinations on Android. Static
-     chrome only: the canvas + accent wash, the header
-     (title, mode tabs), the utility bar group, the rows
-     clip, the loading skeleton, and the clock pill; the
-     .brs builds every row. -->
+     chrome only: the full-bleed canvas + radial accent wash,
+     the header and utility groups, the rows clip, the
+     centered loading spinner, and the clock group; the .brs
+     builds every label, pill and row with the ui kit. -->
 <component name="MusicScreen" extends="Group">
   <interface>
     <!-- the sidebar's Playlists destination: same screen,
@@ -25,32 +25,19 @@
     <function name="startMusic" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Rectangle id="washRect" width="1620" height="1080" color="0x00000000" />
-    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Poster id="washRect" width="1920" height="1080" uri="pkg:/images/ui/grad_radial.png" loadDisplayMode="scaleToFill" />
+    <Group id="rowsClip" translation="[0,176]" clippingRect="[0,0,1920,904]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="headerGroup">
-      <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Group id="tabsGroup" translation="[93,68]" />
+      <Group id="tabsGroup" />
     </Group>
-    <Group id="utilityGroup" translation="[93,112]" />
+    <Group id="utilityGroup" />
     <Group id="loadingGroup">
-      <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[585,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[831,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[1077,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[1323,190]" width="198" height="222" color="0x14141CFF" />
-      <Rectangle translation="[93,470]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,510]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
+      <BusySpinner id="loadSpinner" translation="[928,508]" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="MusicScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -66,4 +53,6 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
 </component>

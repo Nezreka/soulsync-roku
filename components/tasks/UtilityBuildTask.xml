@@ -26,8 +26,11 @@
   `catalogIn` is reused. The rest snapshot the guide store
   + browse offset at request time. Inputs (watchlist):
   `catalogData` only.
-  Outputs (guide): catalogOut, guideRaw, guideChannels,
-  guideWinStart / guideWinEnd, guideDayStartMs.
+  Outputs (guide): catalogSummary, guideDelta (the lineup
+  in publish chunks — each channel crosses exactly once),
+  guideTotal (the build's expected channel count, set
+  before scheduling starts), guideWinStart / guideWinEnd,
+  guideDayStartMs, done.
   Outputs (watchlist): movieTitles, showTitles.
 -->
 <component name="UtilityBuildTask" extends="Task">
@@ -61,7 +64,8 @@
     <field id="showTitles" type="assocarray" />
     <field id="tuneRequest" type="assocarray" alwaysNotify="true" />
     <field id="tuneResult" type="assocarray" alwaysNotify="true" />
-    <field id="partialDone" type="boolean" value="false" alwaysNotify="true" />
+    <field id="guideDelta" type="assocarray" alwaysNotify="true" />
+    <field id="guideTotal" type="integer" value="0" />
     <field id="done" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/UtilityBuildTask.brs" />

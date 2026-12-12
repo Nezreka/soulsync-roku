@@ -105,6 +105,7 @@ smart_display
 speed
 star
 star_border
+star_rating
 stop
 subscriptions
 subtitles
@@ -113,6 +114,7 @@ theaters
 tune
 tv
 undo
+verified_user
 vertical_align_top
 video_library
 videocam

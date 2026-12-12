@@ -60,6 +60,38 @@
       <Rectangle width="242" height="44" color="0x00000057" />
       <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
     </Group>
+    <!-- the ytchannel page's own full-frame surface
+         (TvYoutubeChannelDetail is a full-bleed 1920 page):
+         the component is placed at +300 by the shell like
+         every non-full-bleed screen, so this group shifts
+         back to the frame origin — the UtilityScreen guide
+         precedent. Podcast and audiobook never show it;
+         their 1620 chrome above stays exactly as it was.
+         Inside: the backdrop stack, ONE scrolling column
+         (hero group + rows group under a full-frame clip),
+         the centered loading spinner, the HUD clock, and
+         the page's own overlay layer (text sheet / mark
+         ask), drawn at full-frame geometry. -->
+    <Group id="ytGroup" translation="[-300,0]" visible="false">
+      <Rectangle id="ytCanvasRect" width="1920" height="1080" color="0x151326FF" />
+      <Group id="ytBgGroup" />
+      <Group clippingRect="[0,0,1920,1080]">
+        <Group id="ytContent">
+          <Group id="ytHeroGroup" />
+          <Group id="ytRowsGroup" />
+        </Group>
+      </Group>
+      <Group id="ytLoadGroup" visible="false">
+        <BusySpinner id="ytSpinner" translation="[928,508]" />
+      </Group>
+      <!-- the HUD clock pill, built by the .brs
+           (DetailScreen's dtBuildClock shape) -->
+      <Group id="ytClockGroup" />
+      <Group id="ytOverlayGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000B8" />
+        <Group id="ytOverlayInner" />
+      </Group>
+    </Group>
   </children>
   <script type="text/brightscript" uri="ListeningDetailScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -77,6 +109,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

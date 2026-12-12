@@ -59,22 +59,21 @@
       <Group id="errGroup" visible="false" />
       <!-- center feedback (server orders, misc messages) -->
       <Label id="centerLabel" translation="[460,470]" width="1000" height="60" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" visible="false" />
-      <!-- side panels: tracks / more / eq (the bg is painted by
-           the .brs so it can be a rounded sheet) -->
+      <!-- side panels: tracks / more / eq — Android's right-docked
+           sheets over a scrim (the scrim colour and the sheet are
+           painted by the .brs per panel kind) -->
       <Group id="panelGroup" visible="false">
-        <Group id="panelBg" translation="[1280,120]" />
-        <Label id="panelTitle" translation="[1320,150]" width="500" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
-        <Group id="panelRows" translation="[1320,210]" />
+        <Rectangle id="panelScrim" width="1920" height="1080" color="0x0000008F" />
+        <Group id="panelBg" />
+        <Group id="panelRows" />
       </Group>
       <!-- the chapters sheet (a bottom sheet, painted whole) -->
       <Group id="chapGroup" visible="false" />
-      <!-- the resume ask sheet -->
+      <!-- the resume ask sheet (AdaptiveTvSheet, painted whole) -->
       <Group id="askGroup" visible="false">
-        <Rectangle width="1920" height="1080" color="0x000000B8" />
-        <Group id="askCardBg" translation="[710,360]" />
-        <Label id="askTitle" translation="[745,390]" width="430" height="40" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
-        <Label translation="[745,435]" width="430" height="30" color="0xFFFFFFB8" font="font:SmallSystemFont" text="You're partway through" />
-        <Group id="askButtons" translation="[745,500]" />
+        <Rectangle width="1920" height="1080" color="0x0000008F" />
+        <Group id="askBg" />
+        <Group id="askButtons" />
       </Group>
       <!-- the 4K choice sheet (needs_choice) -->
       <Group id="choiceGroup" visible="false">
@@ -85,12 +84,11 @@
         <Label id="choiceNote" translation="[695,450]" width="530" height="30" color="0xFFFFFFFF" font="font:SmallSystemFont" text="" />
         <Group id="choiceButtons" translation="[695,495]" />
       </Group>
-      <!-- are you still watching? -->
+      <!-- are you still watching? (no card in Android: a scrim,
+           a centred column and two pills, painted whole) -->
       <Group id="stillGroup" visible="false">
-        <Rectangle width="1920" height="1080" color="0x000000D9" />
-        <Group id="stillCardBg" translation="[660,400]" />
-        <Label translation="[460,440]" width="1000" height="52" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Are you still watching?" />
-        <Group id="stillButtons" translation="[710,540]" />
+        <Rectangle width="1920" height="1080" color="0x000000B8" />
+        <Group id="stillContent" />
       </Group>
       <Timer id="tickTimer" repeat="true" duration="0.4" />
       <Timer id="hudTimer" repeat="false" duration="5" />

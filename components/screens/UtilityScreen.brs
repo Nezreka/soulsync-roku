@@ -25,6 +25,37 @@
 ' docs/pages/{guide,calendar,watchlist,watching-now,
 ' notifications,your-ratings}.md (the CODE governs).
 '
+' DESIGN PASS (Dec 11, 2026): the shared chrome and
+' the watchlist / ratings / notifications /
+' make-a-channel faces retranslated 1:1 from the
+' Android TV app at ee39d5e6 (0.8.5): the full-frame
+' scaffold (PlayerShell routes those destinations
+' full-frame; TvPageEdge 78dp), BrowseHeaderAndTabs +
+' TvCinemaPillTab (watchlist header), PosterCard /
+' CompactMediaListRow / EmptyPage (watchlist),
+' YourRatingsScreen + RatingStars (drawn stars) +
+' MomentChoicePublic pills (ratings), NotificationsUi
+' (header chips, section labels, row treatment),
+' MakeGuideChannelDialog (the form as a dialog over a
+' scrim, not a page), and the TV focus system
+' (DpadFocusable.kt / TvFocusFill.kt: white-fill pills,
+' wash + 1.028 card scale, poster rings) carried by
+' usPaintStop / usPill / usWashFx. The guide's
+' rendering and logic, and the calendar / watching
+' faces, are untouched by this pass.
+' DIVERGENCE (design pass): the watchlist's radial
+' backdrop is the baked grad_radial sprite tinted with
+' the accent, not a Compose brush; the dialog's scrim
+' is the port's modal scrim (0x000000B8) — Android's
+' Dialog dim is not specified in its code; the
+' dialog's chip rows wrap (the port's standing flow
+' adaptation) where Android scrolls one LazyRow;
+' section labels carry no letterSpacing (SceneGraph
+' labels have none — the guide marks the same);
+' ratings/notification two-line text is vertically
+' centered by measured estimate (uiParagraph reports
+' no laid-out height).
+'
 ' DIVERGENCE (marked): the guide's channel-viewer
 ' avatars / presence pins are not rendered and the
 ' guide presence poll is not run — the port has no
@@ -41,6 +72,37 @@
 ' other modes keep the 1620 canvas). The Make-a-
 ' Channel form still renders through the list engine
 ' (renderGuide delegates to it while the form is open).
+' The calendar is NOT the line/stop list either: it
+' is TvCinemaCalendar's cinema layout (ambient
+' canvas, spotlight stage, 7-day ribbon with week
+' navigation, filter row, release shelf) on its own
+' full-frame surface (calGroup in the XML, shifted
+' back to the frame origin), built by the cal*
+' section of this file, with the spotlight's TMDB
+' wordmark logos fetched like Android's.
+' DIVERGENCE: Android extracts the ambient colour
+' from the active backdrop's own pixels
+' (extractCinemaAmbientColor); SceneGraph cannot
+' sample bitmap pixels, so the calendar sits on
+' Android's own starting ambient (0x151326) — the
+' standing divergence the Home/Detail spotlights
+' already carry.
+' Watching Now is NOT the line/stop list either: it is
+' Android's TvStageBrowse stage (TvWatchingNow.kt) on
+' its own full-frame surface (wnGroup in the XML, the
+' guide's pattern) — the focused card's backdrop and
+' words over the top of the frame, shelves of spotlight
+' tiles under them, built as an index focus model in
+' the wn* section of this file, on HomeScreen's stage
+' idiom. DIVERGENCE (marked): the stage follows focus
+' immediately (Android settles it after 170 ms, as on
+' Home), and backdrop / tile motion (crossfades, the
+' 190 ms scale tween) draws its end state, as
+' everywhere in this port. DIVERGENCE (marked): a
+' card's hold-OK context menu (MediaContextMenuSheet)
+' opens on the options key instead — Roku has no
+' long-press key — and renders in the shared modal
+' above; its rows are Android's extra actions verbatim.
 ' DIVERGENCE: calendar cards don't fetch the TMDB
 ' clear-logo overlay (GET /api/player/logos) — the
 ' cards carry artwork, title and status only.
@@ -58,6 +120,7 @@ sub init()
     m.titleLabel = m.top.findNode("titleLabel")
     m.metaLabel = m.top.findNode("metaLabel")
     m.guideGroup = m.top.findNode("guideGroup")
+    m.gdContentGroup = m.top.findNode("gdContentGroup")
     m.gdBg = m.top.findNode("gdBg")
     m.gdHeadGroup = m.top.findNode("gdHeadGroup")
     m.gdPanelGroup = m.top.findNode("gdPanelGroup")
@@ -77,18 +140,67 @@ sub init()
         gdSpinner.poster.width = 96
         gdSpinner.poster.height = 96
     end if
+    m.wnGroup = m.top.findNode("wnGroup")
+    m.wnBg = m.top.findNode("wnBg")
+    m.wnStageGroup = m.top.findNode("wnStageGroup")
+    m.wnHeadGroup = m.top.findNode("wnHeadGroup")
+    m.wnShelvesGroup = m.top.findNode("wnShelvesGroup")
+    m.wnEmptyGroup = m.top.findNode("wnEmptyGroup")
     m.gdKbGroup = m.top.findNode("gdKbGroup")
     m.gdKb = m.top.findNode("gdKb")
     m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
     m.gdKbClearBtn = m.top.findNode("gdKbClearBtn")
+    m.calGroup = m.top.findNode("calGroup")
+    m.calBackdropGroup = m.top.findNode("calBackdropGroup")
+    m.calSpotGroup = m.top.findNode("calSpotGroup")
+    m.calRibbonGroup = m.top.findNode("calRibbonGroup")
+    m.calFilterGroup = m.top.findNode("calFilterGroup")
+    m.calShelfGroup = m.top.findNode("calShelfGroup")
+    m.calShelfMsgGroup = m.top.findNode("calShelfMsgGroup")
+    m.calClockGroup = m.top.findNode("calClockGroup")
+    ' the spotlight's settled-focus timer
+    ' (rememberSettledFocus' 170 ms rest)
+    m.calSettleTimer = CreateObject("roSGNode", "Timer")
+    m.calSettleTimer.duration = 0.17
+    m.calSettleTimer.repeat = false
+    m.calSettleTimer.observeField("fire", "onCalSettleTimer")
+    m.top.appendChild(m.calSettleTimer)
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    if m.loadSpinner <> invalid
+        ' same BusySpinner idiom as the guide's loader
+        m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
+        m.loadSpinner.poster.width = 96
+        m.loadSpinner.poster.height = 96
+    end if
+    m.mkScrim = m.top.findNode("mkScrim")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
     m.mkKbGroup = m.top.findNode("mkKbGroup")
     m.mkKb = m.top.findNode("mkKb")
     m.mkKbDoneBtn = m.top.findNode("mkKbDoneBtn")
     m.mkKbCancelBtn = m.top.findNode("mkKbCancelBtn")
-    m.clockLabel = m.top.findNode("clockLabel")
+    ' The header now speaks in the browse header's voice
+    ' (BrowseHeaderAndTabs: the 24sp ExtraBold title, the
+    ' 12.5sp meta under it). Their XML rects sit at the
+    ' chrome coordinates MainScene's placement produces
+    ' on screen (the component rides at x=300).
+    if m.titleLabel <> invalid
+        m.titleLabel.translation = [393, 12]
+        m.titleLabel.width = 1434
+        m.titleLabel.height = 58
+        m.titleLabel.font = uiFont(24, "extrabold")
+    end if
+    if m.metaLabel <> invalid
+        m.metaLabel.translation = [393, 62]
+        m.metaLabel.width = 1434
+        m.metaLabel.height = 30
+        m.metaLabel.font = uiFont(12.5, "medium")
+    end if
+    ' The clock wears the designed HUD pill (the Detail
+    ' screen's recipe), built here like the detail
+    ' screen's clock is.
+    buildClockPill()
     m.theme = thDefaultTheme()
     m.visitGen = 0
     m.visitBase = 0
@@ -103,6 +215,7 @@ sub init()
     m.pollTimer.repeat = true
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
+    ensureGuideState()
     resetUtilityState()
     updateClock()
     m.clockTimer.control = "start"
@@ -118,8 +231,18 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
-    if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
+    ' the watchlist's radial backdrop (WatchlistScreen:
+    ' a radial Accent wash falling to the ink): the
+    ' baked radial sprite, tinted with the accent, shown
+    ' for the watchlist only. DIVERGENCE: a baked sprite
+    ' stands in for the Compose radial brush.
+    if m.washRect <> invalid
+        uiTint(m.washRect, thAlpha(m.theme.accent, "1F"))
+        m.washRect.visible = (m.mode = "watchlist")
+    end if
     if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
+    ' TvStageBrowse paints its page with Ink, not the canvas bg
+    if m.wnBg <> invalid then m.wnBg.color = m.theme.ink
     if m.loaded then rebuildLines()
 end sub
 
@@ -135,6 +258,24 @@ sub updateClock()
     ms = iplIntStr(mins)
     if mins < 10 then ms = "0" + ms
     if m.clockLabel <> invalid then m.clockLabel.text = iplIntStr(h12) + ":" + ms + " " + ap
+end sub
+
+' The HUD clock pill, the Detail screen's recipe
+' (dtBuildClock): a measured dark pill with a hairline
+' ring in the frame's top-right corner. The clock group
+' sits in the chrome group, which cancels the
+' component's +300 placement, so its space is the
+' frame itself: the pill lands at 1920-48-w.
+sub buildClockPill()
+    if m.clockGroup = invalid then return
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    grp = uiGroup(m.clockGroup, 1872 - w, 32)
+    pill = uiRound(grp, 0, 0, w, 44, 22, &h0000005C)
+    pill.blendColor = &h0000005C
+    uiRing(grp, 0, 0, w, 44, 22, 2, &hFFFFFF1F)
+    lbl = uiLabel(grp, "clock", 0, 0, w, 44, 13, "semibold", &hFFFFFFFF)
+    lbl.horizAlign = "center"
+    m.clockLabel = lbl
 end sub
 
 sub onClockTimer()
@@ -165,6 +306,11 @@ sub onClockTimer()
             rebuildLines()
         end if
     end if
+    if m.mode = "calendar" and m.calChrome
+        ' the calendar's HUD clock pill is measured to
+        ' its text, so a minute change rebuilds just it
+        calBuildClock()
+    end if
 end sub
 
 function nowSec() as longinteger
@@ -191,35 +337,102 @@ function fmtClockSec(sec as longinteger) as string
     return iplIntStr(h12) + ":" + ms + " " + ap
 end function
 
-sub resetUtilityState()
-    if m.taskNodes <> invalid
-        for each t in m.taskNodes
-            if t <> invalid
-                t.control = "STOP"
-                m.top.removeChild(t)
-            end if
-        end for
-        m.taskNodes = []
-    end if
-    ' UtilityBuildTask state (see buildGuideChannels): a
-    ' build in flight belongs to the old page/profile —
-    ' stop it, or its completion would draw stale data
-    ' over the reset.
-    if m.buildTask <> invalid
-        m.buildTask.control = "STOP"
-        m.top.removeChild(m.buildTask)
-    end if
-    m.buildTask = invalid
+' ------------------------------------------------------------ guide cache state
+' The guide's built lineup is a cache, not page state
+' (GuidePreload / GuideWarmCache, GuideScreen.kt): it
+' belongs to the profile + server, survives visits and
+' mode switches, and dies only with this component (a
+' profile switch destroys the component in the shell's
+' refreshShell — the port's forgetGuideForProfileSwitch)
+' or when the server address changes under it
+' (teardownGuide, from startUtility).
+
+sub ensureGuideState()
+    if m.guideChannels = invalid then m.guideChannels = []
+    if m.guideStaged = invalid then m.guideStaged = []
+    if m.guideCacheBase = invalid then m.guideCacheBase = ""
+    if m.guideSourcesAtSec = invalid then m.guideSourcesAtSec = 0&
+    if m.guideBuiltAtSec = invalid then m.guideBuiltAtSec = 0&
+    if m.guideLoadCycle = invalid then m.guideLoadCycle = false
+    if m.warmCycle = invalid then m.warmCycle = false
+    if m.guideQuickDone = invalid then m.guideQuickDone = false
+    if m.guideNeedsSecondBuild = invalid then m.guideNeedsSecondBuild = false
+    if m.guideCycleBuilt = invalid then m.guideCycleBuilt = false
+    if m.guideBuildWasFull = invalid then m.guideBuildWasFull = false
+    if m.guideExpectedTotal = invalid then m.guideExpectedTotal = 0
+    if m.guideAppendDirect = invalid then m.guideAppendDirect = true
+    if m.guideDeltaSeq = invalid then m.guideDeltaSeq = 0
+    if m.guideDeltaTainted = invalid then m.guideDeltaTainted = false
+    if m.guideDeltaRecovered = invalid then m.guideDeltaRecovered = false
+    if m.tuneSeq = invalid then m.tuneSeq = 0
+    if m.guideBuildDirty = invalid then m.guideBuildDirty = false
+    if m.guideWinStart = invalid then m.guideWinStart = 0&
+    if m.guideWinEnd = invalid then m.guideWinEnd = 0&
+end sub
+
+sub teardownGuide()
+    ' the full guide clear: the build task, the store,
+    ' the lineup and every cache stamp. Only for a new
+    ' server address or a dead pairing — a profile switch
+    ' never reaches here (the component itself is gone).
     if m.guideTask <> invalid
         m.guideTask.control = "STOP"
         m.top.removeChild(m.guideTask)
     end if
     m.guideTask = invalid
-    m.tuneSeq = 0
+    m.buildTask = invalid
+    m.g = invalid
+    m.guideChannels = []
+    m.guideStaged = []
+    m.guideCacheBase = ""
+    m.guideSourcesAtSec = 0&
+    m.guideBuiltAtSec = 0&
+    m.guideLoadCycle = false
+    m.warmCycle = false
+    m.guideQuickDone = false
+    m.guideNeedsSecondBuild = false
+    m.guideCycleBuilt = false
     m.guideBuildDirty = false
     m.pendingGuideCatalogData = invalid
     m.guideWinStart = 0&
     m.guideWinEnd = 0&
+    m.guideExpectedTotal = 0
+    m.guideDeltaSeq = 0
+    m.guideDeltaTainted = false
+end sub
+
+sub resetUtilityState()
+    ensureGuideState()
+    ' A guide load cycle in flight survives this reset
+    ' only when the guide itself is being (re)opened —
+    ' startUtility then adopts it and restamps its tasks.
+    ' Any other mode cancels the cycle (its fetches stop
+    ' with the sweep below); the built cache and a build
+    ' already scheduling on the task are untouched either
+    ' way — their landings write the cache, and rendering
+    ' is gated on the mode.
+    adoptGuide = m.guideLoadCycle and m.top.mode = "guide"
+    if m.guideLoadCycle and not adoptGuide
+        m.guideLoadCycle = false
+        m.warmCycle = false
+        m.guideQuickDone = false
+        m.guideNeedsSecondBuild = false
+        m.guideCycleBuilt = false
+    end if
+    keptTasks = []
+    if m.taskNodes <> invalid
+        for each t in m.taskNodes
+            if t <> invalid
+                if adoptGuide and utGuideIsLoadTag(t.tag)
+                    keptTasks.Push(t)
+                else
+                    t.control = "STOP"
+                    m.top.removeChild(t)
+                end if
+            end if
+        end for
+    end if
+    m.taskNodes = keptTasks
     if m.pollTimer <> invalid then m.pollTimer.control = "stop"
     m.mode = "guide"
     m.loaded = false
@@ -228,16 +441,25 @@ sub resetUtilityState()
     m.baseUrl = ""
     m.attempt = 0
     m.tagEpoch = {}
-    m.pending = {}
+    ' an adopted guide cycle keeps its in-flight tags —
+    ' their settles still have to land for the cycle to
+    ' complete (startUtility restamps their tasks)
+    keptPending = {}
+    if adoptGuide and m.pending <> invalid
+        for each k in m.pending
+            if utGuideIsLoadTag(k) then keptPending[k] = true
+        end for
+    end if
+    m.pending = keptPending
     m.lines = []
     m.lineIdx = 0
     m.stopIdx = 0
     m.scrollY = 0
     m.modal = invalid
     if m.modalGroup <> invalid then m.modalGroup.visible = false
-    ' guide state
-    m.g = invalid
-    m.guideChannels = []
+    ' guide view state (the store and the built lineup
+    ' are the cache above — they survive): filter, browse
+    ' offset and the grid's focus/scroll model start over
     m.guideFilter = "all"
     m.guideOffsetHours = 0
     m.guideRaw = []
@@ -249,8 +471,14 @@ sub resetUtilityState()
     ' preview panel, and the grid's focus/scroll model
     m.guideViewMode = "grid"
     m.guideQuery = ""
-    m.gdChrome = false
     m.gdBuilt = false
+    ' the rail gutter (utGuideGutter), derived from
+    ' the screen's CURRENT railHidden field — a reset
+    ' can land while the rail is hidden, and no
+    ' corrective event follows; onRailHiddenChanged
+    ' keeps it in step from there
+    m.gdGutter = utGuideGutter(m.top.railHidden)
+    if m.gdContentGroup <> invalid then m.gdContentGroup.translation = [m.gdGutter, 0]
     m.gdFocusables = []
     m.gdChromeF = []
     m.gdFocus = invalid
@@ -269,8 +497,33 @@ sub resetUtilityState()
     m.gdNowPill = invalid
     m.gdClockLabel = invalid
     m.gdKbOpen = false
-    if m.guideGroup <> invalid then m.guideGroup.visible = false
+    ' Leave the guide's chrome state through the one
+    ' restore path (gdSetChrome(false)): a guide visit
+    ' hid the shared header and clock (gdSetChrome(true)),
+    ' and clearing m.gdChrome as a bare flag here left
+    ' them hidden for the next mode — rebuildLines'
+    ' restore is guarded on the flag this reset used to
+    ' clear first. startUtility re-hides them when the
+    ' guide itself is the mode being entered.
+    gdSetChrome(false)
+    ' The calendar's chrome gets the same unconditional
+    ' restore: calSetChrome(true) hid the shared header
+    ' and clock for the cinema surface, and the calendar
+    ' state block below clears m.calChrome as a bare flag
+    ' — without this call the header and clock would stay
+    ' hidden for the next mode, the guide bug over again.
+    calSetChrome(false)
     if m.gdKbGroup <> invalid then m.gdKbGroup.visible = false
+    if m.mkScrim <> invalid then m.mkScrim.visible = false
+    ' line-engine geometry (chrome pass): the clip height
+    ' applyFocus scrolls against, and the content box the
+    ' shared adders draw into. startUtility sets the
+    ' per-mode values; these are the calendar/watching
+    ' ones (their on-screen geometry is unchanged).
+    m.clipH = 920
+    m.geoX = 393
+    m.geoW = 1434
+    m.lineTopPad = 0
     ' Make-a-Channel form state (docs/pages/make-channel.md)
     m.makeForm = invalid
     m.makeKbOpen = false
@@ -280,6 +533,7 @@ sub resetUtilityState()
     m.lastResponseBody = ""
     ' calendar state
     m.cal = invalid
+    m.calFollowed = invalid
     m.calEntries = []
     m.calDay = ""
     m.calFilter = "all"
@@ -287,11 +541,48 @@ sub resetUtilityState()
     m.calRequested = {}
     m.calReqState = {}
     m.pendingReqKey = ""
+    ' calendar cinema state (the cal* section): the
+    ' week window and the server's today, the focus
+    ' model's three zone lists, the settled spotlight
+    ' and the logo session map
+    m.calWeekStart = ""
+    m.calTodayIso = ""
+    m.calWeekLoading = false
+    m.calChrome = false
+    m.calRibbonF = []
+    m.calFilterF = []
+    m.calCardF = []
+    m.calFocus = invalid
+    m.calFocusKey = ""
+    m.calFocusZone = ""
+    m.calFocusIdx = 0
+    m.calShelfScroll = 0
+    m.calVisCards = []
+    m.calAllCards = []
+    m.calSpotKey = ""
+    m.calPendKey = ""
+    m.calLogos = {}
+    m.calLogoAsked = {}
+    m.calLogoBad = {}
+    m.calLogoQueue = []
+    m.calLogoFlying = false
+    m.calLogoBatchKeys = []
+    ' the outgoing week's entries, held for the
+    ' render while a week shift is in flight (the
+    ' atomic swap: the live set is a hybrid merge
+    ' until the new week's reads are all in)
+    m.calHeldEntries = invalid
+    m.calLogoPoster = invalid
+    if m.calGroup <> invalid then m.calGroup.visible = false
+    if m.calSettleTimer <> invalid then m.calSettleTimer.control = "stop"
     ' watchlist state
     m.wlItems = []
     m.wlTab = "all"
     m.wlByTitle = false
-    m.wlGrid = false
+    ' Android's WatchlistScreen remembers gridView = true:
+    ' the grid is the default face (the port used to
+    ' default to the list).
+    m.wlGrid = true
     m.wlMovieTitles = {}
     m.wlShowTitles = {}
     m.wlFailed = false
@@ -300,6 +591,25 @@ sub resetUtilityState()
     m.watchParties = []
     m.watchTogether = []
     m.pendingJoinPlay = invalid
+    ' watching stage state (the wn* section): the stage
+    ' surface is up, the shelf/card focus model, and the
+    ' header button's focus. Per-visit, like the rest of
+    ' this reset; the 8 s poll's rebuilds preserve the
+    ' focused card by key inside the visit (wnDraw).
+    ' Leaving a watching visit: the shared chrome comes
+    ' back through wnSetChrome(false) UNCONDITIONALLY
+    ' (the gdSetChrome rule) — a bare flag clear here
+    ' would strand the hidden header in the next mode.
+    wnSetChrome(false)
+    m.wnSummary = ""
+    m.wnShelves = []
+    m.wnSections = []
+    m.wnFocusShelf = 0
+    m.wnButton = false
+    m.wnFocusKey = ""
+    m.wnFocusedTile = invalid
+    m.wnBtnParts = invalid
+    if m.wnGroup <> invalid then m.wnGroup.visible = false
     ' notifications state
     m.notifyItems = []
     m.notifyFailed = false
@@ -320,6 +630,7 @@ sub startUtility()
     m.visitBase = m.visitGen * 1000000
     record = vaultLoad()
     if record = invalid
+        teardownGuide()
         m.top.deviceRevoked = true
         return
     end if
@@ -327,28 +638,172 @@ sub startUtility()
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
+    ' the warm guide belongs to one server: a different
+    ' address under this component (a re-pair that kept
+    ' it alive) drops the cache before anything paints
+    if m.guideCacheBase <> "" and m.guideCacheBase <> m.baseUrl then teardownGuide()
     m.mode = m.top.mode
     titles = { guide: "Guide", calendar: "Calendar", watchlist: "Watchlist", watching: "Watching Now", notifications: "Notifications", ratings: "Your Ratings" }
     ttl = "Guide"
     if titles.DoesExist(m.mode) then ttl = titles[m.mode]
-    m.titleLabel.text = ttl
-    m.metaLabel.text = ""
+    ' The four full-frame modes (watchlist, ratings,
+    ' notifications, and the guide) draw their own
+    ' headers in flow, at the TV page edge (TvPageEdge
+    ' 78dp = 156px, content 1700 wide) — the shared
+    ' header stays empty for them and their clip runs
+    ' the full frame. Calendar and Watching Now keep
+    ' the shared header and their established geometry.
+    fullFrame = (m.mode = "watchlist" or m.mode = "ratings" or m.mode = "notifications" or m.mode = "guide")
+    if fullFrame
+        m.rowsClip.translation = [0, 0]
+        m.rowsClip.clippingRect = [0, 0, 1920, 1080]
+        m.clipH = 1080
+        m.geoX = 156
+        m.geoW = 1700
+        m.titleLabel.text = ""
+        m.metaLabel.text = ""
+    else
+        m.rowsClip.translation = [0, 150]
+        m.rowsClip.clippingRect = [0, 0, 1920, 930]
+        m.clipH = 920
+        m.geoX = 393
+        m.geoW = 1434
+        m.titleLabel.text = ttl
+        m.metaLabel.text = ""
+    end if
+    if m.washRect <> invalid then m.washRect.visible = (m.mode = "watchlist")
     m.loading = true
     m.loadingGroup.visible = true
     m.rowsClip.visible = false
     applyTheme()
-    startLoads()
+    adopted = false
+    if m.mode = "guide" then adopted = guideAdoptCache()
+    if not adopted then startLoads()
     if m.mode = "guide"
         ' the guide shows its own loading state on its
         ' own surface, not the shared skeleton
         m.loadingGroup.visible = false
         gdSetChrome(true)
-        gdShowLoad(true)
+        gdShowLoad(not m.loaded)
     end if
+    if m.mode = "calendar"
+        ' the calendar shows its cinema surface from
+        ' the first frame (the fallback spotlight and
+        ' the shelf's loading row), not the skeleton
+        m.loadingGroup.visible = false
+        calSetChrome(true)
+        calRender()
+    end if
+end sub
+
+' Opening the guide over the warm cache: a fresh build
+' paints as-is with no fetch at all; a warm (or earlier)
+' load/build still in flight is adopted — its settles
+' and build landings drive this visit from here — rather
+' than duplicated. Returns true when startLoads is
+' skipped.
+function guideAdoptCache() as boolean
+    if utGuideCacheFresh(m.guideSourcesAtSec, m.guideBuiltAtSec, m.guideChannels.Count(), m.guideCacheBase, m.baseUrl, nowSec())
+        m.loaded = true
+        m.loading = false
+        m.loadingGroup.visible = false
+        m.rowsClip.visible = true
+        gdSetChrome(true)
+        gdShowLoad(false)
+        rebuildLines()
+        ' the built window may have rolled while the
+        ' guide was closed: rebuild in place from the
+        ' task's kept catalog (the showing lineup stays
+        ' up until the new one lands)
+        if m.guideOffsetHours = 0 and m.guideWinEnd > 0& and nowSec() >= m.guideWinEnd then buildGuideChannels()
+        return true
+    end if
+    if m.guideLoadCycle or m.buildTask <> invalid
+        ' it's an open cycle now, not a background warm
+        m.warmCycle = false
+        guideRestampTasks()
+        if m.guideLoadCycle and m.guideQuickDone and not m.guideCycleBuilt
+            ' the quick wave already answered during the
+            ' warm: paint build #1 from the store now and
+            ' let the slow wave follow as build #2
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            m.guideNeedsSecondBuild = utGuideWaveOutstanding(m.pending, 2)
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+            rebuildLines()
+        else if not m.guideLoadCycle
+            ' the fetches are done and a build is
+            ' scheduling (the warm's): show the guide
+            ' surface and let the build's landing render
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            rebuildLines()
+        end if
+        return true
+    end if
+    return false
+end function
+
+' The adopted cycle's fetch tasks were stamped with the
+' previous visit's epoch base, which outcome handling
+' would drop as stale: restamp them (and their tag
+' epochs) into this visit's range.
+sub guideRestampTasks()
+    if m.taskNodes = invalid then return
+    for each t in m.taskNodes
+        if t <> invalid and utGuideIsLoadTag(t.tag)
+            m.attempt = m.attempt + 1
+            stamp = m.visitBase + m.attempt
+            if m.tagEpoch = invalid then m.tagEpoch = {}
+            m.tagEpoch[t.tag] = stamp
+            t.epoch = stamp
+        end if
+    end for
+end sub
+
+' GuidePreload.warm, called by the shell the first time
+' Home is hidden (see MainScene.kickGuideWarm for the
+' trigger and its DIVERGENCE note): run one full load +
+' build in the background so opening the guide paints
+' at once. A fresh cache, a cycle or build already in
+' flight, or a visit on screen leaves it alone. Unlike
+' an open visit, the warm builds ONCE, from the whole
+' sources (Android's warm does the same — the quick/
+' slow split is the screen's paint-while-fetching path,
+' and nobody is watching this one).
+sub warmGuide()
+    ensureGuideState()
+    if m.warmCycle or m.guideLoadCycle or m.buildTask <> invalid then return
+    if m.loaded then return
+    record = vaultLoad()
+    if record = invalid then return
+    base = record.last_working_base_url
+    while right(base, 1) = "/"
+        base = left(base, len(base) - 1)
+    end while
+    if m.guideCacheBase <> "" and m.guideCacheBase <> base then teardownGuide()
+    if utGuideCacheFresh(m.guideSourcesAtSec, m.guideBuiltAtSec, m.guideChannels.Count(), m.guideCacheBase, base, nowSec()) then return
+    m.baseUrl = base
+    m.mode = "guide"
+    m.warmCycle = true
+    startLoads()
 end sub
 
 sub startLoads()
     if m.mode = "guide"
+        ' one load cycle (an open visit or the warm):
+        ' guideCycleSettle drives the quick/slow waves
+        ' off the tags' settles
+        m.guideLoadCycle = true
+        m.guideQuickDone = false
+        m.guideNeedsSecondBuild = false
+        m.guideCycleBuilt = false
+        m.guideCacheBase = m.baseUrl
         fireApi("gcat", "get", "/api/player/video-catalog?guide=1", "")
         fireApi("gprem", "get", "/api/player/guide/premieres", "")
         fireApi("gsaved", "get", "/api/player/guide/channels", "")
@@ -367,6 +822,7 @@ sub startLoads()
         wk = utIsoAddDays(todayIso(), -5)
         m.calWeekStart = wk
         m.calDay = todayIso()
+        m.calTodayIso = todayIso()
         fireApi("ccal", "get", "/api/video/calendar?start=" + wk + "&days=7&scope=watchlist", "")
         fireApi("cfol", "get", "/api/video/calendar/followed?start=" + wk + "&days=7", "")
         fireApi("copt", "get", "/api/video/requests/options", "")
@@ -444,10 +900,76 @@ end sub
 
 sub settle(tag as string)
     if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
-    if not m.loaded and m.pending <> invalid and m.pending.Count() = 0
-        finishLoad()
-    else if m.loaded
+    if m.mode = "guide" and m.guideLoadCycle
+        guideCycleSettle(tag)
+        if m.loaded then rebuildLines()
+        return
+    end if
+    if not m.loaded
+        checkLoadComplete()
+    else
         rebuildLines()
+    end if
+end sub
+
+
+' the load-completion checks, in one place so every
+' path that drains m.pending runs the same ones:
+' settle (the reads), the calendar's week tail, and
+' the calendar's logo handler. A logo batch is not
+' a read, but its tag rides m.pending, so when a
+' batch is the last thing in flight its landing is
+' what empties the map — the checks must run there
+' too, or the load (and a week shift's spinner)
+' never completes. The logo handler calls this
+' before firing the next batch, so the load itself
+' never waits on logos.
+sub checkLoadComplete()
+    if m.pending = invalid or m.pending.Count() > 0 then return
+    if not m.loaded then finishLoad()
+    if m.calWeekLoading
+        ' the shifted week's reads are all in: the
+        ' shelf swaps its spinner for the new cards,
+        ' and the held week's render set is released
+        m.calWeekLoading = false
+        m.calHeldEntries = invalid
+        rebuildLines()
+    end if
+end sub
+
+' One load cycle's wave bookkeeping (GuidePreload.fetch's
+' onQuick split): the quick wave's last settle paints
+' build #1 from what's in the store; the slow wave's
+' last settle stamps the sources whole and lands build
+' #2 over it. In a warm cycle nothing paints — the
+' whole cycle lands as ONE build at the end, the way
+' Android's warm builds.
+sub guideCycleSettle(tag as string)
+    if utGuideIsLoadTag(tag) and not m.guideQuickDone and utGuideWaveSettled(m.pending, 1)
+        m.guideQuickDone = true
+        if not m.warmCycle and not m.loaded
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            m.guideNeedsSecondBuild = utGuideWaveOutstanding(m.pending, 2)
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+            rebuildLines()
+        end if
+    end if
+    if m.pending = invalid or m.pending.Count() = 0
+        m.guideLoadCycle = false
+        m.guideSourcesAtSec = nowSec()
+        if m.warmCycle
+            m.warmCycle = false
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+        else if m.guideNeedsSecondBuild
+            m.guideNeedsSecondBuild = false
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+        end if
     end if
 end sub
 
@@ -465,6 +987,12 @@ sub finishLoad()
             ' startGuideBuild early-returned) it shows the
             ' "Couldn't load the guide." text now instead of
             ' a blank page until the next clock tick.
+            rebuildLines()
+        else if m.mode = "watching"
+            ' Watching Now leaves the shared chrome for
+            ' its own stage surface (wnSetChrome), the way
+            ' the guide does at startUtility.
+            wnSetChrome(true)
             rebuildLines()
         else
             rebuildLines()
@@ -485,6 +1013,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
                 g = guideStore()
                 g.saved.Push(created)
                 m.makeForm = invalid
+                ' this path returns without rebuildLines,
+                ' the one place scrim visibility is
+                ' derived from the form — hide it here
+                if m.mkScrim <> invalid then m.mkScrim.visible = false
                 buildGuideChannels()
                 return
             end if
@@ -548,17 +1080,26 @@ sub usBeginLines()
         m.rowsGroup.removeChild(m.rowsGroup.getChild(0))
     end while
     m.lines = []
-    m.yCursor = 0
+    ' the Make-a-Channel dialog seeds this with the
+    ' card's top padding; every other render starts at 0
+    m.yCursor = m.lineTopPad
 end sub
 
 sub usPushLine(stops as object, height as integer)
+    usPushLineX(stops, height, 10)
+end sub
+
+' usPushLine with the line's own trailing gap (the
+' designed modes space their lines per Android's item
+' spacing instead of the shared 10px).
+sub usPushLineX(stops as object, height as integer, gapAfter as integer)
     m.lines.Push({ y: m.yCursor, h: height, stops: stops })
-    m.yCursor = m.yCursor + height + 10
+    m.yCursor = m.yCursor + height + gapAfter
 end sub
 
 sub usAddSection(text as string)
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 6]
+    g.translation = [m.geoX, m.yCursor + 6]
     lbl = usMkLabel(text, "font:MediumBoldSystemFont", "0xFFFFFFEB", 1200, 30)
     g.appendChild(lbl)
     m.rowsGroup.appendChild(g)
@@ -567,22 +1108,25 @@ end sub
 
 sub usAddText(text as string, big as boolean)
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 4]
+    g.translation = [m.geoX, m.yCursor + 4]
     fnt = "font:MediumSystemFont"
     if big then fnt = "font:LargeBoldSystemFont"
-    lbl = usMkLabel(text, fnt, "0xFFFFFFC8", 1434, 30)
+    lbl = usMkLabel(text, fnt, "0xFFFFFFC8", m.geoW, 30)
     g.appendChild(lbl)
     m.rowsGroup.appendChild(g)
     usPushLine([], 38)
 end sub
 
 sub usAddChips(chips as object)
-    ' chips: [{label, selected, action, data}]
+    ' chips: [{label, selected, action, data}] — the
+    ' calendar/watching/guide-form chip row (their look
+    ' is unchanged; the width is measured now, not
+    ' estimated per character).
     stops = []
-    x = 93
+    x = m.geoX
     y = m.yCursor
     for each chip in chips
-        w = len(chip.label) * 11 + 34
+        w = uiTextWidth(chip.label, 11, "bold") + 34
         if w < 64 then w = 64
         g = CreateObject("roSGNode", "Group")
         g.translation = [x, y + 4]
@@ -605,8 +1149,8 @@ sub usAddCard(spec as object)
     ' rightColor, mainAction, mainData, buttons:
     ' [{label, action, data}]}
     y = m.yCursor
-    x0 = 93
-    cardW = 1434
+    x0 = m.geoX
+    cardW = m.geoW
     cardH = 98
     if spec.DoesExist("h") then cardH = spec.h
     g = CreateObject("roSGNode", "Group")
@@ -676,16 +1220,29 @@ sub rebuildLines()
         gdBuildView()
         return
     end if
+    if m.mode = "calendar"
+        ' the calendar's cinema surface is its own
+        ' rendering path (the cal* section), not the
+        ' line/stop list
+        calRender()
+        return
+    end if
+    if m.mode = "watching" and m.wnStage
+        ' Watching Now's stage is its own rendering path
+        ' (the wn* section), not the line/stop list
+        wnBuildShelves()
+        wnDraw()
+        return
+    end if
     if m.gdChrome then gdSetChrome(false)
+    ' the Make-a-Channel dialog dims the page behind it
+    if m.mkScrim <> invalid then m.mkScrim.visible = (m.makeForm <> invalid)
+    if m.calChrome then calSetChrome(false)
     usBeginLines()
     if m.mode = "guide"
         renderGuide()
-    else if m.mode = "calendar"
-        renderCalendar()
     else if m.mode = "watchlist"
         renderWatchlist()
-    else if m.mode = "watching"
-        renderWatching()
     else if m.mode = "notifications"
         renderNotifications()
     else if m.mode = "ratings"
@@ -707,20 +1264,130 @@ sub applyFocus()
         line = m.lines[li]
         for si = 0 to line.stops.Count() - 1
             stp = line.stops[si]
-            if li = m.lineIdx and si = m.stopIdx
-                stp.bg.color = "0xFFFFFF40"
-            else
-                stp.bg.color = stp.baseColor
-            end if
+            usPaintStop(stp, li = m.lineIdx and si = m.stopIdx)
         end for
     end for
     if m.lines.Count() = 0 then return
     line = m.lines[m.lineIdx]
     if line.y - m.scrollY < 0 then m.scrollY = line.y
-    if line.y + line.h - m.scrollY > 920 then m.scrollY = line.y + line.h - 920
+    if line.y + line.h - m.scrollY > m.clipH then m.scrollY = line.y + line.h - m.clipH
     if m.scrollY < 0 then m.scrollY = 0
     m.rowsGroup.translation = [0, -m.scrollY]
 end sub
+
+' One stop, painted for its focus state. Stops built
+' before this pass carry no fx record and keep the
+' original treatment exactly (the bg brightens). The
+' designed stops translate Android's TV focus system
+' (DpadFocusable.kt / TvFocusFill.kt): a control
+' without art takes a solid white fill with its
+' content inked ("pill"); a card with art keeps its
+' face and gains the focus wash plus the card scale
+' ("wash"); a poster gains its white ring plus the
+' scale ("ring").
+sub usPaintStop(stp as object, focused as boolean)
+    if not stp.DoesExist("fx")
+        if focused
+            stp.bg.color = "0xFFFFFF40"
+        else
+            stp.bg.color = stp.baseColor
+        end if
+        return
+    end if
+    fx = stp.fx
+    if fx.kind = "pill"
+        if focused
+            uiTint(fx.fill, &hFFFFFFFF)
+            if fx.DoesExist("ring")
+                uiTint(fx.ring, &hFFFFFFFF)
+                fx.ring.visible = true
+            end if
+            for each part in fx.parts
+                if part.node.subtype() = "Label" then part.node.color = &h101014FF else uiTint(part.node, &h101014FF)
+            end for
+        else
+            uiTint(fx.fill, fx.fillRest)
+            if fx.DoesExist("ring")
+                uiTint(fx.ring, fx.ringRest)
+                fx.ring.visible = fx.ringRestVis
+            end if
+            for each part in fx.parts
+                if part.node.subtype() = "Label" then part.node.color = part.rest else uiTint(part.node, part.rest)
+            end for
+        end if
+    else if fx.kind = "wash"
+        ' TvFocusIndication: the wash and rim only —
+        ' the scale belongs to art cards (the ring kind)
+        fx.wash.visible = focused
+    else if fx.kind = "ring"
+        fx.ring.visible = focused
+        if focused
+            fx.cell.scaleRotateCenter = [fx.cellW / 2, fx.cellH / 2]
+            fx.cell.scale = [1.028, 1.028]
+        else
+            fx.cell.scale = [1, 1]
+        end if
+    end if
+end sub
+
+' A measured pill in Android's TV focus family: a
+' rounded fill + ring with a centered label (and an
+' optional leading icon), painted by usPaintStop's
+' "pill" path. spec: {label, sp, weight, padX, padY,
+' radius (0 = half height), fillRest, ringRest (invalid
+' = no ring), ringRestVis, labelRest, icon ("" = none),
+' iconSize, iconRest}. Returns {group, w, h, fx}.
+function usPill(parent as object, x as integer, y as integer, spec as object) as object
+    sp = spec.sp
+    weight = "semibold"
+    if spec.DoesExist("weight") then weight = spec.weight
+    lineH = int(sp * 2 * 1.2 + 0.5)
+    h = lineH + spec.padY * 2
+    iconSize = 0
+    if spec.DoesExist("iconSize") then iconSize = spec.iconSize
+    iconGap = 0
+    if iconSize > 0 then iconGap = 12
+    textW = uiTextWidth(spec.label, sp, weight)
+    w = textW + spec.padX * 2 + iconSize + iconGap
+    radius = h \ 2
+    if spec.DoesExist("radius") then radius = spec.radius
+    grp = uiGroup(parent, x, y)
+    fill = uiRound(grp, 0, 0, w, h, radius, spec.fillRest)
+    fx = { kind: "pill", fill: fill, fillRest: spec.fillRest, parts: [] }
+    if spec.DoesExist("ringRest") and spec.ringRest <> invalid
+        rng = uiRing(grp, 0, 0, w, h, radius, 2, spec.ringRest)
+        fx.ring = rng
+        fx.ringRest = spec.ringRest
+        fx.ringRestVis = true
+        if spec.DoesExist("ringRestVis") then fx.ringRestVis = spec.ringRestVis
+        rng.visible = fx.ringRestVis
+    end if
+    tx = spec.padX
+    if iconSize > 0
+        ic = uiIcon(spec.icon, grp, tx, (h - iconSize) \ 2, iconSize, spec.iconRest)
+        fx.parts.Push({ node: ic, rest: spec.iconRest })
+        tx = tx + iconSize + iconGap
+    end if
+    lbl = uiLabel(grp, spec.label, tx, spec.padY, textW + 4, lineH, sp, weight, spec.labelRest)
+    lbl.horizAlign = "center"
+    fx.parts.Push({ node: lbl, rest: spec.labelRest })
+    return { group: grp, w: w, h: h, fx: fx }
+end function
+
+' The focus wash for an art card (TvFocusIndication):
+' the two translucent washes under a white rim, drawn
+' over the card's face, hidden until focused. Returns
+' the fx record for the stop.
+function usWashFx(cell as object, w as integer, h as integer, radius as integer) as object
+    wash = uiGroup(cell, 0, 0)
+    w1 = uiRound(wash, 0, 0, w, h, radius, thAlpha(m.theme.accent_light, "24"))
+    w1.blendColor = thAlpha(m.theme.accent_light, "24")
+    w2 = uiRound(wash, 0, 0, w, h, radius, &hFFFFFF1A)
+    w2.blendColor = &hFFFFFF1A
+    uiRing(wash, 0, 0, w, h, radius, 4, &hFFFFFFE0)
+    wash.visible = false
+    return { kind: "wash", cell: cell, cellW: w, cellH: h, wash: wash }
+end function
 
 ' ------------------------------------------------------------ modal
 
@@ -843,6 +1510,18 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         return true
     end if
+    if m.mode = "calendar" and m.calChrome
+        ' the calendar cinema has its own focus model
+        ' (the cal* section); the modal above still
+        ' owns its keys first
+        return calOnKey(key)
+    end if
+    if m.mode = "watching" and m.wnStage
+        ' Watching Now's stage has its own focus model
+        ' (the wn* section); the line engine below serves
+        ' the other modes
+        return wnOnKey(key)
+    end if
     if m.mode = "guide" and m.makeForm = invalid and m.gdBuilt
         ' the guide grid has its own focus model (the
         ' gd* section); the line engine below serves
@@ -907,7 +1586,15 @@ sub activateModalStop(stp as object)
         closeModal()
         return
     end if
-    if m.mode = "calendar" then activateCalendarModalStop(stp)
+    if m.mode = "calendar"
+        activateCalendarModalStop(stp)
+    else if m.mode = "watching"
+        ' a Watching Now card menu row: the sheet
+        ' dismisses, then the row's action runs (the
+        ' MediaContextMenuSheet order)
+        closeModal()
+        activateWatchingStop(stp)
+    end if
 end sub
 
 ' ------------------------------------------------------------ route emit
@@ -935,21 +1622,6 @@ sub activateStop(stp as object)
     a = stp.action
     if m.mode = "guide"
         activateGuideStop(stp)
-    else if m.mode = "calendar"
-        if a = "cday"
-            ' a day pill toggles: the picked day again
-            ' goes back to the whole week
-            if m.calDay = stp.data then m.calDay = "" else m.calDay = stp.data
-            rebuildLines()
-        else if a = "calldays"
-            m.calDay = ""
-            rebuildLines()
-        else if a = "cfilter"
-            m.calFilter = stp.data
-            rebuildLines()
-        else if a = "ccard"
-            openCalendarModal(stp.data)
-        end if
     else if m.mode = "watchlist"
         activateWatchlistStop(stp)
     else if m.mode = "watching"
@@ -971,7 +1643,7 @@ function guideStore() as object
             favorites: [], premieres: [], commercials: invalid,
             liveChannels: [], livePrograms: {},
             clock: { has: false, offsetMin: invalid },
-            plQueue: []
+            plOrder: [], plDetailsById: {}
         }
     end if
     return m.g
@@ -1017,7 +1689,12 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
             ' playlists with more than 2 tracks, the
             ' first 8; a candidate whose id isn't an
             ' Int is dropped at the detail fetch, its
-            ' slot already spent.
+            ' slot already spent. The details are asked
+            ' ALL AT ONCE (GuidePreload's awaitAll) — the
+            ' old chain walked them one round trip at a
+            ' time, eight deep, inside the load. Results
+            ' park by id; startGuideBuild assembles them
+            ' in candidate order, as awaitAll preserves.
             pls = muParsePlaylists(data)
             cands = []
             for each p in pls.all
@@ -1029,20 +1706,16 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
                 pid = utPrimInt(cands[i].idStr)
                 if pid <> invalid then queue.Push(iplIntStr(pid))
             end for
-            g.plQueue = queue
-            if queue.Count() > 0
-                fireApi("gpldetail", "get", "/api/player/playlists/" + queue[0], "")
-            end if
+            g.plOrder = queue
+            g.plDetailsById = {}
+            for each qid in queue
+                fireApi("gpldetail" + qid, "get", "/api/player/playlists/" + qid, "")
+            end for
         end if
-    else if tag = "gpldetail"
+    else if left(tag, 9) = "gpldetail"
         if ok
             det = muParsePlaylistDetail(data)
-            if det <> invalid then g.playlistDetails.Push(det)
-        end if
-        if g.plQueue.Count() > 0 then g.plQueue.Shift()
-        if g.plQueue.Count() > 0
-            fireApi("gpldetail", "get", "/api/player/playlists/" + g.plQueue[0], "")
-            return
+            if det <> invalid then g.plDetailsById[mid(tag, 10)] = det
         end if
     else if tag = "glive"
         if ok then g.liveChannels = utParseLiveChannels(data)
@@ -1104,24 +1777,75 @@ sub openMakeForm()
     rebuildLines()
 end sub
 
-sub usAddMakeError(text as string)
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 4]
-    lbl = usMkLabel(text, "font:MediumSystemFont", "0xFFFBBF24", 1434, 30)
-    g.appendChild(lbl)
-    m.rowsGroup.appendChild(g)
-    usPushLine([], 38)
+' The dialog's section label (MakeGuideChannelDialog:
+' the literal uppercase labels, 10.5sp Bold in the
+' secondary tone).
+sub mkDialogSection(text as string)
+    g = uiGroup(m.rowsGroup, 60, m.yCursor)
+    lbl = uiLabel(g, text, 0, 0, 1200, 26, 10.5, "bold", m.theme.text_secondary)
+    lbl.vertAlign = "top"
+    usPushLineX([], 26, 24)
 end sub
 
-sub mkChipLines(chips as object, perLine as integer)
+' The dialog's error line (12sp Bold in the amber).
+sub mkDialogError(text as string)
+    g = uiGroup(m.rowsGroup, 60, m.yCursor)
+    lbl = uiLabel(g, text, 0, 0, 1800, 29, 12, "bold", m.theme.warning)
+    lbl.vertAlign = "top"
+    usPushLineX([], 29, 24)
+end sub
+
+' The dialog's toggle chips, flowed across the card
+' (Android scrolls one LazyRow per section; the port
+' wraps — its standing flow adaptation). The faces
+' are the dialog's: on = the accent wash + the
+' AccentLight ring, off = white@0.05 + the hairline;
+' focus is the TvFocusIndication wash. big = the
+' sources row's larger padding and type.
+sub mkDialogChips(chips as object, big as boolean)
+    sp = 11.5
+    weight = "semibold"
+    padX = 24
+    padY = 12
+    rowGap = 12
+    if big
+        sp = 12
+        weight = "bold"
+        padX = 28
+        padY = 14
+        rowGap = 16
+    end if
+    widths = []
+    for each chip in chips
+        widths.Push(uiTextWidth(chip.label, sp, weight) + padX * 2)
+    end for
     i = 0
     while i < chips.Count()
-        slice = []
-        for j = 0 to perLine - 1
-            if i + j < chips.Count() then slice.Push(chips[i + j])
-        end for
-        usAddChips(slice)
-        i = i + perLine
+        stops = []
+        y = m.yCursor
+        cg = uiGroup(m.rowsGroup, 0, y)
+        cx = 60
+        while i < chips.Count()
+            if cx + widths[i] > 1860 and stops.Count() > 0 then exit while
+            chip = chips[i]
+            fillRest = &hFFFFFF0D
+            ringRest = m.theme.line
+            if chip.selected
+                fillRest = thAlpha(m.theme.accent, "3D")
+                ringRest = m.theme.accent_light
+            end if
+            pill = usPill(cg, cx, 0, { label: chip.label, sp: sp, weight: weight, padX: padX, padY: padY, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+            wfx = usWashFx(pill.group, pill.w, pill.h, pill.h \ 2)
+            stops.Push({ x: cx, y: y, w: pill.w, h: pill.h, fx: wfx, action: chip.action, data: chip.data })
+            cx = cx + pill.w + rowGap
+            i = i + 1
+        end while
+        ' rows inside a section space tight; the
+        ' section's last row hands the dialog's uniform
+        ' 24 to whatever follows
+        gapAfter = rowGap
+        if i >= chips.Count() then gapAfter = 24
+        usPushLineX(stops, pill.h, gapAfter)
     end while
 end sub
 
@@ -1132,52 +1856,134 @@ function mkInList(list as object, value as dynamic) as boolean
     return false
 end function
 
+' MakeGuideChannelDialog (GuideScreen.kt): Android
+' presents the form as a dialog — a BgPrimary card
+' (r20dp, a hairline ring) over the dimmed page, not
+' a page of its own. The port renders it in the line
+' list over the mkScrim: a first pass measures the
+' content so the card can be centered on the frame,
+' the second draws the card behind the same lines.
+' DIVERGENCE: when the content outgrows the frame
+' (a long genre / YouTube list), the card is clamped
+' to the top and scrolls with the lines — a sheet —
+' where Android keeps the card fixed and scrolls
+' the content inside it. Splitting the dialog into
+' a fixed card plus an inner clip means a second
+' scroll path in applyFocus, which scrolls the one
+' rowsGroup for all six modes; not done here rather
+' than risk the other modes' scrolling.
 sub renderMakeForm()
+    m.lineTopPad = 0
+    usBeginLines()
+    buildMakeFormLines()
+    contentH = m.yCursor - 24
+    cardH = contentH + 64
+    cardY = (1080 - cardH) \ 2
+    if cardY < 16 then cardY = 16
+    m.lineTopPad = cardY + 32
+    usBeginLines()
+    card = uiGroup(m.rowsGroup, 28, cardY)
+    cbg = uiRound(card, 0, 0, 1864, cardH, 40, m.theme.bg)
+    cbg.blendColor = m.theme.bg
+    uiRing(card, 0, 0, 1864, cardH, 40, 2, m.theme.line)
+    buildMakeFormLines()
+    m.lineTopPad = 0
+end sub
+
+sub buildMakeFormLines()
     f = m.makeForm
-    usAddText("Make a channel", true)
-    nameLabel = "Name: " + f.name
-    if f.name = "" then nameLabel = "Name: Channel name"
-    usAddChips([{ label: nameLabel, selected: false, action: "mkname", data: "" }])
+    ' the header: the title, the Close button at the
+    ' card's right edge (Android's dismiss affordance
+    ' — the dialog has no Cancel button; Back also
+    ' dismisses, as it always has here)
+    stops = []
+    y = m.yCursor
+    hg = uiGroup(m.rowsGroup, 0, y)
+    tl = uiLabel(hg, "Make a Channel", 60, 33, 900, 46, 19, "extrabold", m.theme.text_primary)
+    tl.vertAlign = "top"
+    cg = uiGroup(hg, 1764, 0)
+    cfill = uiRound(cg, 0, 0, 96, 96, 48, &h00000000)
+    cfill.blendColor = &h00000000
+    cic = uiIcon("close", cg, 24, 24, 48, &hFFFFFFFF)
+    cfx = { kind: "pill", fill: cfill, fillRest: &h00000000, parts: [{ node: cic, rest: &hFFFFFFFF }] }
+    stops.Push({ x: 1764, y: y, w: 96, h: 96, fx: cfx, action: "mkcancel", data: "" })
+    usPushLineX(stops, 96, 24)
+    ' the name field: the outlined box — the value in
+    ' white, the placeholder in the secondary tone
+    stops = []
+    y = m.yCursor
+    ng = uiGroup(m.rowsGroup, 0, y)
+    uiRing(ng, 60, 0, 1800, 112, 24, 2, m.theme.line_strong)
+    nameText = f.name
+    nameColor = m.theme.text_primary
+    if nameText = ""
+        nameText = "Channel name (e.g. Saturday Matinee)"
+        nameColor = m.theme.text_secondary
+    end if
+    nl = uiLabel(ng, nameText, 92, 41, 1740, 32, 13, "regular", nameColor)
+    nl.vertAlign = "top"
+    ncell = uiGroup(ng, 60, 0)
+    nfx = usWashFx(ncell, 1800, 112, 24)
+    stops.Push({ x: 60, y: y, w: 1800, h: 112, fx: nfx, action: "mkname", data: "" })
+    usPushLineX(stops, 112, 24)
+    ' SOURCES
+    mkDialogSection("SOURCES")
     kindChips = []
     for each k in [{ key: "movies", label: "Movies" }, { key: "tv", label: "TV" }, { key: "youtube", label: "YouTube" }]
         kindChips.Push({ label: k.label, selected: mkInList(f.kinds, k.key), action: "mkkind", data: k.key })
     end for
-    usAddChips(kindChips)
-    if f.genreOptions.Count() > 0
-        usAddSection("Genres")
-        genreChips = []
-        for each gn in f.genreOptions
-            genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
-        end for
-        mkChipLines(genreChips, 4)
-    end if
-    usAddSection("Decades")
-    decadeChips = []
-    for each d in utMakeChannelDecades()
-        decadeChips.Push({ label: iplIntStr(d), selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
-    end for
-    mkChipLines(decadeChips, 7)
+    mkDialogChips(kindChips, true)
+    ' YOUTUBE CHANNELS (OPTIONAL) — only with the
+    ' YouTube source on and options to offer
     if mkInList(f.kinds, "youtube") and f.ytOptions.Count() > 0
-        usAddSection("YouTube channels")
+        mkDialogSection("YOUTUBE CHANNELS (OPTIONAL)")
         ytChips = []
         for each cn in f.ytOptions
             ytChips.Push({ label: cn, selected: mkInList(f.yt, cn), action: "mkyt", data: cn })
         end for
-        mkChipLines(ytChips, 3)
+        mkDialogChips(ytChips, false)
     end if
+    ' GENRES (OPTIONAL) and DECADES (OPTIONAL) — only
+    ' with a Movies/TV source on (genres also need
+    ' options to offer)
+    if mkInList(f.kinds, "movies") or mkInList(f.kinds, "tv")
+        if f.genreOptions.Count() > 0
+            mkDialogSection("GENRES (OPTIONAL)")
+            genreChips = []
+            for each gn in f.genreOptions
+                genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
+            end for
+            mkDialogChips(genreChips, false)
+        end if
+        mkDialogSection("DECADES (OPTIONAL)")
+        decadeChips = []
+        for each d in utMakeChannelDecades()
+            decadeChips.Push({ label: iplIntStr(d) + "s", selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
+        end for
+        mkDialogChips(decadeChips, false)
+    end if
+    ' the order / kids row
     kidsLabel = "Kids Only"
     if f.kids then kidsLabel = "✓ Kids Only"
-    usAddChips([
-        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" },
-        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" }
-    ])
-    if f.error <> "" then usAddMakeError(f.error)
+    mkDialogChips([
+        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" },
+        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" }
+    ], false)
+    if f.error <> "" then mkDialogError(f.error)
+    ' the create button: full width, the accent face
+    ' (TvAwareButton — the white fill and inked label
+    ' when focused ride the pill paint)
+    stops = []
+    y = m.yCursor
     createLabel = "Make Channel"
     if m.makeSaving then createLabel = "Saving…"
-    usAddChips([
-        { label: createLabel, selected: false, action: "mkcreate", data: "" },
-        { label: "Cancel", selected: false, action: "mkcancel", data: "" }
-    ])
+    cgrp = uiGroup(m.rowsGroup, 60, y)
+    cfill2 = uiRound(cgrp, 0, 0, 1800, 88, 44, m.theme.accent)
+    clbl = uiLabel(cgrp, createLabel, 0, 27, 1800, 34, 14, "bold", m.theme.on_accent)
+    clbl.horizAlign = "center"
+    cfx2 = { kind: "pill", fill: cfill2, fillRest: m.theme.accent, parts: [{ node: clbl, rest: m.theme.on_accent }] }
+    stops.Push({ x: 60, y: y, w: 1800, h: 88, fx: cfx2, action: "mkcreate", data: "" })
+    usPushLineX(stops, 88, 24)
 end sub
 
 sub doMakeCreate()
@@ -1264,6 +2070,16 @@ sub startGuideBuild()
         m.guideChannels = []
         return
     end if
+    ' the playlist details landed in parallel, in any
+    ' order: the build reads them in candidate order
+    ' (GuidePreload's awaitAll order)
+    if g.plOrder.Count() > 0
+        ordered = []
+        for each qid in g.plOrder
+            if g.plDetailsById.DoesExist(qid) then ordered.Push(g.plDetailsById[qid])
+        end for
+        g.playlistDetails = ordered
+    end if
     task = m.guideTask
     if task = invalid
         task = CreateObject("roSGNode", "UtilityBuildTask")
@@ -1275,10 +2091,21 @@ sub startGuideBuild()
         end if
         m.top.appendChild(task)
         task.observeField("done", "onGuideBuildDone")
-        task.observeField("partialDone", "onGuidePartial")
+        task.observeField("guideDelta", "onGuideDelta")
         task.observeField("tuneResult", "onGuideTuneResult")
         task.mode = "guide"
     end if
+    ' this build's publish bookkeeping: deltas append to
+    ' the showing lineup only when there is none (a first
+    ' build fills in live); over a showing lineup they
+    ' stage, and done swaps them in whole — the window-
+    ' shift rule (focus never jumps mid-browse).
+    m.guideAppendDirect = m.guideChannels.Count() = 0
+    m.guideStaged = []
+    m.guideDeltaSeq = 0
+    m.guideDeltaTainted = false
+    m.guideExpectedTotal = 0
+    m.guideBuildWasFull = not utGuideWaveOutstanding(m.pending, 2)
     task.base = m.baseUrl
     ' the raw catalog crosses only when it changed; the task
     ' keeps the decoded one between builds
@@ -1307,25 +2134,46 @@ sub startGuideBuild()
     end if
 end sub
 
-' The first screenful of channels, while the rest schedule: shown
-' only on the first build (a window shift keeps the full lineup it
-' has until its rebuild lands, so focus never jumps).
-sub onGuidePartial(event as object)
+' One publish chunk from the build task, while the rest
+' schedule: the channels in it cross once and append in
+' display order — directly to the showing lineup on a
+' first build (it fills in live under the user's focus,
+' which restores by key), or to the staging list over a
+' showing lineup (done swaps it in whole). The delta's
+' sequence guards the field-read race: an event handled
+' after a later set would re-read the newest chunk, so
+' a duplicate is skipped and a gap taints the build —
+' done then rebuilds clean rather than show a lineup
+' with a hole in it.
+sub onGuideDelta(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid or not rkSameNode(task, m.buildTask) then return
-    if m.revoked or m.guideChannels.Count() > 0 then return
+    if m.revoked then return
+    applyGuideDelta(task)
+    if m.loaded then rebuildLines()
+end sub
+
+sub applyGuideDelta(task as object)
+    d = task.guideDelta
+    if d = invalid or not d.DoesExist("seq") then return
+    ' the task field holds its own copy: drop it either way
+    task.guideDelta = {}
+    if d.seq <= m.guideDeltaSeq then return
+    if d.seq > m.guideDeltaSeq + 1 then m.guideDeltaTainted = true
+    m.guideDeltaSeq = d.seq
     g = guideStore()
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
-    m.guideChannels = task.guideChannels
-    ' the long-lived task's field would keep its own copy forever
-    task.guideChannels = []
+    if task.guideTotal > 0 then m.guideExpectedTotal = task.guideTotal
+    target = m.guideStaged
+    if m.guideAppendDirect then target = m.guideChannels
+    for each c in d.channels
+        target.Push(c)
+    end for
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
-    m.gdPick = invalid
-    if m.loaded then rebuildLines()
 end sub
 
 sub onGuideBuildDone(event as object)
@@ -1341,19 +2189,44 @@ sub onGuideBuildDone(event as object)
     end if
     m.buildTask = invalid
     if m.revoked then return
+    ' a delta set in the same breath as done may not
+    ' have had its event handled yet: drain it first
+    if task.guideDelta <> invalid and task.guideDelta.DoesExist("seq") then applyGuideDelta(task)
     g = guideStore()
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
-    m.guideChannels = []
-    m.guideChannels = task.guideChannels
-    task.guideChannels = []
+    if task.guideTotal > 0 then m.guideExpectedTotal = task.guideTotal
+    if m.guideDeltaTainted and not m.guideDeltaRecovered
+        ' a chunk never arrived (or arrived twice): this
+        ' build's lineup has a hole — discard it and
+        ' build once more, clean. Once only: a second
+        ' taint is accepted rather than looped on.
+        print "[guide] delta gap: rebuilding the lineup clean"
+        m.guideDeltaRecovered = true
+        m.guideStaged = []
+        if m.guideAppendDirect
+            m.guideChannels = []
+            m.gdPick = invalid
+        end if
+        m.guideWinStart = task.guideWinStart
+        m.guideWinEnd = task.guideWinEnd
+        buildGuideChannels()
+        if m.loaded then rebuildLines()
+        return
+    end if
+    m.guideDeltaRecovered = false
+    if m.guideStaged.Count() > 0
+        m.guideChannels = m.guideStaged
+        m.guideStaged = []
+        ' a fresh lineup replaces the channel objects: a
+        ' pick into the old ones is dropped (focus
+        ' restores by key where the cell still exists)
+        m.gdPick = invalid
+    end if
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
-    ' a fresh lineup replaces the channel objects: a
-    ' pick into the old ones is dropped (focus restores
-    ' by key where the cell still exists)
-    m.gdPick = invalid
+    if m.guideBuildWasFull then m.guideBuiltAtSec = nowSec()
     if m.loaded then rebuildLines()
     if m.guideBuildDirty then buildGuideChannels()
 end sub
@@ -1393,6 +2266,10 @@ sub buildGuideChannelsInline()
     m.guideChannels = all
     m.guideWinStart = winStart
     m.guideWinEnd = winEnd
+    m.guideExpectedTotal = all.Count()
+    ' the inline build is a whole-sources build, like a
+    ' task build that was full at start
+    m.guideBuiltAtSec = nowSec()
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(dayStartMs, offMin)) + " · " + fmtClockSec(winStart) + " - " + fmtClockSec(winEnd)
     m.gdPick = invalid
     if m.loaded then rebuildLines()
@@ -1657,12 +2534,29 @@ function gdShell(parent as object, x as integer, y as integer, w as integer, h a
 end function
 
 sub gdReg(list as object, shell as object, key as string, kind as string, zone as string, x as integer, y as integer, w as integer, h as integer, data as dynamic)
+    ' records carry FRAME x (content x + the rail
+    ' gutter): gdContentGroup draws shifted by the same
+    ' gutter, so the focus/scroll math works in the one
+    ' frame space the shell sees
+    fx = x + m.gdGutter
     list.Push({
         node: shell.group, wash: shell.wash, ring: shell.ring,
         key: key, kind: kind, zone: zone,
-        x: x, y: y, w: w, h: h, cx: x + w / 2.0, cy: y + h / 2.0,
+        x: fx, y: y, w: w, h: h, cx: fx + w / 2.0, cy: y + h / 2.0,
         data: data, fill: invalid, border: invalid, bar: invalid, titleLbl: invalid
     })
+end sub
+
+' the shell's rail state landed (the railHidden field):
+' re-derive the gutter and rebuild the guide in place
+' when it is the live mode — PlayerShell animates the
+' same padding change on Android
+sub onRailHiddenChanged()
+    g = utGuideGutter(m.top.railHidden)
+    if g = m.gdGutter then return
+    m.gdGutter = g
+    if m.gdContentGroup <> invalid then m.gdContentGroup.translation = [g, 0]
+    if m.mode = "guide" and m.gdBuilt then gdBuildView()
 end sub
 
 function gdFindKey(list as object, key as string) as dynamic
@@ -1712,7 +2606,8 @@ sub gdScrollToFocus(desc as object)
     if m.guideViewMode = "grid" then gdEnsureRows(m.gdVScroll)
     if desc.kind = "cell"
         hs = m.gdHScroll
-        if desc.x - hs < 256 then hs = desc.x - 256
+        colX = 256 + m.gdGutter
+        if desc.x - hs < colX then hs = desc.x - colX
         if desc.x + desc.w - hs > 1920 then hs = desc.x + desc.w - 1920
         if hs > 64 then hs = 64
         if hs < 0 then hs = 0
@@ -2135,7 +3030,7 @@ sub gdBuildView()
         gdClearGroup(m.gdRulerGroup)
         m.gdGridTop = y + 16
     end if
-    m.gdGridClip.clippingRect = [0, m.gdGridTop, 1920, 1080 - m.gdGridTop]
+    m.gdGridClip.clippingRect = [-m.gdGutter, m.gdGridTop, 1920, 1080 - m.gdGridTop]
     gdBuildColumn(result)
     m.gdBuilt = true
     if not m.gdKbOpen and not m.makeKbOpen then gdRestoreFocus()
@@ -2150,13 +3045,28 @@ sub gdBuildHead(result as object)
     th = m.theme
     ttl = uiLabel("Guide", 32, 16, 700, 58, 24, "extrabold", th.text_primary, "left")
     m.gdHeadGroup.appendChild(ttl)
-    settled = m.guideChannels.Count() > 0 or m.buildTask = invalid
-    countText = "Tuning in…"
-    if settled then countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
+    ' the count never presents a partial lineup as the
+    ' total: while a build is in flight it reads against
+    ' the build's expected total and says it's tuning
+    countText = ""
+    if m.buildTask <> invalid
+        if m.guideExpectedTotal > 0
+            countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideExpectedTotal) + " channels · tuning…"
+        else
+            countText = "Tuning in…"
+        end if
+    else
+        countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
+    end if
     cnt = uiLabel(countText, 32, 78, 900, 30, 11, "medium", th.text_secondary, "left")
     m.gdHeadGroup.appendChild(cnt)
-    ' the right cluster is laid out from the right
-    ' edge (x = 1888) leftwards: toggle, Make, Filter
+    ' the right cluster is laid out from the visible
+    ' frame's right edge leftwards: toggle, Make,
+    ' Filter. The head group rides inside gdContent-
+    ' Group (shifted by the rail gutter), so the
+    ' content-space right edge is 1888 minus the
+    ' gutter — laying out to 1888 in content coords
+    ' pushed the toggle half off the TV
     filterText = "Filter"
     if m.guideQuery <> "" then filterText = "Filter: " + m.guideQuery
     filterW = uiTextWidth(filterText, 11, "bold") + 48
@@ -2165,7 +3075,7 @@ sub gdBuildHead(result as object)
     gridSegW = 12 + 28 + 8 + uiTextWidth("Grid", 11, "bold") + 16
     onSegW = 12 + 28 + 8 + uiTextWidth("On now", 11, "bold") + 16
     toggleW = 12 + gridSegW + onSegW
-    toggleX = 1888 - toggleW
+    toggleX = 1888 - m.gdGutter - toggleW
     makeX = toggleX - 16 - makeW
     filterX = makeX - 16 - filterW
     ' Filter pill (TV search: opens the filter keyboard)
@@ -2271,7 +3181,7 @@ sub gdBuildBrowse(y as integer)
         end if
         bx = bx + w + 16
     end for
-    clk = uiLabel(gdClockText(), 1400, y, 488, 40, 11, "bold", th.accent_light, "right")
+    clk = uiLabel(gdClockText(), 1400 - m.gdGutter, y, 488, 40, 11, "bold", th.accent_light, "right")
     m.gdBrowseGroup.appendChild(clk)
     m.gdClockLabel = clk
 end sub
@@ -2663,12 +3573,17 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     ' gdPaintFocus. The shell scales and holds the
     ' mosaic's MaskGroup, so it rides at 0.99 (the
     ' device rule for scaled groups holding a MaskGroup)
-    shell = gdShell(m.gdColumnGroup, 32, cardY, 1856, 144, 24, 6)
-    shell.group.scaleRotateCenter = [928, 72]
+    ' the card spans the gutter-shifted content width
+    ' (32px margins off the visible frame): the full-
+    ' frame 1856 pushed its right edge — and the play
+    ' stop — off the TV while the rail gutter applied
+    cardW = 1856 - m.gdGutter
+    shell = gdShell(m.gdColumnGroup, 32, cardY, cardW, 144, 24, 6)
+    shell.group.scaleRotateCenter = [cardW / 2, 72]
     shell.group.opacity = 0.99
-    fill = uiRound(0, 0, 1856, 144, 24, th.card)
+    fill = uiRound(0, 0, cardW, 144, 24, th.card)
     shell.group.insertChild(fill, 0)
-    border = uiRing(0, 0, 1856, 144, 24, 2, th.line)
+    border = uiRing(0, 0, cardW, 144, 24, 2, th.line)
     shell.group.insertChild(border, 1)
     content = uiGroup(0, 0)
     content.appendChild(gdMosaicTile(ch, 24, 24))
@@ -2689,28 +3604,28 @@ sub gdBuildOnNowCard(ch as object, cardY as integer, ns as longinteger)
     track = invalid
     bar = invalid
     if cur <> invalid
-        track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+        track = uiRect(24, 120, cardW - 48, 5, "0xFFFFFF14")
         shell.group.appendChild(track)
         frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-        barW = int(frac * 1808 + 0.5)
+        barW = int(frac * (cardW - 48) + 0.5)
         if barW < 0 then barW = 0
-        if barW > 1808 then barW = 1808
+        if barW > cardW - 48 then barW = cardW - 48
         bar = uiRect(24, 120, barW, 5, th.accent)
         shell.group.appendChild(bar)
     end if
-    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, 1856, 144, { ch: ch, prog: disp })
+    gdReg(m.gdFocusables, shell, "card:" + rowTag, "card", "grid", 32, cardY, cardW, 144, { ch: ch, prog: disp })
     cardDesc = m.gdFocusables[m.gdFocusables.Count() - 1]
     ' the tick rolls this card over in place when its
     ' current programme ends (gdTickOnNowCard): title,
     ' Next line, bar and the pick payload all follow
     ' the live clock, like Android's On-now derivation
     m.gdOnNowCards.Push({ ch: ch, desc: cardDesc, content: content, titleLbl: titleLbl, nextLbl: nextLbl, track: track, bar: bar, prog: cur })
-    pShell = gdShell(shell.group, 1760, 36, 72, 72, 36, 3)
+    pShell = gdShell(shell.group, cardW - 96, 36, 72, 72, 36, 3)
     pFill = uiRound(0, 0, 72, 72, 36, "0xFFFFFF14")
     pShell.group.insertChild(pFill, 0)
     pIcon = uiIcon("play_arrow", 18, 18, 36, th.accent_light)
     pShell.group.insertChild(pIcon, 1)
-    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 1792, cardY + 36, 72, 72, ch)
+    gdReg(m.gdFocusables, pShell, "cardplay:" + rowTag, "cardplay", "grid", 32 + cardW - 96, cardY + 36, 72, 72, ch)
 end sub
 
 ' ------------------------------------------------ the preview panel
@@ -2729,16 +3644,21 @@ function gdBuildPanel() as integer
     th = m.theme
     ch = m.gdPick.ch
     prog = m.gdPick.prog
+    ' the panel spans the gutter-shifted content width
+    ' (28px margins off the visible frame): the full-
+    ' frame 1864 bled its right corner, ring and art
+    ' 108px off the TV while the rail gutter applied
+    panelW = 1864 - m.gdGutter
     panel = uiGroup(28, 189)
     m.gdPanelGroup.appendChild(panel)
-    panel.appendChild(uiRound(0, 0, 1864, 296, 28, th.card_raised))
+    panel.appendChild(uiRound(0, 0, panelW, 296, 28, th.card_raised))
     if prog.artworkUrl <> ""
-        art = uiArt(prog.artworkUrl, 0, 0, 1864, 296, 28, "")
+        art = uiArt(prog.artworkUrl, 0, 0, panelW, 296, 28, "")
         panel.appendChild(art.group)
-        panel.appendChild(uiRect(0, 0, 1864, 296, thAlpha(th.bg, "59")))
-        panel.appendChild(uiGradient("grad_spot_h", 0, 0, 1864, 296, th.bg))
+        panel.appendChild(uiRect(0, 0, panelW, 296, thAlpha(th.bg, "59")))
+        panel.appendChild(uiGradient("grad_spot_h", 0, 0, panelW, 296, th.bg))
     end if
-    panel.appendChild(uiRing(0, 0, 1864, 296, 28, 2, thAlpha(th.accent, "73")))
+    panel.appendChild(uiRing(0, 0, panelW, 296, 28, 2, thAlpha(th.accent, "73")))
     ns = nowSec()
     isLive = ns >= prog.startSec and ns < prog.endSec
     eyebrowText = ""
@@ -2746,10 +3666,10 @@ function gdBuildPanel() as integer
     eyebrowText = eyebrowText + "CH " + iplIntStr(ch.number) + " " + ch.name + " · " + fmtClockSec(prog.startSec) + "–" + fmtClockSec(prog.endSec)
     eb = uiLabel(eyebrowText, 28, 28, 1500, 26, 10, "extrabold", th.accent_light, "left")
     panel.appendChild(eb)
-    ttl = gdTextLabel(prog.title, 28, 60, 1700, 40, 17, "extrabold", th.text_primary)
+    ttl = gdTextLabel(prog.title, 28, 60, panelW - 56, 40, 17, "extrabold", th.text_primary)
     panel.appendChild(ttl)
     if prog.subtitle <> ""
-        subLbl = gdTextLabel(prog.subtitle, 28, 108, 1700, 32, 12, "medium", th.text_soft)
+        subLbl = gdTextLabel(prog.subtitle, 28, 108, panelW - 56, 32, 12, "medium", th.text_soft)
         panel.appendChild(subLbl)
     end if
     tuneLabel = "Play now"
@@ -2775,12 +3695,12 @@ function gdBuildPanel() as integer
         dShell.group.insertChild(dLbl, 2)
         gdReg(m.gdChromeF, dShell, "pv:details", "pvDetails", "chrome", 28 + dX, 389, dW, 68, invalid)
     end if
-    cShell = gdShell(panel, 1776, 28, 60, 60, 30, 3)
+    cShell = gdShell(panel, panelW - 88, 28, 60, 60, 30, 3)
     cFill = uiRound(0, 0, 60, 60, 30, "0x00000066")
     cShell.group.insertChild(cFill, 0)
     cIcon = uiIcon("close", 15, 15, 30, "0xFFFFFFFF")
     cShell.group.insertChild(cIcon, 1)
-    gdReg(m.gdChromeF, cShell, "pv:close", "pvClose", "chrome", 1804, 217, 60, 60, invalid)
+    gdReg(m.gdChromeF, cShell, "pv:close", "pvClose", "chrome", 28 + panelW - 88, 217, 60, 60, invalid)
     return 308
 end function
 
@@ -2883,12 +3803,13 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
     else if cur <> invalid and oc.prog <> invalid
         if cur.startSec = oc.prog.startSec and cur.endSec = oc.prog.endSec then same = true
     end if
+    trackW = oc.desc.w - 48
     if same
         if cur <> invalid and oc.bar <> invalid
             frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-            barW = int(frac * 1808 + 0.5)
+            barW = int(frac * trackW + 0.5)
             if barW < 0 then barW = 0
-            if barW > 1808 then barW = 1808
+            if barW > trackW then barW = trackW
             oc.bar.width = barW
         end if
         return
@@ -2919,7 +3840,7 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
     end if
     if cur <> invalid
         if oc.bar = invalid
-            oc.track = uiRect(24, 120, 1808, 5, "0xFFFFFF14")
+            oc.track = uiRect(24, 120, trackW, 5, "0xFFFFFF14")
             oc.desc.node.appendChild(oc.track)
             oc.bar = uiRect(24, 120, 0, 5, th.accent)
             oc.desc.node.appendChild(oc.bar)
@@ -2927,9 +3848,9 @@ sub gdTickOnNowCard(oc as object, ns as longinteger)
         oc.track.visible = true
         oc.bar.visible = true
         frac = (ns - cur.startSec) / (cur.endSec - cur.startSec)
-        barW = int(frac * 1808 + 0.5)
+        barW = int(frac * trackW + 0.5)
         if barW < 0 then barW = 0
-        if barW > 1808 then barW = 1808
+        if barW > trackW then barW = trackW
         oc.bar.width = barW
     else if oc.bar <> invalid
         oc.track.visible = false
@@ -2997,10 +3918,54 @@ end sub
 
 sub onCalendarResult(tag as string, outcome as string, data as dynamic)
     ok = outcome = "success" and data <> invalid
+    if tag = "clogo"
+        ' logo answers feed the spotlight only: the
+        ' tag leaves pending here (it never settles),
+        ' so a batch in flight can't drain the load —
+        ' or a week shift's spinner — early. But when
+        ' the batch is the LAST thing in flight, its
+        ' landing is what empties pending, so the
+        ' completion checks run here too — before the
+        ' next batch fires, so the load never waits
+        ' on logos, and never wedges on them either
+        if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
+        checkLoadComplete()
+        if ok
+            found = utParseCalLogos(data)
+            for each k in found
+                resolved = hmResolveArtwork(m.baseUrl, found[k])
+                if resolved <> "" then m.calLogos[k] = resolved
+            end for
+        end if
+        ' a key this batch answered without a logo
+        ' (absent from the answer, or resolving to
+        ' nothing) is un-asked: Android's prefetch
+        ' filters only on keys that HAVE a logo, so
+        ' the next data change asks for it again. A
+        ' key that yielded one sits in m.calLogos
+        ' and is never re-asked.
+        for each k in m.calLogoBatchKeys
+            if not m.calLogos.DoesExist(k) and m.calLogoAsked.DoesExist(k) then m.calLogoAsked.Delete(k)
+        end for
+        m.calLogoBatchKeys = []
+        m.calLogoFlying = false
+        calFireLogoBatch()
+        if m.calChrome then calRenderSpotlight()
+        return
+    end if
     if tag = "ccal"
         if ok
             parsed = utParseCalendar(data)
-            if parsed <> invalid then m.cal = parsed
+            if parsed <> invalid
+                m.cal = parsed
+                ' "today" is the server's once the read
+                ' lands (CalendarScreen keeps both: the
+                ' window opens on the device's today,
+                ' and the response's today drives the
+                ' today tests and jump-to-today from
+                ' then on — calToday() is that switch)
+                if parsed.today <> "" then m.calTodayIso = parsed.today
+            end if
         end if
     else if tag = "cfol"
         if ok
@@ -3037,64 +4002,957 @@ sub onCalendarResult(tag as string, outcome as string, data as dynamic)
         if m.calFollowed <> invalid then fol = m.calFollowed
         merged = utMergeCalendarEpisodes(m.cal.episodes, fol)
         m.calEntries = utCalEntries(merged, m.cal.movies)
+        calPrefetchLogos()
     end if
     settle(tag)
+    ' the shifted week's completion (a no-op unless
+    ' the shift's reads have all landed)
+    checkLoadComplete()
 end sub
 
-sub renderCalendar()
-    if m.cal = invalid
-        usAddText("Couldn't load the calendar.", true)
-        return
+' ------------------------------------------------------------ calendar cinema
+'
+' TvCinemaCalendar (Android ee39d5e6), translated
+' function by function: the ambient canvas with the
+' active item's feathered backdrop, the spotlight
+' stage (status pill, TMDB wordmark logo or title,
+' subtitle, runtime/rating, overview), the 7-day
+' ribbon with week navigation, the filter row and
+' the release shelf of 248x142 dp cards. Focus is
+' the gd* idiom: descriptor lists per zone (ribbon /
+' filters / shelf), restored by key across rebuilds;
+' the spotlight follows SETTLED card focus
+' (rememberSettledFocus: focus rests 170 ms before
+' the swap). All geometry is Android's dp x 2 on the
+' 1920x1080 frame.
+'
+' DIVERGENCE: the ambient colour is not extracted
+' from the backdrop's pixels (SceneGraph cannot
+' sample them); the canvas is Android's own starting
+' ambient, 0xFF151326, and the cross-fades / the
+' 480 ms ambient animation are not ported (the
+' house no-motion rule) — the settled-focus delay
+' that paces them is. The HUD's mini music player
+' is not drawn: the port has no shell playback
+' session for it to read (the standing mini-player
+' gap); the live clock pill beside it is.
+
+function calAmbient() as string
+    return "0x151326FF"
+end function
+
+function calToday() as string
+    ' the response's "today" once it has landed, the
+    ' device's until then
+    if m.calTodayIso <> "" then return m.calTodayIso
+    return todayIso()
+end function
+
+sub calSetChrome(on as boolean)
+    m.calChrome = on
+    if m.calGroup <> invalid then m.calGroup.visible = on
+    if on
+        if m.headerGroup <> invalid then m.headerGroup.visible = false
+        if m.clockGroup <> invalid then m.clockGroup.visible = false
+        m.rowsClip.visible = false
+        if m.loadingGroup <> invalid then m.loadingGroup.visible = false
+    else
+        if m.headerGroup <> invalid then m.headerGroup.visible = true
+        if m.clockGroup <> invalid then m.clockGroup.visible = true
+        if m.loaded then m.rowsClip.visible = true
     end if
+end sub
+
+sub calClearGroup(grp as object)
+    if grp = invalid then return
+    while grp.getChildCount() > 0
+        grp.removeChild(grp.getChild(0))
+    end while
+end sub
+
+' a single-line label with Android's ellipsis (the
+' gdTextLabel shape)
+function calText(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    lbl = CreateObject("roSGNode", "Label")
+    lbl.font = uiFont(sp, weight)
+    lbl.text = text
+    lbl.translation = [x, y]
+    lbl.width = w
+    lbl.height = h
+    lbl.color = color
+    lbl.horizAlign = "left"
+    lbl.vertAlign = "center"
+    lbl.wrap = true
+    lbl.maxLines = 1
+    lbl.ellipsizeOnBoundary = true
+    return lbl
+end function
+
+' Android's 0.6 sp letter tracking on the pill caps:
+' hair spaces between the letters (the sidebar's
+' sbTracked idiom)
+function calTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+sub calRender()
+    ' while a week shift is in flight the render
+    ' reads the held (outgoing) week's entries: the
+    ' live set is a hybrid merge until the new
+    ' week's reads are all in, and Android holds
+    ' its old lists whole until the reload lands,
+    ' then swaps atomically. The spotlight and the
+    ' ribbon dots therefore keep showing the old
+    ' week until the swap (the shelf masks itself
+    ' with its loading row either way).
+    renderEntries = m.calEntries
+    if m.calWeekLoading and m.calHeldEntries <> invalid then renderEntries = m.calHeldEntries
     ' TvCinemaCalendar's auto-deselect: a picked day
     ' that ended up with nothing on it falls back to
-    ' the whole week once the entries are in
-    if m.calDay <> "" and m.calEntries.Count() > 0
+    ' the whole week once the entries are in. The
+    ' test is gated on the load being complete (the
+    ' Kotlin gates it on !loading): a mid-load render
+    ' sees a partial merge whose missing day may
+    ' simply not have landed yet, and dropping the
+    ' selection then loses it for good.
+    if m.loaded and not m.calWeekLoading and m.calDay <> "" and renderEntries.Count() > 0
         dayHas = false
-        for each e in m.calEntries
+        for each e in renderEntries
             if e.dateKey = m.calDay then dayHas = true
         end for
         if not dayHas then m.calDay = ""
     end if
-    today = todayIso()
-    dayChips = [{ label: "All 7 Days", selected: m.calDay = "", action: "calldays", data: "" }]
-    for i = 0 to 6
-        iso = utIsoAddDays(m.calWeekStart, i)
-        dt = vdParseIsoDate(iso)
-        lbl = iso
-        if dt <> invalid
-            lbl = left(utFormatDayLabel(iso), 3) + " " + iplIntStr(dt.d)
-            if iso = today then lbl = "Today"
-        end if
-        dayChips.Push({ label: lbl, selected: m.calDay = iso, action: "cday", data: iso })
-    end for
-    usAddChips(dayChips)
-    counts = utCalCounts(m.calEntries)
-    filtChips = []
-    for each f in [{ key: "all", label: "All", n: counts.all }, { key: "owned", label: "Ready", n: counts.owned }, { key: "wishlist", label: "Wishlist", n: counts.wishlist }, { key: "missing", label: "Missing", n: counts.missing }, { key: "upcoming", label: "Upcoming", n: counts.upcoming }]
-        filtChips.Push({ label: f.label + " " + iplIntStr(f.n), selected: m.calFilter = f.key, action: "cfilter", data: f.key })
-    end for
-    usAddChips(filtChips)
-    m.metaLabel.text = utCalRangeLabel(m.calWeekStart)
+    m.calAllCards = utCalTvCards(renderEntries, m.baseUrl)
     dayEntries = []
-    for each e in m.calEntries
+    for each e in renderEntries
         if m.calDay = "" or e.dateKey = m.calDay then dayEntries.Push(e)
     end for
-    visible = utCalFilter(dayEntries, m.calFilter)
-    cards = utCalTvCards(visible, m.baseUrl)
-    if cards.Count() = 0
-        usAddText("Nothing out on this day for this filter. Pick another day, or All 7 Days.", false)
+    m.calVisCards = utCalTvCards(utCalFilter(dayEntries, m.calFilter), m.baseUrl)
+    calRenderSpotlight()
+    calBuildRibbon()
+    calBuildFilters()
+    calBuildShelf()
+    calBuildClock()
+    calRestoreFocus()
+end sub
+
+' ------------------------------------------------------------ spotlight
+
+' the active item: the settled card when it is still
+' visible, else the first visible card, else the
+' first card of the week (TvCinemaCalendar's
+' activeItem derivation)
+function calActiveCard() as dynamic
+    if m.calSpotKey <> ""
+        for each c in m.calVisCards
+            if c.key = m.calSpotKey then return c
+        end for
+    end if
+    if m.calVisCards.Count() > 0 then return m.calVisCards[0]
+    if m.calAllCards.Count() > 0 then return m.calAllCards[0]
+    return invalid
+end function
+
+sub calRenderSpotlight()
+    if m.calBackdropGroup = invalid then return
+    active = calActiveCard()
+    ' the backdrop: the active item's backdrop (its
+    ' card art when it has none of its own), anchored
+    ' top-right at 74% x 64% of the frame, feathered
+    ' into the ambient by the house gradient stack
+    calClearGroup(m.calBackdropGroup)
+    if active <> invalid
+        art = active.backdropUrl
+        if art = "" then art = active.cardArtUrl
+        if art <> ""
+            p = CreateObject("roSGNode", "Poster")
+            rkArt(p, art)
+            p.width = 1421
+            p.height = 691
+            p.loadWidth = 1280
+            p.loadHeight = 720
+            p.loadDisplayMode = "scaleToZoom"
+            p.translation = [499, 0]
+            m.calBackdropGroup.appendChild(p)
+        end if
+    end if
+    amb = calAmbient()
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, amb))
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    m.calBackdropGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, amb))
+    calBuildSpotMeta(active)
+end sub
+
+sub calBuildSpotMeta(active as dynamic)
+    if m.calSpotGroup = invalid then return
+    calClearGroup(m.calSpotGroup)
+    m.calLogoPoster = invalid
+    g = m.calSpotGroup
+    if active = invalid
+        ' the empty week's stage (TvCinemaCalendar's
+        ' else branch, verbatim): the screen's name
+        ' and what it does
+        g.appendChild(calText("Release Calendar", 156, 340, 1100, 68, 30, "extrabold", "0xFFFFFFFF"))
+        g.appendChild(calText("Track upcoming episodes, new drops, and missing releases across your watchlist.", 156, 416, 1500, 32, 13.5, "regular", "0xFFFFFFB8"))
         return
     end if
-    for each card in cards
-        right = utCalShortLabel(card.acq, card.hasProgress, card.progress)
-        usAddCard({
-            art: card.cardArtUrl, title: card.title,
-            line1: card.subtitle, line2: card.timeLabel,
-            right: right, rightColor: utCalStatusColor(card.acq),
-            mainAction: "ccard", mainData: card, buttons: []
-        })
+    ' the rows, top to bottom at 6 dp spacing: the
+    ' status / when pill row, the logo or the title,
+    ' the subtitle, the runtime/rating line, the
+    ' overview. The column's bottom sits at the
+    ' stage's bottom (43% of the frame, 8 dp up).
+    statusCol = utCalStatusColor(active.acq)
+    statusTxt = calTracked(ucase(utCalStatusLabel(active.acq, active.hasProgress, active.progress, true)))
+    pillW = 18 + 12 + 10 + uiTextWidth(statusTxt, 10, "extrabold") + 18
+    whenParts = []
+    dl = utCalDateLabel(active.dateKey, calToday())
+    if dl <> "" then whenParts.Push(dl)
+    if active.timeLabel <> "" then whenParts.Push(active.timeLabel)
+    if active.networkOrStudio <> "" then whenParts.Push(active.networkOrStudio)
+    whenTxt = ""
+    for each wp in whenParts
+        if whenTxt <> "" then whenTxt = whenTxt + "  ·  "
+        whenTxt = whenTxt + wp
     end for
+    logoUrl = ""
+    if active.logoKey <> "" and m.calLogos.DoesExist(active.logoKey) and not m.calLogoBad.DoesExist(active.logoKey) then logoUrl = m.calLogos[active.logoKey]
+    metaBits = ""
+    if active.runtimeLabel <> "" then metaBits = active.runtimeLabel
+    if active.ratingText <> ""
+        if metaBits <> "" then metaBits = metaBits + "  ·  "
+        metaBits = metaBits + active.ratingText
+    end if
+    rows = [{ kind: "pill", h: 36 }]
+    if logoUrl <> "" then rows.Push({ kind: "logo", h: 120 }) else rows.Push({ kind: "title", h: 136 })
+    if active.subtitle <> "" then rows.Push({ kind: "sub", h: 36 })
+    if metaBits <> "" then rows.Push({ kind: "meta", h: 30 })
+    if active.overview <> "" then rows.Push({ kind: "over", h: 72 })
+    total = 0
+    for each r in rows
+        total = total + r.h
+    end for
+    total = total + 12 * (rows.Count() - 1)
+    y = 448 - total
+    for each r in rows
+        if r.kind = "pill"
+            pill = uiGroup(156, y)
+            pill.appendChild(uiRound(0, 0, pillW, 36, 18, thAlpha(statusCol, "38")))
+            pill.appendChild(uiRing(0, 0, pillW, 36, 18, 2, thAlpha(statusCol, "8C")))
+            pill.appendChild(uiRound(18, 12, 12, 12, 6, statusCol))
+            pill.appendChild(calText(statusTxt, 40, 0, pillW - 58, 36, 10, "extrabold", "0xFFFFFFFF"))
+            g.appendChild(pill)
+            if whenTxt <> ""
+                g.appendChild(calText(whenTxt, 156 + pillW + 16, y, 1864 - (156 + pillW + 16), 36, 12.5, "semibold", "0xFFFFFFD9"))
+            end if
+        else if r.kind = "logo"
+            lp = CreateObject("roSGNode", "Poster")
+            rkArt(lp, logoUrl)
+            lp.width = 832
+            lp.height = 120
+            lp.loadWidth = 900
+            lp.loadDisplayMode = "scaleToFit"
+            lp.translation = [156, y]
+            lp.observeField("loadStatus", "onCalLogoStatus")
+            m.calLogoPoster = lp
+            g.appendChild(lp)
+        else if r.kind = "title"
+            g.appendChild(uiParagraph(active.title, 156, y, 990, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
+        else if r.kind = "sub"
+            g.appendChild(calText(active.subtitle, 156, y, 990, 36, 15, "semibold", "0xFFFFFFEB"))
+        else if r.kind = "meta"
+            g.appendChild(calText(metaBits, 156, y, 990, 30, 12.5, "bold", "0xFBBF24FF"))
+        else if r.kind = "over"
+            g.appendChild(uiParagraph(active.overview, 156, y, 990, 13, 18, 2, "regular", "0xFFFFFFD1"))
+        end if
+        y = y + r.h + 12
+    end for
+end sub
+
+sub onCalLogoStatus()
+    lp = m.calLogoPoster
+    if lp = invalid then return
+    if lp.loadStatus <> "failed" then return
+    ' a wordmark that fails falls back to the title
+    ' text (the Android image's error slot): mark it
+    ' and rebuild the stage with the title row
+    active = calActiveCard()
+    if active <> invalid and active.logoKey <> "" then m.calLogoBad[active.logoKey] = true
+    calBuildSpotMeta(active)
+end sub
+
+' ------------------------------------------------------------ ribbon + filters
+
+sub calBuildRibbon()
+    if m.calRibbonGroup = invalid then return
+    calClearGroup(m.calRibbonGroup)
+    m.calRibbonF = []
+    g = m.calRibbonGroup
+    dots = utCalDayDots(m.calAllCards)
+    today = calToday()
+    x = calAddIconPill(g, 156, 478, "keyboard_arrow_left", "cprev")
+    x = calAddChipPill(g, x, 472, "All 7 Days", m.calAllCards.Count(), m.calDay = "", "call")
+    for i = 0 to 6
+        iso = utIsoAddDays(m.calWeekStart, i)
+        x = calAddDayPill(g, x, 464, iso, iso = today, dots)
+    end for
+    x = calAddIconPill(g, x, 478, "keyboard_arrow_right", "cnext")
+    calAddChipPill(g, x, 472, "Today", -1, false, "ctoday")
+end sub
+
+function calAddIconPill(parent as object, x as integer, y as integer, iconName as string, key as string) as integer
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, 80, 80, 40, "0x00000057")
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, 80, 80, 40, 2, "0xFFFFFF24")
+    grp.appendChild(ring)
+    ic = uiIcon(iconName, 20, 20, 40, "0xFFFFFFFF")
+    grp.appendChild(ic)
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: ic, lbl: invalid, lbl2: invalid, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "icon", zone: "ribbon", key: key, data: invalid, selected: false, isToday: false,
+        x: x, y: y, w: 80, h: 80, cx: x + 40.0, cy: y + 40.0, idx: m.calRibbonF.Count()
+    })
+    return x + 80 + 16
+end function
+
+function calAddChipPill(parent as object, x as integer, y as integer, label as string, count as integer, selected as boolean, key as string) as integer
+    lw = uiTextWidth(label, 12.5, "bold")
+    cw = 0
+    if count >= 0 then cw = 12 + uiTextWidth(iplIntStr(count), 11.5, "bold")
+    w = 28 + lw + cw + 28
+    bgC = "0x00000052"
+    ringC = "0xFFFFFF24"
+    if selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, w, 92, 28, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, w, 92, 28, 2, ringC)
+    grp.appendChild(ring)
+    lbl = calText(label, 28, 0, lw + 4, 92, 12.5, "bold", "0xFFFFFFFF")
+    grp.appendChild(lbl)
+    lbl2 = invalid
+    if count >= 0
+        lbl2 = calText(iplIntStr(count), 28 + lw + 12, 0, cw, 92, 11.5, "bold", "0xFFFFFFA6")
+        grp.appendChild(lbl2)
+    end if
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: lbl, lbl2: lbl2, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "chip", zone: "ribbon", key: key, data: invalid, selected: selected, isToday: false,
+        x: x, y: y, w: w, h: 92, cx: x + w / 2.0, cy: y + 46.0, idx: m.calRibbonF.Count()
+    })
+    return x + w + 16
+end function
+
+function calAddDayPill(parent as object, x as integer, y as integer, iso as string, isToday as boolean, dots as object) as integer
+    dt = vdParseIsoDate(iso)
+    dow = ""
+    num = ""
+    if dt <> invalid
+        wd = int((lnEpochDays(dt.y, dt.m, dt.d) + 4) mod 7)
+        if wd < 0 then wd = wd + 7
+        weekdays = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        dow = weekdays[wd]
+        num = iplIntStr(dt.d)
+    end if
+    if isToday then dow = "TODAY"
+    selected = m.calDay = iso
+    bgC = "0x00000052"
+    ringC = "0xFFFFFF1F"
+    if selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+    else if isToday
+        bgC = "0xFFFFFF24"
+        ringC = "0xFFFFFF59"
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, 136, 108, 28, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, 136, 108, 28, 2, ringC)
+    grp.appendChild(ring)
+    dowLbl = uiLabel(calTracked(dow), 0, 14, 136, 24, 9.5, "extrabold", "0xFFFFFFAD", "center")
+    grp.appendChild(dowLbl)
+    numLbl = uiLabel(num, 0, 40, 136, 40, 16, "extrabold", "0xFFFFFFFF", "center")
+    grp.appendChild(numLbl)
+    dayDots = []
+    if dots.DoesExist(iso) then dayDots = dots[iso]
+    emptyDot = invalid
+    if dayDots.Count() = 0
+        emptyDot = uiRound(64, 86, 8, 8, 4, "0xFFFFFF29")
+        grp.appendChild(emptyDot)
+    else
+        dw = dayDots.Count() * 10 + (dayDots.Count() - 1) * 6
+        dx = (136 - dw) \ 2
+        for each col in dayDots
+            grp.appendChild(uiRound(dx, 85, 10, 10, 5, col))
+            dx = dx + 16
+        end for
+    end if
+    parent.appendChild(grp)
+    m.calRibbonF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: numLbl, lbl2: dowLbl, emptyDot: emptyDot,
+        focusRing: invalid, idleRing: invalid,
+        kind: "day", zone: "ribbon", key: "cday-" + iso, data: iso, selected: selected, isToday: isToday,
+        x: x, y: y, w: 136, h: 108, cx: x + 68.0, cy: y + 54.0, idx: m.calRibbonF.Count()
+    })
+    return x + 136 + 16
+end function
+
+sub calBuildFilters()
+    if m.calFilterGroup = invalid then return
+    calClearGroup(m.calFilterGroup)
+    m.calFilterF = []
+    g = m.calFilterGroup
+    if m.calDay <> ""
+        heading = utCalDateLabel(m.calDay, calToday())
+    else
+        heading = utCalRangeLabel(m.calWeekStart)
+    end if
+    hw = uiTextWidth(heading, 15, "bold")
+    g.appendChild(calText(heading, 156, 596, hw + 8, 40, 15, "bold", "0xFFFFFFFF"))
+    n = m.calVisCards.Count()
+    cntTxt = "· " + iplIntStr(n) + " release"
+    if n <> 1 then cntTxt = cntTxt + "s"
+    g.appendChild(calText(cntTxt, 156 + hw + 16, 596, 320, 40, 12.5, "medium", "0xFFFFFF9E"))
+    ' the five status chips, right-aligned to the
+    ' stage's end inset (Android's order: All, Ready,
+    ' Missing, Wanted, Upcoming)
+    defs = [
+        { key: "all", label: "All", dot: "" },
+        { key: "owned", label: "Ready", dot: "owned" },
+        { key: "missing", label: "Missing", dot: "missing" },
+        { key: "wishlist", label: "Wanted", dot: "wishlist" },
+        { key: "upcoming", label: "Upcoming", dot: "upcoming" }
+    ]
+    widths = []
+    total = 0
+    for each d in defs
+        w = 22 + uiTextWidth(d.label, 11.5, "semibold") + 22
+        if d.dot <> "" then w = w + 22
+        widths.Push(w)
+        total = total + w
+    end for
+    total = total + 16 * (defs.Count() - 1)
+    x = 1864 - total
+    for i = 0 to defs.Count() - 1
+        calAddFilterChip(g, x, 592, defs[i], widths[i])
+        x = x + widths[i] + 16
+    end for
+end sub
+
+sub calAddFilterChip(parent as object, x as integer, y as integer, def as object, w as integer)
+    selected = m.calFilter = def.key
+    bgC = "0x00000047"
+    ringC = "0xFFFFFF1F"
+    if selected
+        bgC = "0xFFFFFF2E"
+        ringC = "0xFFFFFF73"
+    end if
+    grp = uiGroup(x, y)
+    bg = uiRound(0, 0, w, 48, 24, bgC)
+    grp.appendChild(bg)
+    ring = uiRing(0, 0, w, 48, 24, 2, ringC)
+    grp.appendChild(ring)
+    tx = 22
+    if def.dot <> ""
+        grp.appendChild(uiRound(tx, 18, 12, 12, 6, utCalStatusColor(def.dot)))
+        tx = tx + 22
+    end if
+    lbl = calText(def.label, tx, 0, w - tx - 18, 48, 11.5, "semibold", "0xFFFFFFFF")
+    grp.appendChild(lbl)
+    parent.appendChild(grp)
+    m.calFilterF.Push({
+        node: grp, bg: bg, ring: ring, icon: invalid, lbl: lbl, lbl2: invalid, emptyDot: invalid,
+        focusRing: invalid, idleRing: invalid,
+        kind: "filter", zone: "filters", key: "cfilter-" + def.key, data: def.key, selected: selected, isToday: false,
+        x: x, y: y, w: w, h: 48, cx: x + w / 2.0, cy: y + 24.0, idx: m.calFilterF.Count()
+    })
+end sub
+
+' ------------------------------------------------------------ shelf
+
+sub calBuildShelf()
+    if m.calShelfGroup = invalid then return
+    calClearGroup(m.calShelfGroup)
+    calClearGroup(m.calShelfMsgGroup)
+    m.calCardF = []
+    if not m.loaded or m.calWeekLoading
+        ' the shelf's loading row (the ribbon and the
+        ' spotlight still render)
+        calShelfMessage(true)
+        return
+    end if
+    if m.calVisCards.Count() = 0
+        calShelfMessage(false)
+        return
+    end if
+    x = 156
+    for each card in m.calVisCards
+        calAddCard(m.calShelfGroup, x, 704, card)
+        x = x + 496 + 32
+    end for
+    calClampScroll()
+    m.calShelfGroup.translation = [-m.calShelfScroll, 0]
+end sub
+
+sub calShelfMessage(loading as boolean)
+    g = m.calShelfMsgGroup
+    if g = invalid then return
+    if loading
+        bs = CreateObject("roSGNode", "BusySpinner")
+        bs.translation = [156, 832]
+        bs.poster.uri = "pkg:/images/spinner.png"
+        bs.poster.width = 44
+        bs.poster.height = 44
+        uiTint(bs.poster, m.theme.accent_light)
+        g.appendChild(bs)
+        g.appendChild(calText("Loading releases…", 224, 832, 700, 44, 14, "medium", "0xFFFFFFC7"))
+    else
+        g.appendChild(uiIcon("calendar_month", 156, 832, 44, "0xFFFFFF73"))
+        g.appendChild(calText("Nothing out on this day for this filter. Pick another day, or All 7 Days.", 220, 832, 1500, 44, 14, "regular", "0xFFFFFFB3"))
+    end if
+end sub
+
+sub calAddCard(parent as object, x as integer, y as integer, card as object)
+    grp = uiGroup(x, y)
+    grp.scaleRotateCenter = [248, 142]
+    ' Panel2 ground under the art (Android's card
+    ' colour; the art covers it when it loads)
+    grp.appendChild(uiRound(0, 0, 496, 284, 24, m.theme.panel2))
+    icName = "tv"
+    if card.isMovie then icName = "movie"
+    if card.cardArtUrl <> ""
+        art = uiArt(card.cardArtUrl, 0, 0, 496, 284, 24, m.theme.card_raised)
+        ' SoulSyncArtwork's fallback glyph, centred
+        ' between the placeholder and the poster: it
+        ' shows when there is no art or the art fails
+        art.group.insertChild(uiIcon(icName, 224, 118, 48, m.theme.text_secondary), 1)
+        grp.appendChild(art.group)
+    else
+        grp.appendChild(uiRound(0, 0, 496, 284, 24, m.theme.card_raised))
+        grp.appendChild(uiIcon(icName, 224, 118, 48, m.theme.text_secondary))
+    end if
+    ' the lower-third scrim (Android's four stops,
+    ' baked as grad_cal_scrim)
+    grp.appendChild(uiGradient("grad_cal_scrim", 0, 0, 496, 284, "0x000000FF"))
+    ' the status pill, top-left
+    statusCol = utCalStatusColor(card.acq)
+    shortTxt = utCalShortLabel(card.acq, card.hasProgress, card.progress)
+    pw = 16 + 12 + 10 + uiTextWidth(shortTxt, 10, "bold") + 16
+    pill = uiGroup(16, 16)
+    pill.appendChild(uiRound(0, 0, pw, 36, 18, "0x000000AD"))
+    pill.appendChild(uiRing(0, 0, pw, 36, 18, 2, thAlpha(statusCol, "8C")))
+    pill.appendChild(uiRound(16, 12, 12, 12, 6, statusCol))
+    pill.appendChild(calText(shortTxt, 38, 0, pw - 50, 36, 10, "bold", "0xFFFFFFFF"))
+    grp.appendChild(pill)
+    ' the date/time badge, top-right: the date (up to
+    ' its comma) and the time when the whole week is
+    ' on show, the time alone on a picked day
+    badge = ""
+    if m.calDay = ""
+        dl = utCalDateLabel(card.dateKey, calToday())
+        comma = instr(dl, ",")
+        if comma > 0 then dl = left(dl, comma - 1)
+        badge = dl
+        if card.timeLabel <> ""
+            if badge <> "" then badge = badge + " · "
+            badge = badge + card.timeLabel
+        end if
+    else
+        badge = card.timeLabel
+    end if
+    if badge <> ""
+        bw = uiTextWidth(badge, 10, "semibold") + 28
+        bgrp = uiGroup(496 - 16 - bw, 16)
+        bgrp.appendChild(uiRound(0, 0, bw, 36, 12, "0x000000A3"))
+        bgrp.appendChild(calText(badge, 14, 0, bw - 28, 36, 10, "semibold", "0xFFFFFFEB"))
+        grp.appendChild(bgrp)
+    end if
+    ' the title and subtitle along the bottom
+    grp.appendChild(calText(card.title, 22, 202, 452, 34, 14, "bold", "0xFFFFFFFF"))
+    if card.subtitle <> ""
+        grp.appendChild(calText(card.subtitle, 22, 240, 452, 26, 11, "regular", "0xFFFFFFC7"))
+    end if
+    ' the borders ride above everything: a hairline
+    ' at rest, the white ring under focus
+    idleRing = uiRing(0, 0, 496, 284, 24, 2, "0xFFFFFF1A")
+    grp.appendChild(idleRing)
+    focusRing = uiRing(0, 0, 496, 284, 24, 5, "0xFFFFFFFF")
+    focusRing.visible = false
+    grp.appendChild(focusRing)
+    parent.appendChild(grp)
+    m.calCardF.Push({
+        node: grp, bg: invalid, ring: invalid, icon: invalid, lbl: invalid, lbl2: invalid, emptyDot: invalid,
+        focusRing: focusRing, idleRing: idleRing,
+        kind: "card", zone: "shelf", key: "ccard-" + card.key, data: card, selected: false, isToday: false,
+        x: x, y: y, w: 496, h: 284, cx: x + 248.0, cy: y + 142.0, idx: m.calCardF.Count()
+    })
+end sub
+
+' ------------------------------------------------------------ clock
+
+sub calBuildClock()
+    if m.calClockGroup = invalid then return
+    calClearGroup(m.calClockGroup)
+    txt = ""
+    if m.clockLabel <> invalid then txt = m.clockLabel.text
+    if txt = "" then return
+    ' the live clock pill, top-right (Android's HUD:
+    ' black 34%, a white 10% ring, 12x5 dp padding)
+    w = uiTextWidth(txt, 13, "semibold") + 48
+    grp = uiGroup(1920 - 48 - w, 36)
+    grp.appendChild(uiRound(0, 0, w, 42, 21, "0x00000057"))
+    grp.appendChild(uiRing(0, 0, w, 42, 21, 2, "0xFFFFFF1A"))
+    lbl = calText(txt, 0, 0, w, 42, 13, "semibold", "0xFFFFFFEB")
+    lbl.horizAlign = "center"
+    grp.appendChild(lbl)
+    m.calClockGroup.appendChild(grp)
+end sub
+
+' ------------------------------------------------------------ focus model
+
+sub calPaintFocus(desc as dynamic, on as boolean)
+    if desc = invalid then return
+    if desc.kind = "card"
+        if desc.focusRing <> invalid then desc.focusRing.visible = on
+        if desc.idleRing <> invalid then desc.idleRing.visible = not on
+        if on then desc.node.scale = [1.055, 1.055] else desc.node.scale = [1.0, 1.0]
+        return
+    end if
+    ' the pills invert under focus: white ground, ink
+    ' content (TvCalDayPill / TvCalChipPill /
+    ' TvCalIconPill / TvCalFilterChip share the rule)
+    if on
+        bgC = "0xFFFFFFFF"
+        ringC = "0xFFFFFFFF"
+        fgC = m.theme.ink
+    else if desc.selected and desc.kind = "filter"
+        bgC = "0xFFFFFF2E"
+        ringC = "0xFFFFFF73"
+        fgC = "0xFFFFFFFF"
+    else if desc.selected
+        bgC = thAlpha(m.theme.accent, "57")
+        ringC = thAlpha(m.theme.accent_light, "D9")
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "day" and desc.isToday
+        bgC = "0xFFFFFF24"
+        ringC = "0xFFFFFF59"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "icon"
+        bgC = "0x00000057"
+        ringC = "0xFFFFFF24"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "filter"
+        bgC = "0x00000047"
+        ringC = "0xFFFFFF1F"
+        fgC = "0xFFFFFFFF"
+    else if desc.kind = "day"
+        bgC = "0x00000052"
+        ringC = "0xFFFFFF1F"
+        fgC = "0xFFFFFFFF"
+    else
+        bgC = "0x00000052"
+        ringC = "0xFFFFFF24"
+        fgC = "0xFFFFFFFF"
+    end if
+    if desc.bg <> invalid then gdTint(desc.bg, bgC)
+    if desc.ring <> invalid then gdTint(desc.ring, ringC)
+    if desc.kind = "icon"
+        if desc.icon <> invalid then gdTint(desc.icon, fgC)
+    else if desc.kind = "day"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+        if desc.lbl2 <> invalid
+            if on then desc.lbl2.color = "0x334155FF" else desc.lbl2.color = "0xFFFFFFAD"
+        end if
+        if desc.emptyDot <> invalid
+            if on then gdTint(desc.emptyDot, "0x0000002E") else gdTint(desc.emptyDot, "0xFFFFFF29")
+        end if
+    else if desc.kind = "chip"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+        if desc.lbl2 <> invalid
+            if on then desc.lbl2.color = "0x475569FF" else desc.lbl2.color = "0xFFFFFFA6"
+        end if
+    else if desc.kind = "filter"
+        if desc.lbl <> invalid then desc.lbl.color = fgC
+    end if
+end sub
+
+sub calSetFocus(desc as dynamic, grab as boolean)
+    if desc = invalid then return
+    if m.calFocus <> invalid and m.calFocus.key <> desc.key then calPaintFocus(m.calFocus, false)
+    m.calFocus = desc
+    m.calFocusKey = desc.key
+    m.calFocusZone = desc.zone
+    m.calFocusIdx = desc.idx
+    calPaintFocus(desc, true)
+    if desc.zone = "shelf" then calScrollShelf(desc)
+    if desc.kind = "card"
+        ' the spotlight follows settled focus: the
+        ' swap waits for focus to come to rest
+        m.calPendKey = desc.data.key
+        if m.calSettleTimer <> invalid
+            m.calSettleTimer.control = "stop"
+            m.calSettleTimer.control = "start"
+        end if
+    end if
+    if grab then desc.node.setFocus(true)
+end sub
+
+sub onCalSettleTimer()
+    if m.calPendKey = "" then return
+    if m.calPendKey = m.calSpotKey then return
+    m.calSpotKey = m.calPendKey
+    if m.calChrome then calRenderSpotlight()
+end sub
+
+sub calScrollShelf(desc as object)
+    sx = desc.x - m.calShelfScroll
+    if sx < 156 then m.calShelfScroll = desc.x - 156
+    if sx + desc.w > 1856 then m.calShelfScroll = desc.x + desc.w - 1856
+    calClampScroll()
+    if m.calShelfGroup <> invalid then m.calShelfGroup.translation = [-m.calShelfScroll, 0]
+end sub
+
+sub calClampScroll()
+    n = m.calVisCards.Count()
+    maxS = 0
+    if n > 0 then maxS = 156 + n * 496 + (n - 1) * 32 + 72 - 1920
+    if maxS < 0 then maxS = 0
+    if m.calShelfScroll > maxS then m.calShelfScroll = maxS
+    if m.calShelfScroll < 0 then m.calShelfScroll = 0
+end sub
+
+function calFindKey(key as string) as dynamic
+    for each lst in [m.calRibbonF, m.calFilterF, m.calCardF]
+        for each d in lst
+            if d.key = key then return d
+        end for
+    end for
+    return invalid
+end function
+
+function calFirstOf(lists as object) as dynamic
+    for each lst in lists
+        if lst.Count() > 0 then return lst[0]
+    end for
+    return invalid
+end function
+
+function calZoneIdx(lst as object, idx as integer) as dynamic
+    if lst.Count() = 0 then return invalid
+    if idx < 0 then idx = 0
+    if idx >= lst.Count() then idx = lst.Count() - 1
+    return lst[idx]
+end function
+
+function calZoneList(zone as string) as object
+    if zone = "ribbon" then return m.calRibbonF
+    if zone = "filters" then return m.calFilterF
+    return m.calCardF
+end function
+
+sub calRestoreFocus()
+    target = invalid
+    if m.calFocusKey <> "" then target = calFindKey(m.calFocusKey)
+    if target = invalid
+        if m.calFocusZone = "shelf"
+            target = calFirstOf([m.calCardF, m.calFilterF, m.calRibbonF])
+        else if m.calFocusZone = "filters"
+            target = calZoneIdx(m.calFilterF, m.calFocusIdx)
+            if target = invalid then target = calFirstOf([m.calCardF, m.calRibbonF])
+        else if m.calFocusZone = "ribbon"
+            target = calZoneIdx(m.calRibbonF, m.calFocusIdx)
+            if target = invalid then target = calFirstOf([m.calCardF, m.calFilterF])
+        else
+            ' focus starts on the first card, not on
+            ' the ribbon (TvCinemaCalendar's
+            ' firstCardFocus)
+            target = calFirstOf([m.calCardF, m.calFilterF, m.calRibbonF])
+        end if
+    end if
+    if target <> invalid then calSetFocus(target, true)
+end sub
+
+function calOnKey(key as string) as boolean
+    if key = "back" then return false
+    cur = m.calFocus
+    if cur = invalid
+        if key = "OK" or key = "up" or key = "down" or key = "left" or key = "right"
+            calRestoreFocus()
+            return true
+        end if
+        return false
+    end if
+    if key = "left" or key = "right"
+        lst = calZoneList(cur.zone)
+        ni = cur.idx
+        if key = "left" then ni = ni - 1 else ni = ni + 1
+        if ni < 0 or ni >= lst.Count() then return false
+        calSetFocus(lst[ni], true)
+        return true
+    end if
+    if key = "up" or key = "down"
+        zones = ["ribbon", "filters", "shelf"]
+        zi = 0
+        for i = 0 to 2
+            if zones[i] = cur.zone then zi = i
+        end for
+        if key = "up" then zi = zi - 1 else zi = zi + 1
+        if zi < 0 or zi > 2 then return true
+        lst = calZoneList(zones[zi])
+        if lst.Count() = 0 then return true
+        ' the nearest centre column in the next zone
+        best = invalid
+        bestD = 0.0
+        for each d in lst
+            dd = abs(d.cx - cur.cx)
+            if best = invalid or dd < bestD
+                best = d
+                bestD = dd
+            end if
+        end for
+        if best <> invalid then calSetFocus(best, true)
+        return true
+    end if
+    if key = "OK"
+        calActivate(cur)
+        return true
+    end if
+    return false
+end function
+
+sub calActivate(desc as object)
+    k = desc.key
+    if k = "cprev"
+        calShiftWeek(-7)
+    else if k = "cnext"
+        calShiftWeek(7)
+    else if k = "ctoday"
+        calJumpToday()
+    else if k = "call"
+        if m.calDay <> ""
+            m.calDay = ""
+            rebuildLines()
+        end if
+    else if desc.kind = "day"
+        ' a day pill toggles: the picked day again
+        ' goes back to the whole week
+        if m.calDay = desc.data then m.calDay = "" else m.calDay = desc.data
+        rebuildLines()
+    else if desc.kind = "filter"
+        if m.calFilter <> desc.data
+            m.calFilter = desc.data
+            rebuildLines()
+        end if
+    else if desc.kind = "card"
+        openCalendarModal(desc.data)
+    end if
+end sub
+
+' ------------------------------------------------------------ week navigation
+
+' CalendarScreen's onShiftWeek / onJumpToday: the
+' window moves, the day selection resets (a jump
+' selects today), and the week's reads fire again —
+' the same load the screen opened with
+sub calShiftWeek(delta as integer)
+    calLoadWeek(utIsoAddDays(m.calWeekStart, delta), "")
+end sub
+
+sub calJumpToday()
+    t = calToday()
+    calLoadWeek(utIsoAddDays(t, -5), t)
+end sub
+
+sub calLoadWeek(newStart as string, newDay as string)
+    if newStart = m.calWeekStart
+        ' the same window (a Today jump from the
+        ' opening week): only the selection moves —
+        ' Android's load keys on the week start, so
+        ' nothing refetches
+        if m.calDay <> newDay
+            m.calDay = newDay
+            rebuildLines()
+        end if
+        return
+    end if
+    m.calWeekStart = newStart
+    m.calDay = newDay
+    ' the old week's followed set must never merge
+    ' into the new week; the entries themselves stay
+    ' until the new read lands (Android keeps its
+    ' lists across the reload, with the shelf on its
+    ' loading row). The render reads a held snapshot
+    ' of the outgoing week's entries until the swap,
+    ' so the spotlight and ribbon dots never show
+    ' the hybrid merge — a shift fired mid-shift
+    ' keeps the original hold (the live set is
+    ' already a hybrid then)
+    if not m.calWeekLoading then m.calHeldEntries = m.calEntries
+    m.calFollowed = invalid
+    m.calWeekLoading = true
+    fireApi("ccal", "get", "/api/video/calendar?start=" + newStart + "&days=7&scope=watchlist", "")
+    fireApi("cfol", "get", "/api/video/calendar/followed?start=" + newStart + "&days=7", "")
+    fireApi("copt", "get", "/api/video/requests/options", "")
+    rebuildLines()
+end sub
+
+' ------------------------------------------------------------ logos
+
+' the spotlight's TMDB wordmarks: every distinct
+' logoKey in the week is asked for in Android's
+' chunk pattern (utCalLogoBatches); the calls run
+' one at a time (the screen's epoch guard drops a
+' same-tag answer that lands after a newer call was
+' fired) and the answers wait, resolved, in
+' m.calLogos
+sub calPrefetchLogos()
+    cards = utCalTvCards(m.calEntries, m.baseUrl)
+    keys = []
+    seen = {}
+    for each c in cards
+        k = c.logoKey
+        if k <> "" and not seen.DoesExist(k) and not m.calLogos.DoesExist(k) and not m.calLogoAsked.DoesExist(k)
+            seen[k] = true
+            keys.Push(k)
+        end if
+    end for
+    if keys.Count() = 0 then return
+    for each b in utCalLogoBatches(keys)
+        m.calLogoQueue.Push(b)
+        for each k in b.Split(",")
+            m.calLogoAsked[k] = true
+        end for
+    end for
+    calFireLogoBatch()
+end sub
+
+sub calFireLogoBatch()
+    if m.calLogoFlying then return
+    if m.calLogoQueue.Count() = 0 then return
+    items = m.calLogoQueue[0]
+    rest = []
+    for i = 1 to m.calLogoQueue.Count() - 1
+        rest.Push(m.calLogoQueue[i])
+    end for
+    m.calLogoQueue = rest
+    m.calLogoFlying = true
+    ' the batch's keys ride along so its answer can
+    ' un-ask the ones it yields no logo for
+    m.calLogoBatchKeys = items.Split(",")
+    fireApi("clogo", "get", "/api/player/logos?items=" + items, "")
 end sub
 
 sub openCalendarModal(card as object)
@@ -3104,7 +4962,7 @@ sub openCalendarModal(card as object)
     body.Push(utCalStatusLabel(card.acq, card.hasProgress, card.progress, true))
     if card.overview <> "" then body.Push(card.overview)
     stops = []
-    today = todayIso()
+    today = calToday()
     if card.isMovie
         mv = card.mv
         key = utCalRequestKey(true, mv.tmdbId, 0, 0)
@@ -3205,7 +5063,26 @@ sub onWatchlistResult(tag as string, outcome as string, data as dynamic)
 end sub
 
 sub startWatchlistBuild(data as dynamic)
-    if m.buildTask <> invalid
+    ' The shared slot's occupant is only stopped when
+    ' this build owns it: the guide's long-lived task
+    ' also sits in the slot (startGuideBuild), and
+    ' stopping it here would kill a guide build
+    ' mid-flight — m.guideTask would dangle at the dead
+    ' node (every later startGuideBuild re-drives it and
+    ' the guide never builds again) over a partial
+    ' lineup. When the guide task holds the slot, this
+    ' build runs on its own node (m.wlBuildTask) and the
+    ' slot is left alone.
+    slotIsGuide = false
+    if m.buildTask <> invalid and m.guideTask <> invalid and rkSameNode(m.buildTask, m.guideTask) then slotIsGuide = true
+    if m.wlBuildTask <> invalid
+        ' a predecessor watchlist build of our own:
+        ' never leave it running untracked
+        m.wlBuildTask.control = "STOP"
+        m.top.removeChild(m.wlBuildTask)
+        m.wlBuildTask = invalid
+    end if
+    if m.buildTask <> invalid and not slotIsGuide
         ' Guard the shared slot like buildGuideChannels
         ' does: never leave a predecessor running untracked.
         m.buildTask.control = "STOP"
@@ -3224,22 +5101,31 @@ sub startWatchlistBuild(data as dynamic)
     task.observeField("done", "onWatchlistBuildDone")
     task.mode = "watchlist"
     task.catalogData = data
-    m.buildTask = task
+    if slotIsGuide
+        m.wlBuildTask = task
+    else
+        m.buildTask = task
+    end if
     task.control = "RUN"
 end sub
 
 sub onWatchlistBuildDone(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
-    if task = invalid then task = m.buildTask
+    ' the current watchlist build: its own node when the
+    ' guide task holds the shared slot, the slot otherwise
+    expected = m.buildTask
+    if m.wlBuildTask <> invalid then expected = m.wlBuildTask
+    if task = invalid then task = expected
     if task = invalid then return
-    if not rkSameNode(task, m.buildTask)
+    if expected = invalid or not rkSameNode(task, expected)
         ' A superseded build (a reset stopped tracking
         ' it): drop it without applying anything.
         m.top.removeChild(task)
         return
     end if
-    m.buildTask = invalid
+    if m.wlBuildTask <> invalid and rkSameNode(task, m.wlBuildTask) then m.wlBuildTask = invalid
+    if m.buildTask <> invalid and rkSameNode(task, m.buildTask) then m.buildTask = invalid
     m.top.removeChild(task)
     ' Settle before the revocation bail: the tag must drain
     ' from m.pending either way, or finishLoad never fires
@@ -3266,80 +5152,129 @@ sub applyWatchlistCatalog(cat as dynamic)
     end if
 end sub
 
+' WatchlistScreen (GuideWatchlistWatchingScreens.kt)
+' on the browse scaffold: the shared header row
+' (BrowseHeaderAndTabs — the 24sp title at the page
+' edge, the TvCinemaPillTab kind tabs beside it), the
+' sort row (the two Material FilterChips and the
+' AccentLight List/Grid text button), then the poster
+' grid (LazyVerticalGrid Adaptive 148dp — five 320px
+' columns on this 1700px content width, PosterCard
+' cells) or the compact list (CompactMediaListRow).
+' The empty face is PlayerComponents' EmptyPage.
 sub renderWatchlist()
     if m.wlItems.Count() = 0
-        usAddText("Nothing saved yet", true)
-        usAddText("Movies, shows and videos you save show up here.", false)
+        ' EmptyPage: the block starts at the page edge,
+        ' 32dp under the frame top — the 34sp page
+        ' title, the 19sp headline 40dp below its top,
+        ' the 14sp hint 6dp under the headline. No
+        ' stops: nothing here takes focus.
+        g = uiGroup(m.rowsGroup, 0, 0)
+        uiLabel(g, "Watchlist", 156, 64, 1200, 84, 34, "extrabold", m.theme.text_primary)
+        uiLabel(g, "Nothing saved yet", 156, 188, 1400, 46, 19, "bold", m.theme.text_primary)
+        uiLabel(g, "Press Watchlist on any movie or show and it waits here for later.", 156, 246, 1500, 34, 14, "regular", m.theme.text_secondary)
+        usPushLineX([], 280, 0)
         return
     end if
-    chips = []
-    for each wt in utWatchlistTabs(m.wlItems)
-        chips.Push({ label: wt.label, selected: m.wlTab = wt.key, action: "wtab", data: wt.key })
-    end for
-    usAddChips(chips)
-    sortLbl = "Recently added"
-    if m.wlByTitle then sortLbl = "A to Z"
-    layoutLbl = "List"
-    if m.wlGrid then layoutLbl = "Grid"
-    usAddChips([
-        { label: sortLbl, selected: false, action: "wsort", data: "" },
-        { label: layoutLbl, selected: false, action: "wlayout", data: "" }
-    ])
-    visible = utWatchlistVisible(m.wlItems, m.wlTab, m.wlByTitle, m.wlMovieTitles, m.wlShowTitles)
-    if visible.Count() = 0
-        usAddText("Nothing saved yet", false)
-        return
-    end if
-    if m.wlGrid
-        i = 0
-        while i < visible.Count()
-            rowItems = []
-            for j = 0 to 5
-                if i + j < visible.Count() then rowItems.Push(visible[i + j])
-            end for
-            usAddGridRow(rowItems)
-            i = i + 6
-        end while
-    else
-        for each item in visible
-            buttons = [{ label: "✕", action: "wremove", data: item }]
-            usAddCard({
-                art: utWatchlistArt(item, m.baseUrl),
-                title: utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles),
-                line1: utWatchlistSubtitle(item.itemType), line2: "",
-                mainAction: "wcard", mainData: item, buttons: buttons
-            })
-        end for
-    end if
-end sub
-
-sub usAddGridRow(items as object)
+    ' the header line: the title, then the kind tabs
     stops = []
     y = m.yCursor
-    x = 93
-    for each item in items
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [x, y]
-        bg = usMkRect(222, 268, "0xFFFFFF0D")
-        g.appendChild(bg)
-        art = utWatchlistArt(item, m.baseUrl)
-        if art <> ""
-            p = CreateObject("roSGNode", "Poster")
-            rkArt(p, art)
-            p.width = 198
-            p.height = 196
-            p.loadDisplayMode = "scaleToFill"
-            p.translation = [12, 10]
-            g.appendChild(p)
+    hg = uiGroup(m.rowsGroup, 0, y)
+    uiLabel(hg, "Watchlist", 156, 36, 500, 58, 24, "extrabold", m.theme.text_primary)
+    tx = 156 + uiTextWidth("Watchlist", 24, "extrabold") + 24
+    for each wt in utWatchlistTabs(m.wlItems)
+        fillRest = &h00000057
+        ringRest = &hFFFFFF24
+        if m.wlTab = wt.key
+            fillRest = thAlpha(m.theme.accent, "4D")
+            ringRest = m.theme.accent
         end if
-        lbl = usMkLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), "font:SmallBoldSystemFont", "0xFFFFFFFF", 198, 52)
-        lbl.translation = [12, 212]
-        g.appendChild(lbl)
-        m.rowsGroup.appendChild(g)
-        stops.Push({ x: x, y: y, w: 222, h: 268, bg: bg, baseColor: "0xFFFFFF0D", action: "wcard", data: item })
-        x = x + 234
+        pill = usPill(hg, tx, 38, { label: wt.label, sp: 12.5, weight: "bold", padX: 28, padY: 12, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+        stops.Push({ x: tx, y: y + 38, w: pill.w, h: pill.h, fx: pill.fx, action: "wtab", data: wt.key })
+        tx = tx + pill.w + 16
     end for
-    usPushLine(stops, 268)
+    usPushLineX(stops, 110, 0)
+    ' the sort line: the FilterChips (the selected one
+    ' wears the solid accent), the layout text button
+    ' right-aligned at the content edge
+    stops = []
+    y = m.yCursor
+    sg = uiGroup(m.rowsGroup, 0, y)
+    cx = 156
+    sortDefs = [{ label: "Recently added", data: "recent", sel: not m.wlByTitle }, { label: "A to Z", data: "title", sel: m.wlByTitle }]
+    for each sd in sortDefs
+        spec = { label: sd.label, sp: 14, weight: "medium", padX: 32, padY: 15, radius: 16, labelRest: m.theme.text_primary }
+        if sd.sel
+            spec.fillRest = m.theme.accent
+        else
+            spec.fillRest = &h00000000
+            spec.ringRest = m.theme.line_strong
+        end if
+        pill = usPill(sg, cx, 16, spec)
+        stops.Push({ x: cx, y: y + 16, w: pill.w, h: pill.h, fx: pill.fx, action: "wsort", data: sd.data })
+        cx = cx + pill.w + 16
+    end for
+    layoutLbl = "List"
+    if not m.wlGrid then layoutLbl = "Grid"
+    lpill = usPill(sg, 0, 16, { label: layoutLbl, sp: 14, weight: "medium", padX: 16, padY: 15, fillRest: &h00000000, labelRest: m.theme.accent_light })
+    lpill.group.translation = [1856 - lpill.w, 16]
+    stops.Push({ x: 1856 - lpill.w, y: y + 16, w: lpill.w, h: lpill.h, fx: lpill.fx, action: "wlayout", data: "" })
+    usPushLineX(stops, 96, 0)
+    visible = utWatchlistVisible(m.wlItems, m.wlTab, m.wlByTitle, m.wlMovieTitles, m.wlShowTitles)
+    if visible.Count() = 0 then return
+    if m.wlGrid
+        usPushLineX([], 24, 0)
+        i = 0
+        while i < visible.Count()
+            stops = []
+            y = m.yCursor
+            for j = 0 to 4
+                if i + j < visible.Count()
+                    item = visible[i + j]
+                    cellX = 156 + j * 344
+                    cell = uiGroup(m.rowsGroup, cellX, y)
+                    artUrl = utWatchlistArt(item, m.baseUrl)
+                    art = uiArt(cell, artUrl, 0, 0, 320, 480, 20, m.theme.panel_solid, "")
+                    if artUrl = "" then uiTint(art.poster, m.theme.panel_solid)
+                    uiRing(cell, 0, 0, 320, 480, 20, 2, m.theme.line)
+                    fring = uiRing(cell, 0, 0, 320, 480, 20, 4, &hFFFFFFEB)
+                    fring.visible = false
+                    uiLabel(cell, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 0, 494, 320, 32, 13, "semibold", m.theme.text_primary)
+                    uiLabel(cell, utWatchlistSubtitle(item.itemType), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary)
+                    stops.Push({ x: cellX, y: y, w: 320, h: 554, fx: { kind: "ring", cell: cell, cellW: 320, cellH: 554, ring: fring }, action: "wcard", data: item })
+                end if
+            end for
+            usPushLineX(stops, 554, 32)
+            i = i + 5
+        end while
+        usPushLineX([], 72, 0)
+    else
+        usPushLineX([], 20, 0)
+        for each item in visible
+            stops = []
+            y = m.yCursor
+            rowG = uiGroup(m.rowsGroup, 156, y)
+            rbg = uiRound(rowG, 0, 0, 1700, 168, 24, &hFFFFFF0A)
+            rbg.blendColor = &hFFFFFF0A
+            artUrl = utWatchlistArt(item, m.baseUrl)
+            art = uiArt(rowG, artUrl, 20, 20, 104, 148, 16, &hFFFFFF0F, "")
+            if artUrl = "" then uiTint(art.poster, &hFFFFFF0F)
+            ttl = uiLabel(rowG, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 148, 57, 1400, 36, 15, "bold", m.theme.text_primary)
+            ttl.vertAlign = "top"
+            subL = uiLabel(rowG, utWatchlistSubtitle(item.itemType), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary)
+            subL.vertAlign = "top"
+            wfx = usWashFx(rowG, 1584, 168, 24)
+            dg = uiGroup(rowG, 1584, 36)
+            dfill = uiRound(dg, 0, 0, 96, 96, 48, &h00000000)
+            dfill.blendColor = &h00000000
+            dic = uiIcon("delete", dg, 24, 24, 48, m.theme.text_secondary)
+            dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+            stops.Push({ x: 156, y: y, w: 1584, h: 168, fx: wfx, action: "wcard", data: item })
+            stops.Push({ x: 1740, y: y + 36, w: 96, h: 96, fx: dfx, action: "wremove", data: item })
+            usPushLineX(stops, 168, 20)
+        end for
+        usPushLineX([], 72, 0)
+    end if
 end sub
 
 sub activateWatchlistStop(stp as object)
@@ -3350,7 +5285,15 @@ sub activateWatchlistStop(stp as object)
         m.stopIdx = 0
         rebuildLines()
     else if a = "wsort"
-        m.wlByTitle = not m.wlByTitle
+        ' the two FilterChips name their sort outright
+        ' (the old single chip toggled)
+        if stp.data = "recent"
+            m.wlByTitle = false
+        else if stp.data = "title"
+            m.wlByTitle = true
+        else
+            m.wlByTitle = not m.wlByTitle
+        end if
         rebuildLines()
     else if a = "wlayout"
         m.wlGrid = not m.wlGrid
@@ -3399,64 +5342,178 @@ sub onWatchingResult(tag as string, outcome as string, data as dynamic)
     settle(tag)
 end sub
 
-sub renderWatching()
+' ------------------------------------------------------------ watching now: the shelf model
+' TvWatchingNow's three card builders, translated one for
+' one: a card is the TvSpotlightCard shape the stage draws
+' (title, subtitle, meta chips joined at draw time,
+' overview, poster/backdrop, progress, badge, watched,
+' isLive) plus the port's routing back to its data
+' (kind + data, the session / party / together row it was
+' built from). Sections appear only when non-empty, in
+' Android's order, in server order.
+
+sub wnBuildShelves()
     sessions = []
     sharing = true
     if m.watchPresence <> invalid
         sessions = m.watchPresence.sessions
         sharing = m.watchPresence.sharing
     end if
-    m.metaLabel.text = utWatchSummary(sessions, m.watchParties, sharing)
-    usAddChips([{ label: "Start a watch party", selected: false, action: "wpartycreate", data: "" }])
-    ' TV face: the sharing-off notice is a suffix on the
-    ' summary line above (utWatchSummary), not its own
-    ' card — the card wording is the phone face's.
+    ' the summary line (WatchingNowText.summary; the
+    ' sharing-off suffix rides on it, utWatchSummary)
+    m.wnSummary = utWatchSummary(sessions, m.watchParties, sharing)
+    shelves = []
     if sessions.Count() > 0
-        usAddSection("Playing now")
+        cards = []
         for each s in sessions
-            art = hmResolveArtwork(m.baseUrl, s.resolvedArtwork)
-            buttons = []
-            det = utWatchingDetails(s)
-            if det <> invalid then buttons.Push({ label: "Details", action: "wsessiondetails", data: det })
-            usAddCard({
-                art: art, title: s.resolvedTitle,
-                line1: utWatchStatus(s), line2: s.resolvedSubtitle,
-                right: utWatchTimeLine(s.resolvedPosition, s.hasResolvedDuration, s.resolvedDuration),
-                mainAction: "wsession", mainData: s, buttons: buttons
-            })
+            cards.Push(wnSessionCard(s))
         end for
+        shelves.Push({ id: "on-air", title: "Playing now", subtitle: "", form: "wide", cards: cards })
     end if
     if m.watchParties.Count() > 0
-        usAddSection("Watch parties")
+        cards = []
         for each p in m.watchParties
-            art = hmResolveArtwork(m.baseUrl, p.meta.backdrop)
-            if art = "" then art = hmResolveArtwork(m.baseUrl, p.meta.artwork)
-            usAddCard({
-                art: art, title: p.title,
-                line1: utPartySubtitle(p), line2: utPartyPrimary(p),
-                right: utPartyStatus(p, nowSec() * 1.0),
-                mainAction: "wparty", mainData: p, buttons: []
-            })
+            cards.Push(wnPartyCard(p))
         end for
+        shelves.Push({ id: "parties", title: "Watch parties", subtitle: "", form: "wide", cards: cards })
     end if
     if m.watchTogether.Count() > 0
-        usAddSection("Finish together")
+        cards = []
         for each t in m.watchTogether
-            sub1 = ""
-            if t.mine <> invalid and t.others.Count() > 0
-                sub1 = "You left off at " + utWatchClock(t.mine.position)
-            end if
-            usAddCard({
-                art: hmResolveArtwork(m.baseUrl, t.artwork), title: t.title,
-                line1: sub1, line2: "",
-                mainAction: "wtogether", mainData: t, buttons: []
-            })
+            cards.Push(wnTogetherCard(t))
+        end for
+        shelves.Push({ id: "together", title: "Finish together", subtitle: "started with someone in the last 60 days", form: "poster", cards: cards })
+    end if
+    m.wnShelves = shelves
+end sub
+
+function wnSessionCard(s as object) as object
+    ' sessionCard (TvWatchingNow.kt): art is the resolved
+    ' artwork, else the per-kind fallback URL
+    ' (preferBackdrop for video, the poster side for audio)
+    audio = utWatchIsAudio(s.itemType)
+    art = hmResolveArtwork(m.baseUrl, s.resolvedArtwork)
+    if art = "" then art = hmArtworkForItem(m.baseUrl, s.itemType, s.itemId, not audio, s.meta.parentId)
+    hasProgress = false
+    frac = 0.0
+    if s.hasResolvedDuration and s.resolvedDuration > 0
+        hasProgress = true
+        frac = s.resolvedPosition / s.resolvedDuration
+        if frac < 0 then frac = 0
+        if frac > 1 then frac = 1
+    end if
+    chips = []
+    if s.resolvedSubtitle <> "" then chips.Push(s.resolvedSubtitle)
+    tl = utWatchTimeLine(s.resolvedPosition, s.hasResolvedDuration, s.resolvedDuration)
+    if tl <> "" then chips.Push(tl)
+    chips.Push("OK: " + utWatchJoinLabel(s))
+    badge = s.resolvedName
+    if s.you then badge = "You"
+    icon = "movie"
+    if audio then icon = "music_note"
+    return {
+        key: "s-" + iplIntStr(s.profileId) + "-" + s.itemType + "-" + s.itemId,
+        kind: "session", data: s,
+        title: s.resolvedTitle, subtitle: utWatchStatus(s), chips: chips, overview: "",
+        posterUrl: art, backdropUrl: art, fallbackIcon: icon,
+        hasProgress: hasProgress, progress: frac,
+        badge: badge, watched: false, isLive: s.live
+    }
+end function
+
+function wnPartyCard(p as object) as object
+    ' partyCard (TvWatchingNow.kt): the lobby track is the
+    ' card's overview line, only while the party waits
+    live = p.status = "playing" or p.status = "paused"
+    status = utPartyStatus(p, nowSec() * 1.0)
+    chips = [status]
+    if p.meta.subtitle <> "" then chips.Push(p.meta.subtitle)
+    chips.Push("OK: " + utPartyPrimary(p))
+    overview = ""
+    if (p.status = "lobby" or p.status = "scheduled") and p.lobbyTrack.has
+        overview = "Lobby music: " + p.lobbyTrack.title
+        if p.lobbyTrack.artist <> "" then overview = overview + " · " + p.lobbyTrack.artist
+    end if
+    art = hmResolveArtwork(m.baseUrl, p.meta.backdrop)
+    if art = "" then art = hmResolveArtwork(m.baseUrl, p.meta.artwork)
+    if art = "" then art = hmArtworkForItem(m.baseUrl, p.itemType, p.itemId, true, "")
+    badge = status
+    if live then badge = ""
+    return {
+        key: "p-" + p.id,
+        kind: "party", data: p,
+        title: p.title, subtitle: utPartySubtitle(p), chips: chips, overview: overview,
+        posterUrl: art, backdropUrl: art, fallbackIcon: "movie",
+        hasProgress: false, progress: 0.0,
+        badge: badge, watched: false, isLive: p.status = "playing"
+    }
+end function
+
+function wnTogetherCard(t as object) as object
+    ' togetherCard (TvWatchingNow.kt): my place on the
+    ' title, when I have one, drives the title, art,
+    ' progress and watched mark; the "with" line names
+    ' the others (their profile names, else the flat
+    ' profiles list)
+    mine = t.mine
+    title = ""
+    art = ""
+    backdrop = ""
+    itemType = t.itemType
+    hasProgress = false
+    frac = 0.0
+    watched = false
+    if mine <> invalid
+        title = mine.meta.parentTitle
+        if title = "" then title = mine.meta.title
+        art = hmResolveArtwork(m.baseUrl, mine.meta.artwork)
+        backdrop = hmResolveArtwork(m.baseUrl, mine.meta.backdrop)
+        if mine.itemType <> "" then itemType = mine.itemType
+        if mine.hasDuration and mine.duration > 0
+            hasProgress = true
+            frac = mine.position / mine.duration
+            if frac < 0 then frac = 0
+            if frac > 1 then frac = 1
+        end if
+        watched = mine.finished
+    end if
+    if title = "" then title = t.title
+    if title = "" then title = "Something you started"
+    if art = "" then art = hmResolveArtwork(m.baseUrl, t.artwork)
+    if backdrop = "" then backdrop = art
+    names = []
+    for each o in t.others
+        ' the others' names, mapNotNull-style: an
+        ' unnamed other drops out, so the flat
+        ' profiles list below can still take over
+        if o.profile.name <> "" then names.Push(o.profile.name)
+    end for
+    if names.Count() = 0
+        for each n in t.profiles
+            names.Push(n)
         end for
     end if
-    if sessions.Count() = 0 and m.watchParties.Count() = 0 and m.watchTogether.Count() = 0
-        usAddText("Nothing playing right now", false)
+    chips = []
+    if mine <> invalid
+        if mine.meta.subtitle <> "" then chips.Push(mine.meta.subtitle)
+        if mine.finished
+            chips.Push("You finished it")
+        else
+            tl = utWatchTimeLine(mine.position, mine.hasDuration, mine.duration)
+            if tl <> "" then chips.Push(tl)
+        end if
     end if
-end sub
+    key = t.key
+    if key = "" then key = t.itemType + ":" + t.itemId
+    return {
+        key: "t-" + key,
+        kind: "together", data: t, itemType: itemType,
+        title: title, subtitle: utWithLine(names), chips: chips, overview: "",
+        posterUrl: art, backdropUrl: backdrop, fallbackIcon: "movie",
+        hasProgress: hasProgress, progress: frac,
+        badge: "", watched: watched, isLive: false
+    }
+end function
 
 sub activateWatchingStop(stp as object)
     a = stp.action
@@ -3493,7 +5550,585 @@ sub activateWatchingStop(stp as object)
         resume = 0&
         if t.mine <> invalid then resume = int(t.mine.position * 1000.0) * 1&
         m.top.playRequest = { itemType: t.itemType, itemId: t.itemId, resumeMs: resume, streamUrl: "", startIntent: "watch" }
+    else if a = "wpartysession"
+        ' a session card's menu party action
+        ' (partyFromSession): party-create seeded from
+        ' the session — raw meta paths, the start
+        ' screen resolves them; no start point
+        s = stp.data
+        art = s.meta.artwork
+        if art = "" then art = s.artwork
+        m.top.navigateRequest = {
+            destination: "WatchPartyCreate",
+            seedType: s.itemType, seedId: s.itemId,
+            seedTitle: s.resolvedTitle, seedSubtitle: s.resolvedSubtitle,
+            seedArtwork: art, seedBackdrop: s.meta.backdrop
+        }
+    else if a = "wpartyroom"
+        ' a live party card's menu lobby action
+        ' (openParty): the room, without jumping in
+        p = stp.data
+        m.top.navigateRequest = { destination: "WatchPartyRoom", id: p.id }
+    else if a = "wpartytogether"
+        wnPartyFromTogether(stp.data)
     end if
+end sub
+
+sub wnPartyFromTogether(t as object)
+    ' partyFromTogether: party-create seeded from a
+    ' together title — my place's kind, title and art
+    ' when I have one, and its start point (the
+    ' position, when it is at least 30 s in and the
+    ' title is not finished: utWatchStartPoint)
+    mine = t.mine
+    itemType = t.itemType
+    itemId = t.itemId
+    title = t.title
+    subtitle = ""
+    art = t.artwork
+    backdrop = ""
+    startAt = -1.0
+    if mine <> invalid
+        if mine.itemType <> "" then itemType = mine.itemType
+        if mine.itemId <> "" then itemId = mine.itemId
+        title = mine.meta.parentTitle
+        if title = "" then title = mine.meta.title
+        if title = "" then title = t.title
+        subtitle = mine.meta.subtitle
+        art = mine.meta.artwork
+        if art = "" then art = t.artwork
+        backdrop = mine.meta.backdrop
+        startAt = utWatchStartPoint(true, mine.position, mine.finished)
+    end if
+    req = {
+        destination: "WatchPartyCreate",
+        seedType: itemType, seedId: itemId,
+        seedTitle: title, seedSubtitle: subtitle,
+        seedArtwork: art, seedBackdrop: backdrop
+    }
+    if startAt >= 0 then req.seedStartAt = startAt
+    m.top.navigateRequest = req
+end sub
+
+' ------------------------------------------------------------ watching now: the stage
+' TvStageBrowse as HomeScreen's stage idiom draws it:
+' the page on Ink, the focused card's backdrop top
+' right feathered into the page, its words stacked up
+' from the stage's bottom, the header (title, summary,
+' the Start a watch party pill) over the top, and the
+' shelves in a clipped band under the stage. One focus
+' stop per card; the header pill is a stop of its own
+' (up from the top shelf, down returns to the card).
+' Focus is an index model (m.wnFocusShelf + each
+' shelf's focusIdx), and a rebuild keeps the focused
+' card by key, as the stage does across a refresh.
+
+sub wnSetChrome(on as boolean)
+    ' gdSetChrome's shape, for the watching stage: the
+    ' shared header / clock / rows give way to wnGroup
+    m.wnStage = on
+    if m.wnGroup <> invalid then m.wnGroup.visible = on
+    if on
+        if m.headerGroup <> invalid then m.headerGroup.visible = false
+        if m.clockGroup <> invalid then m.clockGroup.visible = false
+        m.rowsClip.visible = false
+    else
+        if m.headerGroup <> invalid then m.headerGroup.visible = true
+        if m.clockGroup <> invalid then m.clockGroup.visible = true
+        if m.loaded then m.rowsClip.visible = true
+    end if
+end sub
+
+sub wnDraw()
+    ' each shelf keeps its own focused index across a
+    ' rebuild (the rows keep their state on Android)
+    prevIdx = {}
+    for each sec in m.wnSections
+        prevIdx[sec.id] = sec.focusIdx
+    end for
+    wnDrawHeader()
+    while m.wnShelvesGroup.getChildCount() > 0
+        m.wnShelvesGroup.removeChild(m.wnShelvesGroup.getChild(0))
+    end while
+    m.wnSections = []
+    y = 8
+    for si = 0 to m.wnShelves.Count() - 1
+        section = wnBuildSection(m.wnShelves[si], si, y, prevIdx)
+        m.wnSections.Push(section)
+        y = y + section.height + 40
+    end for
+    ' focus: the same card by key when it is still
+    ' there (a refresh replaces the cards), else the
+    ' remembered indices clamped into range
+    if m.wnFocusKey <> "" and not m.wnButton
+        found = false
+        for si = 0 to m.wnSections.Count() - 1
+            sec = m.wnSections[si]
+            for ci = 0 to sec.cards.Count() - 1
+                if sec.cards[ci].key = m.wnFocusKey
+                    m.wnFocusShelf = si
+                    sec.focusIdx = ci
+                    found = true
+                    exit for
+                end if
+            end for
+            if found then exit for
+        end for
+    end if
+    if m.wnSections.Count() = 0
+        ' nothing to land on but the header pill
+        m.wnButton = true
+        m.wnFocusShelf = 0
+    else
+        if m.wnFocusShelf > m.wnSections.Count() - 1 then m.wnFocusShelf = m.wnSections.Count() - 1
+        if m.wnFocusShelf < 0 then m.wnFocusShelf = 0
+    end if
+    wnDrawEmpty()
+    wnApplyFocus()
+    wnDrawStage()
+end sub
+
+sub wnDrawHeader()
+    while m.wnHeadGroup.getChildCount() > 0
+        m.wnHeadGroup.removeChild(m.wnHeadGroup.getChild(0))
+    end while
+    ' the header action first, for its width: the title
+    ' column takes the rest of the row (TvStageHeader)
+    labelText = "Start a watch party"
+    tw = uiTextWidth(labelText, 14, "bold")
+    btnW = 36 + 36 + 12 + tw + 36
+    btnX = 1920 - 56 - btnW
+    m.wnHeadGroup.appendChild(uiLabel("Watching Now", 152, 40, btnX - 152 - 24, 53, 22, "extrabold", "0xFFFFFFFF", "left"))
+    if m.wnSummary <> ""
+        m.wnHeadGroup.appendChild(uiLabel(m.wnSummary, 152, 93, btnX - 152 - 24, 32, 13, "regular", "0xFFFFFF9E", "left"))
+    end if
+    ' StartPartyButton: accent pill, OnAccent content;
+    ' focused it fills white and inks (dpadFocusable),
+    ' painted in wnApplyFocus
+    g = uiGroup(btnX, 44)
+    bg = uiRound(0, 0, btnW, 76, 38, m.theme.accent)
+    g.appendChild(bg)
+    icon = uiIcon("add", 36, 20, 36, m.theme.on_accent)
+    g.appendChild(icon)
+    lbl = uiLabel(labelText, 84, 0, tw + 4, 76, 14, "bold", m.theme.on_accent, "left")
+    g.appendChild(lbl)
+    m.wnHeadGroup.appendChild(g)
+    m.wnBtnParts = { bg: bg, icon: icon, lbl: lbl }
+end sub
+
+sub wnDrawEmpty()
+    while m.wnEmptyGroup.getChildCount() > 0
+        m.wnEmptyGroup.removeChild(m.wnEmptyGroup.getChild(0))
+    end while
+    if m.wnSections.Count() > 0 then return
+    ' TvStageEmpty in its box under the header (start
+    ' 76 dp, top 24 dp, 60% wide, 40 dp down)
+    m.wnEmptyGroup.appendChild(uiLabel("Nothing's playing right now", 152, 251, 1022, 58, 24, "extrabold", "0xFFFFFFFF", "left"))
+    m.wnEmptyGroup.appendChild(uiParagraph("When someone in the house plays something, it shows here and you can watch it on this tv from where they are. Start a watch party to watch something together, in sync.", 152, 325, 1022, 15, 21, 3, "regular", "0xFFFFFFB3"))
+end sub
+
+sub wnDrawStage()
+    while m.wnStageGroup.getChildCount() > 0
+        m.wnStageGroup.removeChild(m.wnStageGroup.getChild(0))
+    end while
+    card = wnActiveCard()
+    if card = invalid then return
+    ' the backdrop: the focused card's picture, top
+    ' right at 0.72 x 0.64 of the frame, feathered by
+    ' the stage's brushes (its own bottom fade, then
+    ' the full-frame horizontal and vertical) — the
+    ' port's baked ramps at the brushes' stops, tinted
+    ' Ink where Home tints its ambient
+    if card.backdropUrl <> ""
+        bd = CreateObject("roSGNode", "Poster")
+        bd.translation = [538, 0]
+        bd.width = 1382
+        bd.height = 691
+        bd.loadWidth = 1280
+        bd.loadHeight = 720
+        bd.loadDisplayMode = "scaleToZoom"
+        rkArt(bd, card.backdropUrl)
+        m.wnStageGroup.appendChild(bd)
+        m.wnStageGroup.appendChild(uiGradient("grad_v", 538, 346, 1382, 345, m.theme.ink))
+    end if
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.theme.ink))
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
+    m.wnStageGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.theme.ink))
+    ' TvStageMeta, stacked up from the stage's bottom
+    ' (the stage zone is the frame's top 40% under the
+    ' header; the words sit 8 dp over the shelves):
+    ' title, subtitle, the chips line, the overview,
+    ' the progress bar (stageExtra), the menu hint —
+    ' 6 dp between, 58% of the stage's width
+    infoW = 993
+    blocks = []
+    th = 68
+    if uiTextWidth(card.title, 28, "extrabold") > infoW then th = 136
+    blocks.Push({ kind: "title", h: th })
+    if card.subtitle <> "" then blocks.Push({ kind: "subtitle", h: 38 })
+    if card.chips.Count() > 0 then blocks.Push({ kind: "chips", h: 33 })
+    if card.overview <> ""
+        oh = 38
+        if uiTextWidth(card.overview, 13.5, "regular") > infoW then oh = 76
+        blocks.Push({ kind: "overview", h: oh })
+    end if
+    if card.hasProgress then blocks.Push({ kind: "progress", h: 18 })
+    ' every Watching Now card carries a menu
+    blocks.Push({ kind: "hint", h: 33 })
+    totalH = 0
+    for each bl in blocks
+        totalH = totalH + bl.h + 12
+    end for
+    y = 490 - totalH + 12
+    for each bl in blocks
+        if bl.kind = "title"
+            m.wnStageGroup.appendChild(uiParagraph(card.title, 152, y, infoW, 28, 34, 2, "extrabold", "0xFFFFFFFF"))
+        else if bl.kind = "subtitle"
+            m.wnStageGroup.appendChild(uiLabel(card.subtitle, 152, y, infoW, 38, 16, "semibold", "0xFFFFFFEB", "left"))
+        else if bl.kind = "chips"
+            m.wnStageGroup.appendChild(uiLabel(hmJoinParts(card.chips, "  ·  "), 152, y, infoW, 33, 13.5, "medium", "0xFFFFFFC7", "left"))
+        else if bl.kind = "overview"
+            m.wnStageGroup.appendChild(uiParagraph(card.overview, 152, y, infoW, 13.5, 19, 2, "regular", "0xFFFFFFD1"))
+        else if bl.kind = "progress"
+            ' StageProgress: how far through they are,
+            ' 60% of the words' width, at least 2% filled
+            frac = card.progress
+            if frac < 0.02 then frac = 0.02
+            if frac > 1 then frac = 1
+            m.wnStageGroup.appendChild(uiRound(152, y + 8, 596, 10, 5, "0xFFFFFF33"))
+            m.wnStageGroup.appendChild(uiRound(152, y + 8, int(596 * frac), 10, 5, m.theme.accent_light))
+        else if bl.kind = "hint"
+            m.wnStageGroup.appendChild(uiLabel("Hold OK for more", 152, y + 4, 500, 29, 12, "regular", "0xFFFFFF73", "left"))
+        end if
+        y = y + bl.h + 12
+    end for
+end sub
+
+function wnTileSize(form as string) as object
+    ' TvCinemaPosterTile: poster 131x196 dp, wide 224x126 dp
+    if form = "wide" then return [448, 252]
+    return [262, 392]
+end function
+
+function wnBuildSection(shelf as object, shelfIdx as integer, topY as integer, prevIdx as object) as object
+    ' a TvStageShelf: the header row (title, count, the
+    ' shelf's subtitle) 10 dp over the row of tiles
+    group = uiGroup(0, topY)
+    m.wnShelvesGroup.appendChild(group)
+    group.appendChild(uiLabel(shelf.title, 152, 0, 800, 36, 15, "bold", "0xFFFFFFFF", "left"))
+    tx = 152 + uiTextWidth(shelf.title, 15, "bold") + 16
+    countText = iplIntStr(shelf.cards.Count())
+    group.appendChild(uiLabel(countText, tx, 0, 120, 36, 12.5, "semibold", "0xFFFFFF66", "left"))
+    if shelf.subtitle <> ""
+        sx = tx + uiTextWidth(countText, 12.5, "semibold") + 16
+        group.appendChild(uiLabel("· " + shelf.subtitle, sx, 0, 800, 36, 12.5, "regular", "0xFFFFFF85", "left"))
+    end if
+    size = wnTileSize(shelf.form)
+    tileW = size[0]
+    tileH = size[1]
+    rowGroup = uiGroup(0, 56)
+    group.appendChild(rowGroup)
+    focusIdx = 0
+    if prevIdx.DoesExist(shelf.id) then focusIdx = prevIdx[shelf.id]
+    if focusIdx > shelf.cards.Count() - 1 then focusIdx = shelf.cards.Count() - 1
+    if focusIdx < 0 then focusIdx = 0
+    return {
+        id: shelf.id, shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
+        top: topY, height: 56 + tileH,
+        tileW: tileW, tileH: tileH, tiles: {},
+        cards: shelf.cards, focusIdx: focusIdx, rowTx: 0
+    }
+end function
+
+sub wnWindowTiles(si as integer, live as boolean)
+    ' build the tiles near the focus, drop the rest
+    ' (Home's windowing: a shelf can hold a household's
+    ' whole evening; android's rows are lazy likewise)
+    sec = m.wnSections[si]
+    lo = 0
+    hi = -1
+    if live
+        perScreen = int(1920 / (sec.tileW + 28)) + 1
+        lo = sec.focusIdx - 2
+        if lo < 0 then lo = 0
+        hi = sec.focusIdx + perScreen + 1
+        if hi > sec.cards.Count() - 1 then hi = sec.cards.Count() - 1
+    end if
+    for each k in sec.tiles.Keys()
+        idx = val(k)
+        if idx < lo or idx > hi
+            sec.rowGroup.removeChild(sec.tiles[k].group)
+            sec.tiles.Delete(k)
+        end if
+    end for
+    for i = lo to hi
+        k = i.toStr()
+        if not sec.tiles.DoesExist(k)
+            tile = wnBuildTile(sec.cards[i], sec.tileW, sec.tileH)
+            tile.group.translation = [156 + i * (sec.tileW + 28), 0]
+            sec.rowGroup.appendChild(tile.group)
+            sec.tiles[k] = tile
+        end if
+    end for
+end sub
+
+function wnBuildTile(card as object, tileW as integer, tileH as integer) as object
+    ' TvCinemaPosterTile, Home's buildTile shape: art on
+    ' Panel2, the bottom scrim when progress or live,
+    ' the badge, the watched check, the LIVE pill over
+    ' the badge's corner, the bottom progress bar, and
+    ' the two edges (white 8% at rest, white 2.5 dp and
+    ' the 1.06 lift focused)
+    group = CreateObject("roSGNode", "Group")
+    group.scaleRotateCenter = [tileW / 2, tileH / 2]
+    shadow = uiRound(-10, 0, tileW + 20, tileH + 24, 32, "0x00000066")
+    shadow.visible = false
+    group.appendChild(shadow)
+    ' the tile's ground is Panel2 and SoulSyncArtwork's
+    ' own no-art fill is CardRaised with the kind's
+    ' fallback icon centred; uiArt's one placeholder
+    ' rect is CardRaised here (covered when art loads)
+    art = uiArt(card.posterUrl, 0, 0, tileW, tileH, 22, m.theme.card_raised)
+    group.appendChild(art.group)
+    if card.posterUrl = ""
+        art.group.appendChild(uiIcon(card.fallbackIcon, tileW / 2 - 24, tileH / 2 - 24, 48, m.theme.text_secondary))
+    end if
+    over = art.group
+    if card.hasProgress or card.isLive
+        over.appendChild(uiGradient("grad_v", 0, tileH - 68, tileW, 68, "0x000000B8"))
+    end if
+    if card.badge <> ""
+        bw = uiTextWidth(card.badge, 10, "bold") + 24
+        over.appendChild(uiRound(14, 14, bw, 32, 10, "0x000000B8"))
+        over.appendChild(uiLabel(card.badge, 14, 14, bw, 32, 10, "bold", "0xFFFFFFFF", "center"))
+    end if
+    if card.watched
+        over.appendChild(uiRound(tileW - 12 - 36, 12, 36, 36, 18, "0x000000A8"))
+        over.appendChild(uiIcon("check", tileW - 12 - 36 + 6, 18, 24, "0xFFFFFFFF"))
+    end if
+    if card.isLive
+        liveTw = uiTextWidth("LIVE", 9.5, "extrabold")
+        over.appendChild(uiRound(14, 14, liveTw + 44, 32, 10, "0x065F46CC"))
+        over.appendChild(uiRound(26, 24, 12, 12, 6, "0x34D399FF"))
+        over.appendChild(uiLabel("LIVE", 46, 14, liveTw + 4, 32, 9.5, "extrabold", "0xFFFFFFFF", "left"))
+    end if
+    if card.hasProgress and card.progress > 0
+        frac = card.progress
+        if frac < 0.04 then frac = 0.04
+        if frac > 1 then frac = 1
+        tw = tileW - 32
+        over.appendChild(uiRound(16, tileH - 14 - 8, tw, 8, 4, "0xFFFFFF47"))
+        over.appendChild(uiRound(16, tileH - 14 - 8, int(tw * frac), 8, 4, m.theme.accent_light))
+    end if
+    edge = uiRing(0, 0, tileW, tileH, 22, 2, "0xFFFFFF14")
+    group.appendChild(edge)
+    ring = uiRing(0, 0, tileW, tileH, 22, 5, "0xFFFFFFFF")
+    ring.visible = false
+    group.appendChild(ring)
+    return { group: group, ring: ring, edge: edge, shadow: shadow, card: card }
+end function
+
+function wnActiveCard() as object
+    if m.wnFocusShelf < 0 or m.wnFocusShelf >= m.wnSections.Count() then return invalid
+    sec = m.wnSections[m.wnFocusShelf]
+    if sec.focusIdx < 0 or sec.focusIdx >= sec.cards.Count() then return invalid
+    return sec.cards[sec.focusIdx]
+end function
+
+sub wnApplyFocus()
+    ' the header pill's two states (StartPartyButton +
+    ' dpadFocusable: accent at rest, white with ink
+    ' content focused)
+    if m.wnBtnParts <> invalid
+        bp = m.wnBtnParts
+        if m.wnButton
+            uiTint(bp.bg, "0xFFFFFFFF")
+            uiTint(bp.icon, m.theme.ink)
+            bp.lbl.color = m.theme.ink
+        else
+            uiTint(bp.bg, m.theme.accent)
+            uiTint(bp.icon, m.theme.on_accent)
+            bp.lbl.color = m.theme.on_accent
+        end if
+    end if
+    if m.wnSections.Count() = 0
+        m.wnShelvesGroup.translation = [0, 0]
+        return
+    end if
+    ' the focused shelf rides up the band until its
+    ' row sits 40 dp under the band's top (Android's
+    ' tvKeepClearSpec; the row starts 56 below the
+    ' shelf's top, under its header), its focused
+    ' tile to the row's start (Home's stage scroll)
+    sec = m.wnSections[m.wnFocusShelf]
+    scrollY = sec.top + 56 - 80
+    if scrollY < 0 then scrollY = 0
+    m.wnShelvesGroup.translation = [0, -scrollY]
+    for si = 0 to m.wnSections.Count() - 1
+        live = si >= m.wnFocusShelf - 1 and si <= m.wnFocusShelf + 2
+        wnWindowTiles(si, live)
+        s2 = m.wnSections[si]
+        s2.rowTx = -s2.focusIdx * (s2.tileW + 28)
+        s2.rowGroup.translation = [s2.rowTx, 56]
+    end for
+    if m.wnFocusedTile <> invalid
+        m.wnFocusedTile.group.scale = [1.0, 1.0]
+        m.wnFocusedTile.ring.visible = false
+        m.wnFocusedTile.edge.visible = true
+        m.wnFocusedTile.shadow.visible = false
+        m.wnFocusedTile = invalid
+    end if
+    if not m.wnButton
+        k = sec.focusIdx.toStr()
+        if sec.tiles.DoesExist(k)
+            t = sec.tiles[k]
+            t.group.scale = [1.06, 1.06]
+            t.ring.visible = true
+            t.edge.visible = false
+            t.shadow.visible = true
+            m.wnFocusedTile = t
+        end if
+    end if
+    card = wnActiveCard()
+    if card <> invalid then m.wnFocusKey = card.key
+end sub
+
+function wnOnKey(key as string) as boolean
+    if key = "back" then return false
+    if m.wnSections.Count() = 0
+        ' the empty page: the header pill is the only
+        ' stop; left still bubbles to the shell's
+        ' sidebar shuttle, as it does at a row's start
+        if key = "left" then return false
+        if key = "OK" then activateWatchingStop({ action: "wpartycreate", data: "" })
+        return true
+    end if
+    if m.wnButton
+        if key = "OK"
+            activateWatchingStop({ action: "wpartycreate", data: "" })
+        else if key = "left"
+            ' left from the header pill bubbles to the
+            ' shell's sidebar shuttle, as at a row's start
+            return false
+        else if key = "down"
+            ' down from the header lands on the card
+            ' focus was on (TvStageHeader's downTo)
+            m.wnButton = false
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    end if
+    sec = m.wnSections[m.wnFocusShelf]
+    if key = "OK"
+        card = wnActiveCard()
+        if card <> invalid then wnActivateCard(card)
+        return true
+    else if key = "options"
+        ' DIVERGENCE: the card menu is Android's hold-OK
+        ' (MediaContextMenuSheet); Roku has no long
+        ' press, so it opens on options, as Home's stage
+        ' plans for its own cards
+        card = wnActiveCard()
+        if card <> invalid then wnOpenMenu(card)
+        return true
+    else if key = "right"
+        if sec.focusIdx < sec.cards.Count() - 1
+            sec.focusIdx = sec.focusIdx + 1
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    else if key = "left"
+        if sec.focusIdx > 0
+            sec.focusIdx = sec.focusIdx - 1
+            wnApplyFocus()
+            wnDrawStage()
+            return true
+        end if
+        ' at a row's start, left opens the sidebar (the
+        ' shell's shuttle): let the key bubble
+        return false
+    else if key = "down"
+        if m.wnFocusShelf < m.wnSections.Count() - 1
+            m.wnFocusShelf = m.wnFocusShelf + 1
+            wnApplyFocus()
+            wnDrawStage()
+        end if
+        return true
+    else if key = "up"
+        if m.wnFocusShelf > 0
+            m.wnFocusShelf = m.wnFocusShelf - 1
+            wnApplyFocus()
+            wnDrawStage()
+        else
+            ' up from the top shelf: the header pill
+            m.wnButton = true
+            wnApplyFocus()
+        end if
+        return true
+    end if
+    return true
+end function
+
+sub wnActivateCard(card as object)
+    ' OK on a card: the card's own click (TvWatchingNow)
+    if card.kind = "session"
+        activateWatchingStop({ action: "wsession", data: card.data })
+    else if card.kind = "party"
+        activateWatchingStop({ action: "wparty", data: card.data })
+    else if card.kind = "together"
+        ' resume when there is a place to resume;
+        ' otherwise, for a kind that can party, open
+        ' party-create seeded from the title; else
+        ' nothing (togetherCard's onClick)
+        t = card.data
+        if t.mine <> invalid and not t.mine.finished
+            activateWatchingStop({ action: "wtogether", data: t })
+        else if utWatchPartyAble(card.itemType)
+            wnPartyFromTogether(t)
+        end if
+    end if
+end sub
+
+sub wnOpenMenu(card as object)
+    ' the card's menu (MediaContextMenuSheet with
+    ' actionsOnly = true): Android's extra actions in
+    ' order, in the shared modal — its rows are the
+    ' actions themselves, so OK in the modal runs the
+    ' same activateWatchingStop paths as the cards
+    stops = []
+    body = []
+    if card.kind = "session"
+        s = card.data
+        stops.Push({ label: utWatchJoinLabel(s), action: "wsession", data: s })
+        if utWatchPartyAble(s.itemType)
+            stops.Push({ label: "Start a watch party with this", action: "wpartysession", data: s })
+        end if
+        det = utWatchingDetails(s)
+        if det <> invalid
+            stops.Push({ label: "Go to details", action: "wsessiondetails", data: det })
+        end if
+        if s.resolvedSubtitle <> "" then body.Push(s.resolvedSubtitle)
+    else if card.kind = "party"
+        p = card.data
+        stops.Push({ label: utPartyPrimary(p), action: "wparty", data: p })
+        if p.status = "playing" or p.status = "paused"
+            stops.Push({ label: "Open the lobby (chat, who's here)", action: "wpartyroom", data: p })
+        end if
+        body.Push(utPartySubtitle(p))
+    else if card.kind = "together"
+        t = card.data
+        if t.mine <> invalid and not t.mine.finished
+            stops.Push({ label: "Resume from " + utWatchClock(t.mine.position), action: "wtogether", data: t })
+        end if
+        if utWatchPartyAble(card.itemType)
+            stops.Push({ label: "Finish it as a watch party", action: "wpartytogether", data: t })
+        end if
+        if card.subtitle <> "" then body.Push(card.subtitle)
+    end if
+    if stops.Count() = 0 then return
+    openModal({ title: card.title, bodyLines: body, stops: stops })
 end sub
 
 ' ------------------------------------------------------------ notifications
@@ -3521,24 +6156,56 @@ function notifyUnreadCount() as integer
     return n
 end function
 
+' NotificationsScreen (NotificationsUi.kt): the
+' in-flow header (the 26sp title, the unread sub-line,
+' the HeaderChip actions right-aligned), the NEW /
+' EARLIER section labels, and the notification rows —
+' accent-tinted while unread, a hairline ring, the
+' unread dot, the artwork, and the circular delete as
+' its own focus stop.
 sub renderNotifications()
+    unread = notifyUnreadCount()
+    ' the header line
+    stops = []
+    y = m.yCursor
+    hg = uiGroup(m.rowsGroup, 0, y)
+    uiLabel(hg, "Notifications", 156, 48, 700, 64, 26, "extrabold", m.theme.text_primary)
+    subText = "You're all caught up"
+    if unread > 0 then subText = iplIntStr(unread) + " unread"
+    uiLabel(hg, subText, 156, 112, 700, 30, 12.5, "regular", m.theme.text_secondary)
+    chipDefs = []
+    if unread > 0 then chipDefs.Push({ label: "Mark all read", icon: "done_all", action: "nmarkall" })
+    chipDefs.Push({ label: "Settings", icon: "settings", action: "nsettings" })
+    cx = 1856
+    revDefs = []
+    for i = chipDefs.Count() - 1 to 0 step -1
+        revDefs.Push(chipDefs[i])
+    end for
+    for each cd in revDefs
+        pill = usPill(hg, 0, 71, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: &hFFFFFF0F, ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: &hFFFFFFFF })
+        cx = cx - pill.w
+        pill.group.translation = [cx, 71]
+        stops.Push({ x: cx, y: y + 71, w: pill.w, h: pill.h, fx: pill.fx, action: cd.action, data: "" })
+        cx = cx - 16
+    end for
+    usPushLineX(stops, 154, 16)
     if m.notifyFailed and m.notifyItems.Count() = 0
-        usAddText("Couldn't load notifications.", true)
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        el = uiLabel(eg, "Couldn't load notifications.", 156, 0, 1400, 32, 13, "regular", &hFDA4AFFF)
+        el.vertAlign = "top"
+        usPushLineX([], 48, 0)
         return
     end if
-    unread = notifyUnreadCount()
-    if unread > 0
-        m.metaLabel.text = iplIntStr(unread) + " unread"
-    else
-        m.metaLabel.text = "You're all caught up"
-    end if
-    chips = []
-    if unread > 0 then chips.Push({ label: "Mark all read", selected: false, action: "nmarkall", data: "" })
-    chips.Push({ label: "Settings", selected: false, action: "nsettings", data: "" })
-    usAddChips(chips)
     if m.notifyItems.Count() = 0
-        usAddText("Nothing yet", true)
-        usAddText("New episodes, films worth watching and finished requests show up here.", false)
+        ' the centered empty face: the bell, the
+        ' headline, the hint
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        uiIcon("notifications_none", eg, 920, 96, 80, m.theme.text_secondary)
+        et = uiLabel(eg, "Nothing yet", 460, 192, 1000, 40, 16, "bold", m.theme.text_primary)
+        et.horizAlign = "center"
+        eh = uiLabel(eg, "New episodes, films worth watching and finished requests show up here.", 460, 240, 1000, 32, 13, "regular", m.theme.text_secondary)
+        eh.horizAlign = "center"
+        usPushLineX([], 300, 0)
         return
     end if
     ns = nowSec()
@@ -3553,22 +6220,69 @@ sub renderNotifications()
     end for
     section = ""
     for each item in ordered
-        want = "Earlier"
-        if not item.read then want = "New"
+        want = "EARLIER"
+        if not item.read then want = "NEW"
         if want <> section
             section = want
-            usAddSection(section)
+            sg = uiGroup(m.rowsGroup, 0, m.yCursor)
+            sl = uiLabel(sg, section, 156, 16, 600, 27, 11, "bold", m.theme.text_secondary)
+            sl.vertAlign = "top"
+            usPushLineX([], 48, 16)
         end if
-        ago = utNotifyAgo(item.createdAt, ns)
-        line1 = utNotifyKindLabel(item.kind)
-        if ago <> "" then line1 = line1 + " · " + ago
-        buttons = [{ label: "✕", action: "nremove", data: item }]
-        usAddCard({
-            art: hmResolveArtwork(m.baseUrl, item.image), title: item.title,
-            line1: line1, line2: item.body,
-            mainAction: "nitem", mainData: item, buttons: buttons
-        })
+        stops = []
+        y = m.yCursor
+        rg = uiGroup(m.rowsGroup, 156, y)
+        fillC = &hFFFFFF08
+        ringC = m.theme.line
+        if not item.read
+            fillC = thAlpha(m.theme.accent, "1A")
+            ringC = thAlpha(m.theme.accent, "59")
+        end if
+        rbg = uiRound(rg, 0, 0, 1700, 164, 28, fillC)
+        rbg.blendColor = fillC
+        uiRing(rg, 0, 0, 1700, 164, 28, 2, ringC)
+        artUrl = hmResolveArtwork(m.baseUrl, item.image)
+        art = uiArt(rg, artUrl, 20, 20, 88, 124, 16, &hFFFFFF0F, "")
+        if artUrl = ""
+            uiTint(art.poster, &hFFFFFF0F)
+            uiIcon("notifications", rg, 54, 70, 40, m.theme.text_secondary)
+        end if
+        tx = 132
+        if not item.read
+            dot = uiRound(rg, 132, 26, 14, 14, 7, m.theme.accent_light)
+            dot.blendColor = m.theme.accent_light
+            tx = 158
+        end if
+        titleText = item.title
+        if titleText = "" then titleText = utNotifyKindLabel(item.kind)
+        titleW = "semibold"
+        if not item.read then titleW = "bold"
+        textW2 = 1604 - tx
+        tp = uiParagraph(rg, titleText, tx, 0, textW2, 14, titleW, m.theme.text_primary, 2)
+        bodyLines = 0
+        if item.body <> "" then bodyLines = 2
+        estH = 34 + bodyLines * 31 + 27
+        blockTop = (164 - estH) \ 2
+        if blockTop < 8 then blockTop = 8
+        tp.translation = [tx, blockTop]
+        by = blockTop + 34
+        if item.body <> ""
+            bp = uiParagraph(rg, item.body, tx, by, textW2, 12.5, "regular", m.theme.text_soft, 2)
+            by = by + 62
+        end if
+        ag = uiLabel(rg, utNotifyAgo(item.createdAt, ns), tx, by, 800, 27, 11, "regular", m.theme.text_secondary)
+        ag.vertAlign = "top"
+        wfx = usWashFx(rg, 1700, 164, 28)
+        dg = uiGroup(rg, 1616, 50)
+        dfill = uiRound(dg, 0, 0, 64, 64, 32, &h00000000)
+        dfill.blendColor = &h00000000
+        dic = uiIcon("close", dg, 16, 16, 32, m.theme.text_secondary)
+        dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+        stops.Push({ x: 156, y: y, w: 1700, h: 164, fx: wfx, action: "nitem", data: item })
+        stops.Push({ x: 1772, y: y + 50, w: 64, h: 64, fx: dfx, action: "nremove", data: item })
+        usPushLineX(stops, 164, 16)
     end for
+    usPushLineX([], 220, 0)
 end sub
 
 sub activateNotifyStop(stp as object)
@@ -3632,49 +6346,121 @@ sub onRatingsResult(tag as string, outcome as string, data as dynamic)
     settle(tag)
 end sub
 
+' YourRatingsScreen (feature/ratings): the in-flow
+' 30sp head, the two MomentChoicePublic pill rows
+' (kinds, then sorts), then MyRatingRow lines — the
+' artwork at the page edge, the title block, and the
+' right column of drawn stars (RatingStars.kt's
+' StarsDisplay: gold fill fractions over white@0.22
+' star shapes) over the age. The failed face keeps
+' the pills and swaps the list for its message block,
+' as Android's does.
 sub renderRatings()
-    if m.ratingFailed and not m.ratingsHavePage
-        usAddText("Couldn't load your ratings", true)
-        return
-    end if
-    chips = []
+    failed = m.ratingFailed and not m.ratingsHavePage
+    ' the head line
+    hg = uiGroup(m.rowsGroup, 0, m.yCursor)
+    uiLabel(hg, "Your ratings", 156, 64, 900, 74, 30, "extrabold", m.theme.text_primary)
+    usPushLineX([], 162, 16)
+    ' the kind pills, then the sort pills
+    pillRows = []
+    kindRow = []
     for each pill in utRatingPills(m.ratingCounts)
-        chips.Push({ label: pill.label, selected: m.ratingKind = pill.key, action: "rkind", data: pill.key })
+        kindRow.Push({ label: pill.label, sel: m.ratingKind = pill.key, action: "rkind", data: pill.key })
     end for
-    usAddChips(chips)
-    sortChips = []
+    pillRows.Push(kindRow)
+    sortRow = []
     for each s in utRatingSorts()
-        sortChips.Push({ label: s.label, selected: m.ratingSort = s.key, action: "rsort", data: s.key })
+        sortRow.Push({ label: s.label, sel: m.ratingSort = s.key, action: "rsort", data: s.key })
     end for
-    usAddChips(sortChips)
-    if m.ratingRows.Count() = 0
-        if m.ratingKind <> ""
-            usAddText("Nothing rated here yet", true)
-        else
-            usAddText("Nothing rated yet", true)
+    pillRows.Push(sortRow)
+    for each prow in pillRows
+        stops = []
+        y = m.yCursor
+        pg = uiGroup(m.rowsGroup, 0, y)
+        px = 156
+        for each pd in prow
+            fillRest = &hFFFFFF0F
+            ringRest = &hFFFFFF1F
+            if pd.sel
+                fillRest = thAlpha(m.theme.accent, "38")
+                ringRest = m.theme.accent_light
+            end if
+            pill = usPill(pg, px, 8, { label: pd.label, sp: 13, weight: "semibold", padX: 28, padY: 16, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+            stops.Push({ x: px, y: y + 8, w: pill.w, h: pill.h, fx: pill.fx, action: pd.action, data: pd.data })
+            px = px + pill.w + 16
+        end for
+        usPushLineX(stops, 64, 16)
+    end for
+    if failed or m.ratingRows.Count() = 0
+        headline = "Nothing rated yet"
+        if failed
+            headline = "Couldn't load your ratings"
+        else if m.ratingKind <> ""
+            headline = "Nothing rated here yet"
         end if
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        uiLabel(eg, headline, 156, 60, 1400, 44, 18, "bold", m.theme.text_primary)
+        subL = uiParagraph(eg, "Rate anything from its page, or when it finishes. Songs and albums you rate in a music app show up here too.", 156, 116, 1500, 14, "regular", m.theme.text_secondary)
+        subL.vertAlign = "top"
+        usPushLineX([], 220, 0)
         return
     end if
     ns = nowSec()
     for each row in m.ratingRows
-        stars = ""
-        for i = 0 to 4
-            if utStarsFill(row.rating, i) >= 0.5 then stars = stars + "★" else stars = stars + "☆"
-        end for
-        line2 = ""
-        if row.hasReview and not row.reviewSpoiler and hmTrim(row.reviewBody) <> ""
-            line2 = chr(8220) + row.reviewBody + chr(8221)
+        square = utRatingSquareKind(row.itemType)
+        artH = 152
+        if square then artH = 104
+        rowH = artH + 32
+        stops = []
+        y = m.yCursor
+        rg = uiGroup(m.rowsGroup, 156, y)
+        artUrl = hmResolveArtwork(m.baseUrl, row.artwork)
+        art = uiArt(rg, artUrl, 0, 16, 104, artH, 16, &hFFFFFF0F, "")
+        if artUrl = ""
+            uiTint(art.poster, &hFFFFFF0F)
+            uiIcon("star", rg, 26, 16 + (artH - 52) \ 2, 52, m.theme.text_secondary)
         end if
-        artW = 46
-        if utRatingSquareKind(row.itemType) then artW = 82
-        usAddCard({
-            art: hmResolveArtwork(m.baseUrl, row.artwork), artW: artW,
-            title: row.title,
-            line1: utRatingSubtitle(row), line2: line2,
-            right: stars + "  " + utRatingAge(row.ratedAt, ns),
-            mainAction: "rrow", mainData: row, buttons: []
-        })
+        ' the text block, vertically centered on the art
+        lines = [{ text: row.title, sp: 15, weight: "bold", color: m.theme.text_primary }, { text: utRatingSubtitle(row), sp: 12.5, weight: "regular", color: m.theme.text_secondary }]
+        if row.hasReview and not row.reviewSpoiler and hmTrim(row.reviewBody) <> ""
+            lines.Push({ text: chr(8220) + row.reviewBody + chr(8221), sp: 13, weight: "regular", color: m.theme.text_soft })
+        end if
+        blockH = 0
+        for each ln in lines
+            blockH = blockH + int(ln.sp * 2 * 1.2 + 0.5)
+        end for
+        ty = 16 + (artH - blockH) \ 2
+        if ty < 16 then ty = 16
+        for each ln in lines
+            lh = int(ln.sp * 2 * 1.2 + 0.5)
+            tl = uiLabel(rg, ln.text, 128, ty, 1240, lh, ln.sp, ln.weight, ln.color)
+            tl.vertAlign = "top"
+            ty = ty + lh
+        end for
+        ' the right column: the stars over the age
+        fill = utStarsFill(row.rating, 0) + utStarsFill(row.rating, 1) + utStarsFill(row.rating, 2) + utStarsFill(row.rating, 3) + utStarsFill(row.rating, 4)
+        for i = 0 to 4
+            uiIcon("star_rating", rg, 1544 + i * 32, 16, 28, &hFFFFFF38)
+        end for
+        if fill > 0
+            clip = uiGroup(rg, 1544, 16)
+            clip.clippingRect = [0, 0, int(fill * 28 + 0.5), 28]
+            for i = 0 to 4
+                uiIcon("star_rating", clip, i * 32, 0, 28, m.theme.warning)
+            end for
+        end if
+        age = uiLabel(rg, utRatingAge(row.ratedAt, ns), 1388, 52, 312, 28, 11.5, "regular", m.theme.text_secondary)
+        age.horizAlign = "right"
+        age.vertAlign = "top"
+        ' Android makes the row clickable only when it
+        ' resolves somewhere (enabled = hrefFor != null)
+        if utHrefFor(row) <> ""
+            wfx = usWashFx(rg, 1700, rowH, 28)
+            stops.Push({ x: 156, y: y, w: 1700, h: rowH, fx: wfx, action: "rrow", data: row })
+        end if
+        usPushLineX(stops, rowH, 16)
     end for
+    usPushLineX([], 240, 0)
 end sub
 
 sub activateRatingsStop(stp as object)

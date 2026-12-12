@@ -249,6 +249,11 @@ sub main()
     tuEq("watch clock hours", utWatchClock(3661.0), "1:01:01")
     tuEq("watch summary", utWatchSummary(pres.sessions, [], true), "1 screen playing")
     tuEq("session timeline", utWatchTimeLine(65.0, true, 130.0), "1:05 of 2:10 · 1 min left")
+    tuCheck("watch start point none", utWatchStartPoint(false, 100.0, false) = -1#)
+    tuCheck("watch start point finished", utWatchStartPoint(true, 100.0, true) = -1#)
+    tuCheck("watch start point early", utWatchStartPoint(true, 29.9, false) = -1#)
+    tuCheck("watch start point at 30", Abs(utWatchStartPoint(true, 30.0, false) - 30.0) < 0.001)
+    tuCheck("watch start point mid", Abs(utWatchStartPoint(true, 125.5, false) - 125.5) < 0.001)
     tuEq("session status paused", utWatchStatus(s0), "Dad paused")
     party = utParseParty({ id: "3", title: "Friday", status: "playing", member_count: 2, item_type: "movie", item_id: "5", live_position: 125.0 })
     tuCheck("party parsed", party <> invalid)
@@ -371,6 +376,37 @@ sub main()
     tuEq("request mode show wins", utCalRequestMode({ show: "ask", movie: "download", youtube: "none" }), "ask")
     tuEq("request mode movie fallback", utCalRequestMode({ show: "none", movie: "download", youtube: "none" }), "download")
     tuCheck("calendar bad element fails", utParseCalendar({ episodes: [{ season_number: "one" }] }) = invalid)
+    ' day pill dots: distinct status colours per day,
+    ' first-appearance order, capped at 3
+    dotCards = [
+        { dateKey: "2026-12-10", acq: "missing" },
+        { dateKey: "2026-12-10", acq: "owned" },
+        { dateKey: "2026-12-10", acq: "missing" },
+        { dateKey: "2026-12-10", acq: "wishlist" },
+        { dateKey: "2026-12-10", acq: "upcoming" },
+        { dateKey: "2026-12-11", acq: "downloading" }
+    ]
+    dots = utCalDayDots(dotCards)
+    tuEq("calendar day dots capped distinct", dots["2026-12-10"].Count(), 3)
+    tuEq("calendar day dots order", dots["2026-12-10"][0] + "," + dots["2026-12-10"][1] + "," + dots["2026-12-10"][2], "0xF59E0BFF,0x22C55EFF,0x818CF8FF")
+    tuEq("calendar day dots other day", dots["2026-12-11"][0], "0x38BDF8FF")
+    ' logo batches: chunks of 30 keys, each call capped
+    ' at its first 12 items (fetchLogos' take(12))
+    logoKeys = []
+    for li = 1 to 35
+        logoKeys.Push("show:" + iplIntStr(li))
+    end for
+    batches = utCalLogoBatches(logoKeys)
+    tuEq("calendar logo batch count", batches.Count(), 2)
+    tuEq("calendar logo batch one size", batches[0].Split(",").Count(), 12)
+    tuEq("calendar logo batch two items", batches[1], "show:31,show:32,show:33,show:34,show:35")
+    tuEq("calendar logo batches empty", utCalLogoBatches([]).Count(), 0)
+    ' logos answer: only non-blank primitive values land
+    logoMap = utParseCalLogos({ logos: { "show:1": "http://x/l1.png", "show:2": "", "movie:3": "http://x/l3.png" } })
+    tuEq("calendar logos parsed", logoMap.Count(), 2)
+    tuEq("calendar logos value", logoMap["movie:3"], "http://x/l3.png")
+    tuEq("calendar logos bad shape", utParseCalLogos({ nope: 1 }).Count(), 0)
+    tuEq("calendar logos invalid", utParseCalLogos(invalid).Count(), 0)
 
     ' -------------------------------- review fixes
     ' guide window: 240 minutes end to end
@@ -485,6 +521,58 @@ sub main()
     tuCheck("video hand-off guide fields", hand.primary.isLiveGuide and hand.queue[1].channelNumber = 101)
     hand2 = utGuideVideoHandOff("http://x", vchan, vprogs[0], 500&)
     tuEq("video hand-off before start no resume", hand2.primary.resumeMs, 0&)
+
+    ' the guide gutter (PlayerShell's tvContentStartPadding):
+    ' the rail showing reserves 68dp = 136px so the collapsed
+    ' pill never covers the channel column; hidden reserves 0
+    tuEq("guide gutter rail shown", utGuideGutter(false), 136)
+    tuEq("guide gutter rail hidden", utGuideGutter(true), 0)
+    ' guide delivery: warm cache freshness (GuidePreload)
+    tuEq("guide fresh window", utGuideFreshSec(), 600&)
+    tuCheck("guide cache fresh", utGuideCacheFresh(1000&, 1005&, 12, "http://a", "http://a", 1599&))
+    tuCheck("guide cache stale at boundary", not utGuideCacheFresh(1000&, 1005&, 12, "http://a", "http://a", 1600&))
+    tuCheck("guide cache wrong base", not utGuideCacheFresh(1000&, 1005&, 12, "http://a", "http://b", 1100&))
+    tuCheck("guide cache no base", not utGuideCacheFresh(1000&, 1005&, 12, "", "http://a", 1100&))
+    tuCheck("guide cache never fetched", not utGuideCacheFresh(0&, 0&, 12, "http://a", "http://a", 1100&))
+    tuCheck("guide cache empty build", not utGuideCacheFresh(1000&, 1005&, 0, "http://a", "http://a", 1100&))
+    ' the completion witness: sources are stamped when a
+    ' cycle settles, before its build runs — a build that
+    ' never completed (or belongs to an older cycle) must
+    ' not certify the lineup fresh
+    tuCheck("guide cache build never completed", not utGuideCacheFresh(1000&, 0&, 12, "http://a", "http://a", 1100&))
+    tuCheck("guide cache build predates sources", not utGuideCacheFresh(1000&, 999&, 12, "http://a", "http://a", 1100&))
+    tuCheck("guide cache build at sources stamp", utGuideCacheFresh(1000&, 1000&, 12, "http://a", "http://a", 1100&))
+    ' guide delivery: fetch waves (quick settles build #1, slow joins #2)
+    tuEq("guide wave catalog quick", utGuideTagWave("gcat"), 1)
+    tuEq("guide wave premieres quick", utGuideTagWave("gprem"), 1)
+    tuEq("guide wave music slow", utGuideTagWave("gmusic"), 2)
+    tuEq("guide wave songs slow", utGuideTagWave("gsongs"), 2)
+    tuEq("guide wave playlists slow", utGuideTagWave("gplaylists"), 2)
+    tuEq("guide wave detail slow", utGuideTagWave("gpldetail42"), 2)
+    tuEq("guide wave live slow", utGuideTagWave("gliveepg"), 2)
+    tuCheck("guide load tag set", utGuideIsLoadTag("gcat") and utGuideIsLoadTag("gpldetail7") and not utGuideIsLoadTag("gfavput") and not utGuideIsLoadTag("gtune") and not utGuideIsLoadTag("gmake"))
+    pendQ = { gcat: true, gmusic: true }
+    tuCheck("guide wave1 blocked by quick", not utGuideWaveSettled(pendQ, 1))
+    tuCheck("guide wave2 blocked by slow", not utGuideWaveSettled(pendQ, 2))
+    pendS = { gmusic: true, gpldetail3: true }
+    tuCheck("guide wave1 settled over slow", utGuideWaveSettled(pendS, 1))
+    tuCheck("guide wave2 outstanding", utGuideWaveOutstanding(pendS, 2))
+    tuCheck("guide waves settled empty", utGuideWaveSettled({}, 1) and utGuideWaveSettled({}, 2))
+    tuCheck("guide wave ignores session tags", utGuideWaveSettled({ gfavput: true }, 1))
+    ' guide delivery: publish chunks (first 8, then every 24, rest at the end)
+    tuCheck("chunk none yet", not utGuideChunkDue(0, 0, 100))
+    tuCheck("chunk first screenful", utGuideChunkDue(8, 0, 100))
+    tuCheck("chunk before screenful", not utGuideChunkDue(7, 0, 100))
+    tuCheck("chunk next at +24", utGuideChunkDue(32, 8, 100))
+    tuCheck("chunk waits under +24", not utGuideChunkDue(31, 8, 100))
+    tuCheck("chunk remainder at end", utGuideChunkDue(100, 80, 100))
+    tuCheck("chunk small lineup at end", utGuideChunkDue(5, 0, 5))
+    tuCheck("chunk empty lineup", not utGuideChunkDue(0, 0, 0))
+    tuCheck("chunk single none yet", not utGuideChunkDue(0, 0, 1))
+    tuCheck("chunk single at end", utGuideChunkDue(1, 0, 1))
+    tuCheck("chunk nine before screenful", not utGuideChunkDue(7, 0, 9))
+    tuCheck("chunk nine first screenful", utGuideChunkDue(8, 0, 9))
+    tuCheck("chunk nine remainder at end", utGuideChunkDue(9, 8, 9))
 
     st = tuState()
     print "UTILITY TESTS: "; st.passed; " passed, "; st.failed; " failed"

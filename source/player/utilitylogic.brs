@@ -344,6 +344,100 @@ function utGuideWindowEndSec(windowStartSec as longinteger) as longinteger
     return windowStartSec + 14400&
 end function
 
+' the guide's left gutter: PlayerShell pads every TV
+' page's content by tvContentStartPadding (68dp) while
+' the sidebar rail is shown, so the collapsed pill
+' (46dp wide at a 12dp start margin) floats in reserved
+' space and never covers content — the guide's pinned
+' channel column included. A hidden rail reserves
+' nothing. 68dp at the house x2 scale = 136px.
+function utGuideGutter(railHidden as boolean) as integer
+    if railHidden then return 0
+    return 136
+end function
+
+' ------------------------------------------------------------ guide delivery
+' The warm-cache / fetch-wave / publish-chunk decisions
+' behind GuidePreload (GuideScreen.kt, Android main
+' ee39d5e6): the screen and the build task hold the
+' state; these pure functions hold the rules so the
+' harness can pin them.
+
+function utGuideFreshSec() as longinteger
+    ' GuidePreload.FRESH_SEC: after this long the last
+    ' fetch is asked again.
+    return 600&
+end function
+
+function utGuideCacheFresh(sourcesAtSec as longinteger, builtAtSec as longinteger, builtCount as integer, cacheBase as string, base as string, atSec as longinteger) as boolean
+    ' GuideWarmCache.isFresh + the screen's paint rule: a
+    ' COMPLETED build of THIS server's sources, younger
+    ' than FRESH_SEC, paints as-is, no fetch. The built
+    ' stamp is the completion witness: the sources stamp
+    ' lands when a fetch cycle settles, BEFORE its build
+    ' runs, so a lineup whose build was cut short (or
+    ' never ran) has builtAtSec < sourcesAtSec and must
+    ' never be adopted as fresh — the next visit rebuilds
+    ' instead of painting a partial as the whole guide.
+    if cacheBase = "" or cacheBase <> base then return false
+    if sourcesAtSec <= 0& then return false
+    if builtAtSec < sourcesAtSec then return false
+    if builtCount <= 0 then return false
+    return (atSec - sourcesAtSec) < utGuideFreshSec()
+end function
+
+function utGuideIsLoadTag(tag as string) as boolean
+    ' the tags one guide load cycle fires (the store
+    ' fetches in startLoads + the playlist details the
+    ' gplaylists answer fans out). Session tags (gtune,
+    ' gfavput, gmake) are not load tags.
+    if tag = "gcat" or tag = "gprem" or tag = "gsaved" or tag = "glineup" or tag = "gfav" or tag = "gcoll" or tag = "gcomm" then return true
+    if tag = "gmusic" or tag = "gsongs" or tag = "gplaylists" or tag = "glive" or tag = "gliveepg" then return true
+    if left(tag, 9) = "gpldetail" then return true
+    return false
+end function
+
+function utGuideTagWave(tag as string) as integer
+    ' GuidePreload.fetch's split: the quick reads (catalog,
+    ' saved channels, lineup, favorites, collections,
+    ' commercials, premieres) settle build #1; the slow
+    ' ones (music channels — 13 s the first time after a
+    ' server restart — songs, playlist details, live TV)
+    ' join in build #2.
+    if tag = "gmusic" or tag = "gsongs" or tag = "gplaylists" or tag = "glive" or tag = "gliveepg" then return 2
+    if left(tag, 9) = "gpldetail" then return 2
+    return 1
+end function
+
+function utGuideWaveSettled(pending as object, wave as integer) as boolean
+    ' every tag of the wave has answered (answered tags
+    ' leave the pending set; a tag never fired this
+    ' cycle is not in it either — the wave's tags all
+    ' fire up front, so an empty intersection once the
+    ' first settles means the wave is done).
+    for each k in pending
+        if utGuideIsLoadTag(k) and utGuideTagWave(k) = wave then return false
+    end for
+    return true
+end function
+
+function utGuideWaveOutstanding(pending as object, wave as integer) as boolean
+    return not utGuideWaveSettled(pending, wave)
+end function
+
+function utGuideChunkDue(doneCount as integer, publishedCount as integer, total as integer) as boolean
+    ' runGuideBuild's publish points: the first screenful
+    ' once 8 channels are scheduled, then every 24 more,
+    ' and the remainder with the last one — the screen
+    ' fills in while the rest schedule, and every channel
+    ' crosses task -> screen exactly once.
+    if doneCount <= 0 or total <= 0 then return false
+    if doneCount >= total then return true
+    if publishedCount = 0 and doneCount >= 8 then return true
+    if doneCount - publishedCount >= 24 then return true
+    return false
+end function
+
 function utResolveServerPath(base as string, path as string) as string
     ' PlayerApiClient.resolveServerPath: an absolute
     ' http(s) URL passes untouched; anything else joins
@@ -3318,6 +3412,17 @@ function utWatchPartyAble(itemType as string) as boolean
     return itemType = "movie" or itemType = "episode" or itemType = "youtube"
 end function
 
+function utWatchStartPoint(hasPos as boolean, posSec as double, finished as boolean) as double
+    ' startPoint: the position when it exists, the title is
+    ' not finished, and it is at least 30 seconds in; -1 for
+    ' Android's null. The same rule as partylogic.brs's
+    ' wpStartPoint (the party screens' copy); this one
+    ' serves the utility component, whose script set does
+    ' not include partylogic.brs.
+    if hasPos and not finished and posSec >= 30.0 then return posSec * 1#
+    return -1#
+end function
+
 function utWatchClock(sec as double) as string
     ' WatchingNowText.clock: mm:ss, or h:mm:ss at an hour
     ' or more.
@@ -4821,6 +4926,70 @@ function utCalRequestBody(kind as string, tmdbId as integer, title as string, ye
     if episode >= 0 then body = body + ",""episode"":" + iplIntStr(episode) else body = body + ",""episode"":null"
     if getFlag then body = body + ",""get"":true" else body = body + ",""get"":false"
     return body + "}"
+end function
+
+function utCalDayDots(cards as object) as object
+    ' TvCalDayPill's dot row: per day, the distinct
+    ' status colours of that day's items in first-
+    ' appearance order, at most 3 (the cards arrive in
+    ' the TV sort, so first appearance is the day's
+    ' earliest items first).
+    out = {}
+    for each c in cards
+        lst = []
+        if out.DoesExist(c.dateKey) then lst = out[c.dateKey]
+        if lst.Count() < 3
+            col = utCalStatusColor(c.acq)
+            seen = false
+            for each x in lst
+                if x = col then seen = true
+            end for
+            if not seen then lst.Push(col)
+        end if
+        out[c.dateKey] = lst
+    end for
+    return out
+end function
+
+function utCalLogoBatches(keys as object) as object
+    ' The TV calendar's logo prefetch (TvCinemaCalendar):
+    ' the distinct logoKeys are chunked by 30 and each
+    ' chunk makes one fetchLogos call — and fetchLogos
+    ' itself truncates its items to the first 12
+    ' (PlayerApiClient.fetchLogos: items.take(12)), so a
+    ' chunk contributes at most its first 12 keys.
+    ' Ported as written, cap included. Returns the
+    ' "items" query value of each call, in order.
+    out = []
+    i = 0
+    while i < keys.Count()
+        items = ""
+        j = i
+        while j < keys.Count() and j < i + 12
+            if items <> "" then items = items + ","
+            items = items + keys[j]
+            j = j + 1
+        end while
+        if items <> "" then out.Push(items)
+        i = i + 30
+    end while
+    return out
+end function
+
+function utParseCalLogos(data as dynamic) as object
+    ' fetchLogos' answer: {"logos": {key: url}} — a
+    ' value counts only when it is a non-blank primitive
+    ' (a JSON null or a blank string is no logo).
+    out = {}
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("logos") then return out
+    logos = data.logos
+    if logos = invalid or rkType(logos) <> "roAssociativeArray" then return out
+    for each k in logos
+        v = hmPrimStr(logos[k])
+        if v <> "" then out[k] = v
+    end for
+    return out
 end function
 
 ' ------------------------------------------------------------ make-a-channel (MakeGuideChannelDialog)

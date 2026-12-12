@@ -121,13 +121,12 @@ sub init()
     m.errGroup = m.top.findNode("errGroup")
     m.centerLabel = m.top.findNode("centerLabel")
     m.panelGroup = m.top.findNode("panelGroup")
+    m.panelScrim = m.top.findNode("panelScrim")
     m.panelBgNode = m.top.findNode("panelBg")
     m.chapGroup = m.top.findNode("chapGroup")
-    m.panelTitle = m.top.findNode("panelTitle")
     m.panelRows = m.top.findNode("panelRows")
     m.askGroup = m.top.findNode("askGroup")
-    m.askCardBg = m.top.findNode("askCardBg")
-    m.askTitle = m.top.findNode("askTitle")
+    m.askBg = m.top.findNode("askBg")
     m.askButtons = m.top.findNode("askButtons")
     m.choiceGroup = m.top.findNode("choiceGroup")
     m.choiceCardBg = m.top.findNode("choiceCardBg")
@@ -136,8 +135,7 @@ sub init()
     m.choiceNote = m.top.findNode("choiceNote")
     m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
-    m.stillCardBg = m.top.findNode("stillCardBg")
-    m.stillButtons = m.top.findNode("stillButtons")
+    m.stillContent = m.top.findNode("stillContent")
     m.tickTimer = m.top.findNode("tickTimer")
     m.hudTimer = m.top.findNode("hudTimer")
 
@@ -245,8 +243,20 @@ sub init()
     m.deckKey = ""
     m.timelineKey = ""
     m.sleepChipKey = "" ' the audio face's sleep chip text as last painted
-    m.panelScroll = 0 ' the panel's first painted row
+    m.panelScroll = 0 ' the panel's scroll offset in px (the sheets' layout pass)
     m.chapIdx = 0 ' the chapters sheet's focused card
+    ' the design pass's real-focus registries: every rebuilt
+    ' sheet registers its focusable row nodes here (the
+    ' gate / profile-sheet pattern: real nodes, real focus,
+    ' a style pass keyed on the tracked index)
+    m.panelNodes = [] ' panel row entries { node, row, parts }
+    m.chapNodes = [] ' chapter card entries { node, ring, label }
+    m.askNodes = [] ' resume-ask row entries { node, bg, icon, label }
+    m.choiceNodes = [] ' 4K-choice row entries { node, bg, label }
+    m.stillNodes = [] ' still-watching pill entries { node, idx }
+    m.errNodes = [] ' error pill entries { node, pill }
+    m.queueNodes = [] ' audio queue row entries { node, ring, pos }
+    m.chipNode = invalid ' the audio resume chip's focusable node
 
     ' the audio face's liked-tracks state (the music
     ' screens' LikedTracksState, seeded the same way)
@@ -296,6 +306,16 @@ sub init()
 
     m.video.observeField("state", "onVideoState")
     m.video.observeField("position", "onVideoPosition")
+    ' real-focus sync for the rebuilt sheets: focus landing
+    ' on a row without a key-driven move (the first focus,
+    ' a repaint's restore) syncs the tracked index + style
+    m.panelRows.observeField("focusedChild", "onPanelFocus")
+    m.chapGroup.observeField("focusedChild", "onChapFocus")
+    m.askButtons.observeField("focusedChild", "onAskFocus")
+    m.choiceButtons.observeField("focusedChild", "onChoiceFocus")
+    m.stillContent.observeField("focusedChild", "onStillFocus")
+    m.errGroup.observeField("focusedChild", "onErrFocus")
+    m.audioBase.observeField("focusedChild", "onAudioFaceFocus")
     m.tickTimer.observeField("fire", "onTick")
     m.hudTimer.observeField("fire", "onHudTimer")
     ' playRequest is observed from startPlayer on, not here: the shell
@@ -1405,6 +1425,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
             if m.choiceIdx >= kept.Count() then m.choiceIdx = kept.Count() - 1
             if m.choiceIdx < 0 then m.choiceIdx = 0
             paintChoiceButtons()
+            focusChoiceRow(m.choiceIdx)
         end if
         return
     end if
@@ -2301,14 +2322,24 @@ end sub
 
 ' ------------------------------------------------------------ ask sheet
 
+' The ask sheet (ResumeAskHost): an AdaptiveTvSheet in
+' Panel2, 400 dp wide — the item's title, "You're partway
+' through", then two ContextMenuRows (Resume first, and
+' a TV focuses it). The rows are real focusables.
 sub showAsk()
     ask = m.ask
     if ask = invalid then return
-    paintSheetCard(m.askCardBg, 500, 330, 32)
     m.askIdx = 0
-    m.askTitle.text = ask.item.title
+    while m.askBg.getChildCount() > 0
+        m.askBg.removeChild(m.askBg.getChild(0))
+    end while
+    m.askBg.appendChild(uiRound(1120, 0, 848, 1080, 48, "0x131520FF"))
+    m.askBg.appendChild(uiRing(1120, 0, 848, 1080, 48, 2, "0xFFFFFF24"))
+    m.askBg.appendChild(uiLabel(ask.item.title, 1172, 72, 696, 34, 16, "bold", "0xFFFFFFFF", "left"))
+    m.askBg.appendChild(uiLabel("You're partway through", 1172, 112, 696, 30, 12.5, "regular", m.theme.text_secondary, "left"))
     m.askGroup.visible = true
     paintAskButtons()
+    focusAskRow(0)
 end sub
 
 sub answerAsk(resume as boolean)
@@ -2317,6 +2348,7 @@ sub answerAsk(resume as boolean)
     m.ask = invalid
     m.askAutoMs = 0&
     m.askGroup.visible = false
+    m.top.setFocus(true)
     it = {}
     for each k in ask.item
         it[k] = ask.item[k]
@@ -2344,6 +2376,7 @@ sub cancelAsk()
     m.ask = invalid
     m.askAutoMs = 0&
     m.askGroup.visible = false
+    m.top.setFocus(true)
     if ask = invalid then return
     if m.launchedKey = invalid
         finishClose()
@@ -2392,17 +2425,65 @@ sub showChoice()
     end for
     m.choiceGroup.visible = true
     paintChoiceButtons()
+    focusChoiceRow(m.choiceIdx)
 end sub
 
+' The choice sheet's button rows: the player's sheet-row
+' form (white 0.08 at rest, a white fill with dark words
+' on focus), each a real focusable.
 sub paintChoiceButtons()
     group = m.choiceButtons
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    m.choiceNodes = []
     ch = m.choice
     if ch = invalid then return
     for i = 0 to ch.buttons.Count() - 1
-        drawSheetRow(group, ch.buttons[i].label, i * 68, 530, i = m.choiceIdx)
+        rg = uiGroup(0, i * 68)
+        rg.focusable = true
+        bg = uiRound(0, 0, 530, 56, 28, "0xFFFFFF14")
+        rg.appendChild(bg)
+        lb = uiLabel(ch.buttons[i].label, 24, 0, 482, 56, 14, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(lb)
+        group.appendChild(rg)
+        m.choiceNodes.Push({ node: rg, bg: bg, label: lb, idx: i })
+    end for
+    styleChoiceRows()
+end sub
+
+sub styleChoiceRows()
+    for each e in m.choiceNodes
+        if e.idx = m.choiceIdx
+            uiTint(e.bg, "0xFFFFFFFF")
+            e.label.color = "0x14141CFF"
+        else
+            uiTint(e.bg, "0xFFFFFF14")
+            e.label.color = "0xFFFFFFFF"
+        end if
+    end for
+end sub
+
+sub focusChoiceRow(idx as integer)
+    for each e in m.choiceNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onChoiceFocus()
+    fc = m.choiceButtons.focusedChild
+    if fc = invalid then return
+    for each e in m.choiceNodes
+        if fc.isSameNode(e.node)
+            if m.choiceIdx <> e.idx
+                m.choiceIdx = e.idx
+                styleChoiceRows()
+            end if
+            return
+        end if
     end for
 end sub
 
@@ -2411,6 +2492,7 @@ sub answerChoice(pick as string)
     if ch = invalid then return
     m.choice = invalid
     m.choiceGroup.visible = false
+    m.top.setFocus(true)
     m.confirmAnswer = pick
     np = { item: ch.item, seq: m.attempt, autoplay: false }
     if ch.isReload then np.resumeAtMs = ch.atMs
@@ -2423,6 +2505,7 @@ sub cancelChoice()
     ch = m.choice
     m.choice = invalid
     m.choiceGroup.visible = false
+    m.top.setFocus(true)
     if ch = invalid then return
     if ch.isReload
         if m.fallbackUrl <> "" and not m.fallbackUsed
@@ -2449,14 +2532,16 @@ function choiceKey(key as string) as boolean
     if key = "up"
         if m.choiceIdx > 0
             m.choiceIdx = m.choiceIdx - 1
-            paintChoiceButtons()
+            styleChoiceRows()
+            focusChoiceRow(m.choiceIdx)
         end if
         return true
     end if
     if key = "down"
         if m.choiceIdx < n - 1
             m.choiceIdx = m.choiceIdx + 1
-            paintChoiceButtons()
+            styleChoiceRows()
+            focusChoiceRow(m.choiceIdx)
         end if
         return true
     end if
@@ -3224,22 +3309,41 @@ sub paintAudioFace()
     end if
     if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
     paintAudioQueueInto(group)
-    ' the resumed chip, over the queue's foot
+    ' the resumed chip, over the queue's foot: a real
+    ' focusable (Android's chip takes the focus the same
+    ' way, ResumeControls' AudioResumedChip)
     live = (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
     m.audioChipShown = live
+    m.chipNode = invalid
     if live
         text = pbChipLabel(item.resumedFromMs)
         w = uiTextWidth(text, 13, "semibold") + 86
         focused = (m.zone = "chip")
+        chip = uiGroup(992, 692)
+        chip.focusable = true
         if focused
-            group.appendChild(uiRound(992, 692, w, 52, 26, "0xFFFFFFFF"))
-            group.appendChild(uiIcon("restart_alt", 1010, 704, 28, "0x14141CFF"))
-            group.appendChild(uiLabel(text, 1050, 692, w - 58, 52, 13, "semibold", "0x14141CFF", "left"))
+            chip.appendChild(uiRound(0, 0, w, 52, 26, "0xFFFFFFFF"))
+            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, "0x14141CFF"))
+            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", "0x14141CFF", "left"))
         else
-            group.appendChild(uiRound(992, 692, w, 52, 26, "0x0000009E"))
-            group.appendChild(uiRing(992, 692, w, 52, 26, 2, "0xFFFFFF2E"))
-            group.appendChild(uiIcon("restart_alt", 1010, 704, 28, "0xFFFFFFFF"))
-            group.appendChild(uiLabel(text, 1050, 692, w - 58, 52, 13, "semibold", "0xFFFFFFFF", "left"))
+            chip.appendChild(uiRound(0, 0, w, 52, 26, "0x0000009E"))
+            chip.appendChild(uiRing(0, 0, w, 52, 26, 2, "0xFFFFFF2E"))
+            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, "0xFFFFFFFF"))
+            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", "0xFFFFFFFF", "left"))
+        end if
+        group.appendChild(chip)
+        m.chipNode = chip
+    end if
+    ' focus restore (the gate's rule: a repaint rebuilds the
+    ' rows, then focus goes back to the zone's node) — only
+    ' while no sheet or modal is up over the face
+    if m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
+        if m.zone = "queue"
+            focusQueueRow()
+        else if m.zone = "chip" and m.chipNode <> invalid
+            m.chipNode.setFocus(true)
+        else if m.audioBase.focusedChild <> invalid
+            m.top.setFocus(true)
         end if
     end if
 end sub
@@ -3251,28 +3355,98 @@ sub paintAudioQueue()
     paintAudioFace()
 end sub
 
+' The queue block (AudioNowPlayingSheet's UpNextQueueList,
+' the compact TV form): the segment pill ("Up next · N"),
+' then rows on a 12 dp radius — white 0.04 at rest, the
+' 32 dp art, the title over the subtitle — in a window of
+' three that scrolls with the selection (the face gives
+' the block a fixed stretch between the meta line and the
+' waveform; Android's list scrolls the same way). The
+' rows are real focusables; the focus is the tvArtFocus
+' ring. (The list's current-item row is the face's hero
+' here, so no row carries the PLAYING tag.)
 sub paintAudioQueueInto(group as object)
     item = m.cur
     if item = invalid or item.isVideo then return
-    y = 430
-    if m.queue.Count() > 1
-        group.appendChild(uiLabel("Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex), 992, y, 848, 30, 12, "bold", "0xFFFFFF8F", "left"))
-        y = y + 42
+    m.queueNodes = []
+    if m.queue.Count() <= 1 then return
+    head = "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex)
+    hw = uiTextWidth(head, 12, "bold") + 40
+    group.appendChild(uiRound(992, 430, hw, 44, 22, "0xFFFFFF24"))
+    group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", "0xFFFFFFFF", "center"))
+    upcoming = m.order.Count() - 1 - m.orderPos
+    if upcoming <= 0
+        group.appendChild(uiLabel("Queue is empty", 992, 502, 848, 36, 14, "regular", m.theme.text_secondary, "center"))
+        return
+    end if
+    start = 0
+    if m.zone = "queue"
+        start = m.queueIdx - 2
+        if start < 0 then start = 0
+        if m.queueIdx < start then start = m.queueIdx
     end if
     shown = 0
-    opos = m.orderPos + 1
-    while opos < m.order.Count() and shown < 5
-        qi = m.order[opos]
+    while shown < 3 and start + shown < upcoming
+        qi = m.order[m.orderPos + 1 + start + shown]
         p = m.queue[qi]
-        col = "0xFFFFFFFF"
-        if m.zone = "queue" and shown = m.queueIdx then col = m.theme.accent_light
-        txt = p.title
-        if p.subtitle <> "" then txt = txt + " — " + p.subtitle
-        group.appendChild(uiLabel(txt, 992, y, 848, 36, 15, "medium", col, "left"))
-        y = y + 44
+        rowY = 486 + shown * 84
+        rowG = uiGroup(992, rowY)
+        rowG.focusable = true
+        rowG.appendChild(uiRound(0, 0, 848, 80, 24, "0xFFFFFF0A"))
+        ring = uiRing(0, 0, 848, 80, 24, 5, "0xFFFFFFFF")
+        ring.visible = false
+        rowG.appendChild(ring)
+        art = uiArt(p.artwork, 20, 8, 64, 64, 12, m.theme.card)
+        rowG.appendChild(art.group)
+        rowG.appendChild(uiLabel(p.title, 104, 10, 640, 32, 13, "medium", "0xFFFFFFFF", "left"))
+        rowG.appendChild(uiLabel(p.subtitle, 104, 42, 640, 28, 11, "regular", m.theme.text_secondary, "left"))
+        group.appendChild(rowG)
+        m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
-        opos = opos + 1
     end while
+    styleQueueNodes()
+end sub
+
+' the queue rows' focus style: the white ring on the
+' selected row while the queue zone holds the focus
+sub styleQueueNodes()
+    for each e in m.queueNodes
+        e.ring.visible = (m.zone = "queue" and e.pos = m.queueIdx)
+    end for
+end sub
+
+sub focusQueueRow()
+    for each e in m.queueNodes
+        if e.pos = m.queueIdx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+' focus landing on the face's own nodes (a repaint's
+' restore, the chip's own arrival): sync the zone model
+' to it, the way the sheets sync their indices
+sub onAudioFaceFocus()
+    fc = m.audioBase.focusedChild
+    if fc = invalid then return
+    if m.chipNode <> invalid and fc.isSameNode(m.chipNode)
+        if m.zone <> "chip"
+            m.zone = "chip"
+            paintAudioFace()
+        end if
+        return
+    end if
+    for each e in m.queueNodes
+        if fc.isSameNode(e.node)
+            if m.zone <> "queue" or m.queueIdx <> e.pos
+                m.zone = "queue"
+                m.queueIdx = e.pos
+                styleQueueNodes()
+            end if
+            return
+        end if
+    end for
 end sub
 
 ' The Sonic waveform scrubber: bars seeded by the item
@@ -3340,11 +3514,21 @@ function upNextState() as object
     return { show: card.show, secondsLeft: card.secondsLeft, nxt: nxt }
 end function
 
-' The Up Next card (VideoUpNext's TV card): 880 wide,
-' black 0.78, radius 24, a white 0.22 ring (a 2 dp white
-' ring when it holds the popup focus), the 300 px 16:9
-' thumbnail, the AccentLight eyebrow, and the Play-now
-' pill. OK on it plays now (pressUpNext).
+' The Up Next card (UpNextCard's TV card): 880 wide,
+' docked 56 dp off the right edge, black 0.78, radius 24,
+' a white 0.22 ring (a 2 dp white ring when it holds the
+' popup focus), 20 px padding, the 300 px 16:9 thumbnail,
+' the AccentLight eyebrow over the title over the
+' subtitle, and the Play-now pill under the text. Its
+' bottom sits 72 dp off the picture's foot (230 dp with
+' the HUD up — UpNextPlacement; the rated kinds' higher
+' lane belongs to the rate-at-end strip, which the port
+' doesn't carry). DIVERGENCE (marked): Android tracks
+' the eyebrow with 1 sp letter spacing; the port's fonts
+' have no tracking, so the eyebrow paints plain. The card
+' keeps the popup chain's focus model like its siblings
+' (the skip button, the chip). OK on it plays now
+' (pressUpNext).
 sub paintUpNextCard()
     st = upNextState()
     ' change gate (the buffering card's bufKey pattern):
@@ -3373,27 +3557,35 @@ sub paintUpNextCard()
     end if
     nxt = st.nxt
     focused = (m.popup = "upnext")
-    cardY = 700
-    if m.hud then cardY = 384
-    inner = uiGroup(960, cardY)
-    inner.appendChild(uiRound(0, 0, 880, 236, 24, "0x000000C7"))
+    cardY = 712
+    if m.hud then cardY = 396
+    inner = uiGroup(928, cardY)
+    inner.appendChild(uiRound(0, 0, 880, 224, 24, "0x000000C7"))
     if focused
-        inner.appendChild(uiRing(0, 0, 880, 236, 24, 4, "0xFFFFFFFF"))
+        inner.appendChild(uiRing(0, 0, 880, 224, 24, 4, "0xFFFFFFFF"))
     else
-        inner.appendChild(uiRing(0, 0, 880, 236, 24, 2, "0xFFFFFF38"))
+        inner.appendChild(uiRing(0, 0, 880, 224, 24, 2, "0xFFFFFF38"))
     end if
-    art = uiArt(nxt.artwork, 28, 34, 300, 169, 16, m.theme.card)
+    art = uiArt(nxt.artwork, 20, 20, 300, 169, 16, m.theme.card)
     inner.appendChild(art.group)
     head = "UP NEXT"
     if st.secondsLeft >= 0 then head = "UP NEXT IN " + iplIntStr(st.secondsLeft)
-    inner.appendChild(uiLabel(head, 352, 38, 500, 30, 12, "bold", m.theme.accent_light, "left"))
-    inner.appendChild(uiParagraph(nxt.title, 352, 72, 500, 17, 20, 2, "bold", "0xFFFFFFFF"))
-    inner.appendChild(uiLabel(nxt.subtitle, 352, 158, 280, 30, 13, "regular", "0xFFFFFFB3", "left"))
-    ' the Play-now pill
-    pw = uiTextWidth("Play now", 11, "semibold") + 82
-    px = 880 - 28 - pw
-    pillBtn = { id: "playnow", kind: "pill", icon: "play_arrow", label: "Play now" }
-    drawPill(inner, pillBtn, px, 172, focused)
+    inner.appendChild(uiLabel(head, 344, 24, 516, 26, 12, "bold", m.theme.accent_light, "left"))
+    inner.appendChild(uiParagraph(nxt.title, 344, 54, 516, 17, 20, 2, "bold", "0xFFFFFFFF"))
+    inner.appendChild(uiLabel(nxt.subtitle, 344, 126, 516, 30, 13, "regular", "0xFFFFFFB3", "left"))
+    ' the Play-now pill, under the text: white 0.14 at
+    ' rest, a white fill with dark content while the card
+    ' holds the popup focus
+    pw = uiTextWidth("Play now", 13, "bold") + 84
+    pillFg = "0xFFFFFFFF"
+    if focused
+        inner.appendChild(uiRound(344, 158, pw, 52, 26, "0xFFFFFFFF"))
+        pillFg = "0x000000FF"
+    else
+        inner.appendChild(uiRound(344, 158, pw, 52, 26, "0xFFFFFF24"))
+    end if
+    inner.appendChild(uiIcon("play_arrow", 364, 166, 36, pillFg))
+    inner.appendChild(uiLabel("Play now", 408, 158, pw - 64, 52, 13, "bold", pillFg, "left"))
     group.appendChild(inner)
     m.upNextGroup.visible = true
 end sub
@@ -3712,19 +3904,34 @@ sub paintBuffering()
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    cardX = 600
-    cardY = 445
-    group.appendChild(uiRound(cardX, cardY, 720, 190, 36, "0x000000C7"))
-    group.appendChild(uiRing(cardX, cardY, 720, 190, 36, 2, "0xFFFFFF24"))
+    ' the overlay's buffering card: a centred column —
+    ' spinner over headline over subtext — on black 0.78,
+    ' radius 36, a white 0.14 ring, 24 dp / 18 dp padding,
+    ' the card hugging its words (measured, uiTextWidth)
+    hw = uiTextWidth(headline, 14.5, "semibold")
+    sw = 0
+    if subText <> "" then sw = uiTextWidth(subText, 12, "regular")
+    contentW = hw
+    if sw > contentW then contentW = sw
+    cardW = contentW + 96
+    cardH = 224
+    if subText <> "" then cardH = 272
+    cardX = 960 - cardW \ 2
+    cardY = 540 - cardH \ 2
+    group.appendChild(uiRound(cardX, cardY, cardW, cardH, 36, "0x000000C7"))
+    group.appendChild(uiRing(cardX, cardY, cardW, cardH, 36, 2, "0xFFFFFF24"))
     if m.bufSpinner = invalid
         sp = CreateObject("roSGNode", "BusySpinner")
         sp.poster.uri = "pkg:/images/spinner.png"
         m.bufSpinner = sp
     end if
-    m.bufSpinner.translation = [cardX + 46, cardY + 61]
+    ' the spinner poster is 96 px at natural size (Android's
+    ' indicator is 34 dp; the port's asset runs larger —
+    ' the card's rhythm is built around the asset)
+    m.bufSpinner.translation = [912, cardY + 36]
     group.appendChild(m.bufSpinner)
-    group.appendChild(uiLabel(headline, cardX + 146, cardY + 52, 530, 40, 14.5, "semibold", "0xFFFFFFFF", "left"))
-    if subText <> "" then group.appendChild(uiLabel(subText, cardX + 146, cardY + 100, 530, 34, 12.5, "regular", "0xFFFFFF99", "left"))
+    group.appendChild(uiLabel(headline, cardX, cardY + 152, cardW, 36, 14.5, "semibold", "0xFFFFFFFF", "center"))
+    if subText <> "" then group.appendChild(uiLabel(subText, cardX, cardY + 208, cardW, 28, 12, "regular", m.theme.text_soft, "center"))
     m.bufferGroup.visible = true
 end sub
 
@@ -3733,11 +3940,11 @@ end sub
 ' — offered exactly when its activation can perform:
 ' a fallback not yet spent, or a converter address.
 function errorPills() as object
-    out = [{ id: "retry", label: "Retry" }]
+    out = [{ id: "retry", label: "Retry", icon: "play_arrow" }]
     if not onConversion() and m.playKind <> "hls" and ((m.fallbackUrl <> "" and not m.fallbackUsed) or m.transcodeUrl <> "")
-        out.Push({ id: "transcode", label: "Transcode" })
+        out.Push({ id: "transcode", label: "Transcode", icon: "speed" })
     end if
-    out.Push({ id: "close", label: "Close" })
+    out.Push({ id: "close", label: "Close", icon: "close" })
     return out
 end function
 
@@ -3748,34 +3955,102 @@ sub showErrorCard(msg as string)
     paintBuffering()
 end sub
 
+' The overlay's error card: a centred column on black
+' 0.86, radius 32, a white 0.16 ring, 20 dp padding —
+' "Playback error" over the message over the CinemaPill
+' row (Retry / Transcode / Close, with their icons). The
+' pills are real focusables; the card's height follows
+' the message's measured wrap.
 sub paintErrorCard()
     group = m.errGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    m.errNodes = []
     ec = m.errorCard
     if ec = invalid
         m.errGroup.visible = false
         return
     end if
+    tw = uiTextWidth(ec.msg, 13, "regular")
+    lines = (tw + 699) \ 700
+    if lines < 1 then lines = 1
+    if lines > 3 then lines = 3
     cardX = 570
-    cardY = 380
-    group.appendChild(uiRound(cardX, cardY, 780, 320, 32, "0x000000DB"))
-    group.appendChild(uiRing(cardX, cardY, 780, 320, 32, 2, "0xFFFFFF24"))
-    group.appendChild(uiLabel("Playback error", cardX + 56, cardY + 44, 668, 44, 16, "bold", "0xFFFFFFFF", "left"))
-    group.appendChild(uiParagraph(ec.msg, cardX + 56, cardY + 102, 668, 13, 17, 3, "regular", m.theme.text_soft))
+    cardH = 216 + lines * 34
+    cardY = (1080 - cardH) \ 2
+    group.appendChild(uiRound(cardX, cardY, 780, cardH, 32, "0x000000DB"))
+    group.appendChild(uiRing(cardX, cardY, 780, cardH, 32, 2, "0xFFFFFF29"))
+    group.appendChild(uiLabel("Playback error", cardX + 40, cardY + 40, 700, 36, 16, "bold", "0xFFFFFFFF", "center"))
+    msg = CreateObject("roSGNode", "Label")
+    msg.font = uiFont(13, "regular")
+    msg.text = ec.msg
+    msg.translation = [cardX + 40, cardY + 96]
+    msg.width = 700
+    msg.height = lines * 34
+    msg.wrap = true
+    msg.maxLines = 3
+    msg.horizAlign = "center"
+    msg.vertAlign = "top"
+    msg.color = m.theme.text_soft
+    group.appendChild(msg)
     pills = errorPills()
     totalW = 0
     for each p in pills
-        if totalW > 0 then totalW = totalW + 16
-        totalW = totalW + btnWidth({ id: p.id, kind: "pill", label: p.label })
+        if totalW > 0 then totalW = totalW + 20
+        totalW = totalW + btnWidth({ id: p.id, kind: "pill", icon: p.icon, label: p.label })
     end for
-    x = cardX + 780 - 56 - totalW
+    x = 960 - totalW \ 2
+    pillY = cardY + cardH - 100
     for i = 0 to pills.Count() - 1
-        drawPill(group, { id: pills[i].id, kind: "pill", label: pills[i].label }, x, cardY + 234, i = ec.idx)
-        x = x + btnWidth({ id: pills[i].id, kind: "pill", label: pills[i].label }) + 16
+        w = btnWidth({ id: pills[i].id, kind: "pill", icon: pills[i].icon, label: pills[i].label })
+        pg = uiGroup(x, pillY)
+        pg.focusable = true
+        group.appendChild(pg)
+        m.errNodes.Push({ node: pg, pill: pills[i], idx: i })
+        x = x + w + 20
     end for
     m.errGroup.visible = true
+    styleErrorPills()
+    focusErrorPill(ec.idx)
+end sub
+
+' the error pills' paint: each pill group repainted with
+' its focus state (drawPill is the CinemaPill)
+sub styleErrorPills()
+    ec = m.errorCard
+    if ec = invalid then return
+    for each e in m.errNodes
+        while e.node.getChildCount() > 0
+            e.node.removeChild(e.node.getChild(0))
+        end while
+        drawPill(e.node, { id: e.pill.id, kind: "pill", icon: e.pill.icon, label: e.pill.label }, 0, 30, e.idx = ec.idx)
+    end for
+end sub
+
+sub focusErrorPill(idx as integer)
+    for each e in m.errNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onErrFocus()
+    fc = m.errGroup.focusedChild
+    if fc = invalid then return
+    ec = m.errorCard
+    if ec = invalid then return
+    for each e in m.errNodes
+        if fc.isSameNode(e.node)
+            if ec.idx <> e.idx
+                ec.idx = e.idx
+                styleErrorPills()
+            end if
+            return
+        end if
+    end for
 end sub
 
 sub activateErrorPill()
@@ -3786,6 +4061,7 @@ sub activateErrorPill()
     id = pills[ec.idx].id
     m.errorCard = invalid
     m.errGroup.visible = false
+    m.top.setFocus(true)
     if id = "retry"
         item = m.cur
         if item <> invalid
@@ -3807,19 +4083,6 @@ sub activateErrorPill()
     end if
 end sub
 
-' A sheet's button row: full-width, radius 28, white
-' 0.08 at rest and a white fill with dark words on
-' focus (the player's focus language).
-sub drawSheetRow(group as object, label as string, y as integer, w as integer, focused as boolean)
-    if focused
-        group.appendChild(uiRound(0, y, w, 56, 28, "0xFFFFFFFF"))
-        group.appendChild(uiLabel(label, 24, y, w - 48, 56, 14, "semibold", "0x14141CFF", "left"))
-    else
-        group.appendChild(uiRound(0, y, w, 56, 28, "0xFFFFFF14"))
-        group.appendChild(uiLabel(label, 24, y, w - 48, 56, 14, "semibold", "0xFFFFFFFF", "left"))
-    end if
-end sub
-
 ' A sheet's card background, painted when the sheet
 ' shows (its colour is the canvas's card).
 sub paintSheetCard(group as object, w as integer, h as integer, radius as integer)
@@ -3830,41 +4093,163 @@ sub paintSheetCard(group as object, w as integer, h as integer, radius as intege
     group.appendChild(uiRing(0, 0, w, h, radius, 2, "0xFFFFFF1F"))
 end sub
 
+' The ask's two ContextMenuRows: radius 24, an icon and
+' a 14.5 sp medium label; the Resume row rests in
+' AccentLight (its Android tint), Start over in white
+' 0.9; the focused row is a white fill with dark content
+' (tvFocusFill).
 sub paintAskButtons()
     group = m.askButtons
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    m.askNodes = []
     ask = m.ask
     if ask = invalid then return
-    labels = [vdResumeLabel(ask.atMs), "Start over"]
-    for i = 0 to labels.Count() - 1
-        drawSheetRow(group, labels[i], i * 68, 430, i = m.askIdx)
+    defs = [
+        { icon: "play_arrow", label: vdResumeLabel(ask.atMs) },
+        { icon: "replay", label: "Start over" }
+    ]
+    for i = 0 to defs.Count() - 1
+        rg = uiGroup(1172, 170 + i * 98)
+        rg.focusable = true
+        bg = uiRound(0, 0, 696, 90, 24, "0xFFFFFF00")
+        rg.appendChild(bg)
+        ic = uiIcon(defs[i].icon, 24, 24, 42, "0xFFFFFFFF")
+        rg.appendChild(ic)
+        lb = uiLabel(defs[i].label, 94, 0, 578, 90, 14.5, "medium", "0xFFFFFFFF", "left")
+        rg.appendChild(lb)
+        group.appendChild(rg)
+        m.askNodes.Push({ node: rg, bg: bg, icon: ic, label: lb, idx: i })
+    end for
+    styleAskRows()
+end sub
+
+sub styleAskRows()
+    for each e in m.askNodes
+        if e.idx = m.askIdx
+            uiTint(e.bg, "0xFFFFFFFF")
+            uiTint(e.icon, "0x0B0D14FF")
+            e.label.color = "0x0B0D14FF"
+        else
+            uiTint(e.bg, "0xFFFFFF00")
+            if e.idx = 0
+                uiTint(e.icon, m.theme.accent_light)
+                e.label.color = m.theme.accent_light
+            else
+                uiTint(e.icon, "0xFFFFFFE6")
+                e.label.color = "0xFFFFFFE6"
+            end if
+        end if
     end for
 end sub
 
+sub focusAskRow(idx as integer)
+    for each e in m.askNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onAskFocus()
+    fc = m.askButtons.focusedChild
+    if fc = invalid then return
+    for each e in m.askNodes
+        if fc.isSameNode(e.node)
+            if m.askIdx <> e.idx
+                m.askIdx = e.idx
+                styleAskRows()
+            end if
+            return
+        end if
+    end for
+end sub
+
+' Still watching (StillWatchingPrompt's TV form): no
+' card — a black 0.72 scrim, the 28 sp question, the
+' "Next: …" line when a next episode is queued, and two
+' TvButtons: Keep watching (the accent at rest, and the
+' focus lands on it) and "I'm done" (white 0.1 with a
+' white 0.35 ring). Focused, a pill is a white fill with
+' an AccentLight ring and dark words. The pills are real
+' focusables.
 sub paintStillButtons()
-    paintSheetCard(m.stillCardBg, 600, 280, 32)
-    group = m.stillButtons
+    group = m.stillContent
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
-    ' Android's words: "Keep watching" / "Done"
-    labels = ["Keep watching", "Done"]
-    totalW = 0
+    m.stillNodes = []
+    group.appendChild(uiLabel("Are you still watching?", 460, 440, 1000, 56, 28, "bold", "0xFFFFFFFF", "center"))
+    btnY = 612
+    nxt = nextVideoItem()
+    if nxt <> invalid and nxt.title <> ""
+        group.appendChild(uiLabel("Next: " + nxt.title, 460, 516, 1000, 34, 16, "regular", "0xFFFFFFB3", "center"))
+        btnY = 646
+    end if
+    labels = ["Keep watching", "I'm done"]
     widths = []
+    totalW = 0
     for each lab in labels
-        w = btnWidth({ id: "still", kind: "pill", label: lab })
+        w = uiTextWidth(lab, 17, "bold") + 104
         widths.Push(w)
         totalW = totalW + w
     end for
-    totalW = totalW + 20
-    ' centred on the card (the group sits at [710, 540];
-    ' the card's centre is 250 in from its left edge)
-    x = 250 - totalW \ 2
+    totalW = totalW + 24
+    x = 960 - totalW \ 2
     for i = 0 to labels.Count() - 1
-        drawPill(group, { id: "still", kind: "pill", label: labels[i] }, x, 28, i = m.stillIdx)
-        x = x + widths[i] + 20
+        pg = uiGroup(x, btnY)
+        pg.focusable = true
+        group.appendChild(pg)
+        m.stillNodes.Push({ node: pg, idx: i, w: widths[i], label: labels[i] })
+        x = x + widths[i] + 24
+    end for
+    styleStillRows()
+    focusStillRow(m.stillIdx)
+end sub
+
+sub styleStillRows()
+    for each e in m.stillNodes
+        while e.node.getChildCount() > 0
+            e.node.removeChild(e.node.getChild(0))
+        end while
+        focused = (e.idx = m.stillIdx)
+        if focused
+            e.node.appendChild(uiRound(0, 0, e.w, 82, 41, "0xFFFFFFFF"))
+            e.node.appendChild(uiRing(0, 0, e.w, 82, 41, 5, m.theme.accent_light))
+            e.node.appendChild(uiLabel(e.label, 0, 0, e.w, 82, 17, "bold", "0x000000FF", "center"))
+        else if e.idx = 0
+            e.node.appendChild(uiRound(0, 0, e.w, 82, 41, m.theme.accent))
+            e.node.appendChild(uiLabel(e.label, 0, 0, e.w, 82, 17, "bold", "0xFFFFFFFF", "center"))
+        else
+            e.node.appendChild(uiRound(0, 0, e.w, 82, 41, "0xFFFFFF1A"))
+            e.node.appendChild(uiRing(0, 0, e.w, 82, 41, 2, "0xFFFFFF59"))
+            e.node.appendChild(uiLabel(e.label, 0, 0, e.w, 82, 17, "bold", "0xFFFFFFFF", "center"))
+        end if
+    end for
+end sub
+
+sub focusStillRow(idx as integer)
+    for each e in m.stillNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onStillFocus()
+    fc = m.stillContent.focusedChild
+    if fc = invalid then return
+    for each e in m.stillNodes
+        if fc.isSameNode(e.node)
+            if m.stillIdx <> e.idx
+                m.stillIdx = e.idx
+                styleStillRows()
+            end if
+            return
+        end if
     end for
 end sub
 
@@ -3922,12 +4307,7 @@ sub openPanel(kind as string)
             exit for
         end if
     end for
-    ' the sheet's rounded background (panel-solid)
-    while m.panelBgNode.getChildCount() > 0
-        m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
-    end while
-    m.panelBgNode.appendChild(uiRound(0, 0, 580, 840, 20, m.theme.panel_solid))
-    m.panelBgNode.appendChild(uiRing(0, 0, 580, 840, 20, 2, "0xFFFFFF14"))
+    paintPanelSheet()
     m.panelGroup.visible = true
     paintPanel()
     ' the versions fetch rides the sheet opening (the
@@ -3949,45 +4329,91 @@ sub closePanel()
     m.panel = ""
     m.panelGroup.visible = false
     m.chapGroup.visible = false
+    m.top.setFocus(true)
     if m.cur <> invalid and m.cur.isVideo then pokeHud()
 end sub
 
+' The sheets' frames (AdaptiveTvSheet for tracks / EQ,
+' the More panel's own box for More): a scrim over the
+' picture, then a full-height panel docked to the right
+' edge — 440 dp wide with its left corners rounded 24 dp
+' and a white 0.14 border for the sheets, 340 dp of Ink
+' with a white 0.06 border for More. The sheet's
+' background runs 48 px past the right edge so its right
+' corners fall offscreen. DIVERGENCE (marked): Android
+' fills the sheet with a two-stop vertical gradient
+' (Surface at 0.97 into #0B0F1A); the port fills it flat
+' at Surface 0.97 — the two stops are 3% apart in value
+' and the port has no two-colour sheet sprite.
+sub paintPanelSheet()
+    while m.panelBgNode.getChildCount() > 0
+        m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
+    end while
+    if m.panel = "more"
+        m.panelScrim.color = "0x00000073"
+        m.panelBgNode.appendChild(uiRect(1240, 0, 680, 1080, "0x0B0D14FF"))
+        m.panelBgNode.appendChild(uiRect(1240, 0, 2, 1080, "0xFFFFFF0F"))
+    else
+        m.panelScrim.color = "0x0000008F"
+        m.panelBgNode.appendChild(uiRound(1040, 0, 928, 1080, 48, "0x121212F7"))
+        m.panelBgNode.appendChild(uiRing(1040, 0, 928, 1080, 48, 2, "0xFFFFFF24"))
+    end if
+end sub
+
+' The sheets' rows. Selection rides on each row's sel
+' flag (the sheets paint it as Android's fill + border —
+' the old bullet prefix in the label string is gone).
+' The tracks sheet's sections run in AudioSubsSheet's
+' order: VIDEO QUALITY, AUDIO TRACKS, SUBTITLES, then
+' the port's VERSIONS.
 sub buildPanelRows()
     rows = []
     if m.panel = "tracks"
-        m.panelTitle.text = "Audio & Subtitles"
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+            ' VIDEO QUALITY (AudioSubsSheet's first
+            ' section): Direct Play, then the server's
+            ' HLS rungs. A quality pick replaces the
+            ' stream — the session machinery is
+            ' startHlsAt / pickQuality.
+            if m.hlsCaps <> invalid and m.hlsCaps.has
+                rows.Push({ kind: "header", label: "VIDEO QUALITY", value: "" })
+                ' the mark is what's actually playing:
+                ' with no session running that is the
+                ' Direct row — unless a conversion is
+                ' playing, which is no row's pick
+                rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and not onConversion()) })
+                for each q in m.hlsCaps.qualities
+                    rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.hls <> invalid and m.hls.quality = q.id) })
+                end for
+                if m.tcBurn >= 0
+                    rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
+                end if
+            end if
+        end if
         if onConversion() and m.serverTracksLoaded
             ' a conversion's sheet: the FILE's tracks from
             ' the server, rows carrying the server indices
             ' the picks reload with (&audio= / &burn=).
             ' A subtitle that can't be burned (a text sub,
-            ' a sidecar) lists as a dimmed note row — it
-            ' can't be drawn on a conversion at all.
-            rows.Push({ kind: "header", label: "Audio", value: "" })
-            sel = "  "
-            if m.tcAudio = -1 then sel = "• "
-            rows.Push({ kind: "audio", idx: -1, label: sel + "Default audio stream", value: "" })
+            ' a sidecar) lists as a dimmed row — it can't
+            ' be drawn on a conversion at all.
+            rows.Push({ kind: "header", label: "AUDIO TRACKS", value: "" })
+            rows.Push({ kind: "audio", idx: -1, label: "Default audio stream", value: "", sel: (m.tcAudio = -1) })
             for i = 0 to m.serverAudio.Count() - 1
                 t = m.serverAudio[i]
-                sel = "  "
-                if m.tcAudio = t.index then sel = "• "
-                rows.Push({ kind: "audio", idx: t.index, label: sel + t.label, value: t.detail })
+                rows.Push({ kind: "audio", idx: t.index, label: t.label, value: t.detail, sel: (m.tcAudio = t.index) })
             end for
-            rows.Push({ kind: "header", label: "Subtitles", value: "" })
-            sel = "  "
-            if m.tcBurn = -1 then sel = "• "
-            rows.Push({ kind: "sub", idx: -1, label: sel + "Off", value: "" })
+            rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
+            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.tcBurn = -1) })
             for i = 0 to m.serverSubs.Count() - 1
                 t = m.serverSubs[i]
                 if t.burn >= 0
-                    sel = "  "
-                    if m.tcBurn = t.burn then sel = "• "
-                    rows.Push({ kind: "sub", idx: t.burn, label: sel + t.label, value: t.detail })
+                    rows.Push({ kind: "sub", idx: t.burn, label: t.label, value: t.detail, sel: (m.tcBurn = t.burn) })
                 else
                     dv = t.detail
                     if dv <> "" then dv = dv + " · Not burnable"
                     if dv = "" then dv = "Not burnable"
-                    rows.Push({ kind: "suboff", idx: -1, label: "  " + t.label, value: dv })
+                    rows.Push({ kind: "suboff", idx: -1, label: t.label, value: dv, sel: false })
                 end if
             end for
         else
@@ -3997,101 +4423,68 @@ sub buildPanelRows()
                 ' and the sheet says so
                 rows.Push({ kind: "note", label: "This stream's own tracks — the server's list didn't load.", value: "" })
             end if
-            rows.Push({ kind: "header", label: "Audio", value: "" })
-            sel = "  "
-            if m.audioSel = invalid or m.audioSel = -1 then sel = "• "
-            rows.Push({ kind: "audio", idx: -1, label: sel + "Default audio stream", value: "" })
+            rows.Push({ kind: "header", label: "AUDIO TRACKS", value: "" })
+            rows.Push({ kind: "audio", idx: -1, label: "Default audio stream", value: "", sel: (m.audioSel = invalid or m.audioSel = -1) })
             for i = 0 to m.audioTracks.Count() - 1
-                sel = "  "
-                if m.audioSel <> invalid and m.audioSel = i then sel = "• "
-                rows.Push({ kind: "audio", idx: i, label: sel + trackLabel(m.audioTracks[i], i), value: "" })
+                rows.Push({ kind: "audio", idx: i, label: trackLabel(m.audioTracks[i], i), value: "", sel: (m.audioSel <> invalid and m.audioSel = i) })
             end for
-            rows.Push({ kind: "header", label: "Subtitles", value: "" })
-            sel = "  "
-            if m.subSel = invalid or m.subSel = -1 then sel = "• "
-            rows.Push({ kind: "sub", idx: -1, label: sel + "Off", value: "" })
+            rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
+            rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.subSel = invalid or m.subSel = -1) })
             for i = 0 to m.subTracks.Count() - 1
-                sel = "  "
-                if m.subSel <> invalid and m.subSel = i then sel = "• "
-                rows.Push({ kind: "sub", idx: i, label: sel + trackLabel(m.subTracks[i], i), value: "" })
+                rows.Push({ kind: "sub", idx: i, label: trackLabel(m.subTracks[i], i), value: "", sel: (m.subSel <> invalid and m.subSel = i) })
             end for
         end if
         if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
-            ' VIDEO QUALITY (AudioSubsSheet's section):
-            ' Direct Play, then the server's HLS rungs.
-            ' A quality pick replaces the stream — the
-            ' session machinery is startHlsAt / pickQuality.
-            if m.hlsCaps <> invalid and m.hlsCaps.has
-                rows.Push({ kind: "header", label: "Video quality", value: "" })
-                sel = "  "
-                ' the bullet marks what's actually
-                ' playing: with no session running that
-                ' is the Direct row — unless a conversion
-                ' is playing, which is no row's pick
-                if m.hls = invalid and not onConversion() then sel = "• "
-                rows.Push({ kind: "quality", qid: "direct", label: sel + "Direct Play (Original)", value: "" })
-                for each q in m.hlsCaps.qualities
-                    sel = "  "
-                    if m.hls <> invalid and m.hls.quality = q.id then sel = "• "
-                    rows.Push({ kind: "quality", qid: q.id, label: sel + pbHlsQualityLabel(q), value: "" })
-                end for
-                if m.tcBurn >= 0
-                    rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
-                end if
-            end if
             ' VERSIONS: the item's copies, fetched when the
             ' sheet opens; a pick replays the item from
             ' that copy at the position reached
             if m.versionsLoaded and m.versions.Count() > 1
-                rows.Push({ kind: "header", label: "Versions", value: "" })
+                rows.Push({ kind: "header", label: "VERSIONS", value: "" })
                 for each v in m.versions
-                    sel = "  "
-                    if v.fileId = m.selVersionFileId then sel = "• "
-                    rows.Push({ kind: "version", fileId: v.fileId, label: sel + v.headline, value: v.detail })
+                    rows.Push({ kind: "version", fileId: v.fileId, label: v.headline, value: v.detail, sel: (v.fileId = m.selVersionFileId) })
                 end for
             end if
         end if
     else if m.panel = "more"
-        m.panelTitle.text = "More"
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
-        rows.Push({ kind: "more-eq", label: "Equalizer", value: pbEqLabel(m.eqPrefs) })
-        rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel() })
-        rows.Push({ kind: "more-startover", label: "Play from the start", value: "" })
-        rows.Push({ kind: "more-stop", label: "Stop playing", value: "" })
+        rows.Push({ kind: "more-eq", label: "Equalizer", value: pbEqLabel(m.eqPrefs), icon: "equalizer", sel: false })
+        rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
+        rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
+        rows.Push({ kind: "more-stop", label: "Stop playing", value: "", icon: "stop", sel: false })
     else if m.panel = "eq"
-        m.panelTitle.text = "Equalizer"
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
         onOff = "Off"
         if m.eqPrefs.eq_enabled then onOff = "On"
-        rows.Push({ kind: "eqtoggle", label: "Equalizer", value: onOff })
-        rows.Push({ kind: "header", label: "Preset", value: "" })
+        rows.Push({ kind: "eqtoggle", label: "Equalizer", value: onOff, sel: false })
         for each p in pbEqPresets()
-            sel = "  "
-            if m.eqPrefs.eq_enabled and m.eqPrefs.eq_preset = p.key then sel = "• "
-            rows.Push({ kind: "eqpreset", key: p.key, label: sel + p.label, value: "" })
+            rows.Push({ kind: "eqpreset", key: p.key, label: p.label, value: "", sel: (m.eqPrefs.eq_enabled and m.eqPrefs.eq_preset = p.key) })
         end for
-        customSel = "  "
-        if m.eqPrefs.eq_enabled and m.eqPrefs.eq_preset = "custom" then customSel = "• "
-        rows.Push({ kind: "eqpreset", key: "custom", label: customSel + "Custom", value: "" })
-        rows.Push({ kind: "header", label: "Bands", value: "" })
+        rows.Push({ kind: "eqpreset", key: "custom", label: "Custom", value: "", sel: (m.eqPrefs.eq_enabled and m.eqPrefs.eq_preset = "custom") })
         gains = pbEqGainsFor(m.eqPrefs.eq_preset, m.eqPrefs.eq_custom)
         labels = pbEqBandLabels()
         for i = 0 to labels.Count() - 1
-            rows.Push({ kind: "eqband", band: i, label: labels[i] + " Hz", value: psGainText(gains[i]) })
+            rows.Push({ kind: "eqband", band: i, label: labels[i] + " Hz", value: psGainText(gains[i]), sel: false })
         end for
+        ' Android's reset: an AccentLight text button,
+        ' only while the curve is a custom one
+        if m.eqPrefs.eq_preset = "custom"
+            rows.Push({ kind: "eqreset", label: "Reset to flat", value: "", sel: false })
+        end if
     end if
     m.panelRowsData = rows
 end sub
 
+' the EQ value's words, Android's format: a plus on a
+' positive gain, no fraction on a whole one ("+3 dB",
+' "3.5 dB", "-3 dB", "0 dB")
 function psGainText(v as float) as string
-    sign = ""
+    if v = 0 then return "0 dB"
+    sign = "-"
+    if v > 0 then sign = "+"
     av = v
-    if v < 0
-        sign = "-"
-        av = -v
-    end if
+    if av < 0 then av = -av
     if av = int(av)
-        return sign + iplIntStr(int(av)) + ".0 dB"
+        return sign + iplIntStr(int(av)) + " dB"
     end if
     return sign + iplIntStr(int(av)) + ".5 dB"
 end function
@@ -4129,19 +4522,88 @@ sub applySleepChoice()
     paintAudioMeta()
 end sub
 
-function panelRowHeight(r as object) as integer
-    if r.kind = "header" then return 44
-    if r.kind = "note" then return 58
-    if r.kind = "version" then return 80
-    return 64
+' The sheets' layout metrics: the content column inside
+' the sheet's own padding (the tracks / EQ sheets pad
+' 8 dp + 20 dp, More pads 18 dp), where the rows start
+' under the fixed head, and the bottom the rows may
+' reach (28 dp off the foot).
+function panelMetrics() as object
+    if m.panel = "more"
+        return { x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
+    end if
+    if m.panel = "eq"
+        return { x: 1096, w: 768, top: 148, bottom: 1024, gap: 24 }
+    end if
+    return { x: 1096, w: 768, top: 108, bottom: 1024, gap: 24 }
 end function
 
-' The sheet's rows (AudioSubsSheet's dressing): rows on
-' a 10 dp radius; the focused row is accent-tinted
-' (0.18 fill, 0.55 ring) with white text — never a solid
-' accent fill; the current pick keeps a lighter tint
-' (0.10) and AccentLight words. The list windows so the
-' focused row is always on the sheet.
+function panelItemHeight(r as object) as integer
+    if r.kind = "header" then return 38
+    if r.kind = "note" then return 58
+    if r.kind = "eqpreset" then return 48
+    if r.kind = "eqreset" then return 56
+    if r.kind = "more-eq" or r.kind = "more-sleep" or r.kind = "more-startover" or r.kind = "more-stop"
+        if r.value <> "" then return 96
+        return 80
+    end if
+    return 72
+end function
+
+' Lay the rows out: every row gets its rect (x / y / w /
+' h, sheet coordinates). The EQ presets flow as chips
+' (SmartChip: text-hugging pills, 7 dp apart, wrapping);
+' the EQ toggle's rect is its switch slot in the head.
+sub panelLayout()
+    met = panelMetrics()
+    rows = m.panelRowsData
+    y = met.top
+    chipX = -1
+    chipRowY = 0
+    for i = 0 to rows.Count() - 1
+        r = rows[i]
+        if r.kind = "eqtoggle"
+            r.x = met.x + met.w - 104
+            r.y = 40
+            r.w = 104
+            r.h = 64
+        else if r.kind = "eqpreset"
+            weight = "medium"
+            if r.sel then weight = "bold"
+            cw = uiTextWidth(r.label, 12.5, weight) + 52
+            if chipX < 0
+                chipX = met.x
+                chipRowY = y
+            end if
+            if chipX + cw > met.x + met.w and chipX > met.x
+                chipRowY = chipRowY + 62
+                chipX = met.x
+            end if
+            r.x = chipX
+            r.y = chipRowY
+            r.w = cw
+            r.h = 48
+            chipX = chipX + cw + 14
+            y = chipRowY + 48
+        else
+            if chipX >= 0
+                chipX = -1
+                y = y + met.gap
+            end if
+            r.x = met.x
+            r.y = y
+            r.w = met.w
+            r.h = panelItemHeight(r)
+            y = y + r.h + met.gap
+        end if
+    end for
+end sub
+
+' The sheets' paint: the fixed head (title block, the
+' EQ's switch, More's item line), then the rows in a
+' window that scrolls to keep the focused row in view.
+' Every selectable row is a real focusable node (the
+' gate / profile-sheet pattern); a style pass paints
+' focus + selection from the tracked index.
 sub paintPanel()
     if m.panel = "chapters"
         paintChapters()
@@ -4151,114 +4613,408 @@ sub paintPanel()
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    m.panelNodes = []
     rows = m.panelRowsData
-    avail = 690
-    heights = []
+    if rows.Count() = 0
+        ' no rows to hold focus: hand it back to the
+        ' component rather than the cleared row nodes
+        m.top.setFocus(true)
+        return
+    end if
+    panelLayout()
+    met = panelMetrics()
+    paintPanelHead(group)
+    ' the scroll: keep the focused row fully in view
+    contentBottom = 0
     for each r in rows
-        heights.Push(panelRowHeight(r))
+        if r.y + r.h > contentBottom then contentBottom = r.y + r.h
     end for
-    scroll = m.panelScroll
-    if m.panelIdx < scroll then scroll = m.panelIdx
-    guard = 0
-    while guard < rows.Count()
-        hsum = 0
-        for i = scroll to m.panelIdx
-            if i >= 0 and i < heights.Count() then hsum = hsum + heights[i]
-        end for
-        if hsum <= avail or scroll >= m.panelIdx then exit while
-        scroll = scroll + 1
-        guard = guard + 1
-    end while
-    m.panelScroll = scroll
-    y = 0
-    for i = scroll to rows.Count() - 1
-        if i > scroll and y + heights[i] > avail then exit for
+    scrollY = m.panelScroll
+    if contentBottom - scrollY < met.bottom then scrollY = contentBottom - met.bottom
+    if scrollY < 0 then scrollY = 0
+    if m.panelIdx >= 0 and m.panelIdx < rows.Count()
+        fr = rows[m.panelIdx]
+        if fr.y - scrollY < met.top then scrollY = fr.y - met.top
+        if fr.y + fr.h - scrollY > met.bottom then scrollY = fr.y + fr.h - met.bottom
+        if scrollY < 0 then scrollY = 0
+    end if
+    m.panelScroll = scrollY
+    for i = 0 to rows.Count() - 1
         r = rows[i]
-        h = heights[i]
-        if r.kind = "header"
-            group.appendChild(uiLabel(ucase(r.label), 0, y + 10, 500, 26, 11, "bold", "0xFFFFFF8F", "left"))
-        else if r.kind = "note"
-            group.appendChild(uiParagraph(r.label, 0, y + 8, 500, 12, 15, 2, "regular", "0xFFFFFF8F"))
+        ry = r.y - scrollY
+        if r.kind = "eqtoggle"
+            paintPanelRow(group, r, i, r.x, r.y)
+        else if ry >= met.top and ry + r.h <= met.bottom
+            paintPanelRow(group, r, i, r.x, ry)
+        end if
+    end for
+    stylePanelNodes()
+    focusPanelRow(m.panelIdx)
+end sub
+
+' The sheets' fixed heads: the tracks sheet's title,
+' the EQ's title + its line + (through its row) the
+' switch, More's title + the item's name.
+sub paintPanelHead(group as object)
+    if m.panel = "tracks"
+        group.appendChild(uiLabel("Audio & Subtitles", 1096, 44, 768, 40, 18, "bold", "0xFFFFFFFF", "left"))
+    else if m.panel = "eq"
+        group.appendChild(uiLabel("Equalizer", 1096, 44, 560, 44, 20, "bold", "0xFFFFFFFF", "left"))
+        group.appendChild(uiLabel("Shapes every song on this device, crossfades included.", 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left"))
+    else if m.panel = "more"
+        group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
+        if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
+    end if
+end sub
+
+' One row's nodes. Selectable kinds get a focusable
+' group registered in m.panelNodes with the parts the
+' style pass recolours; headers / notes / the dimmed
+' unburnable rows paint straight into the sheet.
+sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y as integer)
+    kind = r.kind
+    if kind = "header"
+        group.appendChild(uiLabel(r.label, x, y + 8, r.w, 22, 11, "bold", m.theme.text_secondary, "left"))
+        return
+    end if
+    if kind = "note"
+        group.appendChild(uiParagraph(r.label, x, y + 4, r.w, 12.5, 16, 2, "regular", m.theme.text_secondary))
+        return
+    end if
+    if kind = "suboff"
+        group.appendChild(uiRound(x, y, r.w, r.h, 20, "0xFFFFFF0A"))
+        group.appendChild(uiLabel(r.label, x + 28, y, r.w - 56, r.h, 14, "medium", "0xFFFFFF8F", "left"))
+        if r.value <> "" then group.appendChild(uiLabel(r.value, x + r.w - 328, y, 300, r.h, 11, "regular", "0xFFFFFF8F", "right"))
+        return
+    end if
+    rg = uiGroup(x, y)
+    rg.focusable = true
+    parts = {}
+    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version"
+        ' TrackOptionRow: radius 20, 14 dp / 11 dp padding,
+        ' the label, the detail right-aligned at 11 sp
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF14")
+        rg.appendChild(parts.ring)
+        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14, "medium", m.theme.text_soft, "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+        if r.value <> ""
+            parts.detail = uiLabel(r.value, r.w - 328, 0, 300, r.h, 11, "regular", m.theme.text_secondary, "right")
+            rg.appendChild(parts.detail)
+        end if
+    else if kind = "more-eq" or kind = "more-sleep" or kind = "more-startover" or kind = "more-stop"
+        ' MoreRow: radius 24, 12 dp / 10 dp padding, a
+        ' 20 dp icon, the label, its detail under it
+        parts.bg = uiRound(0, 0, r.w, r.h, 24, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = invalid
+        parts.icon = uiIcon(r.icon, 24, (r.h - 40) \ 2, 40, "0xFFFFFFE6")
+        rg.appendChild(parts.icon)
+        if r.value <> ""
+            parts.label = uiLabel(r.label, 88, 20, r.w - 112, 30, 14.5, "semibold", "0xFFFFFFFF", "left")
+            rg.appendChild(parts.label)
+            parts.detail = uiLabel(r.value, 88, 52, r.w - 112, 26, 12, "regular", "0xFFFFFF8C", "left")
+            rg.appendChild(parts.detail)
         else
-            selected = (left(r.label, 2) = "• ")
-            focused = (i = m.panelIdx)
+            parts.label = uiLabel(r.label, 88, 0, r.w - 112, r.h, 14.5, "semibold", "0xFFFFFFFF", "left")
+            rg.appendChild(parts.label)
+            parts.detail = invalid
+        end if
+    else if kind = "eqpreset"
+        ' SmartChip: a text-hugging pill, 13 dp / 7 dp
+        ' padding, 12.5 sp
+        parts.bg = uiRound(0, 0, r.w, r.h, 24, "0xFFFFFF0D")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 24, 2, "0xFFFFFF14")
+        rg.appendChild(parts.ring)
+        parts.label = uiLabel(r.label, 0, 0, r.w, r.h, 12.5, "medium", m.theme.text_soft, "center")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+    else if kind = "eqband"
+        ' a band row: the "N Hz" label at a fixed 62 dp,
+        ' the slider, the value at a fixed 56 dp. The
+        ' slider's track is white 0.16; its thumb sits at
+        ' the gain (the port steps ±1 dB on left / right —
+        ' eqBandAdjust, a standing divergence from
+        ' Android's continuous drag).
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 3, "0xFFFFFFE0")
+        parts.ring.visible = false
+        rg.appendChild(parts.ring)
+        parts.label = uiLabel(r.label, 28, 0, 124, r.h, 12, "regular", m.theme.text_soft, "left")
+        rg.appendChild(parts.label)
+        gains = pbEqGainsFor(m.eqPrefs.eq_preset, m.eqPrefs.eq_custom)
+        gv = gains[r.band]
+        frac = (gv + 12.0) / 24.0
+        if frac < 0.0 then frac = 0.0
+        if frac > 1.0 then frac = 1.0
+        trackX = 164
+        trackW = r.w - 164 - 132
+        rg.appendChild(uiRound(trackX, (r.h - 8) \ 2, trackW, 8, 4, "0xFFFFFF29"))
+        thumbCx = trackX + int(frac * trackW)
+        thumbCol = "0xFFFFFFFF"
+        if m.eqPrefs.eq_enabled then thumbCol = m.theme.accent_light
+        parts.thumb = uiRound(thumbCx - 14, (r.h - 28) \ 2, 28, 28, 14, thumbCol)
+        rg.appendChild(parts.thumb)
+        valCol = m.theme.text_secondary
+        if m.eqPrefs.eq_enabled then valCol = "0xFFFFFFFF"
+        parts.detail = uiLabel(r.value, r.w - 124, 0, 112, r.h, 12, "regular", valCol, "right")
+        rg.appendChild(parts.detail)
+    else if kind = "eqtoggle"
+        ' the header switch: a 52 dp track, the thumb at
+        ' the state's end
+        parts.bg = uiRound(0, 8, 104, 48, 24, "0xFFFFFF29")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(-4, 4, 112, 56, 28, 5, "0xFFFFFFFF")
+        parts.ring.visible = false
+        rg.appendChild(parts.ring)
+        thumbX = 8
+        if m.eqPrefs.eq_enabled then thumbX = 60
+        parts.thumb = uiRound(thumbX, 14, 36, 36, 18, "0xFFFFFFFF")
+        rg.appendChild(parts.thumb)
+        parts.label = invalid
+        parts.detail = invalid
+    else if kind = "eqreset"
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = invalid
+        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14, "medium", m.theme.accent_light, "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+    end if
+    group.appendChild(rg)
+    m.panelNodes.Push({ node: rg, row: r, idx: idx, parts: parts })
+end sub
+
+' The sheets' style pass. Focus is Android's TV look:
+' option rows and More rows fill white with dark content
+' (tvFocusFill); a selected row at rest keeps the
+' accent 0.18 fill + 0.55 border with white bold words;
+' an unselected row rests at white 0.04 with the Line
+' border. Chips follow SmartChip; a focused band row
+' takes the focus wash (DIVERGENCE, marked: Android's
+' slider focus rides the thumb — the port rings the row
+' so the adjustable band reads at a distance).
+sub stylePanelNodes()
+    for each e in m.panelNodes
+        focused = (e.idx = m.panelIdx)
+        r = e.row
+        p = e.parts
+        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version"
             if focused
-                group.appendChild(uiRound(-20, y + 4, 540, h - 8, 20, thAlpha(m.theme.accent, "2E")))
-                group.appendChild(uiRing(-20, y + 4, 540, h - 8, 20, 2, thAlpha(m.theme.accent, "8C")))
-            else if selected
-                group.appendChild(uiRound(-20, y + 4, 540, h - 8, 20, thAlpha(m.theme.accent, "1A")))
-            end if
-            fg = "0xFFFFFFFF"
-            if r.kind = "suboff" then fg = "0xFFFFFF8F"
-            if selected and not focused then fg = m.theme.accent_light
-            weight = "medium"
-            if focused or selected then weight = "semibold"
-            if r.kind = "version"
-                group.appendChild(uiLabel(r.label, 0, y + 10, 500, 32, 14, weight, fg, "left"))
-                subCol = "0xFFFFFF8F"
-                if selected and not focused then subCol = m.theme.accent_light
-                group.appendChild(uiLabel(r.value, 0, y + 46, 500, 26, 12, "regular", subCol, "left"))
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.ring.visible = false
+                p.label.color = "0x0B0D14FF"
+                if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
+            else if r.sel
+                uiTint(p.bg, thAlpha(m.theme.accent, "2E"))
+                p.ring.visible = true
+                uiTint(p.ring, thAlpha(m.theme.accent, "8C"))
+                p.label.color = "0xFFFFFFFF"
+                if p.detail <> invalid then p.detail.color = m.theme.text_secondary
             else
-                group.appendChild(uiLabel(r.label, 0, y, 320, h, 14, weight, fg, "left"))
-                if r.value <> ""
-                    vCol = "0xFFFFFF8F"
-                    if focused then vCol = "0xFFFFFFFF"
-                    group.appendChild(uiLabel(r.value, 300, y, 200, h, 13, "regular", vCol, "right"))
-                end if
+                uiTint(p.bg, "0xFFFFFF0A")
+                p.ring.visible = true
+                uiTint(p.ring, "0xFFFFFF14")
+                p.label.color = m.theme.text_soft
+                if p.detail <> invalid then p.detail.color = m.theme.text_secondary
+            end if
+            ' the label's weight follows the state (a fresh
+            ' font, the way uiLabel builds them)
+            wt = "medium"
+            if focused or r.sel then wt = "bold"
+            p.label.font = uiFont(14, wt)
+        else if r.kind = "more-eq" or r.kind = "more-sleep" or r.kind = "more-startover" or r.kind = "more-stop"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                uiTint(p.icon, "0x0B0D14FF")
+                p.label.color = "0x0B0D14FF"
+                if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, "0xFFFFFF00")
+                uiTint(p.icon, "0xFFFFFFE6")
+                p.label.color = "0xFFFFFFFF"
+                if p.detail <> invalid then p.detail.color = "0xFFFFFF8C"
+            end if
+        else if r.kind = "eqpreset"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.ring.visible = false
+                p.label.color = "0x0B0D14FF"
+                p.label.font = uiFont(12.5, "bold")
+            else if r.sel
+                uiTint(p.bg, thAlpha(m.theme.accent, "38"))
+                p.ring.visible = true
+                uiTint(p.ring, thAlpha(m.theme.accent, "A6"))
+                p.label.color = "0xFFFFFFFF"
+                p.label.font = uiFont(12.5, "bold")
+            else
+                uiTint(p.bg, "0xFFFFFF0D")
+                p.ring.visible = true
+                uiTint(p.ring, "0xFFFFFF14")
+                p.label.color = m.theme.text_soft
+                p.label.font = uiFont(12.5, "medium")
+            end if
+        else if r.kind = "eqband"
+            if focused
+                uiTint(p.bg, "0xFFFFFF1A")
+                p.ring.visible = true
+            else
+                uiTint(p.bg, "0xFFFFFF00")
+                p.ring.visible = false
+            end if
+        else if r.kind = "eqtoggle"
+            if m.eqPrefs <> invalid and m.eqPrefs.eq_enabled
+                uiTint(p.bg, m.theme.accent)
+                p.thumb.translation = [60, 14]
+            else
+                uiTint(p.bg, "0xFFFFFF29")
+                p.thumb.translation = [8, 14]
+            end if
+            p.ring.visible = focused
+        else if r.kind = "eqreset"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, "0xFFFFFF00")
+                p.label.color = m.theme.accent_light
             end if
         end if
-        y = y + h
+    end for
+end sub
+
+sub focusPanelRow(idx as integer)
+    for each e in m.panelNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onPanelFocus()
+    fc = m.panelRows.focusedChild
+    if fc = invalid then return
+    if m.panel = "" or m.panel = "chapters" then return
+    for each e in m.panelNodes
+        if fc.isSameNode(e.node)
+            if m.panelIdx <> e.idx
+                m.panelIdx = e.idx
+                stylePanelNodes()
+            end if
+            return
+        end if
     end for
 end sub
 
 ' ------------------------------------------------------------ chapters sheet
 '
-' The overlay's chapter sheet: a bottom sheet on
-' panel-solid, cards 224 dp wide with the 16:9 thumb,
-' the start-time chip at its bottom left, the playing
-' chapter ringed in the accent, the focused card ringed
-' white. A press seeks and dismisses.
+' The overlay's chapter sheet (ChaptersUi's ChaptersSheet):
+' a bottom sheet on panel-solid, "Chapters" at 20 sp,
+' cards 260 dp wide — the 16:9 thumb on a 12 dp radius,
+' the start-time chip at its bottom left (black 0.66,
+' 11 sp bold), the "N. Title" line under it (AccentLight
+' + bold on the playing chapter, white semibold else).
+' The playing card rings in the accent (2 dp), the
+' focused card in white (3 dp). The cards are real
+' focusables. A press seeks and dismisses.
 
 sub paintChapters()
     group = m.chapGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
+    m.chapNodes = []
     if m.chapters.Count() = 0
         m.chapGroup.visible = false
         return
     end if
-    group.appendChild(uiRound(0, 716, 1920, 364, 20, m.theme.panel_solid))
-    group.appendChild(uiLabel("Chapters", 80, 736, 400, 36, 16, "bold", "0xFFFFFFFF", "left"))
+    group.appendChild(uiRound(0, 598, 1920, 530, 56, m.theme.panel_solid))
+    group.appendChild(uiLabel("Chapters", 80, 626, 400, 44, 20, "bold", "0xFFFFFFFF", "left"))
     curIdx = pbChapterIndexAt(m.chapters, m.posMs)
     first = m.chapIdx - 2
     if first < 0 then first = 0
-    maxFirst = m.chapters.Count() - 4
+    maxFirst = m.chapters.Count() - 3
     if maxFirst < 0 then maxFirst = 0
     if first > maxFirst then first = maxFirst
     for i = first to m.chapters.Count() - 1
-        cx = 80 + (i - first) * 472
-        if cx + 448 > 1840 then exit for
+        cx = 80 + (i - first) * 548
+        if cx >= 1920 then exit for
         c = m.chapters[i]
-        focused = (i = m.chapIdx)
-        current = (i = curIdx)
+        card = uiGroup(cx, 694)
+        card.focusable = true
         if c.thumb <> ""
-            art = uiArt(c.thumb, cx, 788, 448, 252, 22, m.theme.card)
-            group.appendChild(art.group)
+            art = uiArt(c.thumb, 0, 0, 520, 292, 24, m.theme.card)
+            card.appendChild(art.group)
         else
-            group.appendChild(uiRound(cx, 788, 448, 252, 22, m.theme.card))
-            group.appendChild(uiIcon("movie", cx + 184, 874, 80, "0xFFFFFF59"))
+            card.appendChild(uiRound(0, 0, 520, 292, 24, m.theme.card))
+            card.appendChild(uiIcon("movie", 220, 106, 80, "0xFFFFFF59"))
         end if
         t = vdClock(c.startMs)
         tw = uiTextWidth(t, 11, "bold") + 24
-        group.appendChild(uiRound(cx + 16, 988, tw, 36, 12, "0x000000A8"))
-        group.appendChild(uiLabel(t, cx + 16, 988, tw, 36, 11, "bold", "0xFFFFFFFF", "center"))
-        if current then group.appendChild(uiRing(cx, 788, 448, 252, 22, 4, m.theme.accent))
-        if focused then group.appendChild(uiRing(cx - 3, 785, 454, 258, 22, 6, "0xFFFFFFFF"))
-        col = "0xFFFFFFBF"
-        if current then col = m.theme.accent_light
-        if focused then col = "0xFFFFFFFF"
-        group.appendChild(uiLabel(c.title, cx, 1046, 448, 30, 13, "semibold", col, "left"))
+        card.appendChild(uiRound(12, 248, tw, 32, 12, "0x000000A8"))
+        card.appendChild(uiLabel(t, 12, 248, tw, 32, 11, "bold", "0xFFFFFFFF", "center"))
+        ' two rings: the playing chapter's 2 dp accent and
+        ' the focused card's 3 dp white (the focus wins)
+        ringCur = uiRing(-2, -2, 524, 296, 24, 4, m.theme.accent)
+        ringCur.visible = (i = curIdx and i <> m.chapIdx)
+        card.appendChild(ringCur)
+        ringFoc = uiRing(-3, -3, 526, 298, 24, 6, "0xFFFFFFFF")
+        ringFoc.visible = (i = m.chapIdx)
+        card.appendChild(ringFoc)
+        col = "0xFFFFFFFF"
+        wt = "semibold"
+        if i = curIdx
+            col = m.theme.accent_light
+            wt = "bold"
+        end if
+        titleLbl = uiLabel(iplIntStr(i + 1) + ". " + c.title, 0, 304, 520, 26, 12.5, wt, col, "left")
+        card.appendChild(titleLbl)
+        group.appendChild(card)
+        m.chapNodes.Push({ node: card, ringFoc: ringFoc, ringCur: ringCur, label: titleLbl, idx: i })
+    end for
+    focusChapCard(m.chapIdx)
+end sub
+
+sub styleChapCards()
+    curIdx = pbChapterIndexAt(m.chapters, m.posMs)
+    for each e in m.chapNodes
+        e.ringFoc.visible = (e.idx = m.chapIdx)
+        e.ringCur.visible = (e.idx = curIdx and e.idx <> m.chapIdx)
+        if e.idx = curIdx
+            e.label.color = m.theme.accent_light
+            e.label.font = uiFont(12.5, "bold")
+        else
+            e.label.color = "0xFFFFFFFF"
+            e.label.font = uiFont(12.5, "semibold")
+        end if
+    end for
+end sub
+
+sub focusChapCard(idx as integer)
+    for each e in m.chapNodes
+        if e.idx = idx
+            e.node.setFocus(true)
+            exit for
+        end if
+    end for
+end sub
+
+sub onChapFocus()
+    fc = m.chapGroup.focusedChild
+    if fc = invalid then return
+    for each e in m.chapNodes
+        if fc.isSameNode(e.node)
+            if m.chapIdx <> e.idx
+                m.chapIdx = e.idx
+                styleChapCards()
+            end if
+            return
+        end if
     end for
 end sub
 
@@ -4356,6 +5112,17 @@ sub panelActivate()
         dpSave(m.eqPrefs)
         buildPanelRows()
         paintPanel()
+    else if r.kind = "eqreset"
+        ' Android's Reset to flat: the custom curve back
+        ' to all-zero gains, saved the same way
+        gains = pbEqGainsFor(m.eqPrefs.eq_preset, m.eqPrefs.eq_custom)
+        for i = 0 to gains.Count() - 1
+            gains[i] = 0.0
+        end for
+        m.eqPrefs.eq_custom = pbEqFormatCustom(gains)
+        dpSave(m.eqPrefs)
+        buildPanelRows()
+        paintPanel()
     end if
 end sub
 
@@ -4427,12 +5194,14 @@ function errorKey(key as string) as boolean
     if key = "left"
         if ec.idx > 0
             ec.idx = ec.idx - 1
-            paintErrorCard()
+            styleErrorPills()
+            focusErrorPill(ec.idx)
         end if
     else if key = "right"
         if ec.idx < pills.Count() - 1
             ec.idx = ec.idx + 1
-            paintErrorCard()
+            styleErrorPills()
+            focusErrorPill(ec.idx)
         end if
     else if key = "OK"
         activateErrorPill()
@@ -4451,7 +5220,8 @@ function askKey(key as string) as boolean
     end if
     if key = "up" or key = "down"
         m.askIdx = 1 - m.askIdx
-        paintAskButtons()
+        styleAskRows()
+        focusAskRow(m.askIdx)
         return true
     end if
     if key = "OK"
@@ -4464,7 +5234,8 @@ end function
 function stillKey(key as string) as boolean
     if key = "left" or key = "right"
         m.stillIdx = 1 - m.stillIdx
-        paintStillButtons()
+        styleStillRows()
+        focusStillRow(m.stillIdx)
         return true
     end if
     if key = "OK"
@@ -4475,6 +5246,7 @@ function stillKey(key as string) as boolean
             ' answers itself in 10 s
             m.stillWatching = false
             m.stillGroup.visible = false
+            m.top.setFocus(true)
             playNextVideo(false, true)
         else
             m.stillWatching = false

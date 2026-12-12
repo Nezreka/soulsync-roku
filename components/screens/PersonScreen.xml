@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- PersonScreen: a person's page (PersonScreen.kt's
-     PersonBody at dece11d): header, up next, known for,
+     PersonBody at ee39d5e6): header, up next, known for,
      photos, stills, the filmography with its department /
-     show / sort chips, collaborators, career. Static
-     chrome only; the .brs builds the rows. -->
+     show / sort chips, collaborators, career. Full 1920
+     frame; static chrome only, the .brs builds the rows. -->
 <component name="PersonScreen" extends="Group">
   <interface>
     <!-- the person's TMDB id, as text -->
@@ -18,23 +18,20 @@
     <function name="startPerson" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="loadingGroup">
-      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+      <Label id="loadingLabel" translation="[48,168]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
     </Group>
     <Group id="viewerGroup" visible="false" />
     <!-- the follow failure note: Android toasts the
          server's message; the port's inline stand-in -->
     <Group id="followNoteGroup" visible="false">
-      <Label id="followNoteLabel" translation="[117,1006]" width="1300" height="40" color="0xFFFFFFFF" font="font:MediumSystemFont" text="" />
+      <Label id="followNoteLabel" translation="[36,1006]" width="1848" height="40" color="0xFFFFFFFF" font="font:MediumSystemFont" text="" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="PersonScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -53,6 +50,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

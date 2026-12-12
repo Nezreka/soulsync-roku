@@ -3,10 +3,21 @@
 ' TRANSLATION (method rule, Dec 10, 2026): a translation
 ' of TvPartyStart.kt (TvPartyStartScreen,
 ' TvPartyTitlePicker, PartyStartLayout, PartyStartChoices,
-' partyCandidates) and WatchPartyText.kt's create words at
-' Android main dece11d (0.8.4); the rules live as the wp*
+' partyCandidates), TvPartyParts.kt (PartyBackdrop,
+' PartyTvButton, PartyTvChoice, PartySettingRow,
+' PartyWaiting) and WatchPartyText.kt's create words at
+' Android main ee39d5e6 (0.8.5); the rules live as the wp*
 ' functions in source/player/partylogic.brs. Study:
 ' docs/pages/watch-party.md.
+'
+' DESIGN REBUILD (Dec 11, 2026): the rendering is the
+' Android layout at the 1920x1080 frame — the picker over
+' Ink with its header-row search buttons and the adaptive
+' grid's 316px tiles, the choices as two columns (the
+' fixed title column at the left, the setting rows at
+' x=642) over the picked title's PartyBackdrop. Behavior
+' (flows, focus model, polling) is the earlier port's,
+' unchanged.
 '
 ' Endpoints: GET /api/player/video-catalog (the picker),
 ' GET /api/video/detail/show/{id} (a show seed's episode
@@ -18,15 +29,28 @@
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
+    m.bgGroup = m.top.findNode("bgGroup")
     m.rowsGroup = m.top.findNode("rowsGroup")
+    m.titleGroup = m.top.findNode("titleGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingLabel = m.top.findNode("loadingLabel")
     m.kbGroup = m.top.findNode("kbGroup")
     m.kb = m.top.findNode("kb")
     m.kbTitle = m.top.findNode("kbTitle")
     m.kbDoneBtn = m.top.findNode("kbDoneBtn")
     m.kbDoneLabel = m.top.findNode("kbDoneLabel")
+    m.kbDoneBg = m.top.findNode("kbDoneBg")
     m.kbCancelBtn = m.top.findNode("kbCancelBtn")
+    m.kbCancelLabel = m.top.findNode("kbCancelLabel")
+    m.kbCancelBg = m.top.findNode("kbCancelBg")
     m.theme = thDefaultTheme()
+    ' the static chrome's fonts: the loading line is
+    ' PartyWaiting's words (18 sp semibold, TextSoft), the
+    ' prompt's title and buttons take the Roboto faces
+    if m.loadingLabel <> invalid then m.loadingLabel.font = uiFont(18, "semibold")
+    if m.kbTitle <> invalid then m.kbTitle.font = uiFont(20, "extrabold")
+    if m.kbDoneLabel <> invalid then m.kbDoneLabel.font = uiFont(15, "semibold")
+    if m.kbCancelLabel <> invalid then m.kbCancelLabel.font = uiFont(15, "semibold")
     resetStartState()
 end sub
 
@@ -34,7 +58,9 @@ sub onThemeData()
     td = m.top.themeData
     if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
-        if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+        ' both phases sit on Ink (PartyBackdrop's fill and
+        ' the picker's background), not the canvas bg
+        if m.canvasRect <> invalid then m.canvasRect.color = m.theme.ink
     end if
 end sub
 
@@ -76,8 +102,13 @@ sub resetStartState()
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
-    m.rowsBaseY = 64
+    ' rows are laid out in frame coordinates (the first
+    ' row's top is its frame y), so no base offset
+    m.rowsBaseY = 0
     m.rowsTotalH = 0
+    ' the left edge the focused pill/tile is kept inside:
+    ' the picker's content edge, or the choices column's
+    m.focusLeft = 112
     m.attempt = 0
 end sub
 
@@ -305,17 +336,27 @@ sub buildRows()
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
     end while
+    while m.bgGroup.getChildCount() > 0
+        m.bgGroup.removeChildIndex(0)
+    end while
+    while m.titleGroup.getChildCount() > 0
+        m.titleGroup.removeChildIndex(0)
+    end while
     m.rows = []
     if m.phase = "resolving"
+        ' PartyWaiting: the words centered over Ink
+        m.focusLeft = 112
         g = CreateObject("roSGNode", "Group")
-        g.translation = [0, 200]
+        g.translation = [0, 0]
         m.rowsGroup.appendChild(g)
-        g.appendChild(ptLabel("Finding the episode to watch…", 117, 0, 1200, 40, "font:MediumSystemFont", "0xFFFFFF9E"))
-        m.rows.Push({ id: "waiting", kind: "none", height: 40, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: 200, cellW: 0 })
-        m.rowsTotalH = 240
+        g.appendChild(uiLabel("Finding the episode to watch…", 0, 516, 1920, 44, 18, "semibold", m.theme.text_soft, "center"))
+        m.rows.Push({ id: "waiting", kind: "none", height: 1080, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: 0, cellW: 0 })
+        m.rowsTotalH = 1080
     else if m.phase = "choices"
+        m.focusLeft = 642
         buildChoiceRows()
     else
+        m.focusLeft = 112
         buildPickerRows()
     end if
     m.focusRowIdx = 0
@@ -338,84 +379,186 @@ function firstFocusableRow() as integer
     return 0
 end function
 
-function ptLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+' ------------------------------------------------------------ pieces
+' PartyTvButton / PartyTvChoice (TvPartyParts.kt): a pill
+' that hugs its measured content (18 dp sides, 10 dp top
+' and bottom), white-filled with ink content while focused
+' (tvFocusFill), the accent at rest for the primary, rose
+' at 0.18 for danger, white at 0.10 for the rest; a choice
+' is the smaller pill with a check when chosen. Widths are
+' measured (uiTextWidth), never counted.
+
+function ptLabel(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    return uiLabel(text, x, y, w, h, sp, weight, color, "left")
 end function
 
-function ptPill(x as integer, y as integer, text as string) as object
-    w = len(text) * 11 + 36
-    if w < 90 then w = 90
+' the eyebrow's 1.4 sp tracking: hair spaces between the
+' letters (the sidebar's sbTracked idiom)
+function ptTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+' repaint a pill's fill: a 9-patch Poster takes a tint, a
+' Rectangle its color
+sub ptSetBg(node as object, color as string)
+    if node = invalid then return
+    if node.subtype() = "Rectangle"
+        node.color = color
+    else
+        uiTint(node, color)
+    end if
+end sub
+
+function ptButton(x as integer, y as integer, text as string, opts as object) as object
+    primary = false
+    danger = false
+    iconName = ""
+    emoji = ""
+    fixedW = 0
+    dimmed = false
+    if opts <> invalid
+        if opts.DoesExist("primary") then primary = opts.primary
+        if opts.DoesExist("danger") then danger = opts.danger
+        if opts.DoesExist("icon") then iconName = opts.icon
+        if opts.DoesExist("emoji") then emoji = opts.emoji
+        if opts.DoesExist("fixedW") then fixedW = opts.fixedW
+        if opts.DoesExist("dimmed") then dimmed = opts.dimmed
+    end if
+    weight = "semibold"
+    if primary then weight = "extrabold"
+    labelW = uiTextWidth(text, 15, weight) + 4
+    iconW = 0
+    if iconName <> "" then iconW = 52
+    emojiW = 0
+    if emoji <> "" then emojiW = 60
+    contentW = iconW + emojiW + labelW
+    w = fixedW
+    if w <= 0 then w = 72 + contentW
     g = CreateObject("roSGNode", "Group")
     g.translation = [x, y]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 38
+    fill = "0xFFFFFF1A"
+    if primary then fill = m.theme.accent
+    if danger then fill = "0xF43F5E2E"
+    bg = uiRound(0, 0, w, 76, 38, fill)
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 38
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = text
+    ringColor = "0xFFFFFF29"
+    if danger then ringColor = "0xF43F5E77"
+    ring = uiRing(0, 0, w, 76, 38, 2, ringColor)
+    g.appendChild(ring)
+    startX = (w - contentW) \ 2
+    iconNode = invalid
+    if iconName <> ""
+        iconNode = uiIcon(iconName, startX, 20, 36, "0xFFFFFFFF")
+        g.appendChild(iconNode)
+    end if
+    emojiNode = invalid
+    if emoji <> ""
+        ' the emoji rides over the tint in its own colours,
+        ' in a system font (Roboto carries no emoji glyphs)
+        emojiNode = CreateObject("roSGNode", "Label")
+        emojiNode.translation = [startX + iconW, 0]
+        emojiNode.width = 44
+        emojiNode.height = 76
+        emojiNode.horizAlign = "center"
+        emojiNode.vertAlign = "center"
+        emojiNode.font = "font:LargeBoldSystemFont"
+        emojiNode.text = emoji
+        g.appendChild(emojiNode)
+    end if
+    labelColor = "0xFFFFFFFF"
+    if danger then labelColor = "0xFDA4AFFF"
+    lab = uiLabel(text, startX + iconW + emojiW, 0, labelW, 76, 15, weight, labelColor, "left")
     g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, x: x, w: w }
+    if dimmed then g.opacity = 0.42
+    rec = { group: g, bg: bg, ring: ring, label: lab, icon: iconNode, checkIcon: invalid, emojiLabel: emojiNode, x: x, w: w, h: 76, isChoice: false, primary: primary, danger: danger, sel: false }
+    rec.dim = dimmed
+    return rec
 end function
 
-function ptBorder(w as integer, h as integer, color as string, t as integer) as object
+function ptChoice(x as integer, y as integer, text as string, selected as boolean) as object
+    checkW = 0
+    if selected then checkW = 42
+    labelW = uiTextWidth(text, 14, "semibold") + 4
+    w = 56 + checkW + labelW
     g = CreateObject("roSGNode", "Group")
-    ww = w + (t * 2)
-    hh = h + (t * 2)
-    topR = CreateObject("roSGNode", "Rectangle")
-    topR.width = ww
-    topR.height = t
-    topR.color = color
-    g.appendChild(topR)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, hh - t]
-    bottomR.width = ww
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = hh
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [ww - t, 0]
-    rightR.width = t
-    rightR.height = hh
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
+    g.translation = [x, y]
+    fill = "0xFFFFFF1A"
+    if selected then fill = thAlpha(m.theme.accent, "57")
+    bg = uiRound(0, 0, w, 66, 33, fill)
+    g.appendChild(bg)
+    ringColor = "0xFFFFFF24"
+    if selected then ringColor = m.theme.accent_light
+    ring = uiRing(0, 0, w, 66, 33, 2, ringColor)
+    g.appendChild(ring)
+    checkNode = invalid
+    if selected
+        checkNode = uiIcon("check", 28, 18, 30, "0xFFFFFFFF")
+        g.appendChild(checkNode)
+    end if
+    lab = uiLabel(text, 28 + checkW, 0, labelW, 66, 14, "semibold", "0xFFFFFFFF", "left")
+    g.appendChild(lab)
+    rec = { group: g, bg: bg, ring: ring, label: lab, icon: invalid, checkIcon: checkNode, emojiLabel: invalid, x: x, w: w, h: 66, isChoice: true, primary: false, danger: false, sel: selected }
+    rec.dim = false
+    return rec
 end function
+
+' the focus dress: white fill, ink content while focused
+' (the emoji keeps its colours — it is not tinted); at
+' rest, the fill Android gives the button's kind
+sub ptPaintPill(nd as object, focused as boolean)
+    if focused
+        ptSetBg(nd.bg, "0xFFFFFFFF")
+        nd.label.color = m.theme.ink
+        if nd.icon <> invalid then uiTint(nd.icon, m.theme.ink)
+        if nd.checkIcon <> invalid then uiTint(nd.checkIcon, m.theme.ink)
+    else if nd.isChoice
+        if nd.sel
+            ptSetBg(nd.bg, thAlpha(m.theme.accent, "57"))
+        else
+            ptSetBg(nd.bg, "0xFFFFFF1A")
+        end if
+        nd.label.color = "0xFFFFFFFF"
+        if nd.checkIcon <> invalid then uiTint(nd.checkIcon, "0xFFFFFFFF")
+    else if nd.primary
+        ptSetBg(nd.bg, m.theme.accent)
+        nd.label.color = "0xFFFFFFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    else if nd.danger
+        ptSetBg(nd.bg, "0xF43F5E2E")
+        nd.label.color = "0xFDA4AFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    else
+        ptSetBg(nd.bg, "0xFFFFFF1A")
+        nd.label.color = "0xFFFFFFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    end if
+end sub
 
 sub buildPickerRows()
-    y = 0
+    ' the header: title and subline at the left, the
+    ' search buttons at the right of the same row
+    y = 64
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, y]
     m.rowsGroup.appendChild(g)
-    g.appendChild(ptLabel("What are you watching together?", 117, 0, 1250, 52, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
+    g.appendChild(ptLabel("What are you watching together?", 112, 0, 1150, 58, 24, "extrabold", "0xFFFFFFFF"))
     subText = "Pick a movie or a show. A show starts at the episode you'd watch next."
-    subColor = "0xFFFFFF9E"
+    subColor = m.theme.text_soft
     if m.error <> ""
         subText = m.error
-        subColor = "0xFFFCA5A5"
+        subColor = "0xFCA5A5FF"
     else if m.query <> ""
         subText = "Results for """ + m.query + """"
     end if
-    g.appendChild(ptLabel(subText, 117, 58, 1250, 34, "font:MediumSystemFont", subColor))
-    m.rows.Push({ id: "pheader", kind: "none", height: 96, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 96 + 14
+    g.appendChild(ptLabel(subText, 112, 62, 1150, 34, 14, "regular", subColor))
+    m.rows.Push({ id: "pheader", kind: "none", height: 100, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    ' the search buttons ride the header row (their own
+    ' focus row, right-aligned to the end padding)
     nodes = []
     cg = CreateObject("roSGNode", "Group")
     cg.translation = [0, y]
@@ -424,18 +567,29 @@ sub buildPickerRows()
     cg.appendChild(inner)
     searchLabel = "Search"
     if m.query <> "" then searchLabel = "Search again"
-    pill = ptPill(117, 0, searchLabel)
-    inner.appendChild(pill.group)
-    pill.def = { id: "search" }
-    nodes.Push(pill)
+    search = ptButton(0, 0, searchLabel, { icon: "search" })
+    search.def = { id: "search" }
+    nodes.Push(search)
+    showall = invalid
     if m.query <> ""
-        pill2 = ptPill(117 + pill.w + 12, 0, "Show everything")
-        inner.appendChild(pill2.group)
-        pill2.def = { id: "showall" }
-        nodes.Push(pill2)
+        showall = ptButton(0, 0, "Show everything", {})
+        showall.def = { id: "showall" }
+        nodes.Push(showall)
     end if
-    m.rows.Push({ id: "psearch", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 44 + 16
+    cursor = 1824
+    if showall <> invalid
+        cursor = cursor - showall.w
+        showall.x = cursor
+        showall.group.translation = [cursor, 0]
+        cursor = cursor - 32
+    end if
+    cursor = cursor - search.w
+    search.x = cursor
+    search.group.translation = [cursor, 0]
+    inner.appendChild(search.group)
+    if showall <> invalid then inner.appendChild(showall.group)
+    m.rows.Push({ id: "psearch", kind: "pills", height: 76, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 100 + 28
     statusText = ""
     if m.catalog = invalid
         statusText = "Loading your library…"
@@ -450,13 +604,13 @@ sub buildPickerRows()
         sg = CreateObject("roSGNode", "Group")
         sg.translation = [0, y]
         m.rowsGroup.appendChild(sg)
-        colr = "0xFFFFFF9E"
-        if m.loadFailed then colr = "0xFFFCA5A5"
-        sg.appendChild(ptLabel(statusText, 117, 0, 1250, 36, "font:MediumSystemFont", colr))
+        colr = m.theme.text_soft
+        if m.loadFailed then colr = "0xFCA5A5FF"
+        sg.appendChild(ptLabel(statusText, 112, 0, 1500, 36, 15, "regular", colr))
         m.rows.Push({ id: "pstatus", kind: "none", height: 40, group: sg, inner: sg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
         y = y + 40
     else
-        per = 7
+        per = 5
         i = 0
         tileRow = 0
         while i < m.candidates.Count()
@@ -469,138 +623,160 @@ sub buildPickerRows()
             row = buildTileRow(y, slice, tileRow)
             tileRow = tileRow + 1
             m.rows.Push(row)
-            y = y + row.height + 14
+            y = y + row.height + 36
             i = i + per
         end while
     end if
-    m.rowsTotalH = y
+    m.rowsTotalH = y + 64
 end sub
 
 function buildTileRow(topY as integer, slice as object, rowIdx as integer) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
     m.rowsGroup.appendChild(g)
+    ' the clip carries headroom for the focused tile's
+    ' 1.028 lift (tvArtFocus), so the ring and the scaled
+    ' art are not cut at the row's edges; the shift node
+    ' takes the focus scroll, the offset node the headroom
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 0, 1620, 292]
+    clip.translation = [0, -12]
+    clip.clippingRect = [0, 0, 1920, 576]
     g.appendChild(clip)
     inner = CreateObject("roSGNode", "Group")
     clip.appendChild(inner)
+    offset = CreateObject("roSGNode", "Group")
+    offset.translation = [0, 12]
+    inner.appendChild(offset)
     nodes = []
-    x = 117
+    x = 112
     for each s in slice
         cell = CreateObject("roSGNode", "Group")
         cell.translation = [x, 0]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 156
-        bg.height = 234
-        bg.color = "0xFFFFFF14"
-        cell.appendChild(bg)
-        if s.hasArtwork
-            url = hmResolveArtwork(m.baseUrl, s.artwork)
-            if url <> ""
-                p = CreateObject("roSGNode", "Poster")
-                p.width = 156
-                p.height = 234
-                p.loadDisplayMode = "scaleToFill"
-                rkArt(p, url)
-                cell.appendChild(p)
-            end if
-        end if
-        ring = ptBorder(156, 234, "0xFFFFFFFF", 4)
+        cell.scaleRotateCenter = [158, 237]
+        url = ""
+        if s.hasArtwork then url = hmResolveArtwork(m.baseUrl, s.artwork)
+        art = uiArt(url, 0, 0, 316, 474, 20, m.theme.card)
+        cell.appendChild(art.group)
+        ring = uiRing(0, 0, 316, 474, 20, 6, "0xFFFFFFFF")
         ring.visible = false
         cell.appendChild(ring)
-        cell.appendChild(ptLabel(s.title, 0, 242, 177, 26, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
+        cell.appendChild(ptLabel(s.title, 0, 486, 316, 32, 13, "bold", "0xFFFFFFFF"))
         tileSub = "Show"
         if s.itemType = "movie"
             tileSub = s.subtitle
             if tileSub = "" then tileSub = "Movie"
         end if
-        cell.appendChild(ptLabel(tileSub, 0, 268, 177, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
-        inner.appendChild(cell)
+        cell.appendChild(ptLabel(tileSub, 0, 522, 316, 27, 11, "regular", m.theme.text_secondary))
+        offset.appendChild(cell)
         nodes.Push({ group: cell, ring: ring, x: x, item: s })
-        x = x + 156 + 21
+        x = x + 316 + 32
     end for
-    return { id: wpTileRowId(rowIdx), kind: "cards", height: 292, group: g, inner: inner, nodes: nodes, items: slice, focusIdx: 0, top: topY, cellW: 156 }
+    return { id: wpTileRowId(rowIdx), kind: "cards", height: 552, group: g, inner: inner, nodes: nodes, items: slice, focusIdx: 0, top: topY, cellW: 316 }
 end function
 
-function buildSettingRow(topY as integer, rowId as string, labelText as string, defs as object) as object
+' a setting's row (PartySettingRow): the name in
+' TextSecondary bold at the choices column's left, its
+' choices right of the 118 dp name column, 10 dp apart.
+' useChoices draws PartyTvChoices; otherwise buttons.
+function buildSettingRow(topY as integer, rowId as string, labelText as string, defs as object, useChoices as boolean) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
     m.rowsGroup.appendChild(g)
-    g.appendChild(ptLabel(labelText, 117, 4, 210, 32, "font:MediumSystemFont", "0xFFFFFF9E"))
+    g.appendChild(ptLabel(labelText, 642, 0, 236, 66, 13, "bold", m.theme.text_secondary))
     inner = CreateObject("roSGNode", "Group")
     g.appendChild(inner)
     nodes = []
-    x = 340
+    x = 878
     for each d in defs
-        pill = ptPill(x, 0, d.label)
+        if useChoices
+            pill = ptChoice(x, 0, d.label, d.sel)
+        else
+            opts = {}
+            if d.DoesExist("fixedW") then opts.fixedW = d.fixedW
+            pill = ptButton(x, 0, d.label, opts)
+        end if
         inner.appendChild(pill.group)
         pill.def = d.def
-        pill.sel = d.sel
         nodes.Push(pill)
-        x = x + pill.w + 10
+        x = x + pill.w + 20
     end for
-    return { id: rowId, kind: "pills", height: 44, group: g, inner: inner, nodes: nodes, items: defs, focusIdx: 0, top: topY, cellW: 0 }
+    h = 66
+    if not useChoices then h = 76
+    return { id: rowId, kind: "pills", height: h, group: g, inner: inner, nodes: nodes, items: defs, focusIdx: 0, top: topY, cellW: 0 }
 end function
 
 sub buildChoiceRows()
     sel = m.picked
-    y = 0
+    ' PartyBackdrop: the picked title's backdrop (else
+    ' its artwork) at 0.42 under the ink gradient.
+    ' DIVERGENCE (backdrop gradient): Android's gradient
+    ' is three ink stops (0.96 / 0.82 / 0.62); the port
+    ' layers a solid ink at the 0.62 stop under the
+    ' flipped ramp sprite, which lands the same ends.
+    backPath = ""
+    if sel.hasBackdrop
+        backPath = sel.backdrop
+    else if sel.hasArtwork
+        backPath = sel.artwork
+    end if
+    if backPath <> ""
+        burl = hmResolveArtwork(m.baseUrl, backPath)
+        if burl <> ""
+            bp = CreateObject("roSGNode", "Poster")
+            bp.width = 1920
+            bp.height = 1080
+            bp.loadDisplayMode = "scaleToZoom"
+            bp.opacity = 0.42
+            rkArt(bp, burl)
+            m.bgGroup.appendChild(bp)
+            m.bgGroup.appendChild(uiRect(0, 0, 1920, 1080, thAlpha(m.theme.ink, "9E")))
+            grad = uiGradient("grad_h", 0, 0, 1920, 1080, thAlpha(m.theme.ink, "E3"))
+            grad.scale = [-1, 1]
+            grad.translation = [1920, 0]
+            m.bgGroup.appendChild(grad)
+        end if
+    end if
+    ' PartyTitleColumn, fixed at the left: poster (0.7 of
+    ' the column, 2:3, r 12 dp), eyebrow, title, subtitle
+    ' (when not contained in the title)
+    artUrl = ""
+    if sel.hasArtwork then artUrl = hmResolveArtwork(m.baseUrl, sel.artwork)
+    art = uiArt(artUrl, 112, 72, 326, 489, 24, m.theme.card)
+    m.titleGroup.appendChild(art.group)
+    m.titleGroup.appendChild(ptLabel(ptTracked("WATCH PARTY"), 112, 601, 466, 29, 12, "extrabold", m.theme.accent_light))
+    titleW = uiTextWidth(sel.title, 22, "extrabold")
+    titleLines = (titleW + 465) \ 466
+    if titleLines < 1 then titleLines = 1
+    if titleLines > 2 then titleLines = 2
+    m.titleGroup.appendChild(uiParagraph(sel.title, 112, 646, 466, 22, 26, 2, "extrabold", "0xFFFFFFFF"))
+    if sel.hasSubtitle and hmTrim(sel.subtitle) <> "" and instr(1, sel.title, sel.subtitle) = 0
+        subY = 646 + (titleLines * 53) + 16
+        m.titleGroup.appendChild(uiParagraph(sel.subtitle, 112, subY, 466, 14, 17, 2, "regular", m.theme.text_soft))
+    end if
+    ' the choices column
+    y = 72
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, y]
     m.rowsGroup.appendChild(g)
-    g.appendChild(ptLabel("Start a watch party", 117, 0, 1250, 52, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
-    m.rows.Push({ id: "chead", kind: "none", height: 56, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 56 + 14
-    ' the title column, stacked: poster, eyebrow, title,
-    ' subtitle (when not contained in the title)
-    tg = CreateObject("roSGNode", "Group")
-    tg.translation = [0, y]
-    m.rowsGroup.appendChild(tg)
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.translation = [117, 0]
-    bg.width = 120
-    bg.height = 180
-    bg.color = "0xFFFFFF14"
-    tg.appendChild(bg)
-    if sel.hasArtwork
-        url = hmResolveArtwork(m.baseUrl, sel.artwork)
-        if url <> ""
-            p = CreateObject("roSGNode", "Poster")
-            p.translation = [117, 0]
-            p.width = 120
-            p.height = 180
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, url)
-            tg.appendChild(p)
-        end if
-    end if
-    tg.appendChild(ptLabel("WATCH PARTY", 261, 6, 1100, 28, "font:SmallBoldSystemFont", m.theme.accent_light))
-    titleLab = ptLabel(sel.title, 261, 38, 1100, 76, "font:LargeBoldSystemFont", "0xFFFFFFFF")
-    titleLab.wrap = true
-    titleLab.maxLines = 2
-    tg.appendChild(titleLab)
-    if sel.hasSubtitle and hmTrim(sel.subtitle) <> "" and instr(1, sel.title, sel.subtitle) = 0
-        tg.appendChild(ptLabel(sel.subtitle, 261, 118, 1100, 30, "font:MediumSystemFont", "0xFFFFFF9E"))
-    end if
-    m.rows.Push({ id: "ctitle", kind: "none", height: 180, group: tg, inner: tg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 180 + 18
-    row = buildSettingRow(y, "watching", "Watching", [{ label: "Change title", sel: false, def: { id: "change" } }])
+    g.appendChild(ptLabel("Start a watch party", 642, 0, 1198, 58, 24, "extrabold", "0xFFFFFFFF"))
+    m.rows.Push({ id: "chead", kind: "none", height: 58, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 58 + 24
+    row = buildSettingRow(y, "watching", "Watching", [{ label: "Change title", sel: false, def: { id: "change" } }], false)
     m.rows.Push(row)
-    y = y + 44 + 10
+    y = y + row.height + 24
     nameLabel = m.name
     if hmTrim(nameLabel) = "" then nameLabel = sel.title
-    row = buildSettingRow(y, "name", "Name", [{ label: nameLabel, sel: false, def: { id: "name" } }])
+    row = buildSettingRow(y, "name", "Name", [{ label: nameLabel, sel: false, fixedW: 640, def: { id: "name" } }], false)
     m.rows.Push(row)
-    y = y + 44 + 10
+    y = y + row.height + 24
     if sel.hasStartAt
         defs = [
             { label: wpFromHereLabel(sel.startAtSec), sel: m.fromHere, def: { id: "fromhere" } },
             { label: "The beginning", sel: not m.fromHere, def: { id: "beginning" } }
         ]
-        row = buildSettingRow(y, "startfrom", "Start from", defs)
+        row = buildSettingRow(y, "startfrom", "Start from", defs, true)
         m.rows.Push(row)
-        y = y + 44 + 10
+        y = y + row.height + 24
     end if
     schedDefs = []
     schedOpts = [{ has: false, mins: 0 }, { has: true, mins: 30 }, { has: true, mins: 60 }, { has: true, mins: 120 }]
@@ -608,37 +784,37 @@ sub buildChoiceRows()
         o = schedOpts[i]
         schedDefs.Push({ label: wpWhenLabel(o.has, o.mins), sel: (i = m.schedIdx), def: { id: "when", idx: i } })
     end for
-    row = buildSettingRow(y, "when", "When", schedDefs)
+    row = buildSettingRow(y, "when", "When", schedDefs, true)
     m.rows.Push(row)
-    y = y + 44 + 10
+    y = y + row.height + 24
     modeDefs = [
         { label: wpControlLabel("host"), sel: (m.mode = "host"), def: { id: "mode", mode: "host" } },
         { label: wpControlLabel("everyone"), sel: (m.mode = "everyone"), def: { id: "mode", mode: "everyone" } }
     ]
-    row = buildSettingRow(y, "playback", "Playback", modeDefs)
+    row = buildSettingRow(y, "playback", "Playback", modeDefs, true)
     m.rows.Push(row)
-    y = y + 44 + 10
+    y = y + row.height + 24
     musicDefs = [
         { label: "On", sel: m.lobbyMusic, def: { id: "music", on: true } },
         { label: "Off", sel: not m.lobbyMusic, def: { id: "music", on: false } }
     ]
-    row = buildSettingRow(y, "music", "Lobby music", musicDefs)
+    row = buildSettingRow(y, "music", "Lobby music", musicDefs, true)
     m.rows.Push(row)
-    y = y + 44 + 14
+    y = y + row.height + 24
     hasSchedule = m.schedIdx > 0
     ng = CreateObject("roSGNode", "Group")
     ng.translation = [0, y]
     m.rowsGroup.appendChild(ng)
-    ng.appendChild(ptLabel(wpCreateNote(hasSchedule), 117, 0, 1300, 32, "font:MediumSystemFont", "0xFFFFFF9E"))
-    m.rows.Push({ id: "note", kind: "none", height: 34, group: ng, inner: ng, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 34 + 8
+    ng.appendChild(ptLabel(wpCreateNote(hasSchedule), 642, 0, 1198, 32, 13, "regular", m.theme.text_soft))
+    m.rows.Push({ id: "note", kind: "none", height: 32, group: ng, inner: ng, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 32 + 24
     if m.error <> ""
         eg = CreateObject("roSGNode", "Group")
         eg.translation = [0, y]
         m.rowsGroup.appendChild(eg)
-        eg.appendChild(ptLabel(m.error, 117, 0, 1300, 32, "font:MediumSystemFont", "0xFFFCA5A5"))
-        m.rows.Push({ id: "cerror", kind: "none", height: 34, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 34 + 8
+        eg.appendChild(ptLabel(m.error, 642, 0, 1198, 32, 13, "semibold", "0xFCA5A5FF"))
+        m.rows.Push({ id: "cerror", kind: "none", height: 32, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 32 + 24
     end if
     nodes = []
     cg = CreateObject("roSGNode", "Group")
@@ -646,18 +822,17 @@ sub buildChoiceRows()
     m.rowsGroup.appendChild(cg)
     inner = CreateObject("roSGNode", "Group")
     cg.appendChild(inner)
-    create = ptPill(117, 0, wpCreateLabel(hasSchedule, m.creating))
+    create = ptButton(642, 0, wpCreateLabel(hasSchedule, m.creating), { primary: true })
     inner.appendChild(create.group)
     create.def = { id: "create" }
-    create.primary = true
     nodes.Push(create)
-    cancel = ptPill(117 + create.w + 12, 0, "Cancel")
+    cancel = ptButton(642 + create.w + 24, 0, "Cancel", {})
     inner.appendChild(cancel.group)
     cancel.def = { id: "cancel" }
     nodes.Push(cancel)
-    m.rows.Push({ id: "cactions", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 44
-    m.rowsTotalH = y
+    m.rows.Push({ id: "cactions", kind: "pills", height: 76, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 76
+    m.rowsTotalH = y + 56
 end sub
 
 ' ------------------------------------------------------------ focus
@@ -671,22 +846,10 @@ sub applyRowFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if focused and ni = row.focusIdx
-                    nd.bg.color = "0xFFFFFFFF"
-                    nd.label.color = m.theme.ink
-                else if nd.DoesExist("sel") and nd.sel
-                    nd.bg.color = "0xFFFFFF29"
-                    nd.label.color = "0xFFFFFFFF"
-                else if nd.DoesExist("primary") and nd.primary
-                    nd.bg.color = m.theme.accent
-                    nd.label.color = "0xFFFFFFFF"
-                else
-                    nd.bg.color = "0xFFFFFF1F"
-                    nd.label.color = "0xFFFFFFFF"
-                end if
+                ptPaintPill(nd, focused and ni = row.focusIdx)
                 if ni = row.focusIdx
-                    if nd.x + nd.w + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + nd.w)
-                    if nd.x + tx < 117 then tx = 117 - nd.x
+                    if nd.x + nd.w + tx > 1872 then tx = 1872 - (nd.x + nd.w)
+                    if nd.x + tx < m.focusLeft then tx = m.focusLeft - nd.x
                     if tx > 0 then tx = 0
                 end if
             end for
@@ -695,10 +858,17 @@ sub applyRowFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = (focused and ni = row.focusIdx)
+                isFoc = (focused and ni = row.focusIdx)
+                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isFoc
+                ' tvArtFocus: the white ring and the 1.028 lift
+                if isFoc
+                    nd.group.scale = [1.028, 1.028]
+                else
+                    nd.group.scale = [1.0, 1.0]
+                end if
                 if ni = row.focusIdx
-                    if nd.x + tx < 117 then tx = 117 - nd.x
-                    if nd.x + row.cellW + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + row.cellW)
+                    if nd.x + tx < 112 then tx = 112 - nd.x
+                    if nd.x + row.cellW + tx > 1872 then tx = 1872 - (nd.x + row.cellW)
                     if tx > 0 then tx = 0
                 end if
             end for
@@ -828,6 +998,12 @@ sub pressFocused(row as object)
 end sub
 
 ' ------------------------------------------------------------ keyboard
+' The MiniKeyboard takes focus. The Done/Cancel buttons
+' under it are reached by the DetailScreen keyboard
+' pattern (see onKeyEvent): a Down the keyboard cannot
+' use (its bottom row) bubbles up and moves focus to
+' Done, Left/Right walk the two buttons, Up hands
+' focus back to the keyboard.
 
 function ptTextBox() as dynamic
     if m.kb = invalid then return invalid
@@ -835,6 +1011,46 @@ function ptTextBox() as dynamic
     if tbox = invalid then tbox = m.kb.findNode("textEditBox")
     return tbox
 end function
+
+' True while either keyboard button holds focus.
+function ptKbButtonFocused() as boolean
+    if m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus() then return true
+    if m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus() then return true
+    return false
+end function
+
+' The keyboard buttons' focus dress (DetailScreen's
+' dtStyleKbDone, widened to the two buttons): the
+' focused button grows slightly and takes its
+' focused fill — Done takes AccentLight, Cancel a
+' plain white fill with ink words; at rest both sit
+' plain (the keyboard shows its own cursor then).
+' which is "done", "cancel", or "" when the keyboard
+' itself holds focus.
+sub ptStyleKbButtons(which as string)
+    if m.kbDoneBtn <> invalid
+        if which = "done"
+            m.kbDoneBtn.scaleRotateCenter = [110, 28]
+            m.kbDoneBtn.scale = [1.08, 1.08]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = m.theme.accent_light
+        else
+            m.kbDoneBtn.scale = [1.0, 1.0]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = "0xFFFFFFFF"
+        end if
+    end if
+    if m.kbCancelBtn <> invalid
+        if which = "cancel"
+            m.kbCancelBtn.scaleRotateCenter = [110, 28]
+            m.kbCancelBtn.scale = [1.08, 1.08]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFFFF"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0x04140AFF"
+        else
+            m.kbCancelBtn.scale = [1.0, 1.0]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFF1F"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0xFFFFFFFF"
+        end if
+    end if
+end sub
 
 sub openKeyboard(mode as string)
     m.kbMode = mode
@@ -865,6 +1081,7 @@ sub openKeyboard(mode as string)
         end if
     end if
     if m.kb <> invalid then m.kb.setFocus(true)
+    ptStyleKbButtons("")
 end sub
 
 sub closeKeyboard(commit as boolean)
@@ -901,6 +1118,37 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.kbOpen
         if key = "back"
             closeKeyboard(false)
+            return true
+        end if
+        if key = "down" and not ptKbButtonFocused()
+            ' the keyboard node keeps the direction keys
+            ' it can use; a Down it cannot (its bottom
+            ' row) bubbles up here — move focus to the
+            ' Done button explicitly (the DetailScreen
+            ' keyboard pattern)
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                ptStyleKbButtons("done")
+            end if
+            return true
+        end if
+        if key = "up" and ptKbButtonFocused()
+            if m.kb <> invalid then m.kb.setFocus(true)
+            ptStyleKbButtons("")
+            return true
+        end if
+        if key = "right" and m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus()
+            if m.kbCancelBtn <> invalid
+                m.kbCancelBtn.setFocus(true)
+                ptStyleKbButtons("cancel")
+            end if
+            return true
+        end if
+        if key = "left" and m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus()
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                ptStyleKbButtons("done")
+            end if
             return true
         end if
         if key = "OK"

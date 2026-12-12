@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- UnownedScreen: a TMDB title that is not in the
-     library (UnownedTitleScreen.kt at dece11d): hero,
-     the request action, seasons + episodes for shows,
-     cast and More Like This rails. -->
+     library (UnownedTitleScreen.kt at ee39d5e6): the
+     full-bleed backdrop hero, the request action,
+     seasons + episodes for shows, cast and More Like
+     This shelves. Full 1920 frame. -->
 <component name="UnownedScreen" extends="Group">
   <interface>
     <!-- "movie" or "show" -->
@@ -21,20 +22,22 @@
     <function name="startUnowned" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Group id="bgGroup" />
+    <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="loadingGroup">
-      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+      <Label id="loadingLabel" translation="[156,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
     </Group>
     <Group id="panelGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000D9" />
-      <Rectangle translation="[260,180]" width="1100" height="640" color="0x14141CFF" />
-      <Label id="panelTitle" translation="[310,216]" width="1000" height="48" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Label id="panelTagline" translation="[310,272]" width="1000" height="34" color="0xFFFFFF9E" font="font:MediumSystemFont" text="" />
-      <Label id="panelBody" translation="[310,322]" width="1000" height="440" color="0xFFFFFFE0" font="font:MediumSystemFont" text="" />
+      <Rectangle width="1920" height="1080" color="0x000000D9" />
+      <Rectangle id="panelRect" translation="[880,0]" width="1040" height="1080" color="0x131520FF" />
+      <Label id="panelTitle" translation="[928,72]" width="944" height="48" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="panelTagline" translation="[928,128]" width="944" height="34" color="0xFFFFFF9E" font="font:MediumSystemFont" text="" />
+      <Label id="panelBody" translation="[928,184]" width="944" height="800" color="0xFFFFFFE0" font="font:MediumSystemFont" text="" />
     </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="UnownedScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -52,6 +55,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/unownedlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />

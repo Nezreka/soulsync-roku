@@ -87,61 +87,31 @@
 ' falls back to the same unreachable error Android shows, never a dead end.
 
 sub init()
+    ' the default theme (emerald on dark): this screen's permanent
+    ' palette, per the header note
+    m.theme = thDefaultTheme()
+
     m.codeGroup = m.top.findNode("codeGroup")
     m.fingerprintGroup = m.top.findNode("fingerprintGroup")
     m.profileGroup = m.top.findNode("profileGroup")
     m.credGroup = m.top.findNode("credGroup")
     m.pairedGroup = m.top.findNode("pairedGroup")
-
-    m.noticeLabel = m.top.findNode("noticeLabel")
+    m.headerRow = m.top.findNode("headerRow")
+    m.headerStack = m.top.findNode("headerStack")
 
     m.codeKeyboard = m.top.findNode("codeKeyboard")
     m.codeBox = keyboardTextBox(m.codeKeyboard)
-    m.codeError = m.top.findNode("codeError")
-    m.localFoundLabel = m.top.findNode("localFoundLabel")
-    m.continueBtn = m.top.findNode("continueBtn")
-    m.continueBtnBg = m.top.findNode("continueBtnBg")
-    m.continueBtnLabel = m.top.findNode("continueBtnLabel")
-    m.continueSpinner = m.top.findNode("continueSpinner")
-
-    m.fpServerName = m.top.findNode("fpServerName")
-    m.fpValue = m.top.findNode("fpValue")
-    m.fpError = m.top.findNode("fpError")
-    m.doesntBtn = m.top.findNode("doesntBtn")
-    m.doesntBtnBg = m.top.findNode("doesntBtnBg")
-    m.doesntBtnLabel = m.top.findNode("doesntBtnLabel")
-    m.matchesBtn = m.top.findNode("matchesBtn")
-    m.matchesBtnBg = m.top.findNode("matchesBtnBg")
-    m.matchesBtnLabel = m.top.findNode("matchesBtnLabel")
-    m.matchesSpinner = m.top.findNode("matchesSpinner")
-
-    m.profileError = m.top.findNode("profileError")
-    m.profileRows = m.top.findNode("profileRows")
-    m.profileSpinner = m.top.findNode("profileSpinner")
-    m.profileEmpty = m.top.findNode("profileEmpty")
-    m.profileEmptyBtn = m.top.findNode("profileEmptyBtn")
-    m.profileEmptyBtnBg = m.top.findNode("profileEmptyBtnBg")
-
-    m.credTitle = m.top.findNode("credTitle")
-    m.credCaption = m.top.findNode("credCaption")
     m.credKeyboard = m.top.findNode("credKeyboard")
     m.credBox = keyboardTextBox(m.credKeyboard)
-    m.credError = m.top.findNode("credError")
-    m.cancelBtn = m.top.findNode("cancelBtn")
-    m.cancelBtnBg = m.top.findNode("cancelBtnBg")
-    m.cancelBtnLabel = m.top.findNode("cancelBtnLabel")
-    m.unlockBtn = m.top.findNode("unlockBtn")
-    m.unlockBtnBg = m.top.findNode("unlockBtnBg")
-    m.unlockBtnLabel = m.top.findNode("unlockBtnLabel")
 
-    m.pairedSpinner = m.top.findNode("pairedSpinner")
+    m.state = "code"          ' read by the header builders below
+    m.noticeText = ""
+    m.fpName = ""
+    buildChrome()
+
     ' a BusySpinner draws nothing until its poster has an image
     for each sp in [m.continueSpinner, m.matchesSpinner, m.profileSpinner, m.pairedSpinner]
-        if sp <> invalid
-            sp.poster.uri = "pkg:/images/spinner.png"
-            sp.poster.width = 56
-            sp.poster.height = 56
-        end if
+        if sp <> invalid then sp.poster.uri = "pkg:/images/spinner.png"
     end for
 
     ' State (mirrors PairingStep in PairingViewModel.kt)
@@ -158,6 +128,7 @@ sub init()
     m.profileFocus = 0
     m.rowWindow = 0
     m.rowNodes = []
+    m.rowParts = []
     m.selectedProfile = invalid
     m.credOpen = false
 
@@ -191,8 +162,9 @@ sub init()
     m.top.observeField("focusedChild", "onScreenFocus")
 
     if m.top.noticeBanner <> invalid and m.top.noticeBanner <> ""
-        m.noticeLabel.text = m.top.noticeBanner
-        m.noticeLabel.visible = true
+        m.noticeText = m.top.noticeBanner
+        layoutHeaderRow()
+        layoutHeaderStack()
     end if
 
     showState("code")
@@ -240,9 +212,832 @@ sub refreshLocalFoundLabel()
     end if
 end sub
 
+' ------------------------------------------------------------ the design
+' The rendering, translated element by element from Android
+' 0.8.5's PairingScreen.kt (feature/pairing, ee39d5e6): the radial
+' backdrop is a baked sprite (pairing_bg.png — Android's
+' Brush.radialGradient Accent @ 0.24 -> 0xFF0B0E18 -> BgPrimary,
+' radius 1350, composited over black), the cards' two-stop
+' vertical gradients are baked sprites too (pairing_card.png /
+' pairing_dialog.png, the profile sheet's precedent), and every
+' other element is built here from the port's ui.* kit at
+' Android's sizes (dp x 2). Android's colours are AARRGGBB; every
+' literal below is the RRGGBBAA conversion.
+
+sub buildChrome()
+    buildHeaderRow()
+    buildHeaderStack()
+    buildCodeCard()
+    buildFingerprintCard()
+    buildProfileStage()
+    buildCredDialog()
+    buildPairedStage()
+end sub
+
+function stepIndexForState() as integer
+    ' PairingScreen.kt's activeStepIndex: CodeEntry 0,
+    ' ConfirmFingerprint 1, ProfilePick / Paired 2
+    if m.state = "fingerprint" then return 1
+    if m.state = "profiles" or m.state = "paired" then return 2
+    return 0
+end function
+
+function stepsTotalWidth() as integer
+    labels = ["Pair", "Verify", "Profile"]
+    total = 32
+    for i = 0 to 2
+        total = total + 24 + 32 + 12 + uiTextWidth(labels[i], 11.5, "semibold") + 24
+    end for
+    return total
+end function
+
+function buildSteps(parent as object, cx as integer, cy as integer) as object
+    ' OnboardingStepIndicator: three pills (12dp horizontal
+    ' padding, a 16dp numbered disc, an 11.5sp label). Styling by
+    ' step lives in styleSteps; this only lays them out, centred
+    ' on cx.
+    labels = ["Pair", "Verify", "Profile"]
+    x = cx - stepsTotalWidth() \ 2
+    pills = []
+    for i = 0 to 2
+        w = 24 + 32 + 12 + uiTextWidth(labels[i], 11.5, "semibold") + 24
+        g = uiGroup(x, cy)
+        fill = uiRound(0, 0, w, 52, 26, "0xFFFFFFFF")
+        ring = uiRing(0, 0, w, 52, 26, 2, "0xFFFFFFFF")
+        disc = uiRound(24, 10, 32, 32, 16, "0xFFFFFFFF")
+        num = uiLabel("", 24, 10, 32, 32, 10, "extrabold", "0xFFFFFFFF", "center")
+        chk = uiIcon("check", 29, 15, 22, "0x000000FF")
+        lbl = uiLabel(labels[i], 68, 0, w - 68, 52, 11.5, "semibold", "0xFFFFFFFF", "left")
+        g.appendChild(fill)
+        g.appendChild(ring)
+        g.appendChild(disc)
+        g.appendChild(num)
+        g.appendChild(chk)
+        g.appendChild(lbl)
+        parent.appendChild(g)
+        pills.push({ fill: fill, ring: ring, disc: disc, num: num, chk: chk, lbl: lbl })
+        x = x + w + 16
+    end for
+    return pills
+end function
+
+sub styleSteps(pills as object, active as integer)
+    if pills = invalid then return
+    for i = 0 to pills.count() - 1
+        p = pills[i]
+        if i = active
+            ' current: solid white pill, ink label, ink disc with a
+            ' white number
+            uiTint(p.fill, "0xFFFFFFFF")
+            uiTint(p.ring, "0xFFFFFFFF")
+            uiTint(p.disc, "0x0A0C14FF")
+            p.num.visible = true
+            p.num.text = (i + 1).toStr()
+            p.num.color = "0xFFFFFFFF"
+            p.chk.visible = false
+            p.lbl.color = "0x0A0C14FF"
+            p.lbl.font = uiFont(11.5, "extrabold")
+        else if i < active
+            ' done: white at 0.12, green disc with a black check
+            uiTint(p.fill, "0xFFFFFF1F")
+            uiTint(p.ring, "0xFFFFFF3D")
+            uiTint(p.disc, "0x22C55EFF")
+            p.num.visible = false
+            p.chk.visible = true
+            p.lbl.color = "0xFFFFFFD9"
+            p.lbl.font = uiFont(11.5, "semibold")
+        else
+            ' ahead: white at 0.04, faint disc, TextSecondary number
+            uiTint(p.fill, "0xFFFFFF0A")
+            uiTint(p.ring, "0xFFFFFF1A")
+            uiTint(p.disc, "0xFFFFFF29")
+            p.num.visible = true
+            p.num.text = (i + 1).toStr()
+            p.num.color = "0x9AA0AAFF"
+            p.chk.visible = false
+            p.lbl.color = "0xFFFFFF8C"
+            p.lbl.font = uiFont(11.5, "semibold")
+        end if
+    end for
+end sub
+
+sub buildHeaderRow()
+    ' DIVERGENCE (platform): Android stacks logo / step pills /
+    ' card in one centred column. Roku's MiniKeyboard is an
+    ' in-layout widget roughly two thirds of the frame tall where
+    ' Android's IME is an overlay, so the code step has no
+    ' vertical room for the stack; it uses PairingLayout's
+    ' compact logo (72dp — Android's own short-screen size) in a
+    ' header row over the card. The other steps stack the full
+    ' header (buildHeaderStack). The elements, their order and
+    ' their styling are Android's in both.
+    m.rowLogo = CreateObject("roSGNode", "Poster")
+    m.rowLogo.uri = "pkg:/images/pairing_logo.png"
+    m.rowLogo.loadDisplayMode = "scaleToFit"
+    m.rowLogo.width = 144
+    m.rowLogo.height = 144
+    m.headerRow.appendChild(m.rowLogo)
+    m.rowStepsHolder = uiGroup(0, 0)
+    m.headerRow.appendChild(m.rowStepsHolder)
+    ' the notice banner: PairingScreen.kt's header warning pill
+    ' (Warning at 0.14 over a 0.4 ring, 13sp Medium)
+    m.rowNotice = uiGroup(0, 0)
+    m.rowNoticeFill = uiRound(0, 0, 100, 52, 24, "0xFBBF2424")
+    m.rowNoticeRing = uiRing(0, 0, 100, 52, 24, 2, "0xFBBF2466")
+    m.rowNoticeLabel = uiLabel("", 28, 0, 44, 52, 13, "medium", "0xFBBF24FF", "left")
+    m.rowNotice.appendChild(m.rowNoticeFill)
+    m.rowNotice.appendChild(m.rowNoticeRing)
+    m.rowNotice.appendChild(m.rowNoticeLabel)
+    m.rowNotice.visible = false
+    m.headerRow.appendChild(m.rowNotice)
+    layoutHeaderRow()
+end sub
+
+sub layoutHeaderRow()
+    while m.rowStepsHolder.getChildCount() > 0
+        m.rowStepsHolder.removeChildIndex(0)
+    end while
+    hasNotice = (m.noticeText <> invalid and m.noticeText <> "")
+    noticeW = 0
+    pillH = 52
+    if hasNotice
+        tw = uiTextWidth(m.noticeText, 13, "medium")
+        noticeW = tw + 56
+        if noticeW > 760
+            noticeW = 760
+            pillH = 84
+        end if
+        m.rowNoticeFill.width = noticeW
+        m.rowNoticeFill.height = pillH
+        m.rowNoticeRing.width = noticeW
+        m.rowNoticeRing.height = pillH
+        m.rowNoticeLabel.text = m.noticeText
+        m.rowNoticeLabel.width = noticeW - 56
+        m.rowNoticeLabel.height = pillH
+        m.rowNoticeLabel.wrap = (pillH > 52)
+    end if
+    sw = stepsTotalWidth()
+    total = 144 + 28 + sw
+    if hasNotice then total = total + 28 + noticeW
+    x = (1920 - total) \ 2
+    m.rowLogo.translation = [x, 22]
+    m.stepPillsRow = buildSteps(m.rowStepsHolder, x + 144 + 28 + sw \ 2, 68)
+    if hasNotice
+        m.rowNotice.translation = [x + 144 + 28 + sw + 28, (188 - pillH) \ 2]
+        m.rowNotice.visible = true
+    else
+        m.rowNotice.visible = false
+    end if
+end sub
+
+sub buildHeaderStack()
+    ' the stacked header (fingerprint / profile / paired steps):
+    ' the logo (94dp, 82dp on the profile step — PairingLayout's
+    ' TV row) over the step pills, the notice pill under them
+    ' when there is one
+    m.stackLogo = CreateObject("roSGNode", "Poster")
+    m.stackLogo.uri = "pkg:/images/pairing_logo.png"
+    m.stackLogo.loadDisplayMode = "scaleToFit"
+    m.stackLogo.width = 188
+    m.stackLogo.height = 188
+    m.headerStack.appendChild(m.stackLogo)
+    m.stackStepsHolder = uiGroup(0, 0)
+    m.headerStack.appendChild(m.stackStepsHolder)
+    m.stackNotice = uiGroup(0, 0)
+    m.stackNoticeFill = uiRound(0, 0, 100, 63, 24, "0xFBBF2424")
+    m.stackNoticeRing = uiRing(0, 0, 100, 63, 24, 2, "0xFBBF2466")
+    m.stackNoticeLabel = uiLabel("", 28, 0, 44, 63, 13, "medium", "0xFBBF24FF", "center")
+    m.stackNotice.appendChild(m.stackNoticeFill)
+    m.stackNotice.appendChild(m.stackNoticeRing)
+    m.stackNotice.appendChild(m.stackNoticeLabel)
+    m.stackNotice.visible = false
+    m.headerStack.appendChild(m.stackNotice)
+    m.stackStageY = 336
+    layoutHeaderStack()
+end sub
+
+sub layoutHeaderStack()
+    logoSize = 188
+    if m.state = "profiles" or m.state = "paired" then logoSize = 164
+    m.stackLogo.width = logoSize
+    m.stackLogo.height = logoSize
+    stepsY = 24 + logoSize + 28
+    hasNotice = (m.noticeText <> invalid and m.noticeText <> "")
+    stageY = stepsY + 52 + 44
+    if hasNotice then stageY = stageY + 28 + 63
+    if m.state = "profiles" or m.state = "paired"
+        ' centre the header + stage column in the frame (the
+        ' profile stage's content runs ~488px from stageY)
+        extra = (1080 - (stageY + 488)) \ 2
+        if extra < 0 then extra = 0
+        stepsY = stepsY + extra
+        stageY = stageY + extra
+    end if
+    m.stackLogo.translation = [(1920 - logoSize) \ 2, stepsY - logoSize - 28]
+    while m.stackStepsHolder.getChildCount() > 0
+        m.stackStepsHolder.removeChildIndex(0)
+    end while
+    m.stepPillsStack = buildSteps(m.stackStepsHolder, 960, stepsY)
+    if hasNotice
+        tw = uiTextWidth(m.noticeText, 13, "medium")
+        pillW = tw + 56
+        if pillW > 1200 then pillW = 1200
+        m.stackNoticeFill.width = pillW
+        m.stackNoticeRing.width = pillW
+        m.stackNoticeLabel.text = m.noticeText
+        m.stackNoticeLabel.width = pillW - 56
+        m.stackNotice.translation = [(1920 - pillW) \ 2, stepsY + 52 + 28]
+        m.stackNotice.visible = true
+    else
+        m.stackNotice.visible = false
+    end if
+    m.stackStageY = stageY
+end sub
+
+sub buildCodeCard()
+    ' CodeEntryCard: the vertical gradient (0xF5141A2B ->
+    ' 0xF50B0F1A) at r26dp with a white 0.14 ring, 28dp horizontal
+    ' padding. DIVERGENCE (platform, layout only): Android stacks
+    ' title / tiles / field / button in a 560dp card because its
+    ' IME is an overlay; Roku's MiniKeyboard is in-layout and
+    ' ~2/3 of the frame tall, so the card keeps the port's proven
+    ' side-by-side interior (text column left, keyboard right,
+    ' Continue under the keyboard) at the room the keyboard
+    ' needs. Every element in it is Android's.
+    card = uiGroup(160, 170)
+    sprite = CreateObject("roSGNode", "Poster")
+    sprite.uri = "pkg:/images/ui/pairing_card.png"
+    sprite.width = 1600
+    sprite.height = 856
+    sprite.loadDisplayMode = "scaleToFill"
+    card.appendChild(sprite)
+    card.appendChild(uiRing(0, 0, 1600, 856, 52, 2, "0xFFFFFF24"))
+    m.codeGroup.insertChild(card, 0)
+
+    ' the text column (216..1064, centred on 640)
+    m.codeGroup.appendChild(uiLabel("Connect to SoulSync", 216, 222, 848, 62, 26, "extrabold", "0xFFFFFFFF", "center"))
+    m.codeGroup.appendChild(uiLabel("Enter the 16-character pairing code from your server", 216, 296, 848, 33, 13.5, "regular", "0x9AA0AAFF", "center"))
+    ' the breadcrumb pill: where to find the code
+    crumbText = "SoulSync Web  ›  Settings  ›  Remote Connect"
+    crumbW = uiTextWidth(crumbText, 11.5, "semibold") + 48
+    crumb = uiGroup(640 - crumbW \ 2, 348)
+    crumb.appendChild(uiRound(0, 0, crumbW, 48, 24, "0xFFFFFF0F"))
+    crumb.appendChild(uiRing(0, 0, crumbW, 48, 24, 2, "0xFFFFFF1A"))
+    crumb.appendChild(uiLabel(crumbText, 0, 0, crumbW, 48, 11.5, "semibold", "0x1ED760FF", "center"))
+    m.codeGroup.appendChild(crumb)
+
+    ' the four segment tiles (live preview of the cleaned code)
+    m.codeTiles = []
+    for g = 0 to 3
+        tile = uiGroup(216 + g * 217, 440)
+        fill = uiRound(0, 0, 197, 104, 28, "0xFFFFFF0A")
+        ring = uiRing(0, 0, 197, 104, 28, 3, "0xFFFFFF1F")
+        lbl = uiLabel("••••", 0, 0, 197, 104, 17, "bold", "0xFFFFFF40", "center")
+        tile.appendChild(fill)
+        tile.appendChild(ring)
+        tile.appendChild(lbl)
+        m.codeGroup.appendChild(tile)
+        m.codeTiles.push({ fill: fill, ring: ring, lbl: lbl })
+    end for
+
+    ' the local-server line and the error, under the tiles
+    m.localFoundLabel = uiLabel("", 216, 576, 848, 33, 13, "semibold", "0x1ED760FF", "center")
+    m.localFoundLabel.visible = false
+    m.codeGroup.appendChild(m.localFoundLabel)
+    m.codeError = CreateObject("roSGNode", "Label")
+    m.codeError.font = uiFont(13, "medium")
+    m.codeError.translation = [216, 622]
+    m.codeError.width = 848
+    m.codeError.height = 66
+    m.codeError.wrap = true
+    m.codeError.horizAlign = "center"
+    m.codeError.vertAlign = "top"
+    m.codeError.color = "0xEF4444FF"
+    m.codeError.visible = false
+    m.codeGroup.appendChild(m.codeError)
+
+    ' Continue: Android's white pill (ink text, 16sp ExtraBold);
+    ' TV focus is dpadFocusable's white ring + 1.028 lift, the
+    ' busy spinner replaces the label (setBusy)
+    m.continueBtn = uiGroup(1120, 910)
+    m.continueBtn.scaleRotateCenter = [288, 52]
+    m.continueBtnBg = uiRound(0, 0, 576, 104, 52, "0xFFFFFF1F")
+    m.continueRing = uiRing(0, 0, 576, 104, 52, 6, "0xFFFFFF00")
+    m.continueBtnLabel = uiLabel("Continue", 0, 0, 576, 104, 16, "extrabold", "0xFFFFFF61", "center")
+    m.continueSpinner = CreateObject("roSGNode", "BusySpinner")
+    m.continueSpinner.translation = [266, 30]
+    m.continueSpinner.visible = false
+    m.continueBtn.appendChild(m.continueBtnBg)
+    m.continueBtn.appendChild(m.continueRing)
+    m.continueBtn.appendChild(m.continueBtnLabel)
+    m.continueBtn.appendChild(m.continueSpinner)
+    m.codeGroup.appendChild(m.continueBtn)
+    if m.continueSpinner.poster <> invalid
+        m.continueSpinner.poster.width = 44
+        m.continueSpinner.poster.height = 44
+        uiTint(m.continueSpinner.poster, "0x0A0C14FF")
+    end if
+    refreshCodeTiles()
+end sub
+
+sub refreshCodeTiles()
+    ' CodeEntryCard's segment tiles: the cleaned code in four
+    ' groups of four, bullet-padded (Android's padEnd(4, '•')).
+    ' A full group is accent-tinted, the group being typed in is
+    ' lit with an AccentLight ring, the rest are faint. The ring
+    ' is 1.5dp (3px) on the current group only, 1dp (2px) on the
+    ' others — a uiRing's thickness is baked into its 9-patch
+    ' asset name, so the state change swaps the ring's uri (the
+    ' two names are exactly what uiRing builds for this box).
+    ' DIVERGENCE: Android sets the tiles in Monospace with 2sp
+    ' letter-spacing; the port bundles no monospace font and has
+    ' no letter-spacing, so the tiles draw in Roboto Bold at the
+    ' same size.
+    if m.codeTiles = invalid then return
+    clean = ""
+    if m.codeRaw <> invalid then clean = m.codeRaw
+    activeGroup = len(clean) \ 4
+    if activeGroup > 3 then activeGroup = 3
+    for g = 0 to 3
+        grp = ""
+        start = g * 4
+        if start < len(clean)
+            take = len(clean) - start
+            if take > 4 then take = 4
+            grp = mid(clean, start + 1, take)
+        end if
+        tile = m.codeTiles[g]
+        disp = grp
+        while len(disp) < 4
+            disp = disp + "•"
+        end while
+        tile.lbl.text = disp
+        isFilled = (len(grp) = 4)
+        isCurrent = (g = activeGroup and len(clean) < 16)
+        if isFilled
+            uiTint(tile.fill, "0x1DB9542E")
+            uiTint(tile.ring, "0x1DB9548C")
+            tile.ring.uri = "pkg:/images/ui/ring28_2.9.png"
+        else if isCurrent
+            uiTint(tile.fill, "0xFFFFFF17")
+            uiTint(tile.ring, "0x1ED760FF")
+            tile.ring.uri = "pkg:/images/ui/ring28_3.9.png"
+        else
+            uiTint(tile.fill, "0xFFFFFF0A")
+            uiTint(tile.ring, "0xFFFFFF1F")
+            tile.ring.uri = "pkg:/images/ui/ring28_2.9.png"
+        end if
+        if grp = ""
+            tile.lbl.color = "0xFFFFFF40"
+        else
+            tile.lbl.color = "0xFFFFFFFF"
+        end if
+    end for
+end sub
+
+sub buildFingerprintCard()
+    ' FingerprintVerifyCard: the same card as CodeEntry's, with
+    ' the shield emblem, the server name pill, the segmented
+    ' fingerprint tiles and the two answer buttons
+    card = uiGroup(400, 300)
+    sprite = CreateObject("roSGNode", "Poster")
+    sprite.uri = "pkg:/images/ui/pairing_card.png"
+    sprite.width = 1120
+    sprite.height = 762
+    sprite.loadDisplayMode = "scaleToFill"
+    card.appendChild(sprite)
+    card.appendChild(uiRing(0, 0, 1120, 762, 52, 2, "0xFFFFFF24"))
+    m.fingerprintGroup.appendChild(card)
+
+    ' the shield emblem: a radial accent disc (pairing_shield.png
+    ' — Accent 0.36 -> 0.10) with an AccentLight ring and the
+    ' VerifiedUser glyph
+    emblem = uiGroup(492, 52)
+    shield = CreateObject("roSGNode", "Poster")
+    shield.uri = "pkg:/images/ui/pairing_shield.png"
+    shield.width = 136
+    shield.height = 136
+    emblem.appendChild(shield)
+    emblem.appendChild(uiRing(0, 0, 136, 136, 68, 3, "0x1ED7608C"))
+    emblem.appendChild(uiIcon("verified_user", 34, 34, 68, "0x1ED760FF"))
+    card.appendChild(emblem)
+
+    card.appendChild(uiLabel("Verify your server", 0, 216, 1120, 62, 26, "extrabold", "0xFFFFFFFF", "center"))
+
+    ' the server name pill (renderFingerprint sizes + shows it)
+    m.fpNamePill = uiGroup(0, 294)
+    m.fpNameFill = uiRound(0, 0, 100, 50, 25, "0xFFFFFF14")
+    m.fpNameRing = uiRing(0, 0, 100, 50, 25, 2, "0xFFFFFF24")
+    m.fpNameDot = uiRound(24, 17, 16, 16, 8, "0x22C55EFF")
+    m.fpNameLabel = uiLabel("", 54, 0, 46, 50, 13, "semibold", "0xFFFFFFFF", "left")
+    m.fpNamePill.appendChild(m.fpNameFill)
+    m.fpNamePill.appendChild(m.fpNameRing)
+    m.fpNamePill.appendChild(m.fpNameDot)
+    m.fpNamePill.appendChild(m.fpNameLabel)
+    m.fpNamePill.visible = false
+    card.appendChild(m.fpNamePill)
+
+    body = CreateObject("roSGNode", "Label")
+    body.font = uiFont(13.5, "regular")
+    body.text = "Confirm this security code matches the fingerprint shown in SoulSync Settings:"
+    body.translation = [56, 360]
+    body.width = 1008
+    body.height = 66
+    body.wrap = true
+    body.horizAlign = "center"
+    body.vertAlign = "top"
+    body.color = "0x9AA0AAFF"
+    card.appendChild(body)
+
+    ' the fingerprint tiles: one per segment, accent-tinted with
+    ' an AccentLight ring (the monospace note in refreshCodeTiles
+    ' applies here too)
+    m.fpTiles = []
+    tileW = [323, 322, 323]
+    tileX = [56, 399, 741]
+    for i = 0 to 2
+        tile = uiGroup(tileX[i], 418)
+        fill = uiRound(0, 0, tileW[i], 116, 28, "0x1DB95424")
+        ring = uiRing(0, 0, tileW[i], 116, 28, 3, "0x1ED76073")
+        lbl = uiLabel("", 0, 0, tileW[i], 116, 20, "extrabold", "0xFFFFFFFF", "center")
+        tile.appendChild(fill)
+        tile.appendChild(ring)
+        tile.appendChild(lbl)
+        card.appendChild(tile)
+        m.fpTiles.push({ group: tile, lbl: lbl })
+    end for
+
+    m.fpError = CreateObject("roSGNode", "Label")
+    m.fpError.font = uiFont(13, "medium")
+    m.fpError.translation = [56, 566]
+    m.fpError.width = 1008
+    m.fpError.height = 40
+    m.fpError.wrap = true
+    m.fpError.horizAlign = "center"
+    m.fpError.vertAlign = "top"
+    m.fpError.color = "0xEF4444FF"
+    m.fpError.visible = false
+    card.appendChild(m.fpError)
+
+    ' Doesn't match: outlined pill, TextSoft content, white ring
+    ' + lift on focus (dpadFocusable, scaleOnFocus)
+    m.doesntBtn = uiGroup(56, 610)
+    m.doesntBtn.scaleRotateCenter = [246, 50]
+    m.doesntBtnBg = uiRound(0, 0, 492, 100, 50, "0xFFFFFF00")
+    m.doesntRing = uiRing(0, 0, 492, 100, 50, 2, "0xFFFFFF38")
+    tw = uiTextWidth("Doesn't match", 15, "semibold")
+    startX = (492 - (36 + 12 + tw)) \ 2
+    m.doesntBtn.appendChild(m.doesntBtnBg)
+    m.doesntBtn.appendChild(m.doesntRing)
+    m.doesntBtn.appendChild(uiIcon("close", startX, 32, 36, "0xB3B3B3FF"))
+    m.doesntBtnLabel = uiLabel("Doesn't match", startX + 48, 0, tw, 100, 15, "semibold", "0xB3B3B3FF", "left")
+    m.doesntBtn.appendChild(m.doesntBtnLabel)
+    card.appendChild(m.doesntBtn)
+
+    ' Matches: the accent pill, OnAccent content, white ring +
+    ' lift on focus; the busy spinner replaces the content
+    m.matchesBtn = uiGroup(572, 610)
+    m.matchesBtn.scaleRotateCenter = [246, 50]
+    m.matchesBtnBg = uiRound(0, 0, 492, 100, 50, "0x1DB954FF")
+    m.matchesRing = uiRing(0, 0, 492, 100, 50, 6, "0xFFFFFF00")
+    tw2 = uiTextWidth("Matches", 15, "bold")
+    startX2 = (492 - (36 + 12 + tw2)) \ 2
+    m.matchesIcon = uiIcon("check", startX2, 32, 36, "0x04140AFF")
+    m.matchesBtnLabel = uiLabel("Matches", startX2 + 48, 0, tw2, 100, 15, "bold", "0x04140AFF", "left")
+    m.matchesSpinner = CreateObject("roSGNode", "BusySpinner")
+    m.matchesSpinner.translation = [226, 30]
+    m.matchesSpinner.visible = false
+    m.matchesBtn.appendChild(m.matchesBtnBg)
+    m.matchesBtn.appendChild(m.matchesRing)
+    m.matchesBtn.appendChild(m.matchesIcon)
+    m.matchesBtn.appendChild(m.matchesBtnLabel)
+    m.matchesBtn.appendChild(m.matchesSpinner)
+    card.appendChild(m.matchesBtn)
+    if m.matchesSpinner.poster <> invalid
+        m.matchesSpinner.poster.width = 40
+        m.matchesSpinner.poster.height = 40
+        uiTint(m.matchesSpinner.poster, "0x04140AFF")
+    end if
+end sub
+
+sub renderFingerprint()
+    ' FingerprintVerifyCard's dynamic content: the fingerprint
+    ' tiles (the verified answer's formatted fingerprint, split
+    ' on its separators — one tile per segment) and the server
+    ' name pill, shown only when the server sent a name (m.fpName
+    ' carries the guarded read from onLookupOutcome).
+    if m.fpTiles = invalid then return
+    segs = []
+    fp = fingerprintText()
+    ' Android splits the formatted fingerprint on "-", " " and
+    ' ":" alike; normalise the other two to "-" first so any
+    ' separator format lands one segment per tile
+    norm = ""
+    for ci = 1 to len(fp)
+        ch = mid(fp, ci, 1)
+        if ch = " " or ch = ":" then ch = "-"
+        norm = norm + ch
+    end for
+    parts = norm.split("-")
+    for each p in parts
+        t = trimSpaces(p)
+        if t <> "" then segs.push(t)
+    end for
+    if segs.count() = 0 then segs.push(fp)
+    for i = 0 to m.fpTiles.count() - 1
+        if i < segs.count()
+            m.fpTiles[i].group.visible = true
+            m.fpTiles[i].lbl.text = segs[i]
+        else
+            m.fpTiles[i].group.visible = false
+        end if
+    end for
+    if m.fpName <> invalid and m.fpName <> ""
+        tw = uiTextWidth(m.fpName, 13, "semibold")
+        pillW = 24 + 16 + 14 + tw + 24
+        m.fpNamePill.translation = [(1120 - pillW) \ 2, 294]
+        m.fpNameFill.width = pillW
+        m.fpNameRing.width = pillW
+        m.fpNameLabel.text = m.fpName
+        m.fpNameLabel.width = pillW - 78
+        m.fpNamePill.visible = true
+    else
+        m.fpNamePill.visible = false
+    end if
+end sub
+
+sub buildProfileStage()
+    ' ProfilePickStage: no card — the title, the subtitle and the
+    ' bubble row sit on the backdrop. Positions are set by
+    ' layoutProfileStage (the header's height depends on the
+    ' step).
+    m.profileTitle = uiLabel("Who's watching?", 0, 0, 1920, 72, 30, "extrabold", "0xFFFFFFFF", "center")
+    m.profileGroup.appendChild(m.profileTitle)
+    m.profileSub = uiLabel("Select your profile to continue", 0, 84, 1920, 34, 14, "regular", "0x9AA0AAFF", "center")
+    m.profileGroup.appendChild(m.profileSub)
+    m.profileError = CreateObject("roSGNode", "Label")
+    m.profileError.font = uiFont(13, "medium")
+    m.profileError.translation = [0, 132]
+    m.profileError.width = 1920
+    m.profileError.height = 34
+    m.profileError.horizAlign = "center"
+    m.profileError.vertAlign = "center"
+    m.profileError.color = "0xEF4444FF"
+    m.profileError.visible = false
+    m.profileGroup.appendChild(m.profileError)
+    ' the bubble row, clipped to the frame (Android's LazyRow
+    ' clips the same way). The clip starts 14px above the rows'
+    ' rest line and the rows sit 14px down inside it (the pad
+    ' group), so a column's origin is 28px below the clip top —
+    ' Android's LazyRow carries 14dp of vertical content
+    ' padding, which is what absorbs the focused bubble's 1.12
+    ' scale lift; without the headroom the focused ring rides
+    ' into the clip edge. The clip is 14px taller to keep its
+    ' bottom edge where it was, and layoutProfileStage raises
+    ' the clip the same 14px, so no rest position moves.
+    m.profileClip = uiGroup(0, 170)
+    m.profileClip.clippingRect = [0, 0, 1920, 370]
+    m.profileGroup.appendChild(m.profileClip)
+    profilePad = uiGroup(0, 14)
+    m.profileClip.appendChild(profilePad)
+    m.profileRows = uiGroup(0, 0)
+    profilePad.appendChild(m.profileRows)
+    ' the empty state (the port's focus-safe stand-in for
+    ' Android's empty row: a line and an OK pill back to the
+    ' fingerprint step)
+    m.profileEmpty = CreateObject("roSGNode", "Label")
+    m.profileEmpty.font = uiFont(15, "regular")
+    m.profileEmpty.text = "No profiles are available for this device yet."
+    m.profileEmpty.translation = [516, 250]
+    m.profileEmpty.width = 888
+    m.profileEmpty.height = 88
+    m.profileEmpty.wrap = true
+    m.profileEmpty.horizAlign = "center"
+    m.profileEmpty.color = "0xB3B3B3FF"
+    m.profileEmpty.visible = false
+    m.profileGroup.appendChild(m.profileEmpty)
+    m.profileEmptyBtn = uiGroup(746, 340)
+    m.profileEmptyBtn.scaleRotateCenter = [214, 50]
+    m.profileEmptyBtnBg = uiRound(0, 0, 428, 100, 50, "0x1DB954FF")
+    m.profileEmptyRing = uiRing(0, 0, 428, 100, 50, 6, "0xFFFFFF00")
+    m.profileEmptyBtn.appendChild(m.profileEmptyBtnBg)
+    m.profileEmptyBtn.appendChild(m.profileEmptyRing)
+    m.profileEmptyBtn.appendChild(uiLabel("OK", 0, 0, 428, 100, 15, "bold", "0x04140AFF", "center"))
+    m.profileEmptyBtn.visible = false
+    m.profileGroup.appendChild(m.profileEmptyBtn)
+    ' the busy spinner under the bubbles (ProfilePickStage shows
+    ' it while a pick runs with no credential prompt open)
+    m.profileSpinner = CreateObject("roSGNode", "BusySpinner")
+    m.profileSpinner.translation = [932, 530]
+    m.profileSpinner.visible = false
+    m.profileGroup.appendChild(m.profileSpinner)
+    if m.profileSpinner.poster <> invalid
+        m.profileSpinner.poster.width = 56
+        m.profileSpinner.poster.height = 56
+        uiTint(m.profileSpinner.poster, "0x1ED760FF")
+    end if
+    layoutProfileStage()
+end sub
+
+sub layoutProfileStage()
+    y = m.stackStageY
+    if y = invalid then y = 336
+    m.profileTitle.translation = [0, y]
+    m.profileSub.translation = [0, y + 84]
+    m.profileError.translation = [0, y + 132]
+    m.profileClip.translation = [0, y + 170]
+    m.profileEmpty.translation = [516, y + 250]
+    m.profileEmptyBtn.translation = [746, y + 340]
+    m.profileSpinner.translation = [932, y + 530]
+end sub
+
+sub buildCredDialog()
+    ' ProfileCredentialDialog: the scrim, the gradient panel
+    ' (0xFA14192A -> 0xFA0C101B at r26dp), the profile's gradient
+    ' avatar + initial, its name, the prompt for its credential
+    ' kind, the PIN dots, the error, and Cancel / Unlock pills.
+    ' DIVERGENCE (platform): Android's dialog is a 390dp card
+    ' with a 3x4 PIN pad for PIN profiles; Roku enters both PIN
+    ' and password on the MiniKeyboard (the port's text entry),
+    ' which needs the wide panel the port already proved.
+    ' Android's dialog content renders in it — the dots follow
+    ' the typed secret's length (refreshCredDots).
+    scrim = uiRect(0, 0, 1920, 1080, "0x00000052")
+    m.credGroup.insertChild(scrim, 0)
+    panel = CreateObject("roSGNode", "Poster")
+    panel.uri = "pkg:/images/ui/pairing_dialog.png"
+    panel.translation = [260, 136]
+    panel.width = 1400
+    panel.height = 840
+    panel.loadDisplayMode = "scaleToFill"
+    m.credGroup.insertChild(panel, 1)
+    m.credGroup.appendChild(uiRing(260, 136, 1400, 840, 52, 2, "0xFFFFFF24"))
+    ' the mini avatar: the profile's gradient disc (set in
+    ' openCredPrompt) with its initial, ringed by a white disc
+    ' at 0.28 showing 2dp around it
+    m.credGroup.appendChild(pairDisc(316, 176, 132, "0xFFFFFF47"))
+    m.credAvatar = CreateObject("roSGNode", "Poster")
+    m.credAvatar.uri = "pkg:/images/ui/pairing_grad_0.png"
+    m.credAvatar.translation = [320, 180]
+    m.credAvatar.width = 124
+    m.credAvatar.height = 124
+    m.credAvatar.loadDisplayMode = "scaleToFill"
+    m.credGroup.appendChild(m.credAvatar)
+    m.credAvatarInitial = uiLabel("S", 320, 180, 124, 124, 26, "extrabold", "0xFFFFFFFF", "center")
+    m.credGroup.appendChild(m.credAvatarInitial)
+    m.credTitle = uiLabel("", 320, 328, 640, 48, 20, "bold", "0xFFFFFFFF", "left")
+    m.credGroup.appendChild(m.credTitle)
+    m.credCaption = uiLabel("", 320, 384, 640, 33, 13, "regular", "0x9AA0AAFF", "left")
+    m.credGroup.appendChild(m.credCaption)
+    ' the PIN dots: one per character, at least four; each dot
+    ' carries Android's 1.5dp (3px) border — solid white when
+    ' filled, white at 0.25 when empty (refreshCredDots tints
+    ' and sizes the ring with its dot)
+    m.credDotsGroup = uiGroup(320, 446)
+    m.credDots = []
+    m.credDotRings = []
+    for i = 0 to 7
+        cell = uiGroup(i * 58, 0)
+        dot = uiRound(2, 2, 26, 26, 13, "0xFFFFFF24")
+        ring = uiRing(2, 2, 26, 26, 13, 3, "0xFFFFFF40")
+        cell.appendChild(dot)
+        cell.appendChild(ring)
+        m.credDotsGroup.appendChild(cell)
+        m.credDots.push(dot)
+        m.credDotRings.push(ring)
+    end for
+    m.credDotsGroup.visible = false
+    m.credGroup.appendChild(m.credDotsGroup)
+    m.credError = CreateObject("roSGNode", "Label")
+    m.credError.font = uiFont(12.5, "medium")
+    m.credError.translation = [320, 520]
+    m.credError.width = 640
+    m.credError.height = 120
+    m.credError.wrap = true
+    m.credError.vertAlign = "top"
+    m.credError.color = "0xEF4444FF"
+    m.credError.visible = false
+    m.credGroup.appendChild(m.credError)
+    ' Cancel: the outlined pill; TV focus paints it white with
+    ' ink text (dpadFocusable without scaleOnFocus)
+    m.cancelBtn = uiGroup(1040, 880)
+    m.cancelBtnBg = uiRound(0, 0, 276, 88, 44, "0xFFFFFF00")
+    m.cancelRing = uiRing(0, 0, 276, 88, 44, 2, "0xFFFFFF33")
+    m.cancelBtnLabel = uiLabel("Cancel", 0, 0, 276, 88, 14, "semibold", "0xFFFFFFFF", "center")
+    m.cancelBtn.appendChild(m.cancelBtnBg)
+    m.cancelBtn.appendChild(m.cancelRing)
+    m.cancelBtn.appendChild(m.cancelBtnLabel)
+    m.credGroup.appendChild(m.cancelBtn)
+    ' Unlock: the accent pill, enabled only with a non-blank
+    ' secret; TV focus paints it white with ink text too
+    m.unlockBtn = uiGroup(1340, 880)
+    m.unlockBtnBg = uiRound(0, 0, 276, 88, 44, "0xFFFFFF1F")
+    m.unlockBtnLabel = uiLabel("Unlock", 0, 0, 276, 88, 14, "bold", "0xFFFFFF61", "center")
+    m.unlockBtn.appendChild(m.unlockBtnBg)
+    m.unlockBtn.appendChild(m.unlockBtnLabel)
+    m.credGroup.appendChild(m.unlockBtn)
+end sub
+
+sub refreshCredDots()
+    ' the dialog's PIN dots (ProfileCredentialDialog): one dot
+    ' per typed character, at least four shown; a filled dot is
+    ' AccentLight at 15dp with a solid white border, an empty
+    ' one white at 0.14 at 13dp with the border at white 0.25
+    if m.credDotsGroup = invalid then return
+    isPin = (m.selectedProfile <> invalid and m.selectedProfile.needs = "pin")
+    m.credDotsGroup.visible = isPin
+    if not isPin then return
+    secret = ""
+    if m.credBox <> invalid and m.credBox.text <> invalid then secret = m.credBox.text
+    n = len(secret)
+    shown = n
+    if shown < 4 then shown = 4
+    if shown > 8 then shown = 8
+    for i = 0 to m.credDots.count() - 1
+        dot = m.credDots[i]
+        ring = m.credDotRings[i]
+        dot.visible = (i < shown)
+        ring.visible = (i < shown)
+        if i < n
+            uiTint(dot, "0x1ED760FF")
+            dot.width = 30
+            dot.height = 30
+            dot.translation = [0, 0]
+            uiTint(ring, "0xFFFFFFFF")
+            ring.width = 30
+            ring.height = 30
+            ring.translation = [0, 0]
+        else
+            uiTint(dot, "0xFFFFFF24")
+            dot.width = 26
+            dot.height = 26
+            dot.translation = [2, 2]
+            uiTint(ring, "0xFFFFFF40")
+            ring.width = 26
+            ring.height = 26
+            ring.translation = [2, 2]
+        end if
+    end for
+end sub
+
+sub buildPairedStage()
+    ' PairingStep.Paired: a lone progress indicator in
+    ' AccentLight until the shell swaps the screen
+    m.pairedSpinner = CreateObject("roSGNode", "BusySpinner")
+    m.pairedSpinner.translation = [924, 504]
+    m.pairedGroup.appendChild(m.pairedSpinner)
+    if m.pairedSpinner.poster <> invalid
+        m.pairedSpinner.poster.width = 72
+        m.pairedSpinner.poster.height = 72
+        uiTint(m.pairedSpinner.poster, "0x1ED760FF")
+    end if
+end sub
+
+function pairDisc(x as integer, y as integer, d as integer, color as string) as object
+    ' a true disc: a Rectangle seen through a circular MaskGroup
+    ' mask (the gate's ring-disc mechanism — a 9-patch round rect
+    ' is not a circle at these sizes). d must be one of the
+    ' generated mask sizes.
+    g = CreateObject("roSGNode", "MaskGroup")
+    if uiHasMask(d, d, d \ 2)
+        g.maskUri = "pkg:/images/ui/mask_" + d.toStr() + "x" + d.toStr() + "_r" + (d \ 2).toStr() + ".png"
+        g.maskSize = [uiMaskDim(d), uiMaskDim(d)]
+        g.opacity = 0.99
+    end if
+    g.translation = [x, y]
+    r = CreateObject("roSGNode", "Rectangle")
+    r.width = d
+    r.height = d
+    r.color = color
+    g.appendChild(r)
+    return g
+end function
+
+function trimSpaces(s as string) as string
+    out = s
+    while out <> "" and thIsSpace(left(out, 1))
+        out = mid(out, 2)
+    end while
+    while out <> "" and thIsSpace(right(out, 1))
+        out = left(out, len(out) - 1)
+    end while
+    return out
+end function
+
 sub showState(state as string)
     m.state = state
     if state = "code" then refreshLocalFoundLabel()
+    ' the header follows the step: the compact row over the code
+    ' card, the stacked header over the other steps
+    if state = "code"
+        m.headerRow.visible = true
+        m.headerStack.visible = false
+    else
+        m.headerRow.visible = false
+        m.headerStack.visible = true
+        layoutHeaderStack()
+        if state = "profiles" or state = "paired" then layoutProfileStage()
+    end if
     m.codeGroup.visible = (state = "code")
     m.fingerprintGroup.visible = (state = "fingerprint")
     m.profileGroup.visible = (state = "profiles")
@@ -272,6 +1067,7 @@ sub setBusy(busy as boolean)
         else if m.state = "fingerprint"
             m.matchesSpinner.visible = true
             m.matchesBtnLabel.visible = false
+            if m.matchesIcon <> invalid then m.matchesIcon.visible = false
         else if m.state = "profiles"
             m.profileSpinner.visible = true
         end if
@@ -280,6 +1076,7 @@ sub setBusy(busy as boolean)
         m.continueBtnLabel.visible = true
         m.matchesSpinner.visible = false
         m.matchesBtnLabel.visible = true
+        if m.matchesIcon <> invalid then m.matchesIcon.visible = true
         m.profileSpinner.visible = false
     end if
     refreshStyles()
@@ -305,13 +1102,10 @@ sub onScreenFocus()
 end sub
 
 sub onNoticeBannerChanged()
-    if m.top.noticeBanner = invalid or m.top.noticeBanner = ""
-        m.noticeLabel.visible = false
-        m.noticeLabel.text = ""
-    else
-        m.noticeLabel.text = m.top.noticeBanner
-        m.noticeLabel.visible = true
-    end if
+    if m.top.noticeBanner = invalid then m.noticeText = "" else m.noticeText = m.top.noticeBanner
+    layoutHeaderRow()
+    layoutHeaderStack()
+    if m.state = "profiles" or m.state = "paired" then layoutProfileStage()
 end sub
 
 sub onFocusChanged()
@@ -319,59 +1113,85 @@ sub onFocusChanged()
 end sub
 
 ' ------------------------------------------------------------- focus styles
-' Android TV focus treatment is a scale/highlight from dpadFocusable;
-' SceneGraph gets the same read via token color swaps.
+' Android TV focus treatment (feature/pairing's DpadFocusable):
+' a control built with scaleOnFocus (the pills on the pairing
+' cards) gets a white ring and a 1.028 lift; a control without
+' it (the dialog's Cancel / Unlock) is painted white with ink
+' content. The profile bubbles have their own treatment in
+' refreshRowStyles. SceneGraph gets the same reads via colour
+' swaps and group scale.
+
+sub styleRingButton(btn as object, ring as object, focused as boolean)
+    if focused
+        uiTint(ring, "0xFFFFFFFF")
+        btn.scale = [1.028, 1.028]
+    else
+        uiTint(ring, "0xFFFFFF00")
+        btn.scale = [1.0, 1.0]
+    end if
+end sub
 
 sub refreshStyles()
-    ' Continue (primary, disabled while the code is blank, like Android)
-    if m.codeRaw = ""
-        m.continueBtnBg.color = "0x1A1A24FF"
-        m.continueBtnLabel.color = "0x9AA0AAFF"
-    else if m.continueBtn.hasFocus()
-        m.continueBtnBg.color = "0x1ED760FF"
-        m.continueBtnLabel.color = "0x04140AFF"
-    else
-        m.continueBtnBg.color = "0x1DB954FF"
-        m.continueBtnLabel.color = "0x04140AFF"
-    end if
+    ' the step pills follow the step, in both header variants
+    active = stepIndexForState()
+    styleSteps(m.stepPillsRow, active)
+    styleSteps(m.stepPillsStack, active)
 
-    ' Matches (primary)
-    if m.matchesBtn.hasFocus()
-        m.matchesBtnBg.color = "0x1ED760FF"
+    ' Continue (CodeEntryCard's Button: a white pill with ink
+    ' text; disabled while the code is blank or a call runs —
+    ' white at 0.12, text at 0.38, like Android's disabled
+    ' colours)
+    if m.codeRaw = "" or m.busy
+        uiTint(m.continueBtnBg, "0xFFFFFF1F")
+        m.continueBtnLabel.color = "0xFFFFFF61"
     else
-        m.matchesBtnBg.color = "0x1DB954FF"
+        uiTint(m.continueBtnBg, "0xFFFFFFFF")
+        m.continueBtnLabel.color = "0x0A0C14FF"
     end if
+    styleRingButton(m.continueBtn, m.continueRing, m.continueBtn.hasFocus())
 
-    ' Doesn't match (outlined)
+    ' Matches (the accent pill; ring + lift on focus)
+    styleRingButton(m.matchesBtn, m.matchesRing, m.matchesBtn.hasFocus())
+
+    ' Doesn't match (outlined; its ring brightens to white and
+    ' it lifts on focus, its content stays TextSoft)
     if m.doesntBtn.hasFocus()
-        m.doesntBtnBg.color = "0x1E1E2EFF"
-        m.doesntBtnLabel.color = "0xF4F5F7FF"
+        uiTint(m.doesntRing, "0xFFFFFFFF")
+        m.doesntBtn.scale = [1.028, 1.028]
     else
-        m.doesntBtnBg.color = "0x14141CFF"
-        m.doesntBtnLabel.color = "0xB3B3B3FF"
+        uiTint(m.doesntRing, "0xFFFFFF38")
+        m.doesntBtn.scale = [1.0, 1.0]
     end if
 
-    ' Unlock (primary) / Cancel (text button)
+    ' Unlock: the dialog's accent pill, enabled only with a
+    ' non-blank secret (Android's disabled colours otherwise);
+    ' focus paints it white with ink text
+    secret = ""
+    if m.credBox <> invalid and m.credBox.text <> invalid then secret = m.credBox.text
     if m.unlockBtn.hasFocus()
-        m.unlockBtnBg.color = "0x1ED760FF"
+        uiTint(m.unlockBtnBg, "0xFFFFFFFF")
+        m.unlockBtnLabel.color = "0x0A0C14FF"
+    else if secret = ""
+        uiTint(m.unlockBtnBg, "0xFFFFFF1F")
+        m.unlockBtnLabel.color = "0xFFFFFF61"
     else
-        m.unlockBtnBg.color = "0x1DB954FF"
-    end if
-    if m.cancelBtn.hasFocus()
-        m.cancelBtnBg.color = "0x3A3A52FF"
-        m.cancelBtnLabel.color = "0xF4F5F7FF"
-    else
-        m.cancelBtnBg.color = "0x2A2A3CFF"
-        m.cancelBtnLabel.color = "0xB3B3B3FF"
+        uiTint(m.unlockBtnBg, m.theme.accent)
+        m.unlockBtnLabel.color = m.theme.on_accent
     end if
 
-    ' Empty-profiles OK button (primary)
-    if m.profileEmptyBtn <> invalid and m.profileEmptyBtnBg <> invalid
-        if m.profileEmptyBtn.hasFocus()
-            m.profileEmptyBtnBg.color = "0x1ED760FF"
-        else
-            m.profileEmptyBtnBg.color = "0x1DB954FF"
-        end if
+    ' Cancel: the dialog's outlined pill; focus paints it white
+    ' with ink text
+    if m.cancelBtn.hasFocus()
+        uiTint(m.cancelBtnBg, "0xFFFFFFFF")
+        m.cancelBtnLabel.color = "0x0A0C14FF"
+    else
+        uiTint(m.cancelBtnBg, "0xFFFFFF00")
+        m.cancelBtnLabel.color = "0xFFFFFFFF"
+    end if
+
+    ' Empty-profiles OK (accent pill; ring + lift on focus)
+    if m.profileEmptyBtn <> invalid and m.profileEmptyRing <> invalid
+        styleRingButton(m.profileEmptyBtn, m.profileEmptyRing, m.profileEmptyBtn.hasFocus())
     end if
 
     refreshRowStyles()
@@ -406,6 +1226,7 @@ sub onCodeTextChanged()
     end if
     setError(m.codeError, invalid)
     refreshStyles()
+    refreshCodeTiles()
 end sub
 
 function normalizeCodeText(text as string) as string
@@ -654,6 +1475,7 @@ sub startFromLink(parsed as object)
         m.codeBox.text = groupCode(parsed.code)
         m.reformatting = false
     end if
+    refreshCodeTiles()
     setError(m.codeError, invalid)
     showState("code")
     submitParsedCode()
@@ -675,6 +1497,7 @@ sub showLinkProblem(message as string)
         m.codeBox.text = ""
         m.reformatting = false
     end if
+    refreshCodeTiles()
     showState("code")
     setError(m.codeError, message)
 end sub
@@ -742,15 +1565,9 @@ sub onLookupOutcome(outcome as string, retryAfterSeconds as integer, userMessage
     end if
     if outcome = "verified"
         ' -> ConfirmFingerprint
-        name = ""
-        if m.answer <> invalid and m.answer.DoesExist("server_name") and m.answer.server_name <> invalid then name = m.answer.server_name
-        if name <> ""
-            m.fpServerName.text = name
-            m.fpServerName.visible = true
-        else
-            m.fpServerName.visible = false
-        end if
-        m.fpValue.text = fingerprintText()
+        m.fpName = ""
+        if m.answer <> invalid and m.answer.DoesExist("server_name") and m.answer.server_name <> invalid then m.fpName = m.answer.server_name
+        renderFingerprint()
         setError(m.fpError, invalid)
         showState("fingerprint")
     else if outcome = "rate_limited"
@@ -820,6 +1637,7 @@ sub resetToCodeEntry(message as string)
         m.codeBox.text = ""
         m.reformatting = false
     end if
+    refreshCodeTiles()
     showState("code")
     setError(m.codeError, message)
 end sub
@@ -1074,9 +1892,10 @@ sub buildProfileRows()
         m.profileRows.removeChildIndex(0)
     end while
     m.rowNodes = []
+    m.rowParts = []
     m.profileFocus = 0
     m.rowWindow = 0
-    m.profileRows.translation = [516, 466]
+    m.profileRows.translation = [0, 0]
 
     ' Empty list: an explicit empty state with its own focusable
     ' OK button (below), never an empty screen with dead focus.
@@ -1084,51 +1903,64 @@ sub buildProfileRows()
     if m.profileEmpty <> invalid then m.profileEmpty.visible = m.profilesEmpty
     if m.profileEmptyBtn <> invalid then m.profileEmptyBtn.visible = m.profilesEmpty
 
-    for i = 0 to m.profiles.count() - 1
+    ' The bubbles (ProfileBubbleCard): a 108dp gradient disc
+    ' with the profile's initial, a lock badge when the profile
+    ' needs a PIN or password, and the name under it, in a
+    ' 136dp column at 26dp spacing. The gradient is Android's
+    ' PROFILE_GRADIENTS by index, baked as a disc sprite
+    ' (pairing_grad_<i>.png). The row is centred until it
+    ' outgrows the frame, then it starts at the 24dp content
+    ' padding and window-scrolls like Android's LazyRow.
+    n = m.profiles.count()
+    total = 0
+    if n > 0 then total = n * 272 + (n - 1) * 52
+    startX = (1920 - total) \ 2
+    if total > 1824 then startX = 48
+    for i = 0 to n - 1
         profile = m.profiles[i]
-        row = CreateObject("roSGNode", "Group")
-        row.id = "profileRow" + stri(i)
-        row.translation = [0, i * 110]
+        col = uiGroup(startX + i * 324, 14)
+        col.id = "profileRow" + stri(i)
+        col.scaleRotateCenter = [136, 148]
 
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 888
-        bg.height = 92
-        bg.color = "0x1A1A24FF"
-        row.appendChild(bg)
-
-        bar = CreateObject("roSGNode", "Rectangle")
-        bar.translation = [28, 26]
-        bar.width = 40
-        bar.height = 40
-        bar.color = "0x1DB954FF"
-        row.appendChild(bar)
-
-        nameLabel = CreateObject("roSGNode", "Label")
-        nameLabel.translation = [92, 0]
-        nameLabel.width = 560
-        nameLabel.height = 92
-        nameLabel.vertAlign = "center"
-        nameLabel.font = "font:MediumBoldSystemFont"
-        nameLabel.color = "0xF4F5F7FF"
-        if profile.name <> invalid then nameLabel.text = profile.name
-        row.appendChild(nameLabel)
+        ' the disc's ring: white at 0.22 (1.5dp) at rest, solid
+        ' white (3.5dp) focused — two true discs behind the
+        ' gradient, the wider one showing as the wider ring
+        rimFocus = pairDisc(21, 13, 230, "0xFFFFFFFF")
+        rimFocus.visible = false
+        col.appendChild(rimFocus)
+        rimIdle = pairDisc(25, 17, 222, "0xFFFFFF38")
+        col.appendChild(rimIdle)
+        disc = CreateObject("roSGNode", "Poster")
+        disc.uri = "pkg:/images/ui/pairing_grad_" + (i mod 6).toStr() + ".png"
+        disc.translation = [28, 20]
+        disc.width = 216
+        disc.height = 216
+        disc.loadDisplayMode = "scaleToFill"
+        col.appendChild(disc)
+        nm = ""
+        if profile.name <> invalid then nm = profile.name
+        initial = "S"
+        t = trimSpaces(nm)
+        if t <> "" then initial = ucase(left(t, 1))
+        col.appendChild(uiLabel(initial, 28, 20, 216, 216, 40, "extrabold", "0xFFFFFFFF", "center"))
 
         if profile.needs <> invalid and profile.needs <> ""
-            lockLabel = CreateObject("roSGNode", "Label")
-            lockLabel.translation = [620, 0]
-            lockLabel.width = 240
-            lockLabel.height = 92
-            lockLabel.horizAlign = "right"
-            lockLabel.vertAlign = "center"
-            lockLabel.font = "font:SmallSystemFont"
-            lockLabel.color = "0x9AA0AAFF"
-            lockLabel.text = "Protected"
-            row.appendChild(lockLabel)
+            ' the lock badge at the disc's bottom end: a dark
+            ' disc (0xEB0E121E) with an AccentLight lock
+            badge = uiGroup(184, 176)
+            badge.appendChild(uiRound(0, 0, 60, 60, 30, "0x0E121EEB"))
+            badge.appendChild(uiRing(0, 0, 60, 60, 30, 3, "0xFFFFFF47"))
+            badge.appendChild(uiIcon("lock", 15, 15, 30, "0x1ED760FF"))
+            col.appendChild(badge)
         end if
 
-        row.observeField("focusedChild", "onFocusChanged")
-        m.profileRows.appendChild(row)
-        m.rowNodes.push(row)
+        nameLbl = uiLabel(nm, 0, 260, 272, 36, 15, "semibold", "0xB3B3B3FF", "center")
+        col.appendChild(nameLbl)
+
+        col.observeField("focusedChild", "onFocusChanged")
+        m.profileRows.appendChild(col)
+        m.rowNodes.push(col)
+        m.rowParts.push({ rimIdle: rimIdle, rimFocus: rimFocus, name: nameLbl })
     end for
     refreshRowStyles()
 end sub
@@ -1158,11 +1990,11 @@ sub focusProfileRow(index as integer)
     if index < 0 then index = 0
     if index > m.rowNodes.count() - 1 then index = m.rowNodes.count() - 1
     m.profileFocus = index
-    ' Window scroll: 4 rows visible (Android's list viewport shows a
-    ' similar slice of the LazyColumn).
+    ' Window scroll: 5 bubbles visible (the 272px columns at
+    ' 324px pitch across the frame, Android's LazyRow slice).
     if index < m.rowWindow then m.rowWindow = index
-    if index > m.rowWindow + 3 then m.rowWindow = index - 3
-    m.profileRows.translation = [516, 466 - m.rowWindow * 110]
+    if index > m.rowWindow + 4 then m.rowWindow = index - 4
+    m.profileRows.translation = [-m.rowWindow * 324, 0]
     if m.rowNodes.count() > 0
         m.rowNodes[index].setFocus(true)
     else
@@ -1172,15 +2004,25 @@ sub focusProfileRow(index as integer)
 end sub
 
 sub refreshRowStyles()
+    ' ProfileBubbleCard's focus read: the column scales to 1.12,
+    ' the disc's ring goes solid white at 3.5dp, and the name
+    ' turns white and Bold (TextSoft SemiBold at rest)
+    if m.rowParts = invalid or m.rowNodes = invalid then return
     for i = 0 to m.rowNodes.count() - 1
         row = m.rowNodes[i]
-        bg = row.getChild(0)
-        if bg <> invalid
-            if row.hasFocus()
-                bg.color = "0x1E1E2EFF"
-            else
-                bg.color = "0x1A1A24FF"
-            end if
+        parts = m.rowParts[i]
+        if row.hasFocus()
+            row.scale = [1.12, 1.12]
+            parts.rimIdle.visible = false
+            parts.rimFocus.visible = true
+            parts.name.color = "0xFFFFFFFF"
+            parts.name.font = uiFont(15, "bold")
+        else
+            row.scale = [1.0, 1.0]
+            parts.rimIdle.visible = true
+            parts.rimFocus.visible = false
+            parts.name.color = "0xB3B3B3FF"
+            parts.name.font = uiFont(15, "semibold")
         end if
     end for
 end sub
@@ -1202,13 +2044,27 @@ end sub
 sub openCredPrompt(profile as object)
     m.selectedProfile = profile
     m.credOpen = true
+    ' ProfileCredentialDialog's header: the profile's gradient
+    ' avatar (PROFILE_GRADIENTS by its index in the list) with
+    ' its initial, its name, and the prompt for its credential
+    ' kind — Android's dialog copy, not a form title
+    idx = 0
+    for i = 0 to m.profiles.count() - 1
+        if idToString(m.profiles[i].id) = idToString(profile.id) then idx = i
+    end for
+    if m.credAvatar <> invalid then m.credAvatar.uri = "pkg:/images/ui/pairing_grad_" + (idx mod 6).toStr() + ".png"
+    nm = ""
+    if profile.name <> invalid then nm = profile.name
+    if m.credAvatarInitial <> invalid
+        t = trimSpaces(nm)
+        if t <> "" then m.credAvatarInitial.text = ucase(left(t, 1)) else m.credAvatarInitial.text = "S"
+    end if
+    m.credTitle.text = nm
     if profile.needs = "pin"
-        m.credTitle.text = "Enter PIN for " + profile.name
-        m.credCaption.text = "PIN"
+        m.credCaption.text = "Enter your PIN"
         if m.credBox <> invalid then m.credBox.hintText = "PIN"
     else
-        m.credTitle.text = "Enter password for " + profile.name
-        m.credCaption.text = "Password"
+        m.credCaption.text = "Enter your password"
         if m.credBox <> invalid then m.credBox.hintText = "Password"
     end if
     if m.credBox <> invalid
@@ -1218,6 +2074,7 @@ sub openCredPrompt(profile as object)
     setError(m.profileError, invalid)
     m.credGroup.visible = true
     m.credKeyboard.setFocus(true)
+    refreshCredDots()
     refreshStyles()
 end sub
 
@@ -1233,6 +2090,7 @@ sub onCredTextChanged()
     if m.credBox = invalid then return
     ' Unlock is enabled only with a non-blank secret, like Android.
     refreshStyles()
+    refreshCredDots()
 end sub
 
 sub submitCredentials()
@@ -1525,10 +2383,12 @@ function handleNavigation(key as string) as boolean
         return false
     else if m.state = "profiles"
         if m.profilesEmpty then return false ' single OK affordance; nothing to navigate
-        if key = "down" and m.profileFocus < m.profiles.count() - 1
+        ' the bubbles are a horizontal row (Android's LazyRow):
+        ' left / right move along it
+        if key = "right" and m.profileFocus < m.profiles.count() - 1
             focusProfileRow(m.profileFocus + 1)
             return true
-        else if key = "up" and m.profileFocus > 0
+        else if key = "left" and m.profileFocus > 0
             focusProfileRow(m.profileFocus - 1)
             return true
         end if

@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- SettingsScreen: the Player Settings destination —
-     Android's TV settings face: a six-category rail on
-     the left, the selected category's cards on the right.
-     Translation of app/player PlayerSettingsScreen.kt
-     (TvSettingsScreen / TvSettingsRail) at Android main
-     dece11d (0.8.4). Study: docs/pages/player-settings.md. -->
+     Android's TV settings face on the full 1920 frame:
+     the six-category rail at Android's 78dp start (it
+     clears the shell sidebar's collapsed pill), the
+     selected category's cards on the right.
+     Translation of app/player SettingsScreen.kt (the
+     TV rail + SettingsCards) with NotificationsUi.kt
+     and Social.kt at Android main ee39d5e (0.8.5).
+     Study: docs/pages/player-settings.md. -->
 <component name="SettingsScreen" extends="Group">
   <interface>
     <field id="themeData" type="assocarray" alwaysNotify="true" onChange="onThemeData" />
@@ -17,27 +20,25 @@
     <function name="startSettings" />
   </interface>
   <children>
-    <Rectangle id="canvas" width="1620" height="1080" color="0x000000FF" />
-    <Rectangle id="wash" width="1620" height="1080" color="0x00000000" />
-    <Group id="railGroup" translation="[93,24]">
-      <Label id="railTitle" width="248" height="34" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" text="Settings" />
-      <Label id="railProfile" translation="[0,40]" width="248" height="24" font="font:SmallBoldSystemFont" color="0xFFFFFF8F" text="" />
-      <Label id="savedBadge" translation="[0,72]" width="248" height="24" font="font:SmallBoldSystemFont" color="0xFFFFFFFF" text="Saved" visible="false" />
-      <Group id="railRows" translation="[0,120]" />
+    <Rectangle id="canvas" width="1920" height="1080" color="0x000000FF" />
+    <Rectangle id="wash" width="1920" height="1080" color="0x00000000" />
+    <Group id="railGroup" translation="[156,48]">
+      <Group id="railHeader" />
+      <Group id="railRows" translation="[0,108]" />
     </Group>
-    <Group id="rowsClip" translation="[365,40]" clippingRect="[0,0,1225,1000]">
+    <Group id="rowsClip" translation="[668,48]" clippingRect="[0,0,1188,1032]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="modalGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000B3" />
-      <Rectangle id="modalPanel" translation="[360,320]" width="900" height="440" color="0x14181FFF" />
-      <Group id="modalRows" translation="[360,320]" />
+      <Rectangle width="1920" height="1080" color="0x000000B3" />
+      <Poster id="modalPanel" translation="[480,308]" width="960" height="464" uri="pkg:/images/ui/r56.9.png" />
+      <Group id="modalRows" translation="[480,308]" />
     </Group>
     <!-- the Equalizer sheet (the audio player's sheet,
          shared with Settings > Display): its own taller
          panel beside the unpair modal's -->
     <Group id="eqGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000B3" />
+      <Rectangle width="1920" height="1080" color="0x000000B3" />
       <Rectangle translation="[440,90]" width="1040" height="900" color="0x14181FFF" />
       <Group id="eqRows" translation="[440,90]" />
     </Group>
@@ -64,6 +65,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/settingslogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

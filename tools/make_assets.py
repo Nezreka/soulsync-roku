@@ -24,7 +24,7 @@ tools/sky_sources/ (android's drawable-nodpi holiday art), so
 `--sky` regenerates byte-identical output without an android tree.
 """
 import os, re, sys
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS, KOTLIN = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ("", "")
@@ -167,11 +167,59 @@ MASKS = (
     # (46x68 dp, r 7)
     (264, 392, 22), (92, 136, 14),
     # the guide (GuideScreen): channel mosaic tile (36 dp, r 7) and the
-    # preview panel's backdrop art (full panel, r 14)
-    (72, 72, 14), (1864, 296, 28),
+    # preview panel's backdrop art (full panel, r 14) at both rail
+    # gutters (the panel spans the gutter-shifted content width)
+    (72, 72, 14), (1864, 296, 28), (1728, 296, 28),
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the profile sheet (ProfileMenuSheet): the hero avatar (50 dp
+    # circle) and the switch row's avatar (38 dp circle)
+    (100, 100, 50), (76, 76, 38),
+    # the tail screens at 0.8.5: the credit poster card (124x186 dp,
+    # r 12), the collection poster card (136x204 dp, r 10), person
+    # photos (110x165 dp, r 12) and stills (220x124 dp, r 12), the
+    # person header avatar (96 dp circle), the collaborator avatar
+    # (88 dp circle), the film-list poster (54x81 dp, r 10), the
+    # video playlist thumbs (80x48 dp and 72x44 dp, r 8), the share
+    # picture (520 dp at 16:9, r 20) and its sender avatar (40 dp
+    # circle), the unowned episode still (160x90 dp, r 8)
+    (248, 372, 24), (272, 408, 20), (220, 330, 24), (440, 248, 24),
+    (192, 192, 96), (176, 176, 88), (108, 162, 20), (160, 96, 16),
+    (144, 88, 16), (1040, 585, 40), (80, 80, 40), (320, 180, 16),
+    # the watch party screens (TvPartyStart): the title picker's grid
+    # tile (132 dp adaptive cell at the 1920 frame, r 10) and the start
+    # layout's title poster (0.7 of the 0.28-weight column, r 12)
+    (316, 474, 20), (326, 489, 24),
+    # search (SearchScreen): the poster card (136 dp, r 10), the square
+    # card (140 dp, r 10), the artist medallion (108 dp circle), the
+    # song row's art (48 dp, r 8), the top result's art (62x92 dp and
+    # 74 dp, r 12; the artist's 74 dp circle) and its card backdrop
+    # (full content width, r 18, at both card heights)
+    (280, 280, 20), (216, 216, 108), (96, 96, 16),
+    (124, 184, 24), (148, 148, 24), (148, 148, 74),
+    (1824, 240, 36), (1824, 204, 36),
+    (412, 412, 24), (324, 324, 24), (268, 268, 24), (256, 256, 24),
+    (296, 296, 24), (536, 232, 36), (336, 336, 28), (288, 288, 144),
+    (112, 112, 20), (156, 156, 24), (108, 108, 24),
+    (86, 86, 12),
+    # downloads (RemoteDeviceCard / DownloadSheet): waiting art
+    # (40 dp square, r 8), group art (40x56 dp, r 8), the sheet
+    # header art (56 dp square / 46x56 dp video, r 10)
+    (80, 80, 16), (80, 112, 16), (92, 112, 20),
+    # pairing (PairingScreen): the profile bubbles' ring discs
+    # (216 dp disc, 1.5 dp and 3.5 dp rings) and the credential
+    # dialog's avatar ring disc (124 dp avatar, 2 dp ring) — true
+    # discs via MaskGroup, the gate's ring-disc mechanism
+    (222, 222, 111), (230, 230, 115), (132, 132, 66),
+    # the utility chrome pass: the watchlist grid poster (160x240 dp
+    # cell, r 10), the watchlist list art (52x74 dp, r 8), the
+    # notification art (44x62 dp, r 8), the ratings art (52x76 dp
+    # poster / 52x52 dp square, r 8)
+    (320, 480, 20), (104, 148, 16), (88, 124, 16), (104, 152, 16),
+    (104, 104, 16),
+    # the tv calendar shelf card (TvCinemaCalendarCard: 248x142 dp, r 12 dp)
+    (496, 284, 24),
 )
 
 
@@ -235,11 +283,103 @@ def gradients():
     # (black .55 -> transparent)
     gradient([(0, 0), (.28, .72), (.65, .90), (1, .96)], False, out("images", "ui", "grad_deck.png"))
     gradient([(0, .55), (1, 0)], False, out("images", "ui", "grad_vignette.png"))
+    # the tv calendar card's lower-third scrim (TvCinemaCalendarCard:
+    # black .20 at the top, clear at .42, .72 at .72, .92 at the bottom)
+    gradient([(0, .20), (.42, 0), (.72, .72), (1, .92)], False, out("images", "ui", "grad_cal_scrim.png"))
     gradient([(i / 16, (i / 16) ** 2 * (3 - 2 * i / 16)) for i in range(17)], True, out("images", "ui", "grad_h_ease.png"))
     # ProfilePicker's focused-tile glow: a radial falloff, white alpha
     # (android's brush runs AccentLight at 0.55 to transparent; the 0.55
     # peak is node opacity on roku, so the png carries the pure ramp)
     radial(out("images", "ui", "grad_radial.png"))
+    # ProfilePicker's PickerBackdrop vignettes: a radial (center alpha
+    # 0x88 -> edge 0xF2, drawn on the frame box) and a vertical (top
+    # 0x66 -> mid transparent -> bottom 0xCC), both in the #07080D page
+    # color: white-alpha ramps, tinted 0x07080DFF in-scene.
+    radial_stops([(0, 0x88 / 255.0), (1, 0xF2 / 255.0)], out("images", "ui", "grad_picker_radial.png"))
+    gradient([(0, 0x66 / 255.0), (0.5, 0), (1, 0xCC / 255.0)], False, out("images", "ui", "grad_picker_v.png"))
+    # TvCinemaExitConfirmDialog's panel: a two-stop vertical gradient,
+    # #FA141828 over #FA0B0E18 — a two-color ramp cannot be tinted
+    # in-scene, so the colors (alpha included) are baked directly,
+    # at the panel's exact frame (840x480).
+    grad_rgb(840, 480, [(0, (0x14, 0x18, 0x28, 0xFA)), (1, (0x0B, 0x0E, 0x18, 0xFA))], out("images", "ui", "exit_panel.png"))
+    # the search top result's shade over its (unblurred) artwork: android
+    # runs a horizontal brush over the blurred art, 0xD610121E at the
+    # left, 0xC2131626 at .55, 0xE80C0E18 at the right; the png carries
+    # the alpha stops (.84 / .76 / .91), the tint carries 0x10121E
+    gradient([(0, .84), (.55, .76), (1, .91)], True, out("images", "ui", "grad_top_shade.png"))
+
+
+def _lerp_rgba(c0, c1, f):
+    return tuple(round(c0[i] + (c1[i] - c0[i]) * f) for i in range(4))
+
+
+def _stops_rgba(stops, t):
+    for (a, ca), (b, cb) in zip(stops, stops[1:]):
+        if a <= t <= b:
+            return _lerp_rgba(ca, cb, 0 if b == a else (t - a) / (b - a))
+    return stops[-1][1]
+
+
+def pairing_assets():
+    # PairingScreen.kt's brushes, baked (roku has no brush engine; the
+    # profile sheet's panel set the precedent). colours are android's
+    # own (feature/pairing PairingScreen.kt + SoulSyncTheme.kt).
+    # the page backdrop: Brush.radialGradient(Accent @ 0.24 ->
+    # 0xFF0B0E18 -> BgPrimary, radius 1350 px on the 1920x1080 frame),
+    # composited over black (the window behind the brush), baked at
+    # half size and stretched by the Poster
+    W, H, R = 960, 540, 1350.0
+    stops = [(0.0, (29, 185, 84, 61)), (0.5, (11, 14, 24, 255)), (1.0, (7, 7, 10, 255))]
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    px = im.load()
+    for y in range(H):
+        for x in range(W):
+            fx, fy = x * 2 + 1, y * 2 + 1
+            d = min(1.0, ((fx - 960) ** 2 + (fy - 540) ** 2) ** 0.5 / R)
+            r, g, b, a = _stops_rgba(stops, d)
+            px[x, y] = (r * a // 255, g * a // 255, b * a // 255, 255)
+    im.save(out("images", "ui", "pairing_bg.png"), optimize=True)
+    # the cards' vertical two-stop fills (alpha in the png)
+    for name, top, bot in (("pairing_card", (20, 26, 43, 245), (11, 15, 26, 245)),
+                           ("pairing_dialog", (20, 25, 42, 250), (12, 16, 27, 250))):
+        im = Image.new("RGBA", (16, 256), (0, 0, 0, 0))
+        px = im.load()
+        for y in range(256):
+            c = _lerp_rgba(top, bot, y / 255.0)
+            for x in range(16):
+                px[x, y] = c
+        im.save(out("images", "ui", name + ".png"), optimize=True)
+    # the fingerprint shield emblem: radial Accent 0.36 -> 0.10
+    n = 136
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    px = im.load()
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            d = min(1.0, ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c)
+            px[x, y] = (29, 185, 84, round(255 * (0.36 + (0.10 - 0.36) * d)))
+    im.save(out("images", "ui", "pairing_shield.png"), optimize=True)
+    # PROFILE_GRADIENTS (PairingScreen.kt): diagonal linear pairs,
+    # baked at the bubble size (216 px) and stretched for the
+    # credential dialog's 124 px mini avatar
+    pairs = (((124, 58, 237), (79, 70, 229)), ((236, 72, 153), (244, 63, 94)),
+             ((6, 182, 212), (37, 99, 235)), ((245, 158, 11), (234, 88, 12)),
+             ((16, 185, 129), (13, 148, 136)), ((139, 92, 246), (236, 72, 153)))
+    for i, (c0, c1) in enumerate(pairs):
+        n = 216
+        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        px = im.load()
+        c = (n - 1) / 2.0
+        for y in range(n):
+            for x in range(n):
+                f = (x + y) / (2.0 * (n - 1))
+                d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+                a = max(0.0, min(1.0, (c + 0.5 - d) / 2.0))
+                px[x, y] = (round(c0[0] + (c1[0] - c0[0]) * f),
+                            round(c0[1] + (c1[1] - c0[1]) * f),
+                            round(c0[2] + (c1[2] - c0[2]) * f), round(255 * a))
+        im.save(out("images", "ui", "pairing_grad_%d.png" % i), optimize=True)
+    print("pairing assets done")
 
 
 def radial(path, n=512):
@@ -250,6 +390,68 @@ def radial(path, n=512):
         for x in range(n):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             px[x, y] = (255, 255, 255, 0 if d >= 1 else round(255 * (1 - d)))
+    im.save(path, optimize=True)
+
+
+def sheetpanel():
+    # AdaptiveTvSheet's tv panel as ProfileMenuSheet fills it: 440 dp
+    # wide, full height, docked right, left corners r 24 dp, a
+    # vertical gradient (the sheet's fixed container 0xF60C101E at
+    # 0.97 over 0xFA0B0F1A) and a 1 dp white 0.14 border on the
+    # shape. baked whole: scenegraph has no one-sided rounding and
+    # no two-stop fills, and the panel's size never changes.
+    W, H, R, S = 880, 1080, 48, 2
+    w, h, r = W * S, H * S, R * S
+    shape = Image.new("L", (w, h), 0)
+    ds = ImageDraw.Draw(shape)
+    ds.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
+    ds.rectangle([w // 2, 0, w - 1, h - 1], fill=255)
+    top = (12, 16, 30, 247)
+    bot = (11, 15, 26, 250)
+    grad = Image.new("RGBA", (1, H))
+    for yy in range(H):
+        t = yy / float(H - 1)
+        grad.putpixel((0, yy), tuple(int(round(a + (b - a) * t)) for a, b in zip(top, bot)))
+    im = grad.resize((W, H)).convert("RGBA")
+    edge = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    de = ImageDraw.Draw(edge)
+    bcol = (255, 255, 255, int(round(0.14 * 255)))
+    de.rounded_rectangle([S, S, w - 1 - S, h - 1 - S], radius=max(0, r - S), outline=bcol, width=2 * S)
+    de.line([w // 2, S, w - 1, S], fill=bcol, width=2 * S)
+    de.line([w // 2, h - 1 - S, w - 1, h - 1 - S], fill=bcol, width=2 * S)
+    de.line([w - 1 - S, 0, w - 1 - S, h - 1], fill=bcol, width=2 * S)
+    im = Image.alpha_composite(im, edge.resize((W, H), Image.LANCZOS))
+    alpha = ImageChops.multiply(im.split()[3], shape.resize((W, H), Image.LANCZOS))
+    im.putalpha(alpha)
+    im.save(out("images", "ui", "sheet_panel.png"), optimize=True)
+def radial_stops(stops, path, n=512):
+    # a radial ramp between arbitrary alpha stops: d is the
+    # normalized center distance, clamped to the last stop
+    # past the inscribed circle (the corners of the box).
+    vals = ramp(stops, n)
+    im = Image.new("RGBA", (n, n), (255, 255, 255, 0))
+    px = im.load()
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            i = n - 1 if d >= 1 else int(d * (n - 1))
+            px[x, y] = (255, 255, 255, round(vals[i] * 255))
+    im.save(path, optimize=True)
+
+
+def grad_rgb(w, h, stops, path):
+    # a vertical two-color (RGBA) ramp: each channel ramps
+    # between the stops independently.
+    chans = []
+    for ch in range(4):
+        chans.append(ramp([(t, s[ch] / 255.0) for t, s in stops], h))
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(h):
+        pxrow = tuple(round(chans[ch][y] * 255) for ch in range(4))
+        for x in range(w):
+            px[x, y] = pxrow
     im.save(path, optimize=True)
 
 
@@ -676,13 +878,34 @@ def sky():
     print("sky assets done")
 
 
+def rating_star():
+    # RatingStars.kt's starPath: the web's star (viewBox 24), drawn as a
+    # path, not the Material glyph — so it is baked as a polygon here.
+    # white on transparent, like the icons (tinted on the box).
+    pts24 = [(12, 2.6), (14.9, 8.7), (21.5, 9.5), (16.6, 14.1),
+             (17.9, 20.7), (12, 17.4), (6.1, 20.7), (7.4, 14.1),
+             (2.5, 9.5), (9.1, 8.7)]
+    big = 96 * 4
+    k = big / 24.0
+    im = Image.new("L", (big, big), 0)
+    dr = ImageDraw.Draw(im)
+    dr.polygon([(x * k, y * k) for x, y in pts24], fill=255)
+    im = im.resize((96, 96), Image.LANCZOS)
+    rgba = Image.new("RGBA", (96, 96), (255, 255, 255, 0))
+    rgba.putalpha(im)
+    rgba.save(out("images", "icons", "star_rating.png"), optimize=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--sky":
         sky()
     else:
         fonts()
         icons()
+        rating_star()
         patches()
         masks()
         gradients()
+        sheetpanel()
+        pairing_assets()
         sky()

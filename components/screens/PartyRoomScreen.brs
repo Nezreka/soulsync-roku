@@ -1,11 +1,13 @@
 ' PartyRoomScreen — the watch party room.
 ' TRANSLATION (method rule, Dec 10, 2026): a translation
 ' of TvPartyRoom.kt (TvPartyRoomScreen, partyPlayable,
-' RoomActions, RoomButtons, RoomSecondRow, RoomSide) and
-' WatchPartyText.kt's room rules at Android main dece11d
-' (0.8.4); the rules live as the wp* functions in
-' source/player/partylogic.brs. Study:
-' docs/pages/watch-party.md.
+' RoomActions, RoomButtons, RoomSecondRow, RoomSide,
+' RoomHeading, RoomState, PartyGone), TvPartyParts.kt
+' (PartyBackdrop, PartyTvButton, PartyMemberLine,
+' PartyChatLine, PartyReactionRow) and WatchPartyText.kt's
+' room rules at Android main ee39d5e6 (0.8.5); the rules
+' live as the wp* functions in source/player/partylogic.brs.
+' Study: docs/pages/watch-party.md.
 '
 ' Endpoints: GET /api/player/parties/{id} (polled every
 ' 2s), POST /api/player/parties/{id}/join, /leave, /state,
@@ -13,9 +15,18 @@
 '
 ' Hosting note: Android renders the room as an overlay
 ' over Watching Now; the port pushes it in the shell
-' stack. The side panel (who's here + chat) is drawn with
-' the heading row and scrolls with the rows; Android's
-' panel is fixed while its column scrolls.
+' stack.
+'
+' DESIGN REBUILD (Dec 11, 2026): the rendering is the
+' Android layout at the 1920x1080 frame — the room over
+' the party's PartyBackdrop, the left column (heading,
+' state card, button rows) scrolling under a FIXED side
+' panel (who's here + chat) at the right, and the confirm
+' as Android's right-docked sheet. Behavior (polling,
+' flows, focus model) is the earlier port's, unchanged.
+' DIVERGENCE (backdrop gradient): as on the start
+' screen, Android's three-stop ink gradient is a solid
+' ink layer at the last stop under the flipped ramp.
 '
 ' DIVERGENCE (lobby music): Android plays the lobby
 ' track under the room through the shared coordinator.
@@ -34,24 +45,52 @@
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
+    m.bgGroup = m.top.findNode("bgGroup")
     m.rowsGroup = m.top.findNode("rowsGroup")
+    m.sideGroup = m.top.findNode("sideGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingLabel = m.top.findNode("loadingLabel")
     m.bubbleGroup = m.top.findNode("bubbleGroup")
     m.bubbleLabel = m.top.findNode("bubbleLabel")
     m.bubbleName = m.top.findNode("bubbleName")
     m.confirmGroup = m.top.findNode("confirmGroup")
+    m.confirmPanel = m.top.findNode("confirmPanel")
     m.confirmTitle = m.top.findNode("confirmTitle")
     m.confirmBody = m.top.findNode("confirmBody")
     m.confirmOkBtn = m.top.findNode("confirmOkBtn")
-    m.confirmOkBg = m.top.findNode("confirmOkBg")
-    m.confirmOkLabel = m.top.findNode("confirmOkLabel")
     m.confirmCancelBtn = m.top.findNode("confirmCancelBtn")
-    m.confirmCancelBg = m.top.findNode("confirmCancelBg")
+    ' the sheet's buttons are built per open (their words
+    ' and widths change); the refs land in openConfirm
+    m.confirmOkBg = invalid
+    m.confirmOkLabel = invalid
+    m.confirmCancelBg = invalid
+    m.confirmCancelLabel = invalid
     m.kbGroup = m.top.findNode("kbGroup")
     m.kb = m.top.findNode("kb")
+    m.kbTitle = m.top.findNode("kbTitle")
     m.kbDoneBtn = m.top.findNode("kbDoneBtn")
+    m.kbDoneLabel = m.top.findNode("kbDoneLabel")
+    m.kbDoneBg = m.top.findNode("kbDoneBg")
     m.kbCancelBtn = m.top.findNode("kbCancelBtn")
+    m.kbCancelLabel = m.top.findNode("kbCancelLabel")
+    m.kbCancelBg = m.top.findNode("kbCancelBg")
     m.theme = thDefaultTheme()
+    ' the static chrome's fonts: the loading line is
+    ' PartyWaiting's words (18 sp semibold, TextSoft), the
+    ' sheet's title and body and the prompt's words take
+    ' the Roboto faces, the bubble's sender chip is
+    ' 11 sp bold on its dark pill (built here, sized to
+    ' the name in showBubble)
+    if m.loadingLabel <> invalid then m.loadingLabel.font = uiFont(18, "semibold")
+    if m.confirmTitle <> invalid then m.confirmTitle.font = uiFont(19, "extrabold")
+    if m.confirmBody <> invalid then m.confirmBody.font = uiFont(14, "regular")
+    if m.confirmPanel <> invalid then m.confirmPanel.color = m.theme.panel2
+    if m.kbTitle <> invalid then m.kbTitle.font = uiFont(20, "extrabold")
+    if m.kbDoneLabel <> invalid then m.kbDoneLabel.font = uiFont(15, "semibold")
+    if m.kbCancelLabel <> invalid then m.kbCancelLabel.font = uiFont(15, "semibold")
+    if m.bubbleName <> invalid then m.bubbleName.font = uiFont(11, "bold")
+    m.bubbleChip = uiRound(0, 84, 120, 30, 15, "0x0A0C14AA")
+    if m.bubbleGroup <> invalid then m.bubbleGroup.insertChild(m.bubbleChip, 1)
     m.pollTimer = CreateObject("roSGNode", "Timer")
     m.pollTimer.duration = 2
     m.pollTimer.repeat = true
@@ -74,7 +113,10 @@ sub onThemeData()
     td = m.top.themeData
     if td <> invalid and rkType(td) = "roAssociativeArray" and td.Count() > 0
         m.theme = td
-        if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
+        ' the room sits on Ink (PartyBackdrop's fill and
+        ' PartyGone's / PartyWaiting's background)
+        if m.canvasRect <> invalid then m.canvasRect.color = m.theme.ink
+        if m.confirmPanel <> invalid then m.confirmPanel.color = m.theme.panel2
         ' The rows read the theme too (accent labels, ready
         ' colors, pills), and the theme is NOT part of the
         ' poll signature — before the signature skip, the
@@ -114,7 +156,9 @@ sub resetRoomState()
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
-    m.rowsBaseY = 64
+    ' rows are laid out in frame coordinates (the first
+    ' row's top is its frame y), so no base offset
+    m.rowsBaseY = 0
     m.rowsTotalH = 0
     m.attempt = 0
 end sub
@@ -404,9 +448,15 @@ end sub
 
 sub showBubble(body as string, name as string)
     ' DIVERGENCE (bubbles): the transient overlay label
-    ' stands in for Android's floating bubble
+    ' stands in for Android's floating bubble; its dress
+    ' is the bubble's own — the emoji large, the sender
+    ' on the dark chip under it, sized to the name
     m.bubbleLabel.text = hmTrim(body)
     m.bubbleName.text = name
+    chipW = uiTextWidth(name, 11, "bold") + 28
+    if chipW < 40 then chipW = 40
+    if m.bubbleChip <> invalid then m.bubbleChip.width = chipW
+    if m.bubbleName <> invalid then m.bubbleName.width = chipW
     m.bubbleGroup.visible = true
     m.bubbleTimer.control = "stop"
     m.bubbleTimer.control = "start"
@@ -428,28 +478,36 @@ sub buildRows()
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
     end while
+    while m.bgGroup.getChildCount() > 0
+        m.bgGroup.removeChildIndex(0)
+    end while
+    while m.sideGroup.getChildCount() > 0
+        m.sideGroup.removeChildIndex(0)
+    end while
     m.rows = []
     if m.gone
+        ' PartyGone: the words and the Close button
+        ' centered on the frame, 16 dp apart
         g = CreateObject("roSGNode", "Group")
-        g.translation = [0, 300]
+        g.translation = [0, 0]
         m.rowsGroup.appendChild(g)
-        lab = prLabel("This party has ended", 117, 0, 1386, 52, "font:LargeBoldSystemFont", "0xFFFFFFFF")
-        lab.horizAlign = "center"
-        g.appendChild(lab)
-        m.rows.Push({ id: "gone", kind: "none", height: 56, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: 300, cellW: 0 })
+        g.appendChild(uiLabel("This party has ended", 0, 452, 1920, 53, 22, "extrabold", "0xFFFFFFFF", "center"))
+        m.rows.Push({ id: "gone", kind: "none", height: 1080, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: 0, cellW: 0 })
         nodes = []
         cg = CreateObject("roSGNode", "Group")
-        cg.translation = [0, 380]
+        cg.translation = [0, 537]
         m.rowsGroup.appendChild(cg)
         inner = CreateObject("roSGNode", "Group")
         cg.appendChild(inner)
-        pill = prPill(700, 0, "Close")
+        pill = prButton(0, 0, "Close", { primary: true })
+        closeX = (1920 - pill.w) \ 2
+        pill.group.translation = [closeX, 0]
+        pill.x = closeX
         inner.appendChild(pill.group)
         pill.def = { id: "close" }
-        pill.primary = true
         nodes.Push(pill)
-        m.rows.Push({ id: "goneactions", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: 380, cellW: 0 })
-        m.rowsTotalH = 424
+        m.rows.Push({ id: "goneactions", kind: "pills", height: 76, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: 537, cellW: 0 })
+        m.rowsTotalH = 1080
     else if m.party <> invalid
         buildRoomRows()
     end if
@@ -615,86 +673,218 @@ function firstFocusableRow() as integer
     return 0
 end function
 
-function prLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+' ------------------------------------------------------------ pieces
+' PartyTvButton (TvPartyParts.kt): a pill that hugs its
+' measured content (18 dp sides, 10 dp top and bottom),
+' white-filled with ink content while focused
+' (tvFocusFill), the accent at rest for the primary, rose
+' at 0.18 for danger, white at 0.10 for the rest; a
+' disabled button draws at 0.42. Widths are measured
+' (uiTextWidth), never counted.
+
+function prLabel(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    return uiLabel(text, x, y, w, h, sp, weight, color, "left")
 end function
 
-function prPill(x as integer, y as integer, text as string) as object
-    w = len(text) * 11 + 36
-    if w < 90 then w = 90
+' the eyebrow's 1.4 sp tracking: hair spaces between the
+' letters (the sidebar's sbTracked idiom)
+function prTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+' repaint a pill's fill: a 9-patch Poster takes a tint, a
+' Rectangle its color
+sub prSetBg(node as object, color as string)
+    if node = invalid then return
+    if node.subtype() = "Rectangle"
+        node.color = color
+    else
+        uiTint(node, color)
+    end if
+end sub
+
+' how many lines measured text takes at a width, capped
+function prLines(text as string, sp as float, weight as string, w as integer, maxLines as integer) as integer
+    if text = "" then return 0
+    if w < 1 then w = 1
+    n = (uiTextWidth(text, sp, weight) + w - 1) \ w
+    if n < 1 then n = 1
+    if n > maxLines then n = maxLines
+    return n
+end function
+
+function prButton(x as integer, y as integer, text as string, opts as object) as object
+    primary = false
+    danger = false
+    iconName = ""
+    emoji = ""
+    fixedW = 0
+    dimmed = false
+    if opts <> invalid
+        if opts.DoesExist("primary") then primary = opts.primary
+        if opts.DoesExist("danger") then danger = opts.danger
+        if opts.DoesExist("icon") then iconName = opts.icon
+        if opts.DoesExist("emoji") then emoji = opts.emoji
+        if opts.DoesExist("fixedW") then fixedW = opts.fixedW
+        if opts.DoesExist("dimmed") then dimmed = opts.dimmed
+    end if
+    weight = "semibold"
+    if primary then weight = "extrabold"
+    labelW = uiTextWidth(text, 15, weight) + 4
+    iconW = 0
+    if iconName <> "" then iconW = 52
+    emojiW = 0
+    if emoji <> "" then emojiW = 60
+    contentW = iconW + emojiW + labelW
+    w = fixedW
+    if w <= 0 then w = 72 + contentW
     g = CreateObject("roSGNode", "Group")
     g.translation = [x, y]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 38
+    fill = "0xFFFFFF1A"
+    if primary then fill = m.theme.accent
+    if danger then fill = "0xF43F5E2E"
+    bg = uiRound(0, 0, w, 76, 38, fill)
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 38
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = text
+    ringColor = "0xFFFFFF29"
+    if danger then ringColor = "0xF43F5E77"
+    ring = uiRing(0, 0, w, 76, 38, 2, ringColor)
+    g.appendChild(ring)
+    startX = (w - contentW) \ 2
+    iconNode = invalid
+    if iconName <> ""
+        iconNode = uiIcon(iconName, startX, 20, 36, "0xFFFFFFFF")
+        g.appendChild(iconNode)
+    end if
+    emojiNode = invalid
+    if emoji <> ""
+        ' the emoji rides over the tint in its own colours,
+        ' in a system font (Roboto carries no emoji glyphs)
+        emojiNode = CreateObject("roSGNode", "Label")
+        emojiNode.translation = [startX + iconW, 0]
+        emojiNode.width = 44
+        emojiNode.height = 76
+        emojiNode.horizAlign = "center"
+        emojiNode.vertAlign = "center"
+        emojiNode.font = "font:LargeBoldSystemFont"
+        emojiNode.text = emoji
+        g.appendChild(emojiNode)
+    end if
+    labelColor = "0xFFFFFFFF"
+    if danger then labelColor = "0xFDA4AFFF"
+    lab = uiLabel(text, startX + iconW + emojiW, 0, labelW, 76, 15, weight, labelColor, "left")
     g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, x: x, w: w }
+    if dimmed then g.opacity = 0.42
+    rec = { group: g, bg: bg, ring: ring, label: lab, icon: iconNode, emojiLabel: emojiNode, x: x, w: w, h: 76, primary: primary, danger: danger }
+    rec.dim = dimmed
+    return rec
 end function
+
+' the focus dress: white fill, ink content while focused
+' (the emoji keeps its colours — it is not tinted); at
+' rest, the fill Android gives the button's kind. A dim
+' button's 0.42 rides on its group and is not repainted.
+sub prPaintPill(nd as object, focused as boolean)
+    if focused
+        prSetBg(nd.bg, "0xFFFFFFFF")
+        nd.label.color = m.theme.ink
+        if nd.icon <> invalid then uiTint(nd.icon, m.theme.ink)
+    else if nd.primary
+        prSetBg(nd.bg, m.theme.accent)
+        nd.label.color = "0xFFFFFFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    else if nd.danger
+        prSetBg(nd.bg, "0xF43F5E2E")
+        nd.label.color = "0xFDA4AFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    else
+        prSetBg(nd.bg, "0xFFFFFF1A")
+        nd.label.color = "0xFFFFFFFF"
+        if nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFFFF")
+    end if
+end sub
 
 sub buildRoomRows()
     p = m.party
-    y = 0
-    ' heading + the side panel (drawn with this row, at
-    ' the right; the left column stays 950 wide)
+    ' PartyBackdrop: the party's art (the meta backdrop,
+    ' else the meta artwork, else the item's own —
+    ' wpPartyPlayable's chain) at 0.42 under the ink
+    ' gradient
+    burl = wpPartyPlayable(p, m.baseUrl).artwork
+    if burl <> ""
+        bp = CreateObject("roSGNode", "Poster")
+        bp.width = 1920
+        bp.height = 1080
+        bp.loadDisplayMode = "scaleToZoom"
+        bp.opacity = 0.42
+        rkArt(bp, burl)
+        m.bgGroup.appendChild(bp)
+        m.bgGroup.appendChild(uiRect(0, 0, 1920, 1080, thAlpha(m.theme.ink, "9E")))
+        grad = uiGradient("grad_h", 0, 0, 1920, 1080, thAlpha(m.theme.ink, "E3"))
+        grad.scale = [-1, 1]
+        grad.translation = [1920, 0]
+        m.bgGroup.appendChild(grad)
+    end if
+    buildSidePanel(p)
+    ' RoomHeading: eyebrow, title, subline, 4 dp apart
+    y = 68
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, y]
     m.rowsGroup.appendChild(g)
-    g.appendChild(prLabel(wpEyebrow(p), 117, 0, 950, 28, "font:SmallBoldSystemFont", m.theme.accent_light))
-    titleLab = prLabel(p.title, 117, 32, 950, 88, "font:LargeBoldSystemFont", "0xFFFFFFFF")
-    titleLab.wrap = true
-    titleLab.maxLines = 2
-    g.appendChild(titleLab)
-    g.appendChild(prLabel(wpSubline(p), 117, 122, 950, 30, "font:MediumSystemFont", "0xFFFFFF9E"))
-    buildSidePanel(g, p)
-    m.rows.Push({ id: "heading", kind: "none", height: 156, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 156 + 14
-    ' the state card
+    g.appendChild(prLabel(prTracked(wpEyebrow(p)), 112, 0, 989, 29, 12, "extrabold", m.theme.accent_light))
+    titleLines = prLines(p.title, 28, "extrabold", 989, 2)
+    g.appendChild(uiParagraph(p.title, 112, 37, 989, 28, 33, 2, "extrabold", "0xFFFFFFFF"))
+    subY = 37 + (titleLines * 67) + 8
+    g.appendChild(prLabel(wpSubline(p), 112, subY, 989, 34, 14, "regular", m.theme.text_soft))
+    headH = subY + 34
+    m.rows.Push({ id: "heading", kind: "none", height: headH, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + headH + 24
+    ' RoomState: the black 0.38 card (r 18 dp, white 0.10
+    ' ring, 18/14 dp padding): headline, hint, the lobby
+    ' line, the note, 4 dp apart
+    canStart = wpCanStart(p)
+    breakName = wpBreakName(p)
+    headline = wpRoomHeadline(p, nowSec(), breakName)
+    hint = wpRoomHint(p, canStart)
+    lobbyLine = wpLobbyMusicLine(p)
+    headLines = prLines(headline, 22, "extrabold", 917, 3)
+    hintLines = 0
+    if hint <> "" then hintLines = prLines(hint, 14, "regular", 917, 3)
+    cardH = 28 + (headLines * 53)
+    if hint <> "" then cardH = cardH + 8 + (hintLines * 34)
+    if lobbyLine <> "" then cardH = cardH + 8 + 32
+    if m.note <> "" then cardH = cardH + 8 + 32
+    cardH = cardH + 28
     sg = CreateObject("roSGNode", "Group")
     sg.translation = [0, y]
     m.rowsGroup.appendChild(sg)
-    cardBg = CreateObject("roSGNode", "Rectangle")
-    cardBg.translation = [117, 0]
-    cardBg.width = 950
-    cardBg.color = "0x00000061"
-    sg.appendChild(cardBg)
-    canStart = wpCanStart(p)
-    breakName = wpBreakName(p)
-    sy = 14
-    sg.appendChild(prLabel(wpRoomHeadline(p, nowSec(), breakName), 135, sy, 914, 44, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
-    sy = sy + 48
-    hint = wpRoomHint(p, canStart)
+    sg.appendChild(uiRound(112, 0, 989, cardH, 36, "0x00000061"))
+    sg.appendChild(uiRing(112, 0, 989, cardH, 36, 2, "0xFFFFFF1A"))
+    sy = 28
+    sg.appendChild(uiParagraph(headline, 148, sy, 917, 22, 26, 3, "extrabold", "0xFFFFFFFF"))
+    sy = sy + (headLines * 53)
     if hint <> ""
-        sg.appendChild(prLabel(hint, 135, sy, 914, 32, "font:MediumSystemFont", "0xFFFFFF9E"))
-        sy = sy + 36
+        sy = sy + 8
+        sg.appendChild(uiParagraph(hint, 148, sy, 917, 14, 17, 3, "regular", m.theme.text_soft))
+        sy = sy + (hintLines * 34)
     end if
-    lobbyLine = wpLobbyMusicLine(p)
     if lobbyLine <> ""
-        sg.appendChild(prLabel(lobbyLine, 135, sy, 914, 30, "font:MediumSystemFont", m.theme.accent_light))
-        sy = sy + 34
+        sy = sy + 8
+        sg.appendChild(prLabel(lobbyLine, 148, sy, 917, 32, 13, "regular", m.theme.accent_light))
+        sy = sy + 32
     end if
     if m.note <> ""
-        sg.appendChild(prLabel(m.note, 135, sy, 914, 30, "font:SmallBoldSystemFont", "0xFFFDE68A"))
-        sy = sy + 34
+        sy = sy + 8
+        sg.appendChild(prLabel(m.note, 148, sy, 917, 32, 13, "bold", "0xFDE68AFF"))
+        sy = sy + 32
     end if
-    cardBg.height = sy + 10
-    m.rows.Push({ id: "state", kind: "none", height: sy + 10, group: sg, inner: sg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + sy + 10 + 16
-    ' the primary row
+    m.rows.Push({ id: "state", kind: "none", height: cardH, group: sg, inner: sg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + cardH + 24
+    ' RoomButtons' primary row (10 dp between buttons)
     me = wpMe(p)
     meReady = false
     if me <> invalid then meReady = me.ready
@@ -713,79 +903,86 @@ sub buildRoomRows()
     m.rowsGroup.appendChild(cg)
     inner = CreateObject("roSGNode", "Group")
     cg.appendChild(inner)
-    bx = 117
-    mainPill = prPill(bx, 0, wpPrimaryLabel(prim, effStartAt >= 0, effStartAt, p, nowSec()))
+    bx = 112
+    mainIcon = ""
+    if prim = "start" or prim = "join" then mainIcon = "play_arrow"
+    mainPill = prButton(bx, 0, wpPrimaryLabel(prim, effStartAt >= 0, effStartAt, p, nowSec()), { primary: true, icon: mainIcon })
     inner.appendChild(mainPill.group)
     mainPill.def = { id: "primary" }
-    mainPill.primary = true
     nodes.Push(mainPill)
-    bx = bx + mainPill.w + 10
+    bx = bx + mainPill.w + 20
     if prim = "wait_scheduled"
-        sn = prPill(bx, 0, "Start now")
+        sn = prButton(bx, 0, "Start now", { icon: "play_arrow" })
         inner.appendChild(sn.group)
         sn.def = { id: "startnow" }
         nodes.Push(sn)
-        bx = bx + sn.w + 10
+        bx = bx + sn.w + 20
     end if
     if wpIsLobby(p.status) and canStart and not p.isHost
         rtLabel = "I'm ready"
-        if meReady then rtLabel = "Not ready yet"
-        rt = prPill(bx, 0, rtLabel)
+        rtIcon = ""
+        if meReady
+            rtLabel = "Not ready yet"
+            rtIcon = "check"
+        end if
+        rt = prButton(bx, 0, rtLabel, { icon: rtIcon })
         inner.appendChild(rt.group)
         rt.def = { id: "toggleready" }
         nodes.Push(rt)
-        bx = bx + rt.w + 10
+        bx = bx + rt.w + 20
     end if
-    sayPill = prPill(bx, 0, "Say something")
+    sayPill = prButton(bx, 0, "Say something", { icon: "chat" })
     inner.appendChild(sayPill.group)
     sayPill.def = { id: "say" }
     nodes.Push(sayPill)
-    m.rows.Push({ id: "primary", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 44 + 12
-    ' the second row
+    m.rows.Push({ id: "primary", kind: "pills", height: 76, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 76 + 24
+    ' RoomSecondRow: live — pause/resume and the break;
+    ' the lobby — its music's mute and shuffle
     secNodes = []
     scg = CreateObject("roSGNode", "Group")
     scg.translation = [0, y]
     m.rowsGroup.appendChild(scg)
     sinner = CreateObject("roSGNode", "Group")
     scg.appendChild(sinner)
-    sbx = 117
+    sbx = 112
     if wpIsLive(p.status)
         if not onMyBreak
             pb = wpPauseButton(p, breakName, false)
-            pp = prPill(sbx, 0, pb.label)
+            pIcon = "play_arrow"
+            if p.status = "playing" then pIcon = "pause"
+            pp = prButton(sbx, 0, pb.label, { icon: pIcon, dimmed: not pb.enabled })
             sinner.appendChild(pp.group)
             pp.def = { id: "pauseresume" }
-            pp.dim = not pb.enabled
             secNodes.Push(pp)
-            sbx = sbx + pp.w + 10
+            sbx = sbx + pp.w + 20
         end if
         breakActive = p.hasPeeBreak
-        bp = prPill(sbx, 0, wpBreakLabel(p.peeCooldownRemaining, breakActive))
-        sinner.appendChild(bp.group)
-        bp.def = { id: "break" }
-        bp.dim = not wpBreakEnabled(p.peeCooldownRemaining, breakActive)
-        secNodes.Push(bp)
+        bk = prButton(sbx, 0, wpBreakLabel(p.peeCooldownRemaining, breakActive), { emoji: "🚽", dimmed: not wpBreakEnabled(p.peeCooldownRemaining, breakActive) })
+        sinner.appendChild(bk.group)
+        bk.def = { id: "break" }
+        secNodes.Push(bk)
     else if p.hasLobbyTrack and wpIsLobby(p.status)
         muteLabel = "Mute lobby music"
         if m.lobbyMuted then muteLabel = "Play lobby music"
-        mp = prPill(sbx, 0, muteLabel)
+        mp = prButton(sbx, 0, muteLabel, {})
         sinner.appendChild(mp.group)
         mp.def = { id: "mute" }
         secNodes.Push(mp)
-        sbx = sbx + mp.w + 10
+        sbx = sbx + mp.w + 20
         if p.isHost or p.controlMode = "everyone"
-            shp = prPill(sbx, 0, "Shuffle lobby music")
+            shp = prButton(sbx, 0, "Shuffle lobby music", { icon: "shuffle" })
             sinner.appendChild(shp.group)
             shp.def = { id: "shuffle" }
             secNodes.Push(shp)
         end if
     end if
     if secNodes.Count() > 0
-        m.rows.Push({ id: "second", kind: "pills", height: 44, group: scg, inner: sinner, nodes: secNodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 44 + 12
+        m.rows.Push({ id: "second", kind: "pills", height: 76, group: scg, inner: sinner, nodes: secNodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 76 + 24
     end if
-    ' reactions: two rows of three, as on Android
+    ' PartyReactionRow: two rows of three at 150 dp
+    ' wide, 8 dp apart both ways
     reactions = wpReactions()
     cooling = nowMs() < m.limiter.coolUntil
     for half = 0 to 1
@@ -795,94 +992,132 @@ sub buildRoomRows()
         m.rowsGroup.appendChild(rg)
         rinner = CreateObject("roSGNode", "Group")
         rg.appendChild(rinner)
-        rx = 117
+        rx = 112
         for k = 0 to 2
             r = reactions[half * 3 + k]
-            rp = prPill(rx, 0, r.emoji + " " + r.word)
+            rp = prButton(rx, 0, r.word, { emoji: r.emoji, fixedW: 300, dimmed: cooling })
             rinner.appendChild(rp.group)
             rp.def = { id: "react", emoji: r.emoji }
-            rp.dim = cooling
             nodes.Push(rp)
-            rx = rx + rp.w + 10
+            rx = rx + 300 + 16
         end for
-        m.rows.Push({ id: wpReactionRowId(half), kind: "pills", height: 44, group: rg, inner: rinner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 44 + 8
+        m.rows.Push({ id: wpReactionRowId(half), kind: "pills", height: 76, group: rg, inner: rinner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 76 + 16
     end for
-    ' leave / end
+    y = y - 16 + 24
+    ' leave / end, the danger buttons
     nodes = []
     lg = CreateObject("roSGNode", "Group")
     lg.translation = [0, y]
     m.rowsGroup.appendChild(lg)
     linner = CreateObject("roSGNode", "Group")
     lg.appendChild(linner)
-    lx = 117
+    lx = 112
     if p.isMember
-        lv = prPill(lx, 0, "Leave the party")
+        lv = prButton(lx, 0, "Leave the party", { danger: true })
         linner.appendChild(lv.group)
         lv.def = { id: "leave" }
-        lv.danger = true
         nodes.Push(lv)
-        lx = lx + lv.w + 10
+        lx = lx + lv.w + 20
     end if
     if p.isHost
-        en = prPill(lx, 0, "End for everyone")
+        en = prButton(lx, 0, "End for everyone", { danger: true })
         linner.appendChild(en.group)
         en.def = { id: "end" }
-        en.danger = true
         nodes.Push(en)
     end if
     if nodes.Count() > 0
-        m.rows.Push({ id: "leaveend", kind: "pills", height: 44, group: lg, inner: linner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 44
+        m.rows.Push({ id: "leaveend", kind: "pills", height: 76, group: lg, inner: linner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 76
     end if
-    m.rowsTotalH = y
+    m.rowsTotalH = y + 52
 end sub
 
-sub buildSidePanel(g as object, p as object)
-    panel = CreateObject("roSGNode", "Group")
-    panel.translation = [1020, 0]
-    g.appendChild(panel)
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = 483
-    bg.color = "0x0000006B"
-    panel.appendChild(bg)
+sub buildSidePanel(p as object)
+    ' RoomSide: the black 0.42 panel (r 18 dp, white 0.10
+    ' ring, 16 dp padding, 10 dp between children),
+    ' fixed at the right while the left column scrolls.
+    ' Its height is its content's, measured first.
+    lines = wpChatLines(p)
+    memberShown = p.members.Count()
+    if memberShown > 6 then memberShown = 6
+    contentH = 36
+    if memberShown > 0 then contentH = contentH + (memberShown * 88)
+    if p.members.Count() > 6 then contentH = contentH + 20 + 29
+    contentH = contentH + 20 + 8 + 20 + 36
+    chatHeights = []
+    if lines.Count() = 0
+        contentH = contentH + 20 + 29
+    else
+        for each ln in lines
+            if ln.system
+                lh = prLines(ln.name + " " + lcase(ln.body), 12, "regular", 595, 2) * 29
+            else
+                senderW = uiTextWidth(ln.name, 13, "bold") + 4
+                bodyW = 595 - senderW - 12
+                if bodyW < 60 then bodyW = 60
+                lh = prLines(ln.body, 13, "regular", bodyW, 2) * 32
+            end if
+            chatHeights.Push(lh)
+            contentH = contentH + 20 + lh
+        end for
+    end if
+    panelH = 32 + contentH + 32
+    m.sideGroup.appendChild(uiRound(1173, 68, 659, panelH, 36, "0x0000006B"))
+    m.sideGroup.appendChild(uiRing(1173, 68, 659, panelH, 36, 2, "0xFFFFFF1A"))
+    cy = 100
     headText = "Who's here · " + iplIntStr(p.memberCount)
     if wpIsLobby(p.status) then headText = headText + " · " + iplIntStr(p.readyCount) + " ready"
-    panel.appendChild(prLabel(headText, 16, 14, 450, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    py = 52
+    m.sideGroup.appendChild(prLabel(headText, 1205, cy, 595, 36, 15, "extrabold", "0xFFFFFFFF"))
+    cy = cy + 36
     shown = 0
     for each mem in p.members
         if shown >= 6 then exit for
+        cy = cy + 20
         onBreak = p.hasPeeBreak and mem.profileId = p.peeProfileId
-        panel.appendChild(prLabel(wpMemberName(mem.profile.name, mem.you), 16, py, 250, 26, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
+        fill = thAlpha(m.theme.accent, "59")
+        if onBreak then fill = "0xF59E0BFF"
+        m.sideGroup.appendChild(uiRound(1205, cy, 68, 68, 34, fill))
+        dispName = wpMemberName(mem.profile.name, mem.you)
+        initial = "?"
+        if dispName <> "" then initial = ucase(left(dispName, 1))
+        m.sideGroup.appendChild(uiLabel(initial, 1205, cy, 68, 68, 14, "extrabold", "0xFFFFFFFF", "center"))
+        m.sideGroup.appendChild(prLabel(dispName, 1293, cy + 2, 507, 34, 14, "bold", "0xFFFFFFFF"))
         stateText = wpMemberState(mem.ready, mem.status, mem.isHost, onBreak)
-        stateColor = "0xFFFFFF9E"
-        if mem.ready then stateColor = m.theme.accent_light
-        panel.appendChild(prLabel(stateText, 270, py, 200, 26, "font:SmallSystemFont", stateColor))
-        py = py + 30
+        stateColor = m.theme.text_secondary
+        if mem.ready then stateColor = "0x86EFACFF"
+        m.sideGroup.appendChild(prLabel(stateText, 1293, cy + 36, 507, 29, 12, "semibold", stateColor))
+        cy = cy + 68
         shown = shown + 1
     end for
     if p.members.Count() > 6
-        panel.appendChild(prLabel("and " + iplIntStr(p.members.Count() - 6) + " more", 16, py, 450, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
-        py = py + 28
+        cy = cy + 20
+        m.sideGroup.appendChild(prLabel("and " + iplIntStr(p.members.Count() - 6) + " more", 1205, cy, 595, 29, 12, "regular", m.theme.text_secondary))
+        cy = cy + 29
     end if
-    py = py + 10
-    panel.appendChild(prLabel("Chat", 16, py, 450, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    py = py + 36
-    lines = wpChatLines(p)
+    cy = cy + 20 + 8 + 20
+    m.sideGroup.appendChild(prLabel("Chat", 1205, cy, 595, 36, 15, "extrabold", "0xFFFFFFFF"))
+    cy = cy + 36
     if lines.Count() = 0
-        panel.appendChild(prLabel("Nothing yet. Say hi with Say something.", 16, py, 450, 26, "font:SmallSystemFont", "0xFFFFFF9E"))
-        py = py + 30
+        cy = cy + 20
+        m.sideGroup.appendChild(prLabel("Nothing yet. Say hi with Say something.", 1205, cy, 595, 29, 12, "regular", m.theme.text_secondary))
     else
+        li = 0
         for each ln in lines
-            panel.appendChild(prLabel(ln.name, 16, py, 450, 24, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
-            py = py + 24
-            bodyLab = prLabel(ln.body, 16, py, 450, 26, "font:SmallSystemFont", "0xFFFFFFCC")
-            panel.appendChild(bodyLab)
-            py = py + 30
+            cy = cy + 20
+            if ln.system
+                m.sideGroup.appendChild(uiParagraph(ln.name + " " + lcase(ln.body), 1205, cy, 595, 12, 14.5, 2, "regular", m.theme.text_secondary))
+            else
+                senderW = uiTextWidth(ln.name, 13, "bold") + 4
+                bodyW = 595 - senderW - 12
+                if bodyW < 60 then bodyW = 60
+                m.sideGroup.appendChild(prLabel(ln.name, 1205, cy, senderW, 32, 13, "bold", m.theme.accent_light))
+                m.sideGroup.appendChild(uiParagraph(ln.body, 1205 + senderW + 12, cy, bodyW, 13, 16, 2, "regular", "0xFFFFFFFF"))
+            end if
+            cy = cy + chatHeights[li]
+            li = li + 1
         end for
     end if
-    bg.height = py + 12
 end sub
 
 ' ------------------------------------------------------------ focus
@@ -896,25 +1131,10 @@ sub applyRowFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if focused and ni = row.focusIdx
-                    nd.bg.color = "0xFFFFFFFF"
-                    nd.label.color = m.theme.ink
-                else if nd.DoesExist("dim") and nd.dim
-                    nd.bg.color = "0xFFFFFF14"
-                    nd.label.color = "0xFFFFFF73"
-                else if nd.DoesExist("danger") and nd.danger
-                    nd.bg.color = "0xFFF43F5E2E"
-                    nd.label.color = "0xFFFFFFFF"
-                else if nd.DoesExist("primary") and nd.primary
-                    nd.bg.color = m.theme.accent
-                    nd.label.color = "0xFFFFFFFF"
-                else
-                    nd.bg.color = "0xFFFFFF1F"
-                    nd.label.color = "0xFFFFFFFF"
-                end if
+                prPaintPill(nd, focused and ni = row.focusIdx)
                 if ni = row.focusIdx
-                    if nd.x + nd.w + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + nd.w)
-                    if nd.x + tx < 117 then tx = 117 - nd.x
+                    if nd.x + nd.w + tx > 1872 then tx = 1872 - (nd.x + nd.w)
+                    if nd.x + tx < 112 then tx = 112 - nd.x
                     if tx > 0 then tx = 0
                 end if
             end for
@@ -1076,7 +1296,11 @@ sub openConfirm(mode as string)
     p = m.party
     if p = invalid then return
     m.confirmMode = mode
+    ' ConfirmSheet puts Cancel first, so a stray OK on a
+    ' remote never deletes: focus lands on Cancel
+    ' (confirmFocus 0), the action is 1
     m.confirmFocus = 0
+    okText = "Start"
     if mode = "start"
         m.confirmTitle.text = "Start it for everyone now?"
         if p.status = "scheduled"
@@ -1084,16 +1308,46 @@ sub openConfirm(mode as string)
         else
             m.confirmBody.text = "Everyone in the room goes into the video together."
         end if
-        m.confirmOkLabel.text = "Start"
     else
         m.confirmTitle.text = "End the party for everyone?"
         m.confirmBody.text = "Everyone in the room stops watching together. Their own place in it is kept."
-        m.confirmOkLabel.text = "End it"
+        okText = "End it"
     end if
-    m.confirmBody.wrap = true
-    paintConfirm()
+    buildConfirmButtons(okText)
     m.confirmGroup.visible = true
-    m.confirmOkBtn.setFocus(true)
+    m.confirmCancelBtn.setFocus(true)
+end sub
+
+' the sheet's buttons, built per open (ReviewComposer's
+' SheetButton + DangerButton): Cancel first — no fill,
+' a white 0.2 ring, white bold words; then the danger
+' button, solid B91C1C. Both hug their words at 18/10 dp
+' padding and sit 12 dp under the body, whose wrapped
+' height is measured
+sub buildConfirmButtons(okText as string)
+    bodyLines = prLines(m.confirmBody.text, 14, "regular", 776, 6)
+    if bodyLines < 1 then bodyLines = 1
+    btnY = 98 + (bodyLines * 34) + 24
+    while m.confirmCancelBtn.getChildCount() > 0
+        m.confirmCancelBtn.removeChildIndex(0)
+    end while
+    m.confirmCancelBtn.translation = [1092, btnY]
+    cancelW = 76 + uiTextWidth("Cancel", 14, "bold")
+    m.confirmCancelBg = uiRound(0, 0, cancelW, 74, 37, "0x00000000")
+    m.confirmCancelBtn.appendChild(m.confirmCancelBg)
+    m.confirmCancelBtn.appendChild(uiRing(0, 0, cancelW, 74, 37, 2, "0xFFFFFF33"))
+    m.confirmCancelLabel = uiLabel("Cancel", 0, 0, cancelW, 74, 14, "bold", "0xFFFFFFFF", "center")
+    m.confirmCancelBtn.appendChild(m.confirmCancelLabel)
+    while m.confirmOkBtn.getChildCount() > 0
+        m.confirmOkBtn.removeChildIndex(0)
+    end while
+    m.confirmOkBtn.translation = [1092 + cancelW + 20, btnY]
+    okW = 76 + uiTextWidth(okText, 14, "bold")
+    m.confirmOkBg = uiRound(0, 0, okW, 74, 37, "0xB91C1CFF")
+    m.confirmOkBtn.appendChild(m.confirmOkBg)
+    m.confirmOkLabel = uiLabel(okText, 0, 0, okW, 74, 14, "bold", "0xFFFFFFFF", "center")
+    m.confirmOkBtn.appendChild(m.confirmOkLabel)
+    paintConfirm()
 end sub
 
 sub closeConfirm()
@@ -1103,14 +1357,20 @@ sub closeConfirm()
 end sub
 
 sub paintConfirm()
+    ' dpadFocusable's dress: the focused button is white
+    ' with ink words; at rest Cancel is ring-only and the
+    ' danger button solid
+    if m.confirmOkBg = invalid or m.confirmCancelBg = invalid then return
     if m.confirmFocus = 0
-        m.confirmOkBg.color = "0xFFFFFFFF"
-        m.confirmOkLabel.color = "0x04140AFF"
-        m.confirmCancelBg.color = "0xFFFFFF1F"
-    else
-        m.confirmOkBg.color = "0xFFFFFF1F"
+        prSetBg(m.confirmCancelBg, "0xFFFFFFFF")
+        m.confirmCancelLabel.color = m.theme.ink
+        prSetBg(m.confirmOkBg, "0xB91C1CFF")
         m.confirmOkLabel.color = "0xFFFFFFFF"
-        m.confirmCancelBg.color = "0xFFFFFFFF"
+    else
+        prSetBg(m.confirmCancelBg, "0x00000000")
+        m.confirmCancelLabel.color = "0xFFFFFFFF"
+        prSetBg(m.confirmOkBg, "0xFFFFFFFF")
+        m.confirmOkLabel.color = m.theme.ink
     end if
 end sub
 
@@ -1141,6 +1401,12 @@ sub actConfirm()
 end sub
 
 ' ------------------------------------------------------------ keyboard
+' The MiniKeyboard takes focus. The Done/Cancel buttons
+' under it are reached by the DetailScreen keyboard
+' pattern (see onKeyEvent): a Down the keyboard cannot
+' use (its bottom row) bubbles up and moves focus to
+' Done, Left/Right walk the two buttons, Up hands
+' focus back to the keyboard.
 
 function prTextBox() as dynamic
     if m.kb = invalid then return invalid
@@ -1148,6 +1414,46 @@ function prTextBox() as dynamic
     if tbox = invalid then tbox = m.kb.findNode("textEditBox")
     return tbox
 end function
+
+' True while either keyboard button holds focus.
+function prKbButtonFocused() as boolean
+    if m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus() then return true
+    if m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus() then return true
+    return false
+end function
+
+' The keyboard buttons' focus dress (DetailScreen's
+' dtStyleKbDone, widened to the two buttons): the
+' focused button grows slightly and takes its
+' focused fill — Done takes AccentLight, Cancel a
+' plain white fill with ink words; at rest both sit
+' plain (the keyboard shows its own cursor then).
+' which is "done", "cancel", or "" when the keyboard
+' itself holds focus.
+sub prStyleKbButtons(which as string)
+    if m.kbDoneBtn <> invalid
+        if which = "done"
+            m.kbDoneBtn.scaleRotateCenter = [110, 28]
+            m.kbDoneBtn.scale = [1.08, 1.08]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = m.theme.accent_light
+        else
+            m.kbDoneBtn.scale = [1.0, 1.0]
+            if m.kbDoneBg <> invalid then m.kbDoneBg.color = "0xFFFFFFFF"
+        end if
+    end if
+    if m.kbCancelBtn <> invalid
+        if which = "cancel"
+            m.kbCancelBtn.scaleRotateCenter = [110, 28]
+            m.kbCancelBtn.scale = [1.08, 1.08]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFFFF"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0x04140AFF"
+        else
+            m.kbCancelBtn.scale = [1.0, 1.0]
+            if m.kbCancelBg <> invalid then m.kbCancelBg.color = "0xFFFFFF1F"
+            if m.kbCancelLabel <> invalid then m.kbCancelLabel.color = "0xFFFFFFFF"
+        end if
+    end if
+end sub
 
 sub openKeyboard()
     m.kbOpen = true
@@ -1158,6 +1464,7 @@ sub openKeyboard()
         tbox.hintText = "Message"
     end if
     if m.kb <> invalid then m.kb.setFocus(true)
+    prStyleKbButtons("")
 end sub
 
 sub closeKeyboard(commit as boolean)
@@ -1184,6 +1491,37 @@ function onKeyEvent(key as string, press as boolean) as boolean
             closeKeyboard(false)
             return true
         end if
+        if key = "down" and not prKbButtonFocused()
+            ' the keyboard node keeps the direction keys
+            ' it can use; a Down it cannot (its bottom
+            ' row) bubbles up here — move focus to the
+            ' Done button explicitly (the DetailScreen
+            ' keyboard pattern)
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                prStyleKbButtons("done")
+            end if
+            return true
+        end if
+        if key = "up" and prKbButtonFocused()
+            if m.kb <> invalid then m.kb.setFocus(true)
+            prStyleKbButtons("")
+            return true
+        end if
+        if key = "right" and m.kbDoneBtn <> invalid and m.kbDoneBtn.hasFocus()
+            if m.kbCancelBtn <> invalid
+                m.kbCancelBtn.setFocus(true)
+                prStyleKbButtons("cancel")
+            end if
+            return true
+        end if
+        if key = "left" and m.kbCancelBtn <> invalid and m.kbCancelBtn.hasFocus()
+            if m.kbDoneBtn <> invalid
+                m.kbDoneBtn.setFocus(true)
+                prStyleKbButtons("done")
+            end if
+            return true
+        end if
         if key = "OK"
             if m.kbDoneBtn.hasFocus()
                 closeKeyboard(true)
@@ -1204,11 +1542,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if key = "left" or key = "right"
             if m.confirmFocus = 0 then m.confirmFocus = 1 else m.confirmFocus = 0
             paintConfirm()
-            if m.confirmFocus = 0 then m.confirmOkBtn.setFocus(true) else m.confirmCancelBtn.setFocus(true)
+            if m.confirmFocus = 0 then m.confirmCancelBtn.setFocus(true) else m.confirmOkBtn.setFocus(true)
             return true
         end if
         if key = "OK"
-            if m.confirmFocus = 0 then actConfirm() else closeConfirm()
+            if m.confirmFocus = 0 then closeConfirm() else actConfirm()
             return true
         end if
         return true

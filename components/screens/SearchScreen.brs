@@ -9,6 +9,19 @@
 ' nine source fetches, the search runner, rendering
 ' and focus.
 '
+' DESIGN PASS (Dec 11, 2026): the rendering was rebuilt
+' on the true 1920 frame against the same screens at
+' Android main ee39d5e6 (0.8.5): the TV page edges
+' (24 dp), the SearchField pill and its clear circle,
+' Android's card system (136 dp posters, 224 dp wide,
+' 140 dp square, the 108 dp artist medallion, r10 art
+' with the white rim on the picture), the SectionHeader
+' rails with their "N found" action folded in, the
+' Top Result hero card, SearchStart's rows and browse
+' tiles, and SearchSongRow's borderless track list.
+' Behaviour — sources, runner, focus model, recents,
+' link flow — is the translation above, unchanged.
+'
 ' Endpoints (PlayerApiClient): GET /api/player/video-
 ' catalog, /api/podcasts/watchlist, /api/audiobooks/
 ' library, /api/player/collections, /api/player/guide/
@@ -24,10 +37,17 @@
 ' MiniKeyboard dialog (the credential overlay's pattern)
 ' instead of Android's in-page TV keyboard; the words,
 ' live-typing behaviour and buttons are Android's.
-' DIVERGENCE: the clear button's mark is "×" (U+00D7)
-' where Android draws "✕" — the system font's coverage
-' decides, and × is the safe glyph (LibraryScreen's
-' precedent).
+' DIVERGENCE: the Top Result's artwork aura is a 36 dp
+' blur on Android; Roku has no blur, so the port draws
+' the artwork straight (masked to the card) under a
+' baked three-stop shade (grad_top_shade) carrying
+' Android's brush alphas — the designed screens' shade
+' idiom, at card scale.
+' DIVERGENCE: a focused song row takes Android's
+' trackRowPaint tint (white at 0.10, rounded) and no
+' rim — SearchSongRow's "zero white borders" rule; the
+' generic dpad rim its tvRowArtFocus overlay draws is
+' not carried.
 ' DIVERGENCE: Android seeds the sources from Home's
 ' warm cache when the base URL matches; the port always
 ' fetches (the end state — sources from the same nine
@@ -50,8 +70,15 @@ sub init()
     m.kbCancelBtn = m.top.findNode("kbCancelBtn")
     m.kbSearchBg = m.top.findNode("kbSearchBg")
     m.kbCancelBg = m.top.findNode("kbCancelBg")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
+    buildClock()
+    kbTitle = m.top.findNode("kbTitle")
+    if kbTitle <> invalid then kbTitle.font = uiFont(20, "bold")
+    kbSearchLabel = m.top.findNode("kbSearchLabel")
+    if kbSearchLabel <> invalid then kbSearchLabel.font = uiFont(16, "semibold")
+    kbCancelLabel = m.top.findNode("kbCancelLabel")
+    if kbCancelLabel <> invalid then kbCancelLabel.font = uiFont(16, "semibold")
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -80,6 +107,23 @@ sub onThemeData()
         m.theme = td
         if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     end if
+end sub
+
+' The clock pill (the designed screens' HUD): full-round,
+' black 36%, a white 12% ring, 13 sp SemiBold, the width
+' measured — LibraryScreen's buildClock idiom.
+sub buildClock()
+    if m.clockGroup = invalid then return
+    while m.clockGroup.getChildCount() > 0
+        m.clockGroup.removeChildIndex(0)
+    end while
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.clockLabel = uiLabel("", 0, 5, w, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    g.appendChild(m.clockLabel)
+    m.clockGroup.appendChild(g)
 end sub
 
 sub updateClock()
@@ -694,155 +738,266 @@ end sub
 
 ' ------------------------------------------------------------ helpers
 
-function ssLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+' Android's tracked group label (SearchGroupLabel): the
+' words uppercased with a hair space between the letters
+' (the sidebar's tracking idiom — Roku labels have no
+' letterSpacing)
+function ssTracked(text as string) as string
+    t = ucase(text)
+    out = ""
+    for i = 1 to len(t)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(t, i, 1)
+    end for
+    return out
 end function
 
-function ssPill(x as integer, y as integer, text as string) as object
-    w = len(text) * 11 + 36
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [x, y]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 38
-    g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 38
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = text
+' a measured pill in Android's chip dress: a quiet fill,
+' a hairline ring, and the dpad focus look (an accent-
+' light wash + a white rim) carried on the node for
+' ssStyleChip. The text is measured, never estimated.
+' kind: "tab" (the filter chips), "pill" (actions),
+' "ghost" (a text-only action — Clear)
+function ssChip(x as integer, y as integer, text as string, sp as float, weight as string, h as integer, padH as integer, kind as string) as object
+    w = uiTextWidth(text, sp, weight) + padH * 2
+    g = uiGroup(x, y)
+    fill = uiRound(0, 0, w, h, h \ 2, "0xFFFFFF12")
+    g.appendChild(fill)
+    wash = uiRound(0, 0, w, h, h \ 2, thAlpha(m.theme.accent_light, "24"))
+    wash.visible = false
+    g.appendChild(wash)
+    ring = uiRing(0, 0, w, h, h \ 2, 2, "0xFFFFFF1F")
+    g.appendChild(ring)
+    lab = uiLabel(text, 0, 0, w, h, sp, weight, m.theme.text_soft, "center")
     g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, x: x, w: w }
+    return { group: g, fill: fill, wash: wash, ring: ring, label: lab, x: x, w: w, kind: kind, sel: false }
 end function
 
-function ssBorder(w as integer, h as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    ww = w + (t * 2)
-    hh = h + (t * 2)
-    topR = CreateObject("roSGNode", "Rectangle")
-    topR.width = ww
-    topR.height = t
-    topR.color = color
-    g.appendChild(topR)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, hh - t]
-    bottomR.width = ww
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = hh
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [ww - t, 0]
-    rightR.width = t
-    rightR.height = hh
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
-end function
+' a chip's dress per state (applySearchFocus calls
+' this): a selected tab rests solid white with ink
+' words (Android's selected filter chip) and takes an
+' accent rim under focus; an unselected one rests at
+' white 0.07 with a white 0.12 hairline and TextSoft
+' words, and focus adds the dpad wash + white rim
+sub ssStyleChip(nd as object, focused as boolean)
+    if nd.sel
+        uiTint(nd.fill, "0xFFFFFFFF")
+        nd.label.color = m.theme.ink
+        nd.wash.visible = false
+        if focused then uiTint(nd.ring, m.theme.accent) else uiTint(nd.ring, "0xFFFFFFFF")
+    else
+        if nd.kind = "ghost" then uiTint(nd.fill, "0xFFFFFF00") else uiTint(nd.fill, "0xFFFFFF12")
+        if focused
+            uiTint(nd.ring, "0xFFFFFFFF")
+            nd.wash.visible = true
+        else
+            uiTint(nd.ring, "0xFFFFFF1F")
+            nd.wash.visible = false
+        end if
+    end if
+end sub
 
-function ssPosterCell(item as object, x as integer, w as integer, h as integer, artUrl as string, titleText as string, subText as string, progress as float) as object
-    cell = CreateObject("roSGNode", "Group")
-    cell.translation = [x, 0]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = h
-    bg.color = "0xFFFFFF14"
-    cell.appendChild(bg)
-    if artUrl <> ""
-        p = CreateObject("roSGNode", "Poster")
-        p.width = w
-        p.height = h
-        p.loadDisplayMode = "scaleToFill"
-        rkArt(p, artUrl)
-        cell.appendChild(p)
+' one media card in Android's shape system (PosterCard /
+' SquareMediaCard / WideMediaCard): the art at its
+' kind's size with r10 corners, a Line hairline at rest,
+' and — focused — the white rim and the 1.06 lift on
+' the whole cell, words and all (applySearchFocus
+' scales the cell group, Detail/Library's idiom).
+' kind: "poster" 272x408, "wide" 448x252, "square"
+' 280x280, "artist" the 216 medallion in its 236
+' column. badge is the on-art chip (a movie's rating, a
+' show's episode count); cornerMark is the not-in-
+' library amber disc.
+function ssCardCell(kind as string, item as object, x as integer, artUrl as string, titleText as string, subText as string, badge as string, badgeTone as string, progress as float, fallbackIcon as string, cornerMark as boolean) as object
+    artW = 272
+    artH = 408
+    rad = 20
+    if kind = "wide"
+        artW = 448
+        artH = 252
+    else if kind = "square"
+        artW = 280
+        artH = 280
+    else if kind = "artist"
+        artW = 216
+        artH = 216
+        rad = 108
     end if
-    if progress >= 0
-        track = CreateObject("roSGNode", "Rectangle")
-        track.translation = [0, h - 6]
-        track.width = w
-        track.height = 6
-        track.color = "0x00000099"
-        cell.appendChild(track)
-        fill = CreateObject("roSGNode", "Rectangle")
-        fill.translation = [0, h - 6]
-        fill.width = int(w * progress)
-        fill.height = 6
-        fill.color = m.theme.accent
-        cell.appendChild(fill)
+    cellW = artW
+    artX = 0
+    artY = 0
+    if kind = "artist"
+        cellW = 236
+        artX = 10
+        artY = 8
     end if
-    ring = ssBorder(w, h, "0xFFFFFFFF", 4)
+    cell = uiGroup(x, 0)
+    art = uiArt(artUrl, artX, artY, artW, artH, rad, m.theme.panel_solid)
+    cell.appendChild(art.group)
+    if artUrl = "" and fallbackIcon <> ""
+        isz = 64
+        if kind = "artist" then isz = 72
+        cell.appendChild(uiIcon(fallbackIcon, artX + (artW - isz) \ 2, artY + (artH - isz) \ 2, isz, m.theme.text_secondary))
+    end if
+    if kind = "wide"
+        ' WideMediaCard's shade: clear at the middle,
+        ' the canvas at 0.7 over the bottom
+        cell.appendChild(uiGradient("grad_v_ease", artX, artY, artW, artH, thAlpha(m.theme.bg, "B3")))
+    end if
+    restColor = m.theme.line
+    if kind = "artist" then restColor = m.theme.line_strong
+    cell.appendChild(uiRing(artX, artY, artW, artH, rad, 2, restColor))
+    ring = uiRing(artX, artY, artW, artH, rad, 5, "0xFFFFFFFF")
     ring.visible = false
     cell.appendChild(ring)
-    cell.appendChild(ssLabel(titleText, 0, h + 8, w + 21, 26, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
-    cell.appendChild(ssLabel(subText, 0, h + 34, w + 21, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
-    return { group: cell, ring: ring, x: x, item: item }
+    if badge <> ""
+        bw = uiTextWidth(badge, 10, "bold") + 24
+        chip = uiGroup(artX + artW - 12 - bw, artY + artH - 12 - 32)
+        chip.appendChild(uiRound(0, 0, bw, 32, 12, "0x07070AD6"))
+        chip.appendChild(uiRing(0, 0, bw, 32, 12, 2, m.theme.line))
+        tone = m.theme.accent_light
+        if badgeTone = "warning" then tone = m.theme.warning
+        chip.appendChild(uiLabel(badge, 0, 0, bw, 32, 10, "bold", tone, "center"))
+        cell.appendChild(chip)
+    end if
+    if cornerMark
+        mark = uiGroup(artX + artW - 12 - 42, artY + 12)
+        mark.appendChild(uiRound(0, 0, 42, 42, 21, "0xF59E0BFF"))
+        mark.appendChild(uiRing(0, 0, 42, 42, 21, 3, "0x00000073"))
+        mark.appendChild(uiIcon("add", 7, 7, 28, "0x14110AFF"))
+        cell.appendChild(mark)
+    end if
+    if progress >= 0
+        cell.appendChild(uiRect(artX, artY + artH - 6, artW, 6, "0x000000B3"))
+        cell.appendChild(uiRect(artX, artY + artH - 6, int(artW * progress), 6, m.theme.accent_light))
+    end if
+    titleY = artY + artH + 14
+    tAlign = "left"
+    if kind = "artist" then tAlign = "center"
+    cell.appendChild(uiLabel(titleText, 0, titleY, cellW, 32, 13, "semibold", m.theme.text_primary, tAlign))
+    if subText <> "" then cell.appendChild(uiLabel(subText, 0, titleY + 34, cellW, 28, 11, "regular", m.theme.text_secondary, tAlign))
+    cell.scaleRotateCenter = [artX + artW \ 2, artY + artH \ 2]
+    return { group: cell, ring: ring, x: x, item: item, scalable: true }
 end function
 
-function ssRailShell(topY as integer, headingText as string, cardH as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, topY]
+' a rail's body: the cards' row under its header,
+' clipped to the frame. Android's MediaRail pads
+' 10 dp around the cards; the pad lives inside the
+' clip (a pad group above the scrolled inner, so the
+' focus pass can slide the inner freely) and the
+' clip carries that 10 dp as headroom above and
+' below the cards, so a focused cell's 1.06 scale
+' fits inside the clip whole
+function ssRail(topY as integer, cellH as integer) as object
+    g = uiGroup(0, topY)
     m.rowsGroup.appendChild(g)
-    if headingText <> "" then g.appendChild(ssLabel(headingText, 117, 0, 1100, 36, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    clip = CreateObject("roSGNode", "Group")
-    clip.translation = [0, 48]
-    clip.clippingRect = [0, 0, 1620, cardH]
+    clip = uiGroup(0, 0)
+    clip.clippingRect = [0, 0, 1920, cellH + 40]
     g.appendChild(clip)
-    inner = CreateObject("roSGNode", "Group")
-    clip.appendChild(inner)
+    pad = uiGroup(0, 20)
+    clip.appendChild(pad)
+    inner = uiGroup(0, 0)
+    pad.appendChild(inner)
     return { group: g, inner: inner }
+end function
+
+' a SectionHeader as a row of its own: 17 sp Bold at
+' the rail edge, and — when the rail has one — its
+' action ("N found") as a stop at the right edge,
+' Android's accent-light text button folded into the
+' header row (the port's rows carry the header so the
+' action keeps its own stop, as the old "N found" row
+' had)
+function ssSectionRow(y as integer, text as string, actionText as string, filterKey as string) as object
+    g = uiGroup(0, y)
+    m.rowsGroup.appendChild(g)
+    g.appendChild(uiLabel(text, 96, 12, 1200, 42, 17, "bold", m.theme.text_primary, "left"))
+    if actionText = ""
+        return { id: "hdr-" + filterKey, kind: "none", height: 66, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
+    end if
+    inner = uiGroup(0, 0)
+    g.appendChild(inner)
+    chip = ssChip(0, 7, actionText, 13, "semibold", 52, 20, "pill")
+    chip.label.color = m.theme.accent_light
+    chip.group.translation = [1872 - chip.w, 7]
+    chip.x = 1872 - chip.w
+    inner.appendChild(chip.group)
+    chip.def = { id: "seefilter", key: filterKey }
+    return { id: "head-" + filterKey, kind: "pills", height: 66, group: g, inner: inner, nodes: [chip], items: [], focusIdx: 0, top: y, cellW: 0 }
+end function
+
+' a plain line of words as a row (the group labels'
+' quieter kin: the no-matches line, a link note)
+function ssTextRow(y as integer, rowId as string, text as string, sp as float, weight as string, color as string, height as integer) as object
+    g = uiGroup(0, y)
+    m.rowsGroup.appendChild(g)
+    if text <> "" then g.appendChild(uiLabel(text, 48, 0, 1500, height, sp, weight, color, "left"))
+    return { id: rowId, kind: "none", height: height, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
+end function
+
+' a SearchGroupLabel as a row: tracked, uppercased,
+' 11 sp ExtraBold in TextSecondary
+function ssGroupRow(y as integer, text as string) as object
+    g = uiGroup(0, y)
+    m.rowsGroup.appendChild(g)
+    g.appendChild(uiLabel(ssTracked(text), 48, 12, 1400, 28, 11, "extrabold", m.theme.text_secondary, "left"))
+    return { id: "group-" + text, kind: "none", height: 52, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
 end function
 
 ' ------------------------------------------------------------ the bar
 
+' the SearchField, TV face: a focusable pill 50 dp
+' tall, PanelSolid with a LineStrong hairline, the
+' search icon in AccentLight, and — when a query
+' stands — the clear as its own 46 dp circle beside
+' it. Under it, the searching line (AccentLight at
+' 0.7, in space that's always there). The bar's stops
+' carry their fill / wash / ring for applySearchFocus.
 sub buildBar()
     while m.barGroup.getChildCount() > 0
         m.barGroup.removeChildIndex(0)
     end while
     m.barNodes = []
     q = hmTrim(m.query)
+    barW = 1824
+    if q <> "" then barW = 1712
+    g = uiGroup(48, 20)
+    fill = uiRound(0, 0, barW, 100, 50, m.theme.panel_solid)
+    g.appendChild(fill)
+    wash = uiRound(0, 0, barW, 100, 50, thAlpha(m.theme.accent_light, "24"))
+    wash.visible = false
+    g.appendChild(wash)
+    ring = uiRing(0, 0, barW, 100, 50, 2, m.theme.line_strong)
+    g.appendChild(ring)
+    g.appendChild(uiIcon("search", 36, 30, 40, m.theme.accent_light))
     text = q
-    if text = "" then text = "Press OK to search everything…"
-    pill = ssPill(117, 46, text)
-    ' the query pill is wider than its text: the bar is
-    ' a fixed field, not a chip
-    pill.bg.width = 880
-    pill.label.width = 880
-    pill.label.horizAlign = "left"
-    pill.w = 880
-    pill.def = { id: "query" }
-    m.barGroup.appendChild(pill.group)
-    m.barNodes.Push(pill)
+    tColor = "0xFFFFFFFF"
+    tWeight = "semibold"
+    if text = ""
+        text = "Press OK to search everything…"
+        tColor = m.theme.text_secondary
+        tWeight = "regular"
+    end if
+    lab = uiLabel(text, 100, 0, barW - 136, 100, 16, tWeight, tColor, "left")
+    g.appendChild(lab)
+    m.barGroup.appendChild(g)
+    m.barNodes.Push({ group: g, fill: fill, wash: wash, ring: ring, label: lab, def: { id: "query" }, x: 48, w: barW })
     if q <> ""
-        clr = ssPill(1017, 46, "×")
-        clr.bg.width = 38
-        clr.label.width = 38
-        clr.w = 38
-        clr.def = { id: "clear" }
-        m.barGroup.appendChild(clr.group)
-        m.barNodes.Push(clr)
+        cg = uiGroup(1780, 24)
+        cfill = uiRound(0, 0, 92, 92, 46, m.theme.panel_solid)
+        cg.appendChild(cfill)
+        cwash = uiRound(0, 0, 92, 92, 46, thAlpha(m.theme.accent_light, "24"))
+        cwash.visible = false
+        cg.appendChild(cwash)
+        cring = uiRing(0, 0, 92, 92, 46, 2, m.theme.line_strong)
+        cg.appendChild(cring)
+        cg.appendChild(uiIcon("close", 26, 26, 40, "0xFFFFFFFF"))
+        m.barGroup.appendChild(cg)
+        m.barNodes.Push({ group: cg, fill: cfill, wash: cwash, ring: cring, label: invalid, def: { id: "clear" }, x: 1780, w: 92 })
     end if
     busy = m.musicPending or m.missingPending or m.link.mode = "loading"
     if busy and q <> ""
-        line = CreateObject("roSGNode", "Rectangle")
-        line.translation = [117, 96]
-        line.width = 880
-        line.height = 3
-        line.color = m.theme.accent
-        m.barGroup.appendChild(line)
+        m.barGroup.appendChild(uiRound(96, 122, 1728, 6, 3, thAlpha(m.theme.accent_light, "B3")))
     end if
     applySearchFocus()
 end sub
@@ -899,49 +1054,31 @@ sub buildRows()
     buildBar()
 end sub
 
-function ssNoneRow(y as integer, rowId as string, text as string, height as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, y]
-    m.rowsGroup.appendChild(g)
-    if text <> "" then g.appendChild(ssLabel(text, 117, 0, 1200, 36, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    return { id: rowId, kind: "none", height: height, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
-end function
-
-function ssHeadRow(y as integer, text as string, filterKey as string) as object
-    ' a rail's "N found" action row (under "all" only)
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, y]
-    m.rowsGroup.appendChild(g)
-    inner = CreateObject("roSGNode", "Group")
-    g.appendChild(inner)
-    pill = ssPill(117, 0, text)
-    inner.appendChild(pill.group)
-    pill.def = { id: "seefilter", key: filterKey }
-    pill.sel = false
-    return { id: "head-" + filterKey, kind: "pills", height: 44, group: g, inner: inner, nodes: [pill], items: [], focusIdx: 0, top: y, cellW: 0 }
-end function
-
 function buildStartRows(y as integer) as object
     rows = []
     cy = y
     if m.history.Count() > 0
-        rows.Push(ssNoneRow(cy, "recenthead", "Recent searches", 40))
-        cy = cy + 40 + 8
+        rows.Push(ssGroupRow(cy, "Recent searches"))
+        cy = cy + 52 + 12
         for each h in m.history
-            rows.Push(ssListRow(cy, "recent", h, ""))
-            cy = cy + 64 + 8
+            rows.Push(ssRecentRow(cy, h))
+            cy = cy + 96 + 12
         end for
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [0, cy]
+        ' Clear: Android sets it at the right of the
+        ' "Recent searches" label, a quiet text button;
+        ' the port's rows keep it as its own stop under
+        ' the list, right-aligned to the same edge
+        g = uiGroup(0, cy)
         m.rowsGroup.appendChild(g)
-        inner = CreateObject("roSGNode", "Group")
+        inner = uiGroup(0, 0)
         g.appendChild(inner)
-        pill = ssPill(117, 0, "Clear")
-        inner.appendChild(pill.group)
-        pill.def = { id: "clearhistory" }
-        pill.sel = false
-        rows.Push({ id: "clearhist", kind: "pills", height: 44, group: g, inner: inner, nodes: [pill], items: [], focusIdx: 0, top: cy, cellW: 0 })
-        cy = cy + 44 + 16
+        chip = ssChip(0, 0, "Clear", 13, "regular", 52, 20, "ghost")
+        chip.group.translation = [1872 - chip.w, 0]
+        chip.x = 1872 - chip.w
+        inner.appendChild(chip.group)
+        chip.def = { id: "clearhistory" }
+        rows.Push({ id: "clearhist", kind: "pills", height: 52, group: g, inner: inner, nodes: [chip], items: [], focusIdx: 0, top: cy, cellW: 0 })
+        cy = cy + 52 + 16
     end if
     ' browse tiles: video kinds only when the catalog
     ' has any; music always; podcasts / books when
@@ -950,58 +1087,79 @@ function buildStartRows(y as integer) as object
     kinds = { movies: false, shows: false, youtube: false }
     if m.src.catalog <> invalid then kinds = m.src.catalog.kinds
     if kinds.movies or kinds.shows or kinds.youtube
-        tiles.Push({ destination: "Movies", label: "Movies" })
-        tiles.Push({ destination: "Tv", label: "TV" })
-        tiles.Push({ destination: "YouTube", label: "YouTube" })
+        tiles.Push({ destination: "Movies", label: "Movies", icon: "movie" })
+        tiles.Push({ destination: "Tv", label: "TV", icon: "tv" })
+        tiles.Push({ destination: "YouTube", label: "YouTube", icon: "smart_display" })
     end if
-    tiles.Push({ destination: "Music", label: "Music" })
-    if m.src.podcasts.Count() > 0 then tiles.Push({ destination: "Podcasts", label: "Podcasts" })
-    if m.src.books.Count() > 0 then tiles.Push({ destination: "Audiobooks", label: "Audiobooks" })
-    rows.Push(ssNoneRow(cy, "browsehead", "Browse", 40))
-    cy = cy + 40 + 8
-    shell = ssRailShell(cy, "", 234)
-    nodes = []
-    x = 117
-    for each t in tiles
-        nd = ssTileCell(t, x, t.label)
-        shell.inner.appendChild(nd.group)
-        nodes.Push(nd)
-        x = x + 312 + 21
-    end for
-    rows.Push({ id: "browse", kind: "cards", height: 48 + 234, group: shell.group, inner: shell.inner, nodes: nodes, items: tiles, focusIdx: 0, top: cy, cellW: 312 })
+    tiles.Push({ destination: "Music", label: "Music", icon: "music_note" })
+    if m.src.podcasts.Count() > 0 then tiles.Push({ destination: "Podcasts", label: "Podcasts", icon: "podcasts" })
+    if m.src.books.Count() > 0 then tiles.Push({ destination: "Audiobooks", label: "Audiobooks", icon: "menu_book" })
+    rows.Push(ssGroupRow(cy, "Browse"))
+    cy = cy + 52 + 12
+    ' Android deals the tiles four to a row (its TV
+    ' grid); a second row of tiles is its own stop row
+    rowIdx = 0
+    while rowIdx < tiles.Count()
+        chunk = []
+        for ci = rowIdx to tiles.Count() - 1
+            if chunk.Count() < 4 then chunk.Push(tiles[ci])
+        end for
+        g = uiGroup(0, cy)
+        m.rowsGroup.appendChild(g)
+        inner = uiGroup(0, 0)
+        g.appendChild(inner)
+        nodes = []
+        x = 48
+        for each t in chunk
+            nd = ssTileCell(t, x)
+            inner.appendChild(nd.group)
+            nodes.Push(nd)
+            x = x + 438 + 24
+        end for
+        rid = "browse"
+        if rowIdx > 0 then rid = "browse2"
+        rows.Push({ id: rid, kind: "cards", height: 116, group: g, inner: inner, nodes: nodes, items: chunk, focusIdx: 0, top: cy, cellW: 438, edgeL: 48 })
+        cy = cy + 116 + 12
+        rowIdx = rowIdx + 4
+    end while
     return rows
 end function
 
-function ssListRow(y as integer, rowId as string, titleText as string, subText as string) as object
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, y]
+' a recent search (SearchStart's row): 48 dp tall, no
+' fill at rest — the History icon and the words on the
+' page's own ground; focused it takes the dpad wash +
+' rim, carried as one group in the node's ring slot
+function ssRecentRow(y as integer, titleText as string) as object
+    g = uiGroup(0, y)
     m.rowsGroup.appendChild(g)
-    ring = ssBorder(1386, 56, "0xFFFFFFFF", 4)
-    ring.translation = [117 - 4, -4]
-    ring.visible = false
-    g.appendChild(ring)
-    g.appendChild(ssLabel(titleText, 117, 8, 1200, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    if subText <> "" then g.appendChild(ssLabel(subText, 117, 36, 1200, 22, "font:SmallSystemFont", "0xFFFFFF9E"))
-    nd = { group: g, ring: ring, x: 117, item: { title: titleText } }
-    return { id: rowId, kind: "cards", height: 64, group: g, inner: g, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1386 }
+    focusG = uiGroup(48, 0)
+    focusG.appendChild(uiRound(0, 0, 1824, 96, 20, thAlpha(m.theme.accent_light, "24")))
+    focusG.appendChild(uiRing(0, 0, 1824, 96, 20, 4, "0xFFFFFFE0"))
+    focusG.visible = false
+    g.appendChild(focusG)
+    g.appendChild(uiIcon("history", 48, 30, 36, m.theme.text_secondary))
+    g.appendChild(uiLabel(titleText, 112, 0, 1700, 96, 16, "regular", m.theme.text_primary, "left"))
+    nd = { group: g, ring: focusG, x: 48, item: { title: titleText } }
+    return { id: "recent", kind: "cards", height: 96, group: g, inner: g, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1824 }
 end function
 
-function ssTileCell(item as object, x as integer, labelText as string) as object
-    cell = CreateObject("roSGNode", "Group")
-    cell.translation = [x, 0]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = 312
-    bg.height = 176
-    bg.color = "0xFFFFFF14"
-    cell.appendChild(bg)
-    lab = ssLabel(labelText, 0, 0, 312, 176, "font:LargeBoldSystemFont", "0xFFFFFFFF")
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    cell.appendChild(lab)
-    ring = ssBorder(312, 176, "0xFFFFFFFF", 4)
-    ring.visible = false
-    cell.appendChild(ring)
-    return { group: cell, ring: ring, x: x, item: item }
+' a browse tile (SearchStart's BrowseTile): a white
+' wash (Android's 0.06 -> 0.02 gradient, flat here)
+' with a Line hairline, the section's icon in an
+' accent chip, the label at 15 sp SemiBold
+function ssTileCell(item as object, x as integer) as object
+    cell = uiGroup(x, 0)
+    cell.appendChild(uiRound(0, 0, 438, 116, 28, "0xFFFFFF0D"))
+    cell.appendChild(uiRing(0, 0, 438, 116, 28, 2, m.theme.line))
+    focusG = uiGroup(0, 0)
+    focusG.appendChild(uiRound(0, 0, 438, 116, 28, thAlpha(m.theme.accent_light, "24")))
+    focusG.appendChild(uiRing(0, 0, 438, 116, 28, 4, "0xFFFFFFE0"))
+    focusG.visible = false
+    cell.appendChild(focusG)
+    cell.appendChild(uiRound(24, 24, 68, 68, 20, thAlpha(m.theme.accent, "29")))
+    cell.appendChild(uiIcon(item.icon, 39, 39, 38, m.theme.accent_light))
+    cell.appendChild(uiLabel(item.label, 116, 0, 306, 116, 15, "semibold", m.theme.text_primary, "left"))
+    return { group: cell, ring: focusG, x: x, item: item }
 end function
 
 function buildResultRows(y as integer) as object
@@ -1011,29 +1169,27 @@ function buildResultRows(y as integer) as object
     counts = seCounts(m.local, m.music, m.missing)
     tabs = seTabs(counts)
     if tabs.Count() > 1
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [0, cy]
+        g = uiGroup(0, cy)
         m.rowsGroup.appendChild(g)
-        inner = CreateObject("roSGNode", "Group")
+        inner = uiGroup(0, 0)
         g.appendChild(inner)
         nodes = []
-        x = 117
+        x = 48
         focusIdx = 0
         for i = 0 to tabs.Count() - 1
-            pill = ssPill(x, 0, tabs[i].label)
-            inner.appendChild(pill.group)
-            pill.x = x
-            pill.def = { id: "tab", key: tabs[i].key }
-            pill.sel = (tabs[i].key = m.filter)
-            nodes.Push(pill)
+            chip = ssChip(x, 0, tabs[i].label, 12.5, "bold", 58, 28, "tab")
+            inner.appendChild(chip.group)
+            chip.def = { id: "tab", key: tabs[i].key }
+            chip.sel = (tabs[i].key = m.filter)
+            nodes.Push(chip)
             if tabs[i].key = m.filter then focusIdx = i
-            x = x + pill.w + 8
+            x = x + chip.w + 16
         end for
-        rows.Push({ id: "tabs", kind: "pills", height: 44, group: g, inner: inner, nodes: nodes, items: tabs, focusIdx: focusIdx, top: cy, cellW: 0 })
-        cy = cy + 44 + 16
+        rows.Push({ id: "tabs", kind: "pills", height: 58, group: g, inner: inner, nodes: nodes, items: tabs, focusIdx: focusIdx, top: cy, cellW: 0 })
+        cy = cy + 58 + 16
     end if
     if counts.total = 0 and not m.musicPending and not m.missingPending
-        rows.Push(ssNoneRow(cy, "nomatch", "No matches for " + chr(34) + hmTrim(m.query) + chr(34) + ".", 40))
+        rows.Push(ssTextRow(cy, "nomatch", "No matches for " + chr(34) + hmTrim(m.query) + chr(34) + ".", 16, "regular", m.theme.text_soft, 52))
         return rows
     end if
     f = m.filter
@@ -1044,119 +1200,128 @@ function buildResultRows(y as integer) as object
         if m.topLocked <> invalid and m.topLocked.query = hmTrim(m.query) then top = m.topLocked.cand
         if top = invalid then top = seTopResult(m.local, m.music, m.query)
         if top <> invalid
-            shell = ssRailShell(cy, "Top result", 351)
-            art = ssTopArt(top)
-            nd = ssPosterCell(top, 117, 520, 293, art, top.title, top.label + " · " + top.subtitle, -1.0)
-            shell.inner.appendChild(nd.group)
-            rows.Push({ id: "top", kind: "cards", height: 48 + 351, group: shell.group, inner: shell.inner, nodes: [nd], items: [top], focusIdx: 0, top: cy, cellW: 520 })
-            cy = cy + 48 + 351 + 16
+            rows.Push(ssSectionRow(cy, "Top Result", "", "top"))
+            cy = cy + 66 + 16
+            topRow = ssTopRow(cy, top)
+            rows.Push(topRow)
+            cy = cy + topRow.height + 16
         end if
     end if
     if (f = "all" or f = "channels") and m.local.channels.Count() > 0
-        if f = "all" and m.local.channels.Count() > 6
-            rows.Push(ssHeadRow(cy, iplIntStr(m.local.channels.Count()) + " found", "channels"))
-            cy = cy + 44 + 8
-        end if
-        shell = ssRailShell(cy, "Live Channels", 234)
+        act = ""
+        if f = "all" and m.local.channels.Count() > 6 then act = iplIntStr(m.local.channels.Count()) + " found"
+        rows.Push(ssSectionRow(cy, "Live Channels", act, "channels"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 328)
         nodes = []
-        x = 117
+        x = 96
         for each ch in m.local.channels
-            nd = ssPosterCell(ch, x, 312, 176, ch.artwork, ch.name, "CH " + iplIntStr(ch.number) + " · " + ch.programTitle, ch.progress)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("wide", ch, x, ch.artwork, ch.name, "CH " + iplIntStr(ch.number) + " · " + ch.programTitle, "", "", -1.0, "", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 312 + 21
+            x = x + 448 + 32
         end for
-        rows.Push({ id: "channels", kind: "cards", height: 48 + 234, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.channels, focusIdx: 0, top: cy, cellW: 312 })
-        cy = cy + 48 + 234 + 16
+        rows.Push({ id: "channels", kind: "cards", height: 40 + 328, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.channels, focusIdx: 0, top: cy, cellW: 448 })
+        cy = cy + 40 + 328 + 16
     end if
     if (f = "all" or f = "playlists") and counts.playlists > 0
-        shell = ssRailShell(cy, "Playlists", 234)
+        act = ""
+        if f = "all" and counts.playlists > 6 then act = iplIntStr(counts.playlists) + " found"
+        rows.Push(ssSectionRow(cy, "Playlists", act, "playlists"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 328)
         nodes = []
-        x = 117
+        x = 96
         for each p in m.local.videoPlaylists
             item = { kind: "video", data: p }
-            nd = ssPosterCell(item, x, 312, 176, hmResolveArtwork(m.baseUrl, p.coverArtwork), p.name, "Video playlist · " + iplIntStr(p.itemCount) + " videos", -1.0)
-            shell.inner.appendChild(nd.group)
+            noun = "videos"
+            if p.itemCount = 1 then noun = "video"
+            nd = ssCardCell("wide", item, x, hmResolveArtwork(m.baseUrl, p.coverArtwork), p.name, "Video playlist · " + iplIntStr(p.itemCount) + " " + noun, "", "", -1.0, "", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 312 + 21
+            x = x + 448 + 32
         end for
         for each p in m.local.musicPlaylists
             item = { kind: "music", data: p }
             art = ""
             if p.imageUrl <> "" then art = hmResolveArtwork(m.baseUrl, p.imageUrl)
             if art = "" and p.coverTiles.Count() > 0 then art = hmResolveArtwork(m.baseUrl, p.coverTiles[0])
-            nd = ssPosterCell(item, x, 312, 176, art, p.name, "Music playlist · " + iplIntStr(p.trackCount) + " tracks", -1.0)
-            shell.inner.appendChild(nd.group)
+            noun = "tracks"
+            if p.trackCount = 1 then noun = "track"
+            nd = ssCardCell("wide", item, x, art, p.name, "Music playlist · " + iplIntStr(p.trackCount) + " " + noun, "", "", -1.0, "", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 312 + 21
+            x = x + 448 + 32
         end for
-        rows.Push({ id: "playlists", kind: "cards", height: 48 + 234, group: shell.group, inner: shell.inner, nodes: nodes, items: [], focusIdx: 0, top: cy, cellW: 312 })
-        cy = cy + 48 + 234 + 16
+        rows.Push({ id: "playlists", kind: "cards", height: 40 + 328, group: rail.group, inner: rail.inner, nodes: nodes, items: [], focusIdx: 0, top: cy, cellW: 448 })
+        cy = cy + 40 + 328 + 16
     end if
     if (f = "all" or f = "movies") and m.local.movies.Count() > 0
-        if f = "all" and m.local.movies.Count() > 6
-            rows.Push(ssHeadRow(cy, iplIntStr(m.local.movies.Count()) + " found", "movies"))
-            cy = cy + 44 + 8
-        end if
-        shell = ssRailShell(cy, "Movies", 292)
+        act = ""
+        if f = "all" and m.local.movies.Count() > 6 then act = iplIntStr(m.local.movies.Count()) + " found"
+        rows.Push(ssSectionRow(cy, "Movies", act, "movies"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 484)
         nodes = []
-        x = 117
+        x = 96
         for each mv in m.local.movies
             badge = ""
             if mv.rating >= 0 then badge = "★ " + hmFormatRating1(mv.rating)
             subTxt = ""
             if mv.year > 0 then subTxt = iplIntStr(mv.year)
-            if badge <> ""
-                if subTxt <> "" then subTxt = subTxt + "  " + badge else subTxt = badge
-            end if
-            nd = ssPosterCell(mv, x, 156, 234, hmMoviePoster(m.baseUrl, mv.id), mv.title, subTxt, -1.0)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("poster", mv, x, hmMoviePoster(m.baseUrl, mv.id), mv.title, subTxt, badge, "warning", -1.0, "movie", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 156 + 21
+            x = x + 272 + 32
         end for
-        rows.Push({ id: "movies", kind: "cards", height: 48 + 292, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.movies, focusIdx: 0, top: cy, cellW: 156 })
-        cy = cy + 48 + 292 + 16
+        rows.Push({ id: "movies", kind: "cards", height: 40 + 484, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.movies, focusIdx: 0, top: cy, cellW: 272 })
+        cy = cy + 40 + 484 + 16
     end if
     if (f = "all" or f = "tv") and m.local.shows.Count() > 0
-        if f = "all" and m.local.shows.Count() > 6
-            rows.Push(ssHeadRow(cy, iplIntStr(m.local.shows.Count()) + " found", "tv"))
-            cy = cy + 44 + 8
-        end if
-        shell = ssRailShell(cy, "TV Shows", 292)
+        act = ""
+        if f = "all" and m.local.shows.Count() > 6 then act = iplIntStr(m.local.shows.Count()) + " found"
+        rows.Push(ssSectionRow(cy, "TV Shows", act, "tv"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 484)
         nodes = []
-        x = 117
+        x = 96
         for each sh in m.local.shows
             subTxt = sh.network
             if subTxt = "" and sh.year > 0 then subTxt = iplIntStr(sh.year)
-            if sh.episodeCount > 0
-                if subTxt <> "" then subTxt = subTxt + "  " + iplIntStr(sh.episodeCount) + " eps" else subTxt = iplIntStr(sh.episodeCount) + " eps"
-            end if
-            nd = ssPosterCell(sh, x, 156, 234, hmShowPoster(m.baseUrl, sh.id), sh.title, subTxt, -1.0)
-            shell.inner.appendChild(nd.group)
+            badge = ""
+            if sh.episodeCount > 0 then badge = iplIntStr(sh.episodeCount) + " eps"
+            nd = ssCardCell("poster", sh, x, hmShowPoster(m.baseUrl, sh.id), sh.title, subTxt, badge, "accent", -1.0, "movie", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 156 + 21
+            x = x + 272 + 32
         end for
-        rows.Push({ id: "shows", kind: "cards", height: 48 + 292, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.shows, focusIdx: 0, top: cy, cellW: 156 })
-        cy = cy + 48 + 292 + 16
+        rows.Push({ id: "shows", kind: "cards", height: 40 + 484, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.shows, focusIdx: 0, top: cy, cellW: 272 })
+        cy = cy + 40 + 484 + 16
     end if
     if (f = "all" or f = "music") and m.music <> invalid
         if m.music.artists.Count() > 0
-            shell = ssRailShell(cy, "Artists", 248)
+            rows.Push(ssSectionRow(cy, "Artists", "", "artists"))
+            cy = cy + 66 + 16
+            rail = ssRail(cy, 300)
             nodes = []
-            x = 117
+            x = 96
             for each a in m.music.artists
-                nd = ssPosterCell(a, x, 156, 156, hmResolveArtwork(m.baseUrl, a.imageUrl), a.name, iplIntStr(a.albumCount) + " albums", -1.0)
-                shell.inner.appendChild(nd.group)
+                noun = "albums"
+                if a.albumCount = 1 then noun = "album"
+                nd = ssCardCell("artist", a, x, hmResolveArtwork(m.baseUrl, a.imageUrl), a.name, iplIntStr(a.albumCount) + " " + noun, "", "", -1.0, "person", false)
+                rail.inner.appendChild(nd.group)
                 nodes.Push(nd)
-                x = x + 156 + 21
+                x = x + 236 + 32
             end for
-            rows.Push({ id: "artists", kind: "cards", height: 48 + 248, group: shell.group, inner: shell.inner, nodes: nodes, items: m.music.artists, focusIdx: 0, top: cy, cellW: 156 })
-            cy = cy + 48 + 248 + 16
+            rows.Push({ id: "artists", kind: "cards", height: 40 + 300, group: rail.group, inner: rail.inner, nodes: nodes, items: m.music.artists, focusIdx: 0, top: cy, cellW: 236 })
+            cy = cy + 40 + 300 + 16
         end if
         if m.music.albums.Count() > 0
-            shell = ssRailShell(cy, "Albums", 248)
+            rows.Push(ssSectionRow(cy, "Albums", "", "albums"))
+            cy = cy + 66 + 16
+            rail = ssRail(cy, 356)
             nodes = []
-            x = 117
+            x = 96
             for each a in m.music.albums
                 subTxt = a.artistName
                 if a.year > 0
@@ -1164,109 +1329,212 @@ function buildResultRows(y as integer) as object
                 end if
                 art = ""
                 if a.imageUrl <> "" then art = hmResolveArtwork(m.baseUrl, a.imageUrl) else art = hmAlbumArtwork(m.baseUrl, a.id)
-                nd = ssPosterCell(a, x, 156, 156, art, a.title, subTxt, -1.0)
-                shell.inner.appendChild(nd.group)
+                nd = ssCardCell("square", a, x, art, a.title, subTxt, "", "", -1.0, "music_note", false)
+                rail.inner.appendChild(nd.group)
                 nodes.Push(nd)
-                x = x + 156 + 21
+                x = x + 280 + 32
             end for
-            rows.Push({ id: "albums", kind: "cards", height: 48 + 248, group: shell.group, inner: shell.inner, nodes: nodes, items: m.music.albums, focusIdx: 0, top: cy, cellW: 156 })
-            cy = cy + 48 + 248 + 16
+            rows.Push({ id: "albums", kind: "cards", height: 40 + 356, group: rail.group, inner: rail.inner, nodes: nodes, items: m.music.albums, focusIdx: 0, top: cy, cellW: 280 })
+            cy = cy + 40 + 356 + 16
         end if
-        for each s in m.music.songs
-            rows.Push(ssSongRow(cy, s))
-            cy = cy + 72 + 8
-        end for
+        if m.music.songs.Count() > 0
+            rows.Push(ssSectionRow(cy, "Songs", "", "songs"))
+            cy = cy + 66 + 16
+            for si = 0 to m.music.songs.Count() - 1
+                rows.Push(ssSongRow(cy, m.music.songs[si], si = m.music.songs.Count() - 1))
+                cy = cy + 132 + 16
+            end for
+        end if
     end if
     if (f = "all" or f = "youtube") and m.local.youtube.Count() > 0
-        shell = ssRailShell(cy, "YouTube", 234)
+        rows.Push(ssSectionRow(cy, "YouTube", "", "youtube"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 328)
         nodes = []
-        x = 117
+        x = 96
         for each v in m.local.youtube
-            nd = ssPosterCell(v, x, 312, 176, hmResolveArtwork(m.baseUrl, v.thumbnailUrl), v.title, v.channelTitle, v.progress)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("wide", v, x, hmResolveArtwork(m.baseUrl, v.thumbnailUrl), v.title, v.channelTitle, "", "", v.progress, "", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 312 + 21
+            x = x + 448 + 32
         end for
-        rows.Push({ id: "youtube", kind: "cards", height: 48 + 234, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.youtube, focusIdx: 0, top: cy, cellW: 312 })
-        cy = cy + 48 + 234 + 16
+        rows.Push({ id: "youtube", kind: "cards", height: 40 + 328, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.youtube, focusIdx: 0, top: cy, cellW: 448 })
+        cy = cy + 40 + 328 + 16
     end if
     if (f = "all" or f = "podcasts") and m.local.podcasts.Count() > 0
-        shell = ssRailShell(cy, "Podcasts", 248)
+        rows.Push(ssSectionRow(cy, "Podcasts", "", "podcasts"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 356)
         nodes = []
-        x = 117
+        x = 96
         for each p in m.local.podcasts
-            nd = ssPosterCell(p, x, 156, 156, hmResolveArtwork(m.baseUrl, p.artworkUrl), p.title, p.author, -1.0)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("square", p, x, hmResolveArtwork(m.baseUrl, p.artworkUrl), p.title, p.author, "", "", -1.0, "podcasts", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 156 + 21
+            x = x + 280 + 32
         end for
-        rows.Push({ id: "podcasts", kind: "cards", height: 48 + 248, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.podcasts, focusIdx: 0, top: cy, cellW: 156 })
-        cy = cy + 48 + 248 + 16
+        rows.Push({ id: "podcasts", kind: "cards", height: 40 + 356, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.podcasts, focusIdx: 0, top: cy, cellW: 280 })
+        cy = cy + 40 + 356 + 16
     end if
     if (f = "all" or f = "audiobooks") and m.local.books.Count() > 0
-        shell = ssRailShell(cy, "Audiobooks", 248)
+        rows.Push(ssSectionRow(cy, "Audiobooks", "", "audiobooks"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 356)
         nodes = []
-        x = 117
+        x = 96
         for each b in m.local.books
             art = b.coverUrl
             if art = "" then art = hmAudiobookCover(m.baseUrl, b.asin) else art = hmResolveArtwork(m.baseUrl, art)
-            nd = ssPosterCell(b, x, 156, 156, art, b.title, b.author, -1.0)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("square", b, x, art, b.title, b.author, "", "", -1.0, "headphones", false)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 156 + 21
+            x = x + 280 + 32
         end for
-        rows.Push({ id: "books", kind: "cards", height: 48 + 248, group: shell.group, inner: shell.inner, nodes: nodes, items: m.local.books, focusIdx: 0, top: cy, cellW: 156 })
-        cy = cy + 48 + 248 + 16
+        rows.Push({ id: "books", kind: "cards", height: 40 + 356, group: rail.group, inner: rail.inner, nodes: nodes, items: m.local.books, focusIdx: 0, top: cy, cellW: 280 })
+        cy = cy + 40 + 356 + 16
     end if
     if (f = "all" or f = "request") and m.missing.Count() > 0
-        if f = "all" and m.missing.Count() > 6
-            rows.Push(ssHeadRow(cy, iplIntStr(m.missing.Count()) + " to request", "request"))
-            cy = cy + 44 + 8
-        end if
-        shell = ssRailShell(cy, "Not in your library", 292)
+        act = ""
+        if f = "all" and m.missing.Count() > 6 then act = iplIntStr(m.missing.Count()) + " to request"
+        rows.Push(ssSectionRow(cy, "Not in your library", act, "request"))
+        cy = cy + 66 + 16
+        rail = ssRail(cy, 484)
         nodes = []
-        x = 117
+        x = 96
         for each e in m.missing
             kindLabel = "Movie"
             if e.kind = "show" then kindLabel = "TV"
             subTxt = kindLabel
             if e.yearText <> "" then subTxt = subTxt + " · " + e.yearText
             art = hmResolveArtwork(m.baseUrl, e.poster)
-            nd = ssPosterCell(e, x, 156, 234, art, e.title, subTxt, -1.0)
-            shell.inner.appendChild(nd.group)
+            nd = ssCardCell("poster", e, x, art, e.title, subTxt, "", "", -1.0, "movie", true)
+            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
-            x = x + 156 + 21
+            x = x + 272 + 32
         end for
-        rows.Push({ id: "missing", kind: "cards", height: 48 + 292, group: shell.group, inner: shell.inner, nodes: nodes, items: m.missing, focusIdx: 0, top: cy, cellW: 156 })
-        cy = cy + 48 + 292 + 16
+        rows.Push({ id: "missing", kind: "cards", height: 40 + 484, group: rail.group, inner: rail.inner, nodes: nodes, items: m.missing, focusIdx: 0, top: cy, cellW: 272 })
+        cy = cy + 40 + 484 + 16
     end if
     return rows
 end function
 
-function ssSongRow(y as integer, s as object) as object
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, y]
+' the Top Result (SearchScreen's hero card): a wide
+' card in 0x141624 with an accent hairline, the
+' artwork laid under Android's shade brush (see the
+' header's divergence note), the kind chip, the title
+' at 21 sp ExtraBold, and the Play / Open pill — an
+' accent pill at rest, white while the card is
+' focused (Android's tvFocusFill), its parts carried
+' on the node for applySearchFocus
+function ssTopRow(y as integer, top as object) as object
+    isPoster = top.kind = "movie" or top.kind = "show"
+    isArtist = top.kind = "artist"
+    cardH = 204
+    if isPoster then cardH = 240
+    g = uiGroup(0, y)
     m.rowsGroup.appendChild(g)
-    ring = ssBorder(1386, 64, "0xFFFFFFFF", 4)
-    ring.translation = [117 - 4, -4]
-    ring.visible = false
-    g.appendChild(ring)
+    card = uiGroup(48, 0)
+    g.appendChild(card)
+    card.appendChild(uiRound(0, 0, 1824, cardH, 36, "0x141624FF"))
+    art = ssTopArt(top)
+    if art <> ""
+        backdrop = uiArt(art, 0, 0, 1824, cardH, 36, "")
+        backdrop.group.appendChild(uiGradient("grad_top_shade", 0, 0, 1824, cardH, "0x10121EFF"))
+        card.appendChild(backdrop.group)
+    end if
+    card.appendChild(uiRing(0, 0, 1824, cardH, 36, 2, thAlpha(m.theme.accent, "52")))
+    focusG = uiGroup(0, 0)
+    focusG.appendChild(uiRound(0, 0, 1824, cardH, 36, thAlpha(m.theme.accent_light, "24")))
+    focusG.appendChild(uiRing(0, 0, 1824, cardH, 36, 4, "0xFFFFFFE0"))
+    focusG.visible = false
+    card.appendChild(focusG)
+    ' the artwork: a poster for movies and shows, the
+    ' artist's disc, a square for everything else
+    artW = 148
+    artH = 148
+    artR = 24
+    if isPoster
+        artW = 124
+        artH = 184
+    else if isArtist
+        artR = 74
+    end if
+    artY = (cardH - artH) \ 2
+    artN = uiArt(art, 28, artY, artW, artH, artR, m.theme.panel_solid)
+    card.appendChild(artN.group)
+    if art = ""
+        fb = "music_note"
+        if isArtist then fb = "person"
+        card.appendChild(uiIcon(fb, 28 + (artW - 56) \ 2, artY + (artH - 56) \ 2, 56, m.theme.text_secondary))
+    end if
+    ' the pill: Play for a song, Open for the rest
+    pillText = "Open"
+    pillIcon = "chevron_right"
+    if top.kind = "song"
+        pillText = "Play"
+        pillIcon = "play_arrow"
+    end if
+    pillW = uiTextWidth(pillText, 12.5, "bold") + 56 + 32 + 8
+    pillX = 1824 - 28 - pillW
+    textX = 28 + artW + 32
+    ' the words, centred as one column: chip, title, sub
+    colH = 34 + 10 + 50
+    if top.subtitle <> "" then colH = colH + 10 + 32
+    colY = (cardH - colH) \ 2
+    chipW = uiTextWidth(top.label, 10, "extrabold") + 36
+    chip = uiGroup(textX, colY)
+    chip.appendChild(uiRound(0, 0, chipW, 34, 17, thAlpha(m.theme.accent, "47")))
+    chip.appendChild(uiLabel(top.label, 0, 0, chipW, 34, 10, "extrabold", m.theme.accent_light, "center"))
+    card.appendChild(chip)
+    card.appendChild(uiLabel(top.title, textX, colY + 44, pillX - textX - 24, 50, 21, "extrabold", "0xFFFFFFFF", "left"))
+    if top.subtitle <> "" then card.appendChild(uiLabel(top.subtitle, textX, colY + 104, pillX - textX - 24, 32, 13, "regular", m.theme.text_soft, "left"))
+    pill = uiGroup(pillX, (cardH - 46) \ 2)
+    playBg = uiRound(0, 0, pillW, 46, 23, m.theme.accent)
+    pill.appendChild(playBg)
+    playIcon = uiIcon(pillIcon, 28, 7, 32, m.theme.ink)
+    pill.appendChild(playIcon)
+    playLabel = uiLabel(pillText, 68, 0, pillW - 68, 46, 12.5, "bold", m.theme.ink, "left")
+    pill.appendChild(playLabel)
+    card.appendChild(pill)
+    nd = { group: g, ring: focusG, x: 48, item: top, playBg: playBg, playIcon: playIcon, playLabel: playLabel }
+    return { id: "top", kind: "cards", height: cardH, group: g, inner: g, nodes: [nd], items: [top], focusIdx: 0, top: y, cellW: 1824, edgeL: 48 }
+end function
+
+' a song (SearchSongRow): borderless — no card, no
+' ring. 48 dp of art at r8, the title at 14.5 sp
+' SemiBold, the artist · album line under it, the
+' duration right-aligned at 12 sp, and a hairline
+' divider from the text's edge except after the last.
+' DIVERGENCE: Android's track rows carry no focus rim
+' at all (its tvRowArtFocus rim is deliberately not
+' carried onto rows there); the port shows the row's
+' focus as Android's row tint only — the wash in the
+' node's ring slot, nothing else
+function ssSongRow(y as integer, s as object, isLast as boolean) as object
+    g = uiGroup(0, y)
+    m.rowsGroup.appendChild(g)
+    wash = uiRound(48, 0, 1824, 128, 20, "0xFFFFFF1A")
+    wash.visible = false
+    g.appendChild(wash)
     art = ""
     if s.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, s.albumId)
-    if art <> ""
-        p = CreateObject("roSGNode", "Poster")
-        p.translation = [117, 4]
-        p.width = 56
-        p.height = 56
-        p.loadDisplayMode = "scaleToFill"
-        rkArt(p, art)
-        g.appendChild(p)
-    end if
-    g.appendChild(ssLabel(s.title, 190, 6, 1000, 28, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    subTxt = "Unknown Artist"
+    artN = uiArt(art, 64, 16, 96, 96, 16, m.theme.panel_solid)
+    g.appendChild(artN.group)
+    if art = "" then g.appendChild(uiIcon("music_note", 96, 48, 32, m.theme.text_secondary))
+    g.appendChild(uiLabel(s.title, 184, 26, 1360, 36, 14.5, "semibold", "0xFFFFFFFF", "left"))
+    ' SearchSongRow's subtitle: the artist · album
+    ' line, album alone when there is no artist, and
+    ' no subtitle at all when there is neither
+    subTxt = ""
     if s.hasArtist then subTxt = s.artistName
-    if s.hasAlbum then subTxt = subTxt + " · " + s.albumTitle
-    g.appendChild(ssLabel(subTxt, 190, 36, 1000, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
+    if s.hasAlbum
+        if subTxt <> ""
+            subTxt = subTxt + " · " + s.albumTitle
+        else
+            subTxt = s.albumTitle
+        end if
+    end if
+    if subTxt <> "" then g.appendChild(uiLabel(subTxt, 184, 68, 1360, 32, 12.5, "regular", m.theme.text_secondary, "left"))
     dur = ""
     if s.duration > 0&
         secs = s.duration \ 1000&
@@ -1274,11 +1542,10 @@ function ssSongRow(y as integer, s as object) as object
         if s.duration >= 1& and s.duration <= 9999& then secs = s.duration
         dur = shFormatMoment(secs * 1.0)
     end if
-    dl = ssLabel(dur, 1330, 20, 170, 26, "font:SmallSystemFont", "0xFFFFFF9E")
-    dl.horizAlign = "right"
-    g.appendChild(dl)
-    nd = { group: g, ring: ring, x: 117, item: s }
-    return { id: "songs", kind: "cards", height: 72, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1386 }
+    g.appendChild(uiLabel(dur, 1572, 49, 284, 30, 12, "medium", m.theme.text_secondary, "right"))
+    if not isLast then g.appendChild(uiRect(184, 130, 1672, 2, "0xFFFFFF0F"))
+    nd = { group: g, ring: wash, x: 48, item: s }
+    return { id: "songs", kind: "cards", height: 132, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1824 }
 end function
 
 function ssTopArt(top as object) as string
@@ -1306,36 +1573,29 @@ end function
 function buildLinkRows(y as integer) as object
     rows = []
     cy = y
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [0, cy]
+    g = uiGroup(0, cy)
     m.rowsGroup.appendChild(g)
     cardH = 120
     if m.link.mode = "loading"
-        g.appendChild(ssLabel("Reading the link...", 117, 10, 900, 34, "font:MediumSystemFont", "0xFFFFFFCC"))
+        g.appendChild(uiLabel("Reading the link...", 48, 10, 1200, 34, 15, "regular", m.theme.text_soft, "left"))
     else if m.link.mode = "failed"
-        g.appendChild(ssLabel(m.link.note, 117, 10, 1200, 34, "font:MediumSystemFont", "0xFFFFFFCC"))
+        g.appendChild(uiLabel(m.link.note, 48, 10, 1500, 34, 15, "regular", m.theme.text_soft, "left"))
     else if m.link.mode = "ready"
         link = m.link.data
         art = seLinkArt(link, m.baseUrl)
-        if art <> ""
-            p = CreateObject("roSGNode", "Poster")
-            p.translation = [117, 0]
-            p.width = 104
-            p.height = 104
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, art)
-            g.appendChild(p)
-        end if
-        g.appendChild(ssLabel(seLinkEyebrow(link), 245, 2, 900, 24, "font:SmallBoldSystemFont", m.theme.accent_light))
+        artN = uiArt(art, 48, 0, 104, 104, 20, m.theme.panel_solid)
+        g.appendChild(artN.group)
+        if art = "" then g.appendChild(uiIcon("music_note", 84, 36, 32, m.theme.text_secondary))
+        g.appendChild(uiLabel(seLinkEyebrow(link), 176, 2, 1200, 24, 12, "bold", m.theme.accent_light, "left"))
         titleText = link.title
         if titleText = "" then titleText = "Untitled"
-        g.appendChild(ssLabel(titleText, 245, 28, 1100, 34, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
+        g.appendChild(uiLabel(titleText, 176, 28, 1400, 34, 17, "bold", m.theme.text_primary, "left"))
         yy = 66
         if link.artist <> "" and link.kind <> "artist"
-            g.appendChild(ssLabel(link.artist, 245, yy, 1100, 26, "font:SmallSystemFont", "0xFFFFFFCC"))
+            g.appendChild(uiLabel(link.artist, 176, yy, 1400, 26, 13, "regular", m.theme.text_soft, "left"))
             yy = yy + 28
         end if
-        g.appendChild(ssLabel(seLinkOwnership(link), 245, yy, 1100, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
+        g.appendChild(uiLabel(seLinkOwnership(link), 176, yy, 1400, 24, 12, "regular", m.theme.text_secondary, "left"))
         cardH = 120
     end if
     rows.Push({ id: "linkcard", kind: "none", height: cardH, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: cy, cellW: 0 })
@@ -1343,33 +1603,32 @@ function buildLinkRows(y as integer) as object
     if m.link.mode = "ready"
         actions = ssLinkActions(m.link.data)
         if actions.Count() > 0
-            ag = CreateObject("roSGNode", "Group")
-            ag.translation = [0, cy]
+            ag = uiGroup(0, cy)
             m.rowsGroup.appendChild(ag)
-            inner = CreateObject("roSGNode", "Group")
+            inner = uiGroup(0, 0)
             ag.appendChild(inner)
             nodes = []
-            x = 117
+            x = 48
             for each a in actions
                 label = a.label
                 if m.link.busy = a.id
                     if a.id = "wishlist" then label = "Adding..."
                     if a.id = "download" then label = "Starting..."
                 end if
-                pill = ssPill(x, 0, label)
-                inner.appendChild(pill.group)
-                pill.x = x
-                pill.def = a
-                pill.sel = false
-                nodes.Push(pill)
-                x = x + pill.w + 8
+                chip = ssChip(x, 0, label, 12.5, "bold", 56, 28, "pill")
+                uiTint(chip.label, "0xFFFFFFFF")
+                inner.appendChild(chip.group)
+                chip.def = a
+                chip.sel = false
+                nodes.Push(chip)
+                x = x + chip.w + 16
             end for
-            rows.Push({ id: "linkactions", kind: "pills", height: 44, group: ag, inner: inner, nodes: nodes, items: actions, focusIdx: 0, top: cy, cellW: 0 })
-            cy = cy + 44 + 12
+            rows.Push({ id: "linkactions", kind: "pills", height: 56, group: ag, inner: inner, nodes: nodes, items: actions, focusIdx: 0, top: cy, cellW: 0 })
+            cy = cy + 56 + 12
         end if
     end if
     if m.link.note <> "" and m.link.mode = "ready"
-        rows.Push(ssNoneRow(cy, "linknote", m.link.note, 36))
+        rows.Push(ssTextRow(cy, "linknote", m.link.note, 13, "regular", m.theme.text_secondary, 40))
     end if
     return rows
 end function
@@ -1390,16 +1649,17 @@ end function
 ' ------------------------------------------------------------ focus
 
 sub applySearchFocus()
-    ' the bar's stops
+    ' the bar's stops: the focused one takes the white
+    ' rim and the accent wash over its hairline
     if m.barNodes <> invalid
         for ni = 0 to m.barNodes.Count() - 1
             nd = m.barNodes[ni]
             if m.focusOnBar and ni = m.barFocusIdx
-                nd.bg.color = "0xFFFFFFFF"
-                nd.label.color = m.theme.ink
+                uiTint(nd.ring, "0xFFFFFFFF")
+                nd.wash.visible = true
             else
-                nd.bg.color = "0xFFFFFF1F"
-                nd.label.color = "0xFFFFFFFF"
+                uiTint(nd.ring, m.theme.line_strong)
+                nd.wash.visible = false
             end if
         end for
     end if
@@ -1416,31 +1676,43 @@ sub applySearchFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if focused and ni = row.focusIdx
-                    nd.bg.color = "0xFFFFFFFF"
-                    nd.label.color = m.theme.ink
-                else if nd.DoesExist("sel") and nd.sel
-                    nd.bg.color = "0xFFFFFF29"
-                    nd.label.color = "0xFFFFFFFF"
-                else
-                    nd.bg.color = "0xFFFFFF1F"
-                    nd.label.color = "0xFFFFFFFF"
-                end if
+                ssStyleChip(nd, focused and ni = row.focusIdx)
                 if ni = row.focusIdx
-                    if nd.x + nd.w + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + nd.w)
-                    if nd.x + tx < 117 then tx = 117 - nd.x
+                    if nd.x + nd.w + tx > 1872 then tx = 1872 - (nd.x + nd.w)
+                    if nd.x + tx < 48 then tx = 48 - nd.x
                     if tx > 0 then tx = 0
                 end if
             end for
             if row.inner <> invalid then row.inner.translation = [tx, 0]
         else if row.kind = "cards"
             tx = 0
+            edgeL = 96
+            if row.DoesExist("edgeL") then edgeL = row.edgeL
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = (focused and ni = row.focusIdx)
+                isF = focused and ni = row.focusIdx
+                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isF
+                if nd.DoesExist("scalable")
+                    if isF
+                        nd.group.scale = [1.06, 1.06]
+                    else
+                        nd.group.scale = [1, 1]
+                    end if
+                end if
+                if nd.DoesExist("playBg")
+                    if isF
+                        uiTint(nd.playBg, "0xFFFFFFFF")
+                        uiTint(nd.playIcon, m.theme.ink)
+                        uiTint(nd.playLabel, m.theme.ink)
+                    else
+                        uiTint(nd.playBg, m.theme.accent)
+                        uiTint(nd.playIcon, m.theme.ink)
+                        uiTint(nd.playLabel, m.theme.ink)
+                    end if
+                end if
                 if ni = row.focusIdx and row.cellW > 0
-                    if nd.x + tx < 117 then tx = 117 - nd.x
-                    if nd.x + row.cellW + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + row.cellW)
+                    if nd.x + tx < edgeL then tx = edgeL - nd.x
+                    if nd.x + row.cellW + tx > 1872 then tx = 1872 - (nd.x + row.cellW)
                     if tx > 0 then tx = 0
                 end if
             end for
@@ -1635,7 +1907,7 @@ sub pressSearchFocused(row as object)
         end if
         return
     end if
-    if row.id = "head-movies" or row.id = "head-tv" or row.id = "head-channels" or row.id = "head-request"
+    if row.id = "head-movies" or row.id = "head-tv" or row.id = "head-channels" or row.id = "head-request" or row.id = "head-playlists"
         m.filter = nd.def.key
         saveSession()
         buildRows()
@@ -1743,7 +2015,7 @@ sub pressSearchFocused(row as object)
         buildRows()
         return
     end if
-    if row.id = "browse"
+    if row.id = "browse" or row.id = "browse2"
         ssNavigate({ destination: nd.item.destination })
         return
     end if

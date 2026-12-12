@@ -2,7 +2,7 @@
 ' list and the detail as two states of one screen.
 ' TRANSLATION (method rule, Dec 10, 2026): a translation
 ' of VideoPlaylistsScreen.kt (VideoPlaylistsScreen,
-' entryToPlayable) at Android main dece11d (0.8.4); the
+' entryToPlayable) at Android main ee39d5e6 (0.8.5); the
 ' parse / words / playable rules live as the vl* functions
 ' in source/player/videologic.brs. Study:
 ' docs/pages/video-playlists.md.
@@ -26,13 +26,24 @@ sub init()
     m.canvasRect = m.top.findNode("canvasRect")
     m.rowsGroup = m.top.findNode("rowsGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingLabel = m.top.findNode("loadingLabel")
     m.kbGroup = m.top.findNode("kbGroup")
     m.kb = m.top.findNode("kb")
     m.kbDoneBtn = m.top.findNode("kbDoneBtn")
     m.kbDoneBg = m.top.findNode("kbDoneBg")
+    m.kbDoneLabel = m.top.findNode("kbDoneLabel")
     m.kbCancelBtn = m.top.findNode("kbCancelBtn")
     m.kbCancelBg = m.top.findNode("kbCancelBg")
+    m.kbCancelLabel = m.top.findNode("kbCancelLabel")
+    m.kbTitle = m.top.findNode("kbTitle")
     m.theme = thDefaultTheme()
+    if m.loadingLabel <> invalid
+        m.loadingLabel.font = uiFont(14, "regular")
+        m.loadingLabel.color = m.theme.text_soft
+    end if
+    if m.kbTitle <> invalid then m.kbTitle.font = uiFont(20, "bold")
+    if m.kbDoneLabel <> invalid then m.kbDoneLabel.font = uiFont(15, "bold")
+    if m.kbCancelLabel <> invalid then m.kbCancelLabel.font = uiFont(15, "bold")
     resetPlaylistsState()
 end sub
 
@@ -63,7 +74,7 @@ sub resetPlaylistsState()
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
-    m.rowsBaseY = 64
+    m.rowsBaseY = 32
     m.rowsTotalH = 0
     m.attempt = 0
 end sub
@@ -242,64 +253,108 @@ function firstFocusableRow() as integer
     return 0
 end function
 
-function vwLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+function vwLabel(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    return uiLabel(text, x, y, w, h, sp, weight, color, "left")
 end function
 
-function vwPill(x as integer, y as integer, text as string) as object
-    w = len(text) * 11 + 36
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [x, y]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 38
+' Greedy word-wrap line count at a uiTextWidth measure
+' (DetailScreen's dtWrapCount).
+function vwWrapCount(text as string, sp as float, weight as string, w as integer) as integer
+    if text = "" then return 0
+    words = text.Split(" ")
+    lines = 1
+    cur = 0
+    spaceW = uiTextWidth(" ", sp, weight)
+    for each word in words
+        ww = uiTextWidth(word, sp, weight)
+        if cur = 0
+            cur = ww
+        else if cur + spaceW + ww <= w
+            cur = cur + spaceW + ww
+        else
+            lines = lines + 1
+            cur = ww
+        end if
+    end for
+    return lines
+end function
+
+' A Material button as TvAwareButton draws it on TV
+' (VideoPlaylistsScreen.kt's buttons): 40 dp tall,
+' r 12 dp, label 14 sp Medium, a 18 dp icon with an
+' 8 dp gap when there is one. Styles: accent (Accent
+' fill, OnAccent words), ghost (white-10% fill, white
+' words), outline (no fill, a white-25% ring, white
+' words), danger (white-6% fill, rose words). Focus
+' is the TV solid look: white fill, ink words —
+' vwPaintPill paints all of it.
+function vwButton(x as integer, y as integer, text as string, iconName as string, style as string) as object
+    tw = uiTextWidth(text, 14, "medium")
+    iconW = 0
+    if iconName <> "" then iconW = 52
+    w = 48 + iconW + tw + 48
+    if iconName <> "" then w = 32 + iconW + tw + 48
+    bgRest = "0xFFFFFF1A"
+    fgRest = "0xFFFFFFFF"
+    ringRest = ""
+    if style = "accent"
+        bgRest = m.theme.accent
+        fgRest = m.theme.on_accent
+    else if style = "outline"
+        bgRest = "0x00000000"
+        ringRest = "0xFFFFFF40"
+    else if style = "danger"
+        bgRest = "0xFFFFFF0F"
+        fgRest = "0xFDA4AFFF"
+    end if
+    g = uiGroup(x, y)
+    bg = uiRound(0, 0, w, 80, 24, bgRest)
     g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 38
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = text
+    ring = uiRing(0, 0, w, 80, 24, 2, "0xFFFFFF40")
+    ring.visible = ringRest <> ""
+    g.appendChild(ring)
+    tx = 48
+    icon = invalid
+    if iconName <> ""
+        icon = uiIcon(iconName, 32, 22, 36, fgRest)
+        g.appendChild(icon)
+        tx = 32 + 52
+    end if
+    lab = uiLabel(text, tx, 0, w - tx - 24, 80, 14, "medium", fgRest, "left")
     g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, x: x, w: w }
+    return { group: g, bg: bg, ring: ring, icon: icon, label: lab, x: x, w: w, bgRest: bgRest, fgRest: fgRest, ringRest: ringRest }
 end function
 
-function vwBorder(w as integer, h as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    ww = w + (t * 2)
-    hh = h + (t * 2)
-    topR = CreateObject("roSGNode", "Rectangle")
-    topR.width = ww
-    topR.height = t
-    topR.color = color
-    g.appendChild(topR)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, hh - t]
-    bottomR.width = ww
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = hh
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [ww - t, 0]
-    rightR.width = t
-    rightR.height = hh
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
+' A Material IconButton (the detail header's back and
+' delete): a 48 dp circle, the 24 dp glyph centred;
+' back rides a white-8% disc, delete is bare rose.
+' Focus is the TV solid look (white fill, ink glyph).
+function vwIconButton(x as integer, y as integer, iconName as string, tint as string, disc as boolean) as object
+    g = uiGroup(x, y)
+    bgRest = "0x00000000"
+    if disc then bgRest = "0xFFFFFF14"
+    bg = uiRound(0, 0, 96, 96, 48, bgRest)
+    g.appendChild(bg)
+    icon = uiIcon(iconName, 24, 24, 48, tint)
+    g.appendChild(icon)
+    return { group: g, bg: bg, icon: icon, x: x, w: 96, bgRest: bgRest, fgRest: tint, iconBtn: true }
+end function
+
+' The create row's name field: the port's stand-in
+' for Android's OutlinedTextField (see the header
+' divergence) — a 48 dp field, Line ring, the name
+' or the hint in TextSecondary, 15 sp.
+function vwField(x as integer, y as integer, text as string, hint as boolean) as object
+    g = uiGroup(x, y)
+    bg = uiRound(0, 0, 700, 96, 16, "0xFFFFFF08")
+    g.appendChild(bg)
+    ring = uiRing(0, 0, 700, 96, 16, 2, m.theme.line)
+    g.appendChild(ring)
+    fg = "0xFFFFFFFF"
+    if hint then fg = m.theme.text_secondary
+    lab = uiLabel(text, 24, 0, 652, 96, 15, "regular", fg, "left")
+    g.appendChild(lab)
+    return { group: g, bg: bg, ring: ring, label: lab, x: x, w: 700, bgRest: "0xFFFFFF08", fgRest: fg, ringRest: m.theme.line }
 end function
 
 sub buildListRows()
@@ -307,10 +362,10 @@ sub buildListRows()
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, y]
     m.rowsGroup.appendChild(g)
-    g.appendChild(vwLabel("Video playlists", 117, 0, 1250, 56, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
-    g.appendChild(vwLabel("Mix movies, episodes, YouTube, and home videos", 117, 62, 1250, 34, "font:MediumSystemFont", "0xFFFFFF9E"))
-    m.rows.Push({ id: "header", kind: "none", height: 100, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 100 + 16
+    g.appendChild(vwLabel("Video playlists", 156, 0, 1250, 58, 24, "bold", "0xFFFFFFFF"))
+    g.appendChild(vwLabel("Mix movies, episodes, YouTube, and home videos", 156, 62, 1250, 32, 13, "regular", m.theme.text_secondary))
+    m.rows.Push({ id: "header", kind: "none", height: 94, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 94 + 28
     ' the New playlist button, and the create row it opens
     nodes = []
     cg = CreateObject("roSGNode", "Group")
@@ -318,86 +373,90 @@ sub buildListRows()
     m.rowsGroup.appendChild(cg)
     inner = CreateObject("roSGNode", "Group")
     cg.appendChild(inner)
-    pill = vwPill(117, 0, "New playlist")
+    rowH = 80
+    if m.creating then rowH = 96
+    btnY = int((rowH - 80) / 2)
+    pill = vwButton(156, btnY, "New playlist", "add", "accent")
     inner.appendChild(pill.group)
     pill.def = { id: "newpl" }
     nodes.Push(pill)
-    bx = 117 + pill.w + 12
+    bx = 156 + pill.w + 20
     if m.creating
         nameText = m.createName
-        if nameText = "" then nameText = "Playlist name"
-        npill = vwPill(bx, 0, nameText)
+        isHint = false
+        if nameText = ""
+            nameText = "Playlist name"
+            isHint = true
+        end if
+        npill = vwField(bx, 0, nameText, isHint)
         inner.appendChild(npill.group)
         npill.def = { id: "name" }
         nodes.Push(npill)
-        bx = bx + npill.w + 12
-        cpill = vwPill(bx, 0, "Create")
+        bx = bx + npill.w + 20
+        cpill = vwButton(bx, btnY, "Create", "", "accent")
         inner.appendChild(cpill.group)
         cpill.def = { id: "create" }
         cpill.dim = (hmTrim(m.createName) = "")
         nodes.Push(cpill)
     end if
-    m.rows.Push({ id: "actions", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 44 + 12
+    m.rows.Push({ id: "actions", kind: "pills", height: rowH, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + rowH + 28
     if m.createError <> ""
         eg = CreateObject("roSGNode", "Group")
         eg.translation = [0, y]
         m.rowsGroup.appendChild(eg)
-        eg.appendChild(vwLabel(m.createError, 117, 0, 1300, 34, "font:MediumSystemFont", "0xFFFDA4AF"))
-        m.rows.Push({ id: "error", kind: "none", height: 36, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 36 + 12
+        eg.appendChild(vwLabel(m.createError, 156, 0, 1500, 32, 13, "regular", "0xFDA4AFFF"))
+        m.rows.Push({ id: "error", kind: "none", height: 32, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 32 + 28
     end if
     if m.loaded and m.playlists.Count() = 0
         eg = CreateObject("roSGNode", "Group")
         eg.translation = [0, y]
         m.rowsGroup.appendChild(eg)
-        lab = vwLabel("No video playlists yet. Create one above or add any movie, episode, YouTube video, or home video from its More menu.", 117, 0, 1250, 68, "font:MediumSystemFont", "0xFFFFFF9E")
-        lab.wrap = true
-        eg.appendChild(lab)
-        m.rows.Push({ id: "empty", kind: "none", height: 72, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 72
+        emptyText = "No video playlists yet. Create one above or add any movie, episode, YouTube video, or home video from its More menu."
+        lines = vwWrapCount(emptyText, 14, "regular", 1684)
+        if lines < 1 then lines = 1
+        eg.appendChild(uiParagraph(emptyText, 156, 24, 1684, 14, 20, lines, "regular", m.theme.text_secondary))
+        m.rows.Push({ id: "empty", kind: "none", height: 24 + lines * 40, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 24 + lines * 40
     end if
     pi = 0
     for each s in m.playlists
         row = buildPlaylistRow(y, s, pi)
         pi = pi + 1
         m.rows.Push(row)
-        y = y + row.height + 12
+        y = y + row.height + 28
     end for
-    m.rowsTotalH = y
+    m.rowsTotalH = y + 32
 end sub
 
+' One playlist row (VideoPlaylistsScreen.kt): a
+' Surface at r 14 dp, white-5% fill, 1 dp white-9%
+' border, 12 dp padding — an 80x48 dp thumb at
+' r 8 dp on the 0x1A1E2E placeholder, the name
+' 16 sp SemiBold, the count 12.5 sp TextSecondary
+' under it, the text 14 dp from the thumb. Focus is
+' tvArtFocus: a 3 dp white ring and the 1.028 lift.
 function buildPlaylistRow(topY as integer, s as object, idx as integer) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
     m.rowsGroup.appendChild(g)
-    ring = vwBorder(1386, 96, "0xFFFFFFFF", 4)
-    ring.translation = [117 - 4, -4]
-    ring.visible = false
-    g.appendChild(ring)
-    cell = CreateObject("roSGNode", "Group")
-    cell.translation = [117, 0]
-    g.appendChild(cell)
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = 128
-    bg.height = 96
-    bg.color = "0xFFFFFF14"
-    cell.appendChild(bg)
-    if s.hasCover
-        url = hmResolveArtwork(m.baseUrl, s.coverArtwork)
-        if url <> ""
-            p = CreateObject("roSGNode", "Poster")
-            p.width = 128
-            p.height = 96
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, url)
-            cell.appendChild(p)
-        end if
-    end if
-    cell.appendChild(vwLabel(s.name, 152, 12, 1150, 36, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    cell.appendChild(vwLabel(vlSummaryLine(s), 152, 54, 1150, 28, "font:SmallSystemFont", "0xFFFFFF9E"))
-    nd = { group: cell, ring: ring, x: 117, item: s }
-    return { id: vlPlaylistRowId(idx), kind: "cards", height: 96, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: topY, cellW: 1386 }
+    surf = uiGroup(156, 0)
+    g.appendChild(surf)
+    surf.appendChild(uiRound(0, 0, 1684, 144, 28, "0xFFFFFF0D"))
+    ringRest = uiRing(0, 0, 1684, 144, 28, 2, "0xFFFFFF17")
+    surf.appendChild(ringRest)
+    url = ""
+    if s.hasCover then url = hmResolveArtwork(m.baseUrl, s.coverArtwork)
+    art = uiArt(url, 24, 24, 160, 96, 16, "0x1A1E2EFF")
+    surf.appendChild(art.group)
+    surf.appendChild(vwLabel(s.name, 212, 30, 1448, 39, 16, "semibold", "0xFFFFFFFF"))
+    surf.appendChild(vwLabel(vlSummaryLine(s), 212, 74, 1448, 31, 12.5, "regular", m.theme.text_secondary))
+    ringFocus = uiRing(0, 0, 1684, 144, 28, 6, "0xFFFFFFFF")
+    ringFocus.visible = false
+    surf.appendChild(ringFocus)
+    nd = { group: surf, ring: ringFocus, ringRest: ringRest, x: 156, item: s, fxScale: 1.028, fxC: [842, 72] }
+    return { id: vlPlaylistRowId(idx), kind: "cards", height: 144, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: topY, cellW: 1684 }
 end function
 
 sub buildDetailRows()
@@ -412,100 +471,123 @@ sub buildDetailRows()
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, y]
     m.rowsGroup.appendChild(g)
-    g.appendChild(vwLabel(name, 117, 0, 1250, 56, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
-    g.appendChild(vwLabel(countText, 117, 62, 1250, 34, "font:MediumSystemFont", "0xFFFFFF9E"))
-    m.rows.Push({ id: "dheader", kind: "none", height: 100, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 100 + 16
+    g.appendChild(vwLabel(name, 156, 0, 1400, 53, 22, "bold", "0xFFFFFFFF"))
+    g.appendChild(vwLabel(countText, 156, 57, 1250, 32, 13, "regular", m.theme.text_secondary))
+    m.rows.Push({ id: "dheader", kind: "none", height: 89, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 89 + 28
     nodes = []
     cg = CreateObject("roSGNode", "Group")
     cg.translation = [0, y]
     m.rowsGroup.appendChild(cg)
     inner = CreateObject("roSGNode", "Group")
     cg.appendChild(inner)
-    bx = 117
-    back = vwPill(bx, 0, "‹ Playlists")
+    bx = 156
+    back = vwIconButton(bx, 0, "arrow_back", "0xFFFFFFFF", true)
     inner.appendChild(back.group)
     back.def = { id: "back" }
     nodes.Push(back)
-    bx = bx + back.w + 12
+    bx = bx + 96 + 20
     if d <> invalid and d.items.Count() > 0
-        pa = vwPill(bx, 0, "Play all")
+        pa = vwButton(bx, 8, "Play all", "play_arrow", "accent")
         inner.appendChild(pa.group)
         pa.def = { id: "playall" }
         nodes.Push(pa)
-        bx = bx + pa.w + 12
-        sh = vwPill(bx, 0, "Shuffle")
+        bx = bx + pa.w + 20
+        sh = vwButton(bx, 8, "Shuffle", "shuffle", "outline")
         inner.appendChild(sh.group)
         sh.def = { id: "shuffle" }
         nodes.Push(sh)
-        bx = bx + sh.w + 12
+        bx = bx + sh.w + 20
     end if
-    del = vwPill(bx, 0, "Delete playlist")
+    del = vwIconButton(bx, 0, "delete_outline", "0xFDA4AFFF", false)
     inner.appendChild(del.group)
     del.def = { id: "deletepl" }
     nodes.Push(del)
-    m.rows.Push({ id: "dactions", kind: "pills", height: 44, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
-    y = y + 44 + 16
+    m.rows.Push({ id: "dactions", kind: "pills", height: 96, group: cg, inner: inner, nodes: nodes, items: [], focusIdx: 0, top: y, cellW: 0 })
+    y = y + 96 + 28
     if d = invalid or d.items.Count() = 0
         eg = CreateObject("roSGNode", "Group")
         eg.translation = [0, y]
         m.rowsGroup.appendChild(eg)
-        lab = vwLabel("No videos in this playlist yet. Use the More menu on any movie, episode, YouTube video, or home video to add it.", 117, 0, 1250, 68, "font:MediumSystemFont", "0xFFFFFF9E")
-        lab.wrap = true
-        eg.appendChild(lab)
-        m.rows.Push({ id: "dempty", kind: "none", height: 72, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 72
+        emptyText = "No videos in this playlist yet. Use the More menu on any movie, episode, YouTube video, or home video to add it."
+        lines = vwWrapCount(emptyText, 14, "regular", 1684)
+        if lines < 1 then lines = 1
+        eg.appendChild(uiParagraph(emptyText, 156, 24, 1684, 14, 20, lines, "regular", m.theme.text_secondary))
+        m.rows.Push({ id: "dempty", kind: "none", height: 24 + lines * 40, group: eg, inner: eg, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 24 + lines * 40
     else
         for i = 0 to d.items.Count() - 1
             row = buildItemRow(y, d.items[i], i)
             m.rows.Push(row)
-            y = y + row.height + 10
+            y = y + row.height + 16
         end for
     end if
-    m.rowsTotalH = y
+    m.rowsTotalH = y + 168
 end sub
 
+' One detail entry row (VideoPlaylistsScreen.kt): a
+' Surface at r 12 dp, white-5% fill, 1 dp white-8%
+' border, 10 dp padding — a 72x44 dp thumb at r 8 dp
+' on the 0x1A1E2E placeholder, the title 14.5 sp
+' SemiBold, the "<Type> · <subtitle>" line 12 sp
+' TextSecondary under it, and the remove IconButton
+' (DeleteOutline, TextSecondary) at the row's end
+' when the entry has an id. Row focus is tvArtFocus;
+' the remove button takes the TV solid look.
 function buildItemRow(topY as integer, e as object, idx as integer) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
     m.rowsGroup.appendChild(g)
-    ring = vwBorder(1150, 72, "0xFFFFFFFF", 4)
-    ring.translation = [117 - 4, -4]
-    ring.visible = false
-    g.appendChild(ring)
-    cell = CreateObject("roSGNode", "Group")
-    cell.translation = [117, 0]
-    g.appendChild(cell)
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = 128
-    bg.height = 72
-    bg.color = "0xFFFFFF14"
-    cell.appendChild(bg)
-    if e.hasArtwork
-        url = hmResolveArtwork(m.baseUrl, e.artwork)
-        if url <> ""
-            p = CreateObject("roSGNode", "Poster")
-            p.width = 128
-            p.height = 72
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, url)
-            cell.appendChild(p)
-        end if
-    end if
-    cell.appendChild(vwLabel(vlEntryTitle(e), 152, 6, 980, 32, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-    cell.appendChild(vwLabel(vlEntrySubtitle(e), 152, 42, 980, 26, "font:SmallSystemFont", "0xFFFFFF9E"))
-    nodes = [{ group: cell, ring: ring, x: 117, item: e, idx: idx, role: "play" }]
+    surf = uiGroup(156, 0)
+    g.appendChild(surf)
+    surf.appendChild(uiRound(0, 0, 1684, 128, 24, "0xFFFFFF0D"))
+    ringRest = uiRing(0, 0, 1684, 128, 24, 2, "0xFFFFFF14")
+    surf.appendChild(ringRest)
+    url = ""
+    if e.hasArtwork then url = hmResolveArtwork(m.baseUrl, e.artwork)
+    art = uiArt(url, 20, 20, 144, 88, 16, "0x1A1E2EFF")
+    surf.appendChild(art.group)
+    surf.appendChild(vwLabel(vlEntryTitle(e), 192, 28, 1340, 35, 14.5, "semibold", "0xFFFFFFFF"))
+    surf.appendChild(vwLabel(vlEntrySubtitle(e), 192, 67, 1340, 29, 12, "regular", m.theme.text_secondary))
+    ringFocus = uiRing(0, 0, 1684, 128, 24, 6, "0xFFFFFFFF")
+    ringFocus.visible = false
+    surf.appendChild(ringFocus)
+    nodes = [{ group: surf, ring: ringFocus, ringRest: ringRest, x: 156, item: e, idx: idx, role: "play", fxScale: 1.028, fxC: [842, 64] }]
     if e.hasId
-        rpill = vwPill(1290, 17, "Remove")
+        rpill = vwIconButton(1724, 16, "delete_outline", m.theme.text_secondary, false)
         g.appendChild(rpill.group)
         rpill.def = { id: "remove", idx: idx }
-        rpill.ring = invalid
         nodes.Push(rpill)
     end if
-    return { id: vlItemRowId(idx), kind: "items", height: 72, group: g, inner: g, nodes: nodes, items: [e], focusIdx: 0, top: topY, cellW: 1150 }
+    return { id: vlItemRowId(idx), kind: "items", height: 128, group: g, inner: g, nodes: nodes, items: [e], focusIdx: 0, top: topY, cellW: 1684 }
 end function
 
 ' ------------------------------------------------------------ focus
+
+' A button stop's states (vwButton / vwField /
+' vwIconButton): focused = white fill, ink words and
+' glyph, no ring; dim (the disabled Create) = a
+' white-8% fill and white-45% words; rest = the
+' style's own fill and words, its ring when it has
+' one.
+sub vwPaintPill(nd as object, isFocus as boolean)
+    if isFocus
+        uiTint(nd.bg, "0xFFFFFFFF")
+        if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = false
+        if nd.DoesExist("label") and nd.label <> invalid then nd.label.color = m.theme.ink
+        if nd.DoesExist("icon") and nd.icon <> invalid then uiTint(nd.icon, m.theme.ink)
+    else if nd.DoesExist("dim") and nd.dim
+        uiTint(nd.bg, "0xFFFFFF14")
+        if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = false
+        if nd.DoesExist("label") and nd.label <> invalid then nd.label.color = "0xFFFFFF73"
+        if nd.DoesExist("icon") and nd.icon <> invalid then uiTint(nd.icon, "0xFFFFFF73")
+    else
+        uiTint(nd.bg, nd.bgRest)
+        if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = (nd.ringRest <> "")
+        if nd.DoesExist("label") and nd.label <> invalid then nd.label.color = nd.fgRest
+        if nd.DoesExist("icon") and nd.icon <> invalid then uiTint(nd.icon, nd.fgRest)
+    end if
+end sub
 
 sub applyRowFocus()
     if m.rows.Count() = 0 then return
@@ -516,19 +598,10 @@ sub applyRowFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if focused and ni = row.focusIdx
-                    nd.bg.color = "0xFFFFFFFF"
-                    nd.label.color = m.theme.ink
-                else if nd.DoesExist("dim") and nd.dim
-                    nd.bg.color = "0xFFFFFF14"
-                    nd.label.color = "0xFFFFFF73"
-                else
-                    nd.bg.color = "0xFFFFFF1F"
-                    nd.label.color = "0xFFFFFFFF"
-                end if
+                vwPaintPill(nd, focused and ni = row.focusIdx)
                 if ni = row.focusIdx
-                    if nd.x + nd.w + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + nd.w)
-                    if nd.x + tx < 117 then tx = 117 - nd.x
+                    if nd.x + nd.w + tx > 1840 then tx = 1840 - (nd.x + nd.w)
+                    if nd.x + tx < 150 then tx = 150 - nd.x
                     if tx > 0 then tx = 0
                 end if
             end for
@@ -536,15 +609,19 @@ sub applyRowFocus()
         else if row.kind = "cards" or row.kind = "items"
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = (focused and ni = row.focusIdx)
-                if row.kind = "items" and nd.DoesExist("bg") and nd.bg <> invalid
-                    ' the remove pill paints like a pill
-                    if focused and ni = row.focusIdx
-                        nd.bg.color = "0xFFFFFFFF"
-                        nd.label.color = m.theme.ink
-                    else
-                        nd.bg.color = "0xFFFFFF1F"
-                        nd.label.color = "0xFFFFFFFF"
+                isFocus = focused and ni = row.focusIdx
+                if nd.DoesExist("iconBtn") and nd.iconBtn
+                    vwPaintPill(nd, isFocus)
+                else
+                    if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isFocus
+                    if nd.DoesExist("ringRest") and nd.ringRest <> invalid then nd.ringRest.visible = not isFocus
+                    if nd.DoesExist("fxScale")
+                        if isFocus
+                            nd.group.scale = nd.fxScale
+                        else
+                            nd.group.scale = 1.0
+                        end if
+                        nd.group.scaleRotateCenter = nd.fxC
                     end if
                 end if
             end for

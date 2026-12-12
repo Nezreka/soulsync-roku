@@ -69,33 +69,37 @@ sub init()
     m.contentRoot = m.top.findNode("contentRoot")
     m.pairingScreen = m.top.findNode("pairingScreen")
     m.exitGroup = m.top.findNode("exitConfirm")
-    m.exitStayBg = m.top.findNode("exitStayBg")
-    m.exitStayLabel = m.top.findNode("exitStayLabel")
-    m.exitExitBg = m.top.findNode("exitExitBg")
-    m.exitExitLabel = m.top.findNode("exitExitLabel")
+    m.exitBody = m.top.findNode("exitBody")
+    m.exitBuilt = false
+    m.exitStayBtn = invalid
+    m.exitExitBtn = invalid
+    m.exitStayBg = invalid
+    m.exitStayLabel = invalid
+    m.exitExitBg = invalid
+    m.exitExitLabel = invalid
+    m.exitStayRing = invalid
+    m.exitExitRing = invalid
     m.sheetGroup = m.top.findNode("profileSheet")
     m.sheetPanel = m.top.findNode("sheetPanel")
     m.sheetRows = m.top.findNode("sheetRows")
     m.gateGroup = m.top.findNode("profileGate")
     m.gateBg = m.top.findNode("gateBg")
     m.gateRows = m.top.findNode("gateRows")
+    m.gateBackdropGroup = m.top.findNode("gateBackdrop")
     m.credGroup = m.top.findNode("credOverlay")
-    m.credPanel = m.top.findNode("credPanel")
-    m.credHeading = m.top.findNode("credHeading")
-    m.credErrorLabel = m.top.findNode("credError")
+    m.credBody = m.top.findNode("credBody")
+    m.credHeading = invalid
+    m.credErrorLabel = invalid
     m.credKeyboard = m.top.findNode("credKeyboard")
     m.credBox = msTextBox(m.credKeyboard)
     if m.credBox <> invalid then m.credBox.secureMode = true
-    m.credSubmitBtn = m.top.findNode("credSubmitBtn")
-    m.credSubmitBg = m.top.findNode("credSubmitBg")
-    m.credSubmitLabel = m.top.findNode("credSubmitLabel")
-    m.credCancelBtn = m.top.findNode("credCancelBtn")
-    m.credCancelBg = m.top.findNode("credCancelBg")
-    m.credCancelLabel = m.top.findNode("credCancelLabel")
-    m.credSubmitBtn.observeField("focusedChild", "onCredFocusChanged")
-    m.credCancelBtn.observeField("focusedChild", "onCredFocusChanged")
+    m.credSubmitBtn = invalid
+    m.credSubmitBg = invalid
+    m.credSubmitRing = invalid
+    m.credSubmitLabel = invalid
     m.homeScreen = invalid
     m.stubScreen = invalid
+    m.guideWarmKicked = false
     m.baseLibrary = invalid
     m.baseMusic = invalid
     m.baseUtility = invalid
@@ -197,6 +201,7 @@ end function
 ' default (Android's: green-accent defaults aside, the
 ' sidebar starts with "SoulSync", no order, no badges).
 sub resetShellState()
+    m.guideWarmKicked = false
     m.shellSettings = hmDefaultSettings()
     m.theme = thDefaultTheme()
     if m.background <> invalid then m.background.color = m.theme.bg
@@ -571,6 +576,13 @@ sub applySidebarModel()
         railHidden: m.railHidden,
         current: m.currentDest
     }
+    ' the guide reserves the rail's gutter itself
+    ' (PlayerShell's content padding): push the same
+    ' state to the utility screen, base or stacked
+    if m.baseUtility <> invalid then m.baseUtility.railHidden = m.railHidden
+    for each entry in m.screenStack
+        if entry.node.subtype() = "UtilityScreen" then entry.node.railHidden = m.railHidden
+    end for
 end sub
 
 sub onOwnPageLibraries()
@@ -610,9 +622,42 @@ end sub
 ' (hidden), which is what makes Back land with focus
 ' restored.
 sub activateNode(node as object)
-    if m.activeNode <> invalid and not m.activeNode.isSameNode(node) then m.activeNode.visible = false
+    prev = m.activeNode
+    if prev <> invalid and not prev.isSameNode(node) then prev.visible = false
     if node <> invalid then node.visible = true
     m.activeNode = node
+    ' the guide's warm trigger hangs off Home's hide —
+    ' the one funnel every navigation away passes
+    if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then kickGuideWarm()
+end sub
+
+' GuidePreload.warm's trigger, ported: Android warms the
+' guide from the shell once Home has loaded, with Home on
+' screen. DIVERGENCE (forced, memory): the port's Home
+' keeps its decoded catalog resident on its own task
+' thread while visible, and a guide build peaks ~247 MB —
+' the two together were measured at the 276 MB channel
+' limit (EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026), and a
+' decoded catalog cannot cross task threads without a
+' deep copy, so the catalogs can never be shared the way
+' Android's HomeWarmCache/GuideWarmCache share one. The
+' warm therefore fires on the FIRST Home-hide instead —
+' the moment Home releases its catalog, which is exactly
+' the memory shape a guide open has today. Once per
+' shell (a profile switch resets the latch with the
+' shell state; the utility component it warms dies with
+' the switch, so the new profile warms its own).
+sub kickGuideWarm()
+    if m.guideWarmKicked then return
+    ' heading into the utility screen for another mode
+    ' doesn't count: that visit's own reset would cancel
+    ' the warm's fetches anyway — leave the latch for a
+    ' later hide
+    if m.baseUtility <> invalid and m.activeNode <> invalid and m.activeNode.isSameNode(m.baseUtility) and m.baseUtility.mode <> "guide" then return
+    m.guideWarmKicked = true
+    ensureUtilityBase()
+    if m.baseUtility = invalid then return
+    m.baseUtility.callFunc("warmGuide")
 end sub
 
 function activeScreenNode() as object
@@ -827,20 +872,28 @@ end sub
 ' six modes; startUtility reloads it for the mode asked
 ' for — Android routes the six destinations to their
 ' own screens, all served by this one component.
+' The one UtilityScreen instance, created on first use
+' (a sidebar destination or the guide warm kick). The
+' guide's warm cache lives inside it, so it is created
+' once per shell and reused.
+sub ensureUtilityBase()
+    if m.baseUtility <> invalid then return
+    utl = CreateObject("roSGNode", "UtilityScreen")
+    if utl = invalid then return
+    utl.visible = false
+    msPlaceScreen(utl)
+    m.contentRoot.appendChild(utl)
+    utl.observeField("deviceRevoked", "onScreenRevoked")
+    utl.observeField("navigateRequest", "onNavigateEvent")
+    utl.observeField("playRequest", "onPlayEvent")
+    m.baseUtility = utl
+end sub
+
 sub showUtilityBase(mode as string)
+    ensureUtilityBase()
     if m.baseUtility = invalid
-        utl = CreateObject("roSGNode", "UtilityScreen")
-        if utl = invalid
-            showHomeScreen()
-            return
-        end if
-        utl.visible = false
-        msPlaceScreen(utl)
-        m.contentRoot.appendChild(utl)
-        utl.observeField("deviceRevoked", "onScreenRevoked")
-        utl.observeField("navigateRequest", "onNavigateEvent")
-        utl.observeField("playRequest", "onPlayEvent")
-        m.baseUtility = utl
+        showHomeScreen()
+        return
     end if
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
@@ -1450,6 +1503,7 @@ sub onProfileTaskState(event as object)
     m.top.removeChild(task)
     if epoch <> m.shellEpoch then return
     if tag = "pfGateList" then settleGateList(outcome, data)
+    if tag = "pfBackdrop" then settleGateBackdrop(outcome, data)
     if tag = "pfSheetList" then settleSheetList(outcome, data)
     if tag = "pfSwitch" then settleSwitch(outcome, data, code)
 end sub
@@ -1480,9 +1534,17 @@ sub beginGate(record as object)
     end while
     m.baseUrl = base
     rkPublishArtAccess(base, record.device_token)
+    m.gateBackdropGroup.removeChildrenIndex(m.gateBackdropGroup.getChildCount(), 0)
     m.gateGroup.visible = true
     renderGate()
     fireProfileTask("pfGateList", "get", "/api/devices/me/switch-profiles", "")
+    ' The PickerBackdrop's catalog (ProfilePicker.kt:
+    ' HomeWarmCache else the video-catalog fetch). The port
+    ' has no shared warm cache (Home keeps its own catalog),
+    ' so the gate fires its own fetch under its own tag; the
+    ' backdrop lands when it lands and the picker never
+    ' waits on it.
+    fireProfileTask("pfBackdrop", "get", "/api/player/video-catalog", "")
     ' No setFocus here: the loading state has nothing
     ' focusable, and a focus call inside init() (the
     ' paired-launch path runs beginGate from init) does
@@ -1502,6 +1564,27 @@ sub resolveGateSkip()
     m.gateOpen = false
     m.gateGroup.visible = false
     proceedShell()
+end sub
+
+' The backdrop's settle (PickerBackdrop, ProfilePicker.kt):
+' on success the first family movie's backdrop goes up
+' behind the picker at Android's 0.55 alpha with the two
+' vignettes over it — the END STATE of Android's crossfade
+' (the fade itself and the zoom drift are motion, not
+' ported). A failure or an empty pick leaves the flat gate
+' background, as Android's does when its picks are empty.
+sub settleGateBackdrop(outcome as string, data as dynamic)
+    if not m.gateOpen then return
+    if outcome <> "success" then return
+    url = pfPickerBackdropUrl(data, m.baseUrl)
+    if url = "" then return
+    grp = CreateObject("roSGNode", "Group")
+    art = uiArt(url, 0, 0, 1920, 1080, 0, "")
+    art.poster.opacity = 0.55
+    grp.appendChild(art.group)
+    grp.appendChild(uiGradient("grad_picker_radial", 0, 0, 1920, 1080, "0x07080DFF"))
+    grp.appendChild(uiGradient("grad_picker_v", 0, 0, 1920, 1080, "0x07080DFF"))
+    m.gateBackdropGroup.appendChild(grp)
 end sub
 
 sub onGateRetryTimer()
@@ -1556,10 +1639,10 @@ end sub
 ' glow; a staggered rise-and-fade as the tiles enter).
 ' SceneGraph gets the same end states, snapped — no
 ' motion anywhere in this port yet (the sidebar's
-' standing note). The backdrop is likewise still the
-' flat gateBg: Android's PickerBackdrop (the library's
-' family-rated backdrops, blurred and crossfading) is
-' not ported.
+' standing note). The PickerBackdrop IS ported as its
+' end state (settleGateBackdrop: the first family
+' backdrop at 0.55 under the two vignettes); only its
+' crossfade and zoom drift — motion — are not.
 
 sub renderGate()
     m.gateRows.removeChildrenIndex(m.gateRows.getChildCount(), 0)
@@ -1673,13 +1756,20 @@ end function
 function buildGateTile(p as object, i as integer) as object
     tile = uiGroup(i * 448, 0)
     tile.scaleRotateCenter = [190, 227]
-    ' no radial glow poster behind the focused tile:
-    ' on Boulder's Roku TV the focused tile painted a
-    ' black square over the ring (Dec 11 2026) — the
-    ' glow layer is the prime suspect and the ring
-    ' alone carries the focus read for now. The glow
-    ' returns with the design pass once the tile's
-    ' compositing is understood.
+    ' The focused tile's glow (ProfileTile: a 164 dp
+    ' radial disc in AccentLight behind the ring, its
+    ' alpha the focus amount): grad_radial was baked for
+    ' exactly this (make_assets.py: "ProfilePicker's
+    ' focused-tile glow"). It rides INSIDE the tile group,
+    ' which styleGateTiles holds at 0.99 (the buffered
+    ' path) when focused — the black-square failure the
+    ' earlier note feared came from the DIRECT path; the
+    ' ring disc in this same group already renders fine
+    ' through the buffer. styleGateTiles sets its opacity
+    ' (0.55 focused / 0 otherwise, Android's peak).
+    glow = uiGradient("grad_radial", 26, 0, 328, 328, m.theme.accent_light)
+    glow.opacity = 0.0
+    tile.appendChild(glow)
     ring = msDisc(44, 18, 292, m.theme.accent_light)
     ring.opacity = 0.0
     tile.appendChild(ring)
@@ -1703,7 +1793,7 @@ function buildGateTile(p as object, i as integer) as object
     end if
     tile.observeField("focusedChild", "onGateTileFocus")
     m.gateTiles.Push(tile)
-    m.gateTileParts.Push({ group: tile, ring: ring, nameLbl: nameLbl })
+    m.gateTileParts.Push({ group: tile, glow: glow, ring: ring, nameLbl: nameLbl })
     return tile
 end function
 
@@ -1751,11 +1841,13 @@ sub styleGateTiles()
             parts.group.opacity = 0.99
             parts.group.scale = [1.12, 1.12]
             parts.ring.opacity = 1.0
+            parts.glow.opacity = 0.55
             parts.nameLbl.font = uiFont(17, "bold")
         else
             parts.group.opacity = 0.62
             parts.group.scale = [1.0, 1.0]
             parts.ring.opacity = 0.0
+            parts.glow.opacity = 0.0
             parts.nameLbl.font = uiFont(17, "semibold")
         end if
     end for
@@ -2057,11 +2149,14 @@ end sub
 ' painted at 0x3A alpha, and a setFocus on the sheet's
 ' plain group; on a real Roku the remote did nothing
 ' at all and profiles could not be switched.) Each
-' entry in m.sheetNodes is { node, wash, action, data }
-' in visual order; the wash is the old painted focus
-' rect (accent at 0x3A, 5 px past the row on every
-' side), now the row's own top child, shown only while
-' its row holds focus (styleSheetNodes). Keys still
+' entry in m.sheetNodes is { node, bg, ring, lbl, lead,
+' trail, kind, action, data } in visual order; the
+' row's look is Android's (ProfileMenuSheet, Android
+' main ee39d5e6): a rounded fill and 1 dp ring per row,
+' restyled by styleSheetNodes as focus moves — the
+' focused row fills solid white and its text and icons
+' go ink, exactly Android's focus treatment; there is
+' no painted wash anymore. Keys still
 ' route through the scene's onKeyEvent -> sheetKey —
 ' the row nodes have no onKeyEvent of their own, so
 ' keys bubble up exactly like the gate's tiles — and
@@ -2071,27 +2166,75 @@ end sub
 ' comparing nodes.
 
 ' Begin one focusable sheet row: a group at (x, y)
-' holding the row's panel-solid background; the caller
-' appends the row's content to the returned entry's
-' node, then finishes with sheetRowEnd (the wash goes
-' on last so it draws over the content, the old
-' painted rect's order).
-function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, action as string, data as dynamic) as object
+' holding the row's rounded fill and 1 dp ring in
+' Android's idle tints for its kind (a switch row rests
+' at white 0.05 / 0.10, an action row at 0.04 / 0.08,
+' radius 14 dp — the PIN keys 0.05 / 0.10 at 10 dp);
+' the caller appends the row's content to the returned
+' entry's node, records the styleable parts on the
+' entry (lbl, lead, trail), then finishes with
+' sheetRowEnd. styleSheetNodes repaints the parts as
+' focus moves.
+function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, action as string, data as dynamic, kind as string) as object
     g = uiGroup(x, y)
-    g.appendChild(msRect(0, 0, w, h, m.theme.panel_solid))
-    entry = { node: g, wash: invalid, w: w, h: h, action: action, data: data }
+    radius = 28
+    bgC = "0xFFFFFF0D"
+    ringC = "0xFFFFFF1A"
+    if kind = "action" or kind = "credback"
+        bgC = "0xFFFFFF0A"
+        ringC = "0xFFFFFF14"
+    else if kind = "pinkey"
+        radius = 20
+    end if
+    bg = uiRound(0, 0, w, h, radius, bgC)
+    g.appendChild(bg)
+    ring = uiRing(0, 0, w, h, radius, 2, ringC)
+    g.appendChild(ring)
+    entry = { node: g, bg: bg, ring: ring, lbl: invalid, lead: invalid, trail: invalid, kind: kind, action: action, data: data }
     g.observeField("focusedChild", "onSheetFocus")
     return entry
 end function
 
 sub sheetRowEnd(entry as object)
-    wash = msRect(-5, -5, entry.w + 10, entry.h + 10, thAlpha(m.theme.accent, "3A"))
-    wash.visible = false
-    entry.node.appendChild(wash)
-    entry.wash = wash
     m.sheetRows.appendChild(entry.node)
     m.sheetNodes.Push(entry)
 end sub
+
+' Android's letter-spaced caps (the ACTIVE chip at
+' 0.7 sp, the SWITCH PROFILE header at 1.1 sp): hair
+' spaces between the letters, the sidebar's sbTracked
+' trick — scenegraph labels have no letterSpacing.
+function msTracked(text as string) as string
+    out = ""
+    for i = 1 to len(text)
+        if i > 1 then out = out + chr(8202)
+        out = out + mid(text, i, 1)
+    end for
+    return out
+end function
+
+' ProfileAvatarCircle: the real artwork clipped round
+' when there is a URL (a single MaskGroup — the gate's
+' device lesson: never stack the initial disc under a
+' photo), else the initial on its container disc,
+' extrabold. discC / iniC / fontSp are the caller's
+' (hero: the accent disc, black initial, 19 sp; switch
+' row: white 0.14, white initial, 15 sp).
+function sheetAvatar(url as string, name as string, size as integer, discC as string, iniC as string, fontSp as float) as object
+    g = uiGroup(0, 0)
+    if url <> ""
+        art = uiArt(url, 0, 0, size, size, size \ 2, "")
+        g.appendChild(art.group)
+        return g
+    end if
+    disc = msDisc(0, 0, size, discC)
+    disc.opacity = 0.99
+    g.appendChild(disc)
+    iniText = msInitial(name)
+    if iniText = "" then iniText = "S"
+    g.appendChild(uiLabel(iniText, 0, 0, size, size, fontSp, "extrabold", iniC, "center"))
+    return g
+end function
 
 sub focusSheetNode(idx as integer)
     if m.sheetNodes.count() = 0 then return
@@ -2106,7 +2249,7 @@ sub onSheetFocus()
     ' Focus landed on (or moved between) rows without
     ' focusSheetNode driving — the credential overlay
     ' handing focus back above all: sync the tracked
-    ' index and the washes to the node that holds it.
+    ' index and the styles to the node that holds it.
     for i = 0 to m.sheetNodes.count() - 1
         if m.sheetNodes[i].node.hasFocus()
             m.sheetIdx = i
@@ -2116,10 +2259,58 @@ sub onSheetFocus()
     end for
 end sub
 
+' Android's focus treatment, per row kind: the focused
+' row's fill and ring go solid white and its label and
+' icons go ink (the switch row's lock and the action
+' row's chevron go 0xFF475569, Android's focused tint
+' for them); idle rows fall back to their kind's rest
+' tints. The loading entry (kind "") has no parts and
+' is skipped.
 sub styleSheetNodes()
     for i = 0 to m.sheetNodes.count() - 1
         entry = m.sheetNodes[i]
-        if entry.wash <> invalid then entry.wash.visible = (i = m.sheetIdx)
+        focused = (i = m.sheetIdx)
+        if entry.kind = "switch"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+                if entry.trail <> invalid then uiTint(entry.trail, "0x475569FF")
+            else
+                uiTint(entry.bg, "0xFFFFFF0D")
+                uiTint(entry.ring, "0xFFFFFF1A")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+                if entry.trail <> invalid then uiTint(entry.trail, "0xFFFFFF94")
+            end if
+        else if entry.kind = "action"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+                if entry.lead <> invalid then uiTint(entry.lead, m.theme.ink)
+                if entry.trail <> invalid then uiTint(entry.trail, "0x475569FF")
+            else
+                uiTint(entry.bg, "0xFFFFFF0A")
+                uiTint(entry.ring, "0xFFFFFF14")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+                if entry.lead <> invalid then uiTint(entry.lead, "0xFFFFFFCC")
+                if entry.trail <> invalid then uiTint(entry.trail, "0xFFFFFF73")
+            end if
+        else if entry.kind = "pinkey" or entry.kind = "credback"
+            if focused
+                uiTint(entry.bg, "0xFFFFFFFF")
+                uiTint(entry.ring, "0xFFFFFFFF")
+                if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
+            else if entry.kind = "pinkey"
+                uiTint(entry.bg, "0xFFFFFF0D")
+                uiTint(entry.ring, "0xFFFFFF1A")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+            else
+                uiTint(entry.bg, "0xFFFFFF0A")
+                uiTint(entry.ring, "0xFFFFFF14")
+                if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
+            end if
+        end if
     end for
 end sub
 
@@ -2155,7 +2346,13 @@ end sub
 ' wide one; this is the panel-sized builder):
 ' slots of max(4, len) dots, the 1-9 / del / 0 / ok
 ' grid — every key a real focusable node registered
-' into m.sheetNodes in panel space.
+' into m.sheetNodes in panel space. The pad sits in
+' Android's credential panel (ProfileMenuSheet: r 16
+' dp, white 0.06 fill, white 0.28 ring, 14 dp padding,
+' the "Enter PIN for X" title at 13.5 sp, the error in
+' 0xFFFF6B6B under it) and the ok key carries
+' Android's verb ("Switch", from its "Switch to X"
+' button). Returns the panel's bottom edge.
 ' DIVERGENCE (marked): the SHEET's PIN entry on Android
 ' is an inline masked text field (ProfileMenuSheet's
 ' OutlinedTextField with PasswordVisualTransformation
@@ -2164,10 +2361,10 @@ end sub
 ' (digits in, the same switch call out); the form is
 ' not Android's. Same family as the password
 ' MiniKeyboard divergence in openCred.
-sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string)
-    heading = "Enter " + profile.name + "'s PIN"
-    hw = 828
-    hd = msLabel(heading, x0, y0, hw, 24, m.theme.text_primary, true, "center")
+function renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object, pin as string, errText as string) as integer
+    rows.appendChild(uiRound(x0, y0, 752, 500, 32, "0xFFFFFF0F"))
+    rows.appendChild(uiRing(x0, y0, 752, 500, 32, 2, "0xFFFFFF47"))
+    hd = uiLabel("Enter PIN for " + profile.name, x0 + 28, y0 + 28, 696, 33, 13.5, "bold", "0xFFFFFFFF", "left")
     rows.appendChild(hd)
     slots = len(pin)
     if slots < 4 then slots = 4
@@ -2179,31 +2376,36 @@ sub renderPinPad(rows as object, x0 as integer, y0 as integer, profile as object
             dots = dots + "○ "
         end if
     end for
-    dt = msLabel(hmTrim(dots), x0, y0 + 48, hw, 26, m.theme.text_primary, true, "center")
+    dt = msLabel(hmTrim(dots), x0 + 28, y0 + 76, 696, 26, "0xFFFFFFFF", true, "left")
     rows.appendChild(dt)
-    ey = y0 + 92
     if errText <> ""
-        er = msLabel(errText, x0, ey, hw, 16, m.theme.danger, false, "center")
+        er = uiLabel(errText, x0 + 28, y0 + 120, 696, 29, 12, "regular", "0xFF6B6BFF", "left")
         rows.appendChild(er)
     end if
     keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"]
     gridW = 3 * 110 + 2 * 14
-    gx = x0 + (hw - gridW) \ 2
-    gy = ey + 30
+    gx = x0 + (752 - gridW) \ 2
+    gy = y0 + 150
     for i = 0 to keys.count() - 1
         col = i mod 3
         rowI = i \ 3
         kx = gx + col * 124
         ky = gy + rowI * 84
-        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i])
+        entry = sheetRowBegin(kx, ky, 110, 70, "pinkey", keys[i], "pinkey")
         kLabel = keys[i]
+        kSp = 16.0
         if kLabel = "del" then kLabel = "Del"
-        if kLabel = "ok" then kLabel = "OK"
-        kl = msLabel(kLabel, 0, 16, 110, 22, m.theme.text_primary, true, "center")
+        if kLabel = "ok"
+            kLabel = "Switch"
+            kSp = 13.0
+        end if
+        kl = uiLabel(kLabel, 0, 0, 110, 70, kSp, "bold", "0xFFFFFFFF", "center")
         entry.node.appendChild(kl)
+        entry.lbl = kl
         sheetRowEnd(entry)
     end for
-end sub
+    return y0 + 500
+end function
 
 function gateKey(key as string) as boolean
     if m.gateMode = "pin"
@@ -2304,6 +2506,17 @@ sub gateChoose(p as object)
 end sub
 
 ' ------------------------------------------------------------ the sheet
+' ProfileMenuSheet in an AdaptiveTvSheet (Android main
+' ee39d5e6): a 440 dp panel docked to the right edge of
+' the frame over a black 0.56 scrim, its fill a baked
+' sprite (MainScene.xml); the content is renderSheet's.
+' DIVERGENCE (marked): Android glides the panel in
+' (fade 200 ms + slide 240 ms); the port snaps it, the
+' standing no-motion note. Android's switch list also
+' stays on screen while its credential step is open
+' (the tapped row takes the pending tint); the port's
+' established flow replaces the list with the pad, so
+' the pending tint has no surface here.
 
 sub openProfileSheet()
     record = vaultLoad()
@@ -2320,7 +2533,8 @@ sub openProfileSheet()
     m.sheetCredFor = invalid
     m.sheetPin = ""
     m.sheetIdx = 0
-    m.sheetPanel.color = m.theme.panel_solid
+    ' no panel color to set: the panel is the baked
+    ' sheet_panel.png sprite (see MainScene.xml)
     m.sheetGroup.visible = true
     renderSheet()
     fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
@@ -2349,29 +2563,61 @@ sub settleSheetList(outcome as string, data as dynamic)
     renderSheet()
 end sub
 
+' The sheet's content column (ProfileMenuSheet's
+' Column, Android main ee39d5e6): the hero card, the
+' switch list or the credential pad, a divider, the
+' two action rows — Android's 14 dp (28 px) gaps
+' throughout. The column is 376 dp wide (the 440 dp
+' panel minus its 8 dp frame padding and the column's
+' 24 dp side padding) = 752 px at sheetRows' origin,
+' over the column's radial accent glow (sheetAddGlow).
 sub renderSheet()
     m.sheetRows.removeChildrenIndex(m.sheetRows.getChildCount(), 0)
     m.sheetNodes = []
-    y = 36
-    ' hero: avatar, name, ACTIVE chip, server · fingerprint
-    av = msRect(36, y, 72, 72, thAlpha(m.theme.accent, "66"))
-    m.sheetRows.appendChild(av)
-    ini = msLabel(msInitial(m.profileName), 36, y + 16, 72, 30, m.theme.text_primary, true, "center")
-    m.sheetRows.appendChild(ini)
-    nm = msLabel(m.profileName, 128, y + 2, 560, 26, m.theme.text_primary, true, "left")
+    ' hero card: r 18 dp, white 0.06 fill, 1 dp white
+    ' 0.12 ring, 14 dp padding
+    m.sheetRows.appendChild(uiRound(0, 0, 752, 164, 36, "0xFFFFFF0F"))
+    m.sheetRows.appendChild(uiRing(0, 0, 752, 164, 36, 2, "0xFFFFFF1F"))
+    ' the avatar: a 54 dp box ringed 2 dp white 0.65,
+    ' the 50 dp circle inside it (ProfileAvatarCircle:
+    ' the accent disc and black initial under the real
+    ' artwork, the shell's resolved URL first, the
+    ' server's generated avatar behind it)
+    ringG = uiGroup(28, 28)
+    ringG.appendChild(uiRing(0, 0, 108, 108, 54, 4, "0xFFFFFFA6"))
+    heroUrl = m.avatarUrl
+    if heroUrl = "" and m.profileId <> "" then heroUrl = m.baseUrl + "/api/profiles/" + m.profileId + "/avatar"
+    hav = sheetAvatar(heroUrl, m.profileName, 100, m.theme.accent, "0x000000FF", 19)
+    hav.translation = [4, 4]
+    ringG.appendChild(hav)
+    m.sheetRows.appendChild(ringG)
+    ' the name (19 sp extrabold) with the ACTIVE chip
+    ' beside it (mint on mint: 0x2E34D399 fill, 0x66
+    ' ring, 0xFF6EE7B7 caps), server · fingerprint
+    ' under it at white 0.58
+    chipText = msTracked("ACTIVE")
+    chipW = uiTextWidth(chipText, 9, "extrabold") + 28
+    nameW = uiTextWidth(m.profileName, 19, "extrabold")
+    maxNameW = 560 - chipW - 16
+    if nameW > maxNameW then nameW = maxNameW
+    nm = uiLabel(m.profileName, 164, 41, nameW + 12, 46, 19, "extrabold", "0xFFFFFFFF", "left")
     m.sheetRows.appendChild(nm)
-    chip = msLabel("ACTIVE", 128, y + 42, 200, 14, m.theme.accent_light, true, "left")
-    m.sheetRows.appendChild(chip)
-    meta = msLabel(m.sheetServerName + " · " + plFormatFingerprint(left(m.sheetLookupId, 12)), 500, y + 8, 364, 15, m.theme.text_secondary, false, "right")
+    chipX = 164 + nameW + 16
+    m.sheetRows.appendChild(uiRound(chipX, 50, chipW, 28, 14, "0x34D3992E"))
+    m.sheetRows.appendChild(uiRing(chipX, 50, chipW, 28, 14, 2, "0x34D39966"))
+    m.sheetRows.appendChild(uiLabel(chipText, chipX, 50, chipW, 28, 9, "extrabold", "0x6EE7B7FF", "center"))
+    meta = uiLabel(m.sheetServerName + " · " + plFormatFingerprint(left(m.sheetLookupId, 12)), 164, 93, 560, 29, 12, "regular", "0xFFFFFF94", "left")
     m.sheetRows.appendChild(meta)
-    y = y + 104
+    y = 164
     if m.sheetCredFor <> invalid
-        renderPinPad(m.sheetRows, 36, y, m.sheetCredFor, m.sheetPin, m.sheetError)
-        backY = y + 92 + 30 + 4 * 84 + 16
-        entry = sheetRowBegin(36, backY, 828, 54, "credback", invalid)
-        bl = msLabel("Back", 0, 10, 828, 17, m.theme.text_primary, true, "center")
+        panelBottom = renderPinPad(m.sheetRows, 0, y + 28, m.sheetCredFor, m.sheetPin, m.sheetError)
+        backY = panelBottom + 20
+        entry = sheetRowBegin(0, backY, 752, 92, "credback", invalid, "credback")
+        bl = uiLabel("Back", 0, 0, 752, 92, 15, "bold", "0xFFFFFFFF", "center")
         entry.node.appendChild(bl)
+        entry.lbl = bl
         sheetRowEnd(entry)
+        sheetAddGlow(backY + 92)
         focusSheetNode(m.sheetIdx)
         return
     end if
@@ -2381,60 +2627,89 @@ sub renderSheet()
         ' focusable group holding the label (action "",
         ' so OK on it does nothing), replaced by the
         ' first row's focus when the list lands.
-        lg = uiGroup(36, y)
-        ld = msLabel("Loading…", 0, 0, 828, 18, m.theme.text_secondary, false, "left")
+        lg = uiGroup(0, y + 28)
+        ld = uiLabel("Loading…", 0, 0, 752, 29, 12, "regular", "0xFFFFFF8A", "left")
         lg.appendChild(ld)
         lg.observeField("focusedChild", "onSheetFocus")
         m.sheetRows.appendChild(lg)
-        m.sheetNodes.Push({ node: lg, wash: invalid, action: "", data: invalid })
+        m.sheetNodes.Push({ node: lg, bg: invalid, ring: invalid, lbl: invalid, lead: invalid, trail: invalid, kind: "", action: "", data: invalid })
+        sheetAddGlow(y + 28 + 29)
         focusSheetNode(0)
         return
     end if
     others = pfOthers(m.sheetProfiles, m.profileId)
     if others.count() > 0
-        sec = msLabel("SWITCH PROFILE", 36, y, 828, 14, m.theme.text_secondary, true, "left")
+        y = y + 28
+        sec = uiLabel(msTracked("SWITCH PROFILE"), 0, y, 752, 26, 10.5, "extrabold", "0xFFFFFF85", "left")
         m.sheetRows.appendChild(sec)
-        y = y + 34
+        y = y + 26
         for each p in others
-            entry = sheetRowBegin(36, y, 828, 64, "switch", p)
-            av2 = msRect(18, 12, 40, 40, thAlpha(m.theme.accent, "66"))
-            entry.node.appendChild(av2)
-            ini2 = msLabel(msInitial(p.name), 18, 18, 40, 20, m.theme.text_primary, true, "center")
-            entry.node.appendChild(ini2)
-            nm2 = msLabel(p.name, 76, 16, 560, 20, m.theme.text_primary, true, "left")
+            y = y + 28
+            entry = sheetRowBegin(0, y, 752, 120, "switch", p, "switch")
+            pav = sheetAvatar(pfGateAvatarUrl(m.baseUrl, p), p.name, 76, "0xFFFFFF24", "0xFFFFFFFF", 15)
+            pav.translation = [28, 22]
+            entry.node.appendChild(pav)
+            nm2 = uiLabel(p.name, 128, 0, 520, 120, 15.5, "bold", "0xFFFFFFFF", "left")
             entry.node.appendChild(nm2)
+            entry.lbl = nm2
             if p.needs <> "" or p.isAdmin
-                lockText = "Password"
-                if p.needs = "pin" then lockText = "PIN"
-                lk = msLabel(lockText, 628, 20, 180, 15, m.theme.text_secondary, false, "right")
+                lk = uiIcon("lock", 692, 44, 32, "0xFFFFFF94")
                 entry.node.appendChild(lk)
+                entry.trail = lk
             end if
             sheetRowEnd(entry)
-            y = y + 76
+            y = y + 120
         end for
     else if m.sheetProfiles.count() <= 1
-        only = msLabel("Signed in as the only profile available on this device.", 36, y, 828, 16, m.theme.text_secondary, false, "left")
+        y = y + 28
+        only = uiLabel("Signed in as the only profile available on this device.", 0, y, 752, 29, 12, "regular", "0xFFFFFF8A", "left")
         m.sheetRows.appendChild(only)
-        y = y + 40
+        y = y + 29
     end if
     if m.sheetError <> ""
-        er = msLabel(m.sheetError, 36, y, 828, 16, m.theme.danger, false, "left")
+        y = y + 28
+        er = uiLabel(m.sheetError, 0, y, 752, 29, 12, "regular", "0xFF6B6BFF", "left")
         m.sheetRows.appendChild(er)
-        y = y + 36
+        y = y + 29
     end if
-    y = y + 12
+    y = y + 28
+    m.sheetRows.appendChild(uiRect(0, y, 752, 2, "0xFFFFFF1A"))
+    y = y + 2
     acts = [
-        { label: "Customize Home", action: "customize" },
-        { label: "Player Settings", action: "settings" }
+        { label: "Customize Home", action: "customize", icon: "tune" },
+        { label: "Player Settings", action: "settings", icon: "settings" }
     ]
     for each a in acts
-        entry = sheetRowBegin(36, y, 828, 56, a.action, invalid)
-        al = msLabel(a.label, 20, 12, 700, 18, m.theme.text_primary, true, "left")
+        y = y + 28
+        entry = sheetRowBegin(0, y, 752, 92, a.action, invalid, "action")
+        ic = uiIcon(a.icon, 28, 26, 40, "0xFFFFFFCC")
+        entry.node.appendChild(ic)
+        entry.lead = ic
+        al = uiLabel(a.label, 96, 0, 500, 92, 15, "bold", "0xFFFFFFFF", "left")
         entry.node.appendChild(al)
+        entry.lbl = al
+        ch = uiIcon("chevron_right", 688, 28, 36, "0xFFFFFF73")
+        entry.node.appendChild(ch)
+        entry.trail = ch
         sheetRowEnd(entry)
-        y = y + 68
+        y = y + 92
     end for
+    sheetAddGlow(y)
     focusSheetNode(m.sheetIdx)
+end sub
+
+' The column's radial accent glow (Android's
+' radialGradient: the accent at 0.14 falling to clear
+' at a 650 px radius, centered on the column): the
+' grad_radial sprite tinted with the theme accent,
+' inserted under everything built so far; sheetRows'
+' clippingRect keeps it inside the panel. The caller
+' passes the bottom edge of the column's last element;
+' the column's 28 dp bottom padding completes its
+' height for the centering.
+sub sheetAddGlow(contentBottom as integer)
+    glow = uiGradient("grad_radial", -274, (contentBottom + 56) \ 2 - 650, 1300, 1300, thAlpha(m.theme.accent, "24"))
+    m.sheetRows.insertChild(glow, 0)
 end sub
 
 function sheetKey(key as string) as boolean
@@ -2542,14 +2817,49 @@ end sub
 ' text-entry surface) — the credential contract is
 ' Android's, the widget is Roku's.
 
+' ------------------------------------------------------------ credential overlay
+' The overlay's FORM is PasswordEntry's (ProfilePicker.kt):
+' a bare centered column — the "<name>'s password" heading
+' (20 sp bold), the field, the error (13 sp, #FCA5A5), and
+' the PadKey-style OK circle below, enabled only with a
+' value in and no switch running. There is no panel and no
+' Cancel button: Back dismisses (Android's onBack).
+' DIVERGENCE (marked): Android's field is an
+' OutlinedTextField; the port's field is Roku's
+' MiniKeyboard with its secure text box (PairingScreen's
+' established text-entry surface) — the credential
+' contract is Android's, the widget is Roku's.
+
+sub buildCredBody()
+    ' Built once, lazily (m.theme exists by the first open):
+    ' heading and error labels plus the OK circle, all in
+    ' the 420 dp (840 px) column PasswordEntry centers.
+    m.credHeading = uiLabel("", 540, 240, 840, 48, 20, "bold", "0xFFFFFFFF", "center")
+    m.credBody.appendChild(m.credHeading)
+    m.credErrorLabel = uiLabel("", 540, 700, 840, 32, 13, "regular", "0xFCA5A5FF", "center")
+    m.credBody.appendChild(m.credErrorLabel)
+    btn = CreateObject("roSGNode", "Group")
+    btn.translation = [892, 752]
+    btn.focusable = true
+    m.credSubmitBg = msDisc(0, 0, 136, thAlpha(m.theme.accent, "B3"))
+    btn.appendChild(m.credSubmitBg)
+    m.credSubmitRing = uiRing(0, 0, 136, 136, 68, 3, "0xFFFFFF1F")
+    btn.appendChild(m.credSubmitRing)
+    m.credSubmitLabel = uiLabel("OK", 0, 44, 136, 48, 16, "bold", "0xFFFFFFFF", "center")
+    btn.appendChild(m.credSubmitLabel)
+    btn.observeField("focusedChild", "onCredFocusChanged")
+    m.credBody.appendChild(btn)
+    m.credSubmitBtn = btn
+end sub
+
 sub openCred(context as string, p as object)
     m.credOpen = true
     m.credContext = context
     m.credProfile = p
+    if m.credSubmitBtn = invalid then buildCredBody()
     m.credHeading.text = p.name + "'s password"
     m.credErrorLabel.text = ""
     if m.credBox <> invalid then m.credBox.text = ""
-    m.credPanel.color = m.theme.panel_solid
     m.credGroup.visible = true
     styleCredButtons()
     m.credKeyboard.setFocus(true)
@@ -2565,18 +2875,21 @@ sub onCredFocusChanged()
     styleCredButtons()
 end sub
 
+' PadKey's states (ProfilePicker.kt): the border is
+' white@0.12 at rest and alpha 0 when focused; the
+' focused button also fills white with an ink label,
+' and at rest the fill is the accent at 0.7 with a
+' white label.
 sub styleCredButtons()
+    if m.credSubmitBtn = invalid then return
     if m.credSubmitBtn.hasFocus()
-        m.credSubmitBg.color = m.theme.accent_light
+        m.credSubmitBg.getChild(0).color = "0xFFFFFFFF"
+        m.credSubmitRing.color = "0x00000000"
+        m.credSubmitLabel.color = m.theme.ink
     else
-        m.credSubmitBg.color = m.theme.accent
-    end if
-    if m.credCancelBtn.hasFocus()
-        m.credCancelBg.color = "0x2A2A2AFF"
-        m.credCancelLabel.color = "0xF4F5F7FF"
-    else
-        m.credCancelBg.color = "0x1E1E2EFF"
-        m.credCancelLabel.color = "0xB3B3B3FF"
+        m.credSubmitBg.getChild(0).color = thAlpha(m.theme.accent, "B3")
+        m.credSubmitRing.color = "0xFFFFFF1F"
+        m.credSubmitLabel.color = "0xFFFFFFFF"
     end if
 end sub
 
@@ -2595,13 +2908,26 @@ function credKey(key as string) as boolean
         return true
     end if
     if key = "OK"
-        if m.credSubmitBtn.hasFocus()
+        if m.credSubmitBtn <> invalid and m.credSubmitBtn.hasFocus()
             submitCred()
             return true
         end if
-        if m.credCancelBtn.hasFocus()
-            closeCred()
-            refocusCredContext()
+        return false
+    end if
+    if key = "down"
+        ' the keyboard's own down stops at its last row;
+        ' the OK circle sits below it (PasswordEntry's
+        ' column order), so down from the keyboard lands
+        ' on the circle.
+        if m.credKeyboard.hasFocus() and m.credSubmitBtn <> invalid
+            m.credSubmitBtn.setFocus(true)
+            return true
+        end if
+        return false
+    end if
+    if key = "up"
+        if m.credSubmitBtn <> invalid and m.credSubmitBtn.hasFocus()
+            m.credKeyboard.setFocus(true)
             return true
         end if
         return false
@@ -3260,12 +3586,85 @@ end function
 ' first) returns focus to the sidebar, Exit App ends the
 ' channel (main.brs observes exitApp), and Back dismisses
 ' to Stay, as the dialog's onDismissRequest = onStay.
+' TvCinemaExitConfirmDialog (PlayerShell.kt): Back on the
+' TV sidebar asks "Exit SoulSync?" before the app closes —
+' Stay (focused first) returns focus to the sidebar, Exit
+' App ends the channel (main.brs observes exitApp), and
+' Back dismisses to Stay, as the dialog's
+' onDismissRequest = onStay. The dialog is built in code
+' with REAL focus on its two pill buttons (the gate /
+' profile-sheet pattern), not a painted index.
+sub buildExitConfirm()
+    ' Built once, lazily (m.theme exists by the first
+    ' show): the panel is Android's two-stop vertical
+    ' gradient (#FA141828 over #FA0B0E18), baked at the
+    ' panel's exact frame by make_assets.py (exit_panel
+    ' .png — a two-color ramp cannot be tinted in-scene),
+    ' with the 1 dp white@0.16 border as a ring over it.
+    panel = CreateObject("roSGNode", "Poster")
+    panel.uri = "pkg:/images/ui/exit_panel.png"
+    panel.width = 840
+    panel.height = 480
+    panel.loadWidth = 840
+    panel.loadHeight = 480
+    panel.loadDisplayMode = "scaleToFit"
+    m.exitBody.appendChild(panel)
+    ring = uiRing(0, 0, 840, 480, 48, 2, "0xFFFFFF29")
+    m.exitBody.appendChild(ring)
+    brand = CreateObject("roSGNode", "Poster")
+    brand.uri = "pkg:/images/logo_mark.png"
+    brand.translation = [374, 52]
+    brand.width = 92
+    brand.height = 92
+    brand.loadWidth = 184
+    brand.loadHeight = 184
+    brand.loadDisplayMode = "scaleToFit"
+    m.exitBody.appendChild(brand)
+    ttl = uiLabel("Exit SoulSync?", 56, 168, 728, 56, 22, "extrabold", "0xFFFFFFFF", "center")
+    m.exitBody.appendChild(ttl)
+    sub2 = uiLabel("Are you sure you want to close the app?", 56, 248, 728, 34, 13.5, "regular", "0xFFFFFFAD", "center")
+    m.exitBody.appendChild(sub2)
+    m.exitStayBtn = buildExitButton(56, 318, "Stay")
+    m.exitStayBg = m.exitStayBtn.getChild(0)
+    m.exitStayRing = m.exitStayBtn.getChild(1)
+    m.exitStayLabel = m.exitStayBtn.getChild(2)
+    m.exitStayBtn.observeField("focusedChild", "onExitFocus")
+    m.exitBody.appendChild(m.exitStayBtn)
+    m.exitExitBtn = buildExitButton(432, 318, "Exit App")
+    m.exitExitBg = m.exitExitBtn.getChild(0)
+    m.exitExitRing = m.exitExitBtn.getChild(1)
+    m.exitExitLabel = m.exitExitBtn.getChild(2)
+    m.exitExitBtn.observeField("focusedChild", "onExitFocus")
+    m.exitBody.appendChild(m.exitExitBtn)
+    m.exitBuilt = true
+end sub
+
+' One of the dialog's weight-1 pill buttons (CircleShape):
+' a focusable group holding fill, border ring and label,
+' 352 wide, ~88 tall (12 dp vertical padding around the
+' 14 sp line).
+function buildExitButton(x as integer, y as integer, text as string) as object
+    btn = CreateObject("roSGNode", "Group")
+    btn.translation = [x, y]
+    btn.focusable = true
+    bg = uiRound(0, 0, 352, 88, 44, "0xFFFFFF24")
+    btn.appendChild(bg)
+    ring = uiRing(0, 0, 352, 88, 44, 2, "0xFFFFFF47")
+    btn.appendChild(ring)
+    lbl = uiLabel(text, 0, 22, 352, 44, 14, "extrabold", "0xFFFFFFFF", "center")
+    btn.appendChild(lbl)
+    return btn
+end function
+
 sub showExitConfirm()
     m.exitOpen = true
     m.exitChoice = "stay"
+    if not m.exitBuilt then buildExitConfirm()
     styleExitButtons()
     m.exitGroup.visible = true
-    m.exitGroup.setFocus(true)
+    ' REAL focus on Stay (Android: Stay's requester wins
+    ' the dialog's initial focus).
+    m.exitStayBtn.setFocus(true)
 end sub
 
 sub hideExitConfirm()
@@ -3273,33 +3672,61 @@ sub hideExitConfirm()
     m.exitGroup.visible = false
 end sub
 
+sub onExitFocus()
+    ' Focus moved between the buttons: keep the tracked
+    ' choice in step with the node that actually holds it
+    ' (the gate's OK rule).
+    if m.exitExitBtn <> invalid and m.exitExitBtn.hasFocus()
+        m.exitChoice = "exit"
+    else if m.exitStayBtn <> invalid and m.exitStayBtn.hasFocus()
+        m.exitChoice = "stay"
+    end if
+    styleExitButtons()
+end sub
+
 sub styleExitButtons()
-    ' TvCinemaExitConfirmDialog's colors: the focused Stay
-    ' label is SoulSyncColors.Ink (the canvas' ink), the
-    ' Exit button is the Danger token at 0x28 alpha until
-    ' focused fills it; the rest is the dialog's fixed
-    ' white / panel literals, as on Android.
+    ' TvCinemaExitConfirmDialog's colors: Stay rests at
+    ' white@0.14 with a white@0.28 border and fills white
+    ' (ink label) when focused; Exit App rests at Danger
+    ' 0x28 with a Danger 0x66 border and fills Danger
+    ' (border #FCA5A5) when focused.
+    if m.exitStayBg = invalid then return
     if m.exitChoice = "stay"
         m.exitStayBg.color = "0xFFFFFFFF"
+        m.exitStayRing.color = "0xFFFFFFFF"
         m.exitStayLabel.color = m.theme.ink
         m.exitExitBg.color = thAlpha(m.theme.danger, "28")
+        m.exitExitRing.color = thAlpha(m.theme.danger, "66")
         m.exitExitLabel.color = "0xFFFFFFFF"
     else
         m.exitStayBg.color = "0xFFFFFF24"
+        m.exitStayRing.color = "0xFFFFFF47"
         m.exitStayLabel.color = "0xFFFFFFFF"
         m.exitExitBg.color = m.theme.danger
+        m.exitExitRing.color = "0xFCA5A5FF"
         m.exitExitLabel.color = "0xFFFFFFFF"
     end if
 end sub
 
 function onExitKey(key as string) as boolean
     if key = "left" or key = "right"
-        if m.exitChoice = "stay" then m.exitChoice = "exit" else m.exitChoice = "stay"
+        if m.exitChoice = "stay"
+            m.exitChoice = "exit"
+            if m.exitExitBtn <> invalid then m.exitExitBtn.setFocus(true)
+        else
+            m.exitChoice = "stay"
+            if m.exitStayBtn <> invalid then m.exitStayBtn.setFocus(true)
+        end if
         styleExitButtons()
         return true
     end if
     if key = "OK"
-        if m.exitChoice = "exit"
+        ' the node holding focus decides (the gate's OK
+        ' rule); the tracked choice is the fallback.
+        choice = m.exitChoice
+        if m.exitExitBtn <> invalid and m.exitExitBtn.hasFocus() then choice = "exit"
+        if m.exitStayBtn <> invalid and m.exitStayBtn.hasFocus() then choice = "stay"
+        if choice = "exit"
             hideExitConfirm()
             m.top.exitApp = true
         else
@@ -3383,7 +3810,7 @@ end sub
 ' 300 px sidebar zone until their own pass
 sub msPlaceScreen(node as object)
     if node = invalid then return
-    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true }
+    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true, PersonScreen: true, UnownedScreen: true, CollectionScreen: true, VideoPlaylistsScreen: true, ShareScreen: true, SearchScreen: true, PartyStartScreen: true, PartyRoomScreen: true, MusicScreen: true, MusicDetailScreen: true, DownloadsScreen: true, SettingsScreen: true }
     if full.DoesExist(node.subtype())
         node.translation = [0, 0]
     else
