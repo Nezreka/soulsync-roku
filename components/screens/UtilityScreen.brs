@@ -103,6 +103,7 @@ sub init()
     m.pollTimer.repeat = true
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
+    ensureGuideState()
     resetUtilityState()
     updateClock()
     m.clockTimer.control = "start"
@@ -191,35 +192,102 @@ function fmtClockSec(sec as longinteger) as string
     return iplIntStr(h12) + ":" + ms + " " + ap
 end function
 
-sub resetUtilityState()
-    if m.taskNodes <> invalid
-        for each t in m.taskNodes
-            if t <> invalid
-                t.control = "STOP"
-                m.top.removeChild(t)
-            end if
-        end for
-        m.taskNodes = []
-    end if
-    ' UtilityBuildTask state (see buildGuideChannels): a
-    ' build in flight belongs to the old page/profile —
-    ' stop it, or its completion would draw stale data
-    ' over the reset.
-    if m.buildTask <> invalid
-        m.buildTask.control = "STOP"
-        m.top.removeChild(m.buildTask)
-    end if
-    m.buildTask = invalid
+' ------------------------------------------------------------ guide cache state
+' The guide's built lineup is a cache, not page state
+' (GuidePreload / GuideWarmCache, GuideScreen.kt): it
+' belongs to the profile + server, survives visits and
+' mode switches, and dies only with this component (a
+' profile switch destroys the component in the shell's
+' refreshShell — the port's forgetGuideForProfileSwitch)
+' or when the server address changes under it
+' (teardownGuide, from startUtility).
+
+sub ensureGuideState()
+    if m.guideChannels = invalid then m.guideChannels = []
+    if m.guideStaged = invalid then m.guideStaged = []
+    if m.guideCacheBase = invalid then m.guideCacheBase = ""
+    if m.guideSourcesAtSec = invalid then m.guideSourcesAtSec = 0&
+    if m.guideBuiltAtSec = invalid then m.guideBuiltAtSec = 0&
+    if m.guideLoadCycle = invalid then m.guideLoadCycle = false
+    if m.warmCycle = invalid then m.warmCycle = false
+    if m.guideQuickDone = invalid then m.guideQuickDone = false
+    if m.guideNeedsSecondBuild = invalid then m.guideNeedsSecondBuild = false
+    if m.guideCycleBuilt = invalid then m.guideCycleBuilt = false
+    if m.guideBuildWasFull = invalid then m.guideBuildWasFull = false
+    if m.guideExpectedTotal = invalid then m.guideExpectedTotal = 0
+    if m.guideAppendDirect = invalid then m.guideAppendDirect = true
+    if m.guideDeltaSeq = invalid then m.guideDeltaSeq = 0
+    if m.guideDeltaTainted = invalid then m.guideDeltaTainted = false
+    if m.guideDeltaRecovered = invalid then m.guideDeltaRecovered = false
+    if m.tuneSeq = invalid then m.tuneSeq = 0
+    if m.guideBuildDirty = invalid then m.guideBuildDirty = false
+    if m.guideWinStart = invalid then m.guideWinStart = 0&
+    if m.guideWinEnd = invalid then m.guideWinEnd = 0&
+end sub
+
+sub teardownGuide()
+    ' the full guide clear: the build task, the store,
+    ' the lineup and every cache stamp. Only for a new
+    ' server address or a dead pairing — a profile switch
+    ' never reaches here (the component itself is gone).
     if m.guideTask <> invalid
         m.guideTask.control = "STOP"
         m.top.removeChild(m.guideTask)
     end if
     m.guideTask = invalid
-    m.tuneSeq = 0
+    m.buildTask = invalid
+    m.g = invalid
+    m.guideChannels = []
+    m.guideStaged = []
+    m.guideCacheBase = ""
+    m.guideSourcesAtSec = 0&
+    m.guideBuiltAtSec = 0&
+    m.guideLoadCycle = false
+    m.warmCycle = false
+    m.guideQuickDone = false
+    m.guideNeedsSecondBuild = false
+    m.guideCycleBuilt = false
     m.guideBuildDirty = false
     m.pendingGuideCatalogData = invalid
     m.guideWinStart = 0&
     m.guideWinEnd = 0&
+    m.guideExpectedTotal = 0
+    m.guideDeltaSeq = 0
+    m.guideDeltaTainted = false
+end sub
+
+sub resetUtilityState()
+    ensureGuideState()
+    ' A guide load cycle in flight survives this reset
+    ' only when the guide itself is being (re)opened —
+    ' startUtility then adopts it and restamps its tasks.
+    ' Any other mode cancels the cycle (its fetches stop
+    ' with the sweep below); the built cache and a build
+    ' already scheduling on the task are untouched either
+    ' way — their landings write the cache, and rendering
+    ' is gated on the mode.
+    adoptGuide = m.guideLoadCycle and m.top.mode = "guide"
+    if m.guideLoadCycle and not adoptGuide
+        m.guideLoadCycle = false
+        m.warmCycle = false
+        m.guideQuickDone = false
+        m.guideNeedsSecondBuild = false
+        m.guideCycleBuilt = false
+    end if
+    keptTasks = []
+    if m.taskNodes <> invalid
+        for each t in m.taskNodes
+            if t <> invalid
+                if adoptGuide and utGuideIsLoadTag(t.tag)
+                    keptTasks.Push(t)
+                else
+                    t.control = "STOP"
+                    m.top.removeChild(t)
+                end if
+            end if
+        end for
+    end if
+    m.taskNodes = keptTasks
     if m.pollTimer <> invalid then m.pollTimer.control = "stop"
     m.mode = "guide"
     m.loaded = false
@@ -228,16 +296,25 @@ sub resetUtilityState()
     m.baseUrl = ""
     m.attempt = 0
     m.tagEpoch = {}
-    m.pending = {}
+    ' an adopted guide cycle keeps its in-flight tags —
+    ' their settles still have to land for the cycle to
+    ' complete (startUtility restamps their tasks)
+    keptPending = {}
+    if adoptGuide and m.pending <> invalid
+        for each k in m.pending
+            if utGuideIsLoadTag(k) then keptPending[k] = true
+        end for
+    end if
+    m.pending = keptPending
     m.lines = []
     m.lineIdx = 0
     m.stopIdx = 0
     m.scrollY = 0
     m.modal = invalid
     if m.modalGroup <> invalid then m.modalGroup.visible = false
-    ' guide state
-    m.g = invalid
-    m.guideChannels = []
+    ' guide view state (the store and the built lineup
+    ' are the cache above — they survive): filter, browse
+    ' offset and the grid's focus/scroll model start over
     m.guideFilter = "all"
     m.guideOffsetHours = 0
     m.guideRaw = []
@@ -320,6 +397,7 @@ sub startUtility()
     m.visitBase = m.visitGen * 1000000
     record = vaultLoad()
     if record = invalid
+        teardownGuide()
         m.top.deviceRevoked = true
         return
     end if
@@ -327,6 +405,10 @@ sub startUtility()
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
+    ' the warm guide belongs to one server: a different
+    ' address under this component (a re-pair that kept
+    ' it alive) drops the cache before anything paints
+    if m.guideCacheBase <> "" and m.guideCacheBase <> m.baseUrl then teardownGuide()
     m.mode = m.top.mode
     titles = { guide: "Guide", calendar: "Calendar", watchlist: "Watchlist", watching: "Watching Now", notifications: "Notifications", ratings: "Your Ratings" }
     ttl = "Guide"
@@ -337,18 +419,126 @@ sub startUtility()
     m.loadingGroup.visible = true
     m.rowsClip.visible = false
     applyTheme()
-    startLoads()
+    adopted = false
+    if m.mode = "guide" then adopted = guideAdoptCache()
+    if not adopted then startLoads()
     if m.mode = "guide"
         ' the guide shows its own loading state on its
         ' own surface, not the shared skeleton
         m.loadingGroup.visible = false
         gdSetChrome(true)
-        gdShowLoad(true)
+        gdShowLoad(not m.loaded)
     end if
+end sub
+
+' Opening the guide over the warm cache: a fresh build
+' paints as-is with no fetch at all; a warm (or earlier)
+' load/build still in flight is adopted — its settles
+' and build landings drive this visit from here — rather
+' than duplicated. Returns true when startLoads is
+' skipped.
+function guideAdoptCache() as boolean
+    if utGuideCacheFresh(m.guideSourcesAtSec, m.guideBuiltAtSec, m.guideChannels.Count(), m.guideCacheBase, m.baseUrl, nowSec())
+        m.loaded = true
+        m.loading = false
+        m.loadingGroup.visible = false
+        m.rowsClip.visible = true
+        gdSetChrome(true)
+        gdShowLoad(false)
+        rebuildLines()
+        ' the built window may have rolled while the
+        ' guide was closed: rebuild in place from the
+        ' task's kept catalog (the showing lineup stays
+        ' up until the new one lands)
+        if m.guideOffsetHours = 0 and m.guideWinEnd > 0& and nowSec() >= m.guideWinEnd then buildGuideChannels()
+        return true
+    end if
+    if m.guideLoadCycle or m.buildTask <> invalid
+        ' it's an open cycle now, not a background warm
+        m.warmCycle = false
+        guideRestampTasks()
+        if m.guideLoadCycle and m.guideQuickDone and not m.guideCycleBuilt
+            ' the quick wave already answered during the
+            ' warm: paint build #1 from the store now and
+            ' let the slow wave follow as build #2
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            m.guideNeedsSecondBuild = utGuideWaveOutstanding(m.pending, 2)
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+            rebuildLines()
+        else if not m.guideLoadCycle
+            ' the fetches are done and a build is
+            ' scheduling (the warm's): show the guide
+            ' surface and let the build's landing render
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            rebuildLines()
+        end if
+        return true
+    end if
+    return false
+end function
+
+' The adopted cycle's fetch tasks were stamped with the
+' previous visit's epoch base, which outcome handling
+' would drop as stale: restamp them (and their tag
+' epochs) into this visit's range.
+sub guideRestampTasks()
+    if m.taskNodes = invalid then return
+    for each t in m.taskNodes
+        if t <> invalid and utGuideIsLoadTag(t.tag)
+            m.attempt = m.attempt + 1
+            stamp = m.visitBase + m.attempt
+            if m.tagEpoch = invalid then m.tagEpoch = {}
+            m.tagEpoch[t.tag] = stamp
+            t.epoch = stamp
+        end if
+    end for
+end sub
+
+' GuidePreload.warm, called by the shell the first time
+' Home is hidden (see MainScene.kickGuideWarm for the
+' trigger and its DIVERGENCE note): run one full load +
+' build in the background so opening the guide paints
+' at once. A fresh cache, a cycle or build already in
+' flight, or a visit on screen leaves it alone. Unlike
+' an open visit, the warm builds ONCE, from the whole
+' sources (Android's warm does the same — the quick/
+' slow split is the screen's paint-while-fetching path,
+' and nobody is watching this one).
+sub warmGuide()
+    ensureGuideState()
+    if m.warmCycle or m.guideLoadCycle or m.buildTask <> invalid then return
+    if m.loaded then return
+    record = vaultLoad()
+    if record = invalid then return
+    base = record.last_working_base_url
+    while right(base, 1) = "/"
+        base = left(base, len(base) - 1)
+    end while
+    if m.guideCacheBase <> "" and m.guideCacheBase <> base then teardownGuide()
+    if utGuideCacheFresh(m.guideSourcesAtSec, m.guideBuiltAtSec, m.guideChannels.Count(), m.guideCacheBase, base, nowSec()) then return
+    m.baseUrl = base
+    m.mode = "guide"
+    m.warmCycle = true
+    startLoads()
 end sub
 
 sub startLoads()
     if m.mode = "guide"
+        ' one load cycle (an open visit or the warm):
+        ' guideCycleSettle drives the quick/slow waves
+        ' off the tags' settles
+        m.guideLoadCycle = true
+        m.guideQuickDone = false
+        m.guideNeedsSecondBuild = false
+        m.guideCycleBuilt = false
+        m.guideCacheBase = m.baseUrl
         fireApi("gcat", "get", "/api/player/video-catalog?guide=1", "")
         fireApi("gprem", "get", "/api/player/guide/premieres", "")
         fireApi("gsaved", "get", "/api/player/guide/channels", "")
@@ -444,10 +634,51 @@ end sub
 
 sub settle(tag as string)
     if m.pending <> invalid and m.pending.DoesExist(tag) then m.pending.Delete(tag)
+    if m.mode = "guide" and m.guideLoadCycle
+        guideCycleSettle(tag)
+        if m.loaded then rebuildLines()
+        return
+    end if
     if not m.loaded and m.pending <> invalid and m.pending.Count() = 0
         finishLoad()
     else if m.loaded
         rebuildLines()
+    end if
+end sub
+
+' One load cycle's wave bookkeeping (GuidePreload.fetch's
+' onQuick split): the quick wave's last settle paints
+' build #1 from what's in the store; the slow wave's
+' last settle stamps the sources whole and lands build
+' #2 over it. In a warm cycle nothing paints — the
+' whole cycle lands as ONE build at the end, the way
+' Android's warm builds.
+sub guideCycleSettle(tag as string)
+    if utGuideIsLoadTag(tag) and not m.guideQuickDone and utGuideWaveSettled(m.pending, 1)
+        m.guideQuickDone = true
+        if not m.warmCycle and not m.loaded
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            m.guideNeedsSecondBuild = utGuideWaveOutstanding(m.pending, 2)
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+            rebuildLines()
+        end if
+    end if
+    if m.pending = invalid or m.pending.Count() = 0
+        m.guideLoadCycle = false
+        m.guideSourcesAtSec = nowSec()
+        if m.warmCycle
+            m.warmCycle = false
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+        else if m.guideNeedsSecondBuild
+            m.guideNeedsSecondBuild = false
+            m.guideCycleBuilt = true
+            buildGuideChannels()
+        end if
     end if
 end sub
 
@@ -971,7 +1202,7 @@ function guideStore() as object
             favorites: [], premieres: [], commercials: invalid,
             liveChannels: [], livePrograms: {},
             clock: { has: false, offsetMin: invalid },
-            plQueue: []
+            plOrder: [], plDetailsById: {}
         }
     end if
     return m.g
@@ -1017,7 +1248,12 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
             ' playlists with more than 2 tracks, the
             ' first 8; a candidate whose id isn't an
             ' Int is dropped at the detail fetch, its
-            ' slot already spent.
+            ' slot already spent. The details are asked
+            ' ALL AT ONCE (GuidePreload's awaitAll) — the
+            ' old chain walked them one round trip at a
+            ' time, eight deep, inside the load. Results
+            ' park by id; startGuideBuild assembles them
+            ' in candidate order, as awaitAll preserves.
             pls = muParsePlaylists(data)
             cands = []
             for each p in pls.all
@@ -1029,20 +1265,16 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
                 pid = utPrimInt(cands[i].idStr)
                 if pid <> invalid then queue.Push(iplIntStr(pid))
             end for
-            g.plQueue = queue
-            if queue.Count() > 0
-                fireApi("gpldetail", "get", "/api/player/playlists/" + queue[0], "")
-            end if
+            g.plOrder = queue
+            g.plDetailsById = {}
+            for each qid in queue
+                fireApi("gpldetail" + qid, "get", "/api/player/playlists/" + qid, "")
+            end for
         end if
-    else if tag = "gpldetail"
+    else if left(tag, 9) = "gpldetail"
         if ok
             det = muParsePlaylistDetail(data)
-            if det <> invalid then g.playlistDetails.Push(det)
-        end if
-        if g.plQueue.Count() > 0 then g.plQueue.Shift()
-        if g.plQueue.Count() > 0
-            fireApi("gpldetail", "get", "/api/player/playlists/" + g.plQueue[0], "")
-            return
+            if det <> invalid then g.plDetailsById[mid(tag, 10)] = det
         end if
     else if tag = "glive"
         if ok then g.liveChannels = utParseLiveChannels(data)
@@ -1264,6 +1496,16 @@ sub startGuideBuild()
         m.guideChannels = []
         return
     end if
+    ' the playlist details landed in parallel, in any
+    ' order: the build reads them in candidate order
+    ' (GuidePreload's awaitAll order)
+    if g.plOrder.Count() > 0
+        ordered = []
+        for each qid in g.plOrder
+            if g.plDetailsById.DoesExist(qid) then ordered.Push(g.plDetailsById[qid])
+        end for
+        g.playlistDetails = ordered
+    end if
     task = m.guideTask
     if task = invalid
         task = CreateObject("roSGNode", "UtilityBuildTask")
@@ -1275,10 +1517,21 @@ sub startGuideBuild()
         end if
         m.top.appendChild(task)
         task.observeField("done", "onGuideBuildDone")
-        task.observeField("partialDone", "onGuidePartial")
+        task.observeField("guideDelta", "onGuideDelta")
         task.observeField("tuneResult", "onGuideTuneResult")
         task.mode = "guide"
     end if
+    ' this build's publish bookkeeping: deltas append to
+    ' the showing lineup only when there is none (a first
+    ' build fills in live); over a showing lineup they
+    ' stage, and done swaps them in whole — the window-
+    ' shift rule (focus never jumps mid-browse).
+    m.guideAppendDirect = m.guideChannels.Count() = 0
+    m.guideStaged = []
+    m.guideDeltaSeq = 0
+    m.guideDeltaTainted = false
+    m.guideExpectedTotal = 0
+    m.guideBuildWasFull = not utGuideWaveOutstanding(m.pending, 2)
     task.base = m.baseUrl
     ' the raw catalog crosses only when it changed; the task
     ' keeps the decoded one between builds
@@ -1307,25 +1560,46 @@ sub startGuideBuild()
     end if
 end sub
 
-' The first screenful of channels, while the rest schedule: shown
-' only on the first build (a window shift keeps the full lineup it
-' has until its rebuild lands, so focus never jumps).
-sub onGuidePartial(event as object)
+' One publish chunk from the build task, while the rest
+' schedule: the channels in it cross once and append in
+' display order — directly to the showing lineup on a
+' first build (it fills in live under the user's focus,
+' which restores by key), or to the staging list over a
+' showing lineup (done swaps it in whole). The delta's
+' sequence guards the field-read race: an event handled
+' after a later set would re-read the newest chunk, so
+' a duplicate is skipped and a gap taints the build —
+' done then rebuilds clean rather than show a lineup
+' with a hole in it.
+sub onGuideDelta(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
     if task = invalid or not rkSameNode(task, m.buildTask) then return
-    if m.revoked or m.guideChannels.Count() > 0 then return
+    if m.revoked then return
+    applyGuideDelta(task)
+    if m.loaded then rebuildLines()
+end sub
+
+sub applyGuideDelta(task as object)
+    d = task.guideDelta
+    if d = invalid or not d.DoesExist("seq") then return
+    ' the task field holds its own copy: drop it either way
+    task.guideDelta = {}
+    if d.seq <= m.guideDeltaSeq then return
+    if d.seq > m.guideDeltaSeq + 1 then m.guideDeltaTainted = true
+    m.guideDeltaSeq = d.seq
     g = guideStore()
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
-    m.guideChannels = task.guideChannels
-    ' the long-lived task's field would keep its own copy forever
-    task.guideChannels = []
+    if task.guideTotal > 0 then m.guideExpectedTotal = task.guideTotal
+    target = m.guideStaged
+    if m.guideAppendDirect then target = m.guideChannels
+    for each c in d.channels
+        target.Push(c)
+    end for
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
-    m.gdPick = invalid
-    if m.loaded then rebuildLines()
 end sub
 
 sub onGuideBuildDone(event as object)
@@ -1341,19 +1615,44 @@ sub onGuideBuildDone(event as object)
     end if
     m.buildTask = invalid
     if m.revoked then return
+    ' a delta set in the same breath as done may not
+    ' have had its event handled yet: drain it first
+    if task.guideDelta <> invalid and task.guideDelta.DoesExist("seq") then applyGuideDelta(task)
     g = guideStore()
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
-    m.guideChannels = []
-    m.guideChannels = task.guideChannels
-    task.guideChannels = []
+    if task.guideTotal > 0 then m.guideExpectedTotal = task.guideTotal
+    if m.guideDeltaTainted and not m.guideDeltaRecovered
+        ' a chunk never arrived (or arrived twice): this
+        ' build's lineup has a hole — discard it and
+        ' build once more, clean. Once only: a second
+        ' taint is accepted rather than looped on.
+        print "[guide] delta gap: rebuilding the lineup clean"
+        m.guideDeltaRecovered = true
+        m.guideStaged = []
+        if m.guideAppendDirect
+            m.guideChannels = []
+            m.gdPick = invalid
+        end if
+        m.guideWinStart = task.guideWinStart
+        m.guideWinEnd = task.guideWinEnd
+        buildGuideChannels()
+        if m.loaded then rebuildLines()
+        return
+    end if
+    m.guideDeltaRecovered = false
+    if m.guideStaged.Count() > 0
+        m.guideChannels = m.guideStaged
+        m.guideStaged = []
+        ' a fresh lineup replaces the channel objects: a
+        ' pick into the old ones is dropped (focus
+        ' restores by key where the cell still exists)
+        m.gdPick = invalid
+    end if
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
-    ' a fresh lineup replaces the channel objects: a
-    ' pick into the old ones is dropped (focus restores
-    ' by key where the cell still exists)
-    m.gdPick = invalid
+    if m.guideBuildWasFull then m.guideBuiltAtSec = nowSec()
     if m.loaded then rebuildLines()
     if m.guideBuildDirty then buildGuideChannels()
 end sub
@@ -1393,6 +1692,10 @@ sub buildGuideChannelsInline()
     m.guideChannels = all
     m.guideWinStart = winStart
     m.guideWinEnd = winEnd
+    m.guideExpectedTotal = all.Count()
+    ' the inline build is a whole-sources build, like a
+    ' task build that was full at start
+    m.guideBuiltAtSec = nowSec()
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(dayStartMs, offMin)) + " · " + fmtClockSec(winStart) + " - " + fmtClockSec(winEnd)
     m.gdPick = invalid
     if m.loaded then rebuildLines()
@@ -2150,9 +2453,19 @@ sub gdBuildHead(result as object)
     th = m.theme
     ttl = uiLabel("Guide", 32, 16, 700, 58, 24, "extrabold", th.text_primary, "left")
     m.gdHeadGroup.appendChild(ttl)
-    settled = m.guideChannels.Count() > 0 or m.buildTask = invalid
-    countText = "Tuning in…"
-    if settled then countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
+    ' the count never presents a partial lineup as the
+    ' total: while a build is in flight it reads against
+    ' the build's expected total and says it's tuning
+    countText = ""
+    if m.buildTask <> invalid
+        if m.guideExpectedTotal > 0
+            countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideExpectedTotal) + " channels · tuning…"
+        else
+            countText = "Tuning in…"
+        end if
+    else
+        countText = iplIntStr(result.shownCount) + " of " + iplIntStr(m.guideChannels.Count()) + " channels"
+    end if
     cnt = uiLabel(countText, 32, 78, 900, 30, 11, "medium", th.text_secondary, "left")
     m.gdHeadGroup.appendChild(cnt)
     ' the right cluster is laid out from the right
@@ -3205,7 +3518,26 @@ sub onWatchlistResult(tag as string, outcome as string, data as dynamic)
 end sub
 
 sub startWatchlistBuild(data as dynamic)
-    if m.buildTask <> invalid
+    ' The shared slot's occupant is only stopped when
+    ' this build owns it: the guide's long-lived task
+    ' also sits in the slot (startGuideBuild), and
+    ' stopping it here would kill a guide build
+    ' mid-flight — m.guideTask would dangle at the dead
+    ' node (every later startGuideBuild re-drives it and
+    ' the guide never builds again) over a partial
+    ' lineup. When the guide task holds the slot, this
+    ' build runs on its own node (m.wlBuildTask) and the
+    ' slot is left alone.
+    slotIsGuide = false
+    if m.buildTask <> invalid and m.guideTask <> invalid and rkSameNode(m.buildTask, m.guideTask) then slotIsGuide = true
+    if m.wlBuildTask <> invalid
+        ' a predecessor watchlist build of our own:
+        ' never leave it running untracked
+        m.wlBuildTask.control = "STOP"
+        m.top.removeChild(m.wlBuildTask)
+        m.wlBuildTask = invalid
+    end if
+    if m.buildTask <> invalid and not slotIsGuide
         ' Guard the shared slot like buildGuideChannels
         ' does: never leave a predecessor running untracked.
         m.buildTask.control = "STOP"
@@ -3224,22 +3556,31 @@ sub startWatchlistBuild(data as dynamic)
     task.observeField("done", "onWatchlistBuildDone")
     task.mode = "watchlist"
     task.catalogData = data
-    m.buildTask = task
+    if slotIsGuide
+        m.wlBuildTask = task
+    else
+        m.buildTask = task
+    end if
     task.control = "RUN"
 end sub
 
 sub onWatchlistBuildDone(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
-    if task = invalid then task = m.buildTask
+    ' the current watchlist build: its own node when the
+    ' guide task holds the shared slot, the slot otherwise
+    expected = m.buildTask
+    if m.wlBuildTask <> invalid then expected = m.wlBuildTask
+    if task = invalid then task = expected
     if task = invalid then return
-    if not rkSameNode(task, m.buildTask)
+    if expected = invalid or not rkSameNode(task, expected)
         ' A superseded build (a reset stopped tracking
         ' it): drop it without applying anything.
         m.top.removeChild(task)
         return
     end if
-    m.buildTask = invalid
+    if m.wlBuildTask <> invalid and rkSameNode(task, m.wlBuildTask) then m.wlBuildTask = invalid
+    if m.buildTask <> invalid and rkSameNode(task, m.buildTask) then m.buildTask = invalid
     m.top.removeChild(task)
     ' Settle before the revocation bail: the tag must drain
     ' from m.pending either way, or finishLoad never fires

@@ -29,6 +29,9 @@
          milestone lands -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
     <function name="startUtility" />
+    <!-- build the guide in the background (the shell
+         calls this the first time Home is hidden) -->
+    <function name="warmGuide" />
   </interface>
   <children>
     <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />

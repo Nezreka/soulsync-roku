@@ -96,6 +96,7 @@ sub init()
     m.credCancelBtn.observeField("focusedChild", "onCredFocusChanged")
     m.homeScreen = invalid
     m.stubScreen = invalid
+    m.guideWarmKicked = false
     m.baseLibrary = invalid
     m.baseMusic = invalid
     m.baseUtility = invalid
@@ -197,6 +198,7 @@ end function
 ' default (Android's: green-accent defaults aside, the
 ' sidebar starts with "SoulSync", no order, no badges).
 sub resetShellState()
+    m.guideWarmKicked = false
     m.shellSettings = hmDefaultSettings()
     m.theme = thDefaultTheme()
     if m.background <> invalid then m.background.color = m.theme.bg
@@ -610,9 +612,42 @@ end sub
 ' (hidden), which is what makes Back land with focus
 ' restored.
 sub activateNode(node as object)
-    if m.activeNode <> invalid and not m.activeNode.isSameNode(node) then m.activeNode.visible = false
+    prev = m.activeNode
+    if prev <> invalid and not prev.isSameNode(node) then prev.visible = false
     if node <> invalid then node.visible = true
     m.activeNode = node
+    ' the guide's warm trigger hangs off Home's hide —
+    ' the one funnel every navigation away passes
+    if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then kickGuideWarm()
+end sub
+
+' GuidePreload.warm's trigger, ported: Android warms the
+' guide from the shell once Home has loaded, with Home on
+' screen. DIVERGENCE (forced, memory): the port's Home
+' keeps its decoded catalog resident on its own task
+' thread while visible, and a guide build peaks ~247 MB —
+' the two together were measured at the 276 MB channel
+' limit (EXIT_CHANNEL_MEM_LIMIT_FG, Dec 11 2026), and a
+' decoded catalog cannot cross task threads without a
+' deep copy, so the catalogs can never be shared the way
+' Android's HomeWarmCache/GuideWarmCache share one. The
+' warm therefore fires on the FIRST Home-hide instead —
+' the moment Home releases its catalog, which is exactly
+' the memory shape a guide open has today. Once per
+' shell (a profile switch resets the latch with the
+' shell state; the utility component it warms dies with
+' the switch, so the new profile warms its own).
+sub kickGuideWarm()
+    if m.guideWarmKicked then return
+    ' heading into the utility screen for another mode
+    ' doesn't count: that visit's own reset would cancel
+    ' the warm's fetches anyway — leave the latch for a
+    ' later hide
+    if m.baseUtility <> invalid and m.activeNode <> invalid and m.activeNode.isSameNode(m.baseUtility) and m.baseUtility.mode <> "guide" then return
+    m.guideWarmKicked = true
+    ensureUtilityBase()
+    if m.baseUtility = invalid then return
+    m.baseUtility.callFunc("warmGuide")
 end sub
 
 function activeScreenNode() as object
@@ -827,20 +862,28 @@ end sub
 ' six modes; startUtility reloads it for the mode asked
 ' for — Android routes the six destinations to their
 ' own screens, all served by this one component.
+' The one UtilityScreen instance, created on first use
+' (a sidebar destination or the guide warm kick). The
+' guide's warm cache lives inside it, so it is created
+' once per shell and reused.
+sub ensureUtilityBase()
+    if m.baseUtility <> invalid then return
+    utl = CreateObject("roSGNode", "UtilityScreen")
+    if utl = invalid then return
+    utl.visible = false
+    msPlaceScreen(utl)
+    m.contentRoot.appendChild(utl)
+    utl.observeField("deviceRevoked", "onScreenRevoked")
+    utl.observeField("navigateRequest", "onNavigateEvent")
+    utl.observeField("playRequest", "onPlayEvent")
+    m.baseUtility = utl
+end sub
+
 sub showUtilityBase(mode as string)
+    ensureUtilityBase()
     if m.baseUtility = invalid
-        utl = CreateObject("roSGNode", "UtilityScreen")
-        if utl = invalid
-            showHomeScreen()
-            return
-        end if
-        utl.visible = false
-        msPlaceScreen(utl)
-        m.contentRoot.appendChild(utl)
-        utl.observeField("deviceRevoked", "onScreenRevoked")
-        utl.observeField("navigateRequest", "onNavigateEvent")
-        utl.observeField("playRequest", "onPlayEvent")
-        m.baseUtility = utl
+        showHomeScreen()
+        return
     end if
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
