@@ -1106,6 +1106,96 @@ sub main()
     print "== video more panel =="
     tpTestVmPanel()
     tpTestMini()
+    print "== music more rows =="
+    tpTestMusicMore()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
+end sub
+
+' The music More rows' pure halves: the radio and
+' adventure parses + their playable shaping, the
+' message lines in Android's words, the quick-search
+' song shaping, the info type map, and the visualizer's
+' idle-synthesis frame math.
+sub tpTestMusicMore()
+    base = "http://server:8008"
+    ' --- top tracks (radio / adventure entries) ---
+    t = pbParseTopTrack({ id: 42, title: "Song", artist: "Artist", album: "Alb", album_id: 7, duration_ms: 123000, image_url: "/img/42.png" })
+    tpCheck("top track parses", t <> invalid and t.id = 42 and t.idStr = "42" and t.title = "Song" and t.albumId = 7 and t.durationMs = 123000&)
+    tpCheck("top track no id dropped", pbParseTopTrack({ title: "X" }) = invalid)
+    t2 = pbParseTopTrack({ id: "9", title: "S2", duration: "4500", artwork: "http://x/a.png" })
+    tpCheck("top track fallbacks", t2 <> invalid and t2.id = 9 and t2.durationMs = 4500& and t2.imageUrl = "http://x/a.png")
+    p = pbTopTrackPlayable(t, base)
+    tpCheck("top track playable", p.itemType = "track" and p.itemId = "42" and p.subtitle = "Artist" and p.artwork = "http://server:8008/img/42.png" and p.streamUrl = "http://server:8008/api/player/stream/track/42" and p.parentId = "7")
+    p2 = pbTopTrackPlayable(pbParseTopTrack({ id: 5, title: "NoArt", album_id: 3 }), base)
+    tpCheck("playable album art fallback", p2.artwork = "http://server:8008/api/library/v2/artwork/album/3?size=thumb" and p2.parentId = "3")
+    ' --- radio ---
+    radio = pbParseTrackRadio({ kind: "sonic", seed: { id: 1, title: "Seed Song" }, tracks: [{ id: 2, title: "A" }, { id: 3, title: "B" }, { title: "no id" }] })
+    tpCheck("radio parse", radio.kind = "sonic" and radio.seed.title = "Seed Song" and radio.tracks.Count() = 2)
+    tpCheck("radio default kind", pbParseTrackRadio({}).kind = "none" and pbParseTrackRadio(invalid).tracks.Count() = 0)
+    tpCheck("radio msg sonic", pbRadioMessage("sonic", "Seed Song") = "Sonic radio from “Seed Song”")
+    tpCheck("radio msg artist", pbRadioMessage("artist", "Seed Song") = "Artist radio from “Seed Song”")
+    tpCheck("radio msg none", pbRadioMessage("none", "Seed Song") = "No songs to make a radio from “Seed Song”")
+    tpCheck("radio msg blank seed", pbRadioMessage("sonic", "") = "Sonic radio from this song")
+    ' --- top track id / title chain (topTrackFrom) ---
+    tpCheck("top track track_id wins", pbParseTopTrack({ track_id: 7, id: 42, title: "X" }).id = 7)
+    tpCheck("top track track_id only", pbParseTopTrack({ track_id: 7, title: "X" }).id = 7)
+    tpCheck("top track bad track_id drops", pbParseTopTrack({ track_id: "abc", id: 42, title: "X" }) = invalid)
+    tpCheck("top track name fallback", pbParseTopTrack({ id: 3, name: "Named" }).title = "Named")
+    tpCheck("top track blank title drops", pbParseTopTrack({ id: 3, title: "" }) = invalid)
+    tpCheck("top track blank title no name fallback", pbParseTopTrack({ id: 3, title: "  ", name: "Named" }) = invalid)
+    tpCheck("top track no title drops", pbParseTopTrack({ id: 3 }) = invalid)
+    tpCheck("radio track_id tracks survive", pbParseTrackRadio({ tracks: [{ track_id: 5, title: "A" }] }).tracks.Count() = 1)
+    ' --- radio seed title chain (TrackRadioStarter.start) ---
+    tpCheck("seed title from seed", pbRadioSeedTitle({ title: "Seed" }, "Current") = "Seed")
+    tpCheck("seed title blank seed wins", pbRadioSeedTitle({ title: "" }, "Current") = "")
+    tpCheck("seed title no seed falls back", pbRadioSeedTitle(invalid, "Current") = "Current")
+    tpCheck("radio msg blank seed title", pbRadioMessage("sonic", pbRadioSeedTitle({ title: "" }, "Current")) = "Sonic radio from this song")
+    tpCheck("radio msg fallback title", pbRadioMessage("sonic", pbRadioSeedTitle(invalid, "Current")) = "Sonic radio from “Current”")
+    tpCheck("radio msg whitespace seed", pbRadioMessage("sonic", "   ") = "Sonic radio from this song")
+    ' --- adventure ---
+    adv = pbParseSonicAdventure({ kind: "path", reason: "", tracks: [{ id: 1, title: "From" }, { id: 2, title: "Mid" }, { id: 3, title: "To" }] })
+    tpCheck("adventure parse", adv.tracks.Count() = 3 and pbAdventurePlayable(adv))
+    tpCheck("adventure journey line", pbAdventureResultText(adv, "To") = "A journey of 3 songs to “To”")
+    tpCheck("adventure not analysed", pbAdventureResultText(pbParseSonicAdventure({ reason: "not_analysed", tracks: [] }), "To") = "The sound analysis hasn't reached one of these songs yet. Try another.")
+    tpCheck("adventure not playable", pbAdventureResultText(pbParseSonicAdventure({ reason: "not_playable", tracks: [] }), "To") = "That song isn't one this profile can play")
+    tpCheck("adventure no journey", pbAdventureResultText(pbParseSonicAdventure({ reason: "too_far", tracks: [] }), "To") = "No journey between these two yet")
+    tpCheck("adventure failed fetch", pbAdventureResultText(invalid, "To") = "Couldn't plan that journey" and not pbAdventurePlayable(invalid))
+    ' --- adventure search ---
+    songs = pbAdventureSearchSongs({ songs: [{ id: 10, title: "Hit", artist_name: "A", album_title: "B" }, { id: 11, title: "Skip me" }, { id: 12, title: "Bare" }] }, 11)
+    tpCheck("search songs filter the start", songs.Count() = 2 and songs[0].id = 10 and songs[1].id = 12)
+    tpCheck("search song sub joins", pbAdventureSongSub(songs[0]) = "A · B" and pbAdventureSongSub(songs[1]) = "")
+    tpCheck("search songs empty shapes", pbAdventureSearchSongs(invalid, 1).Count() = 0 and pbAdventureSearchSongs({}, 1).Count() = 0)
+    ' --- info type map ---
+    tpCheck("info server types", pbInfoServerType("track") = "track" and pbInfoServerType("song") = "track" and pbInfoServerType("podcast") = "podcast_episode" and pbInfoServerType("tv_episode") = "episode" and pbInfoServerType("home_video") = "home" and pbInfoServerType("show") = "" and pbInfoServerType(" Track ") = "track")
+    tpCheck("info watched gate", pbInfoCanWatch("audiobook") and pbInfoCanWatch("podcast_episode") and not pbInfoCanWatch("track"))
+    ' --- visualizer ---
+    themes = pbVizThemes()
+    tpCheck("viz themes subset in android order", themes.Count() = 3 and themes[0].id = "barscope" and themes[0].label = "Barscope" and themes[1].id = "tunnel" and themes[1].label = "Tunnel" and themes[2].id = "dotplane" and themes[2].label = "Dot Plane")
+    st = pbVizState()
+    tpCheck("viz state shape", st.bands.Count() = 64 and st.peaks.Count() = 56 and st.beat = 0.0)
+    st = pbVizFrame(st, 0.1, true)
+    inRange = true
+    for each b in st.bands
+        if b < 0.0 or b > 0.37 then inRange = false
+    end for
+    tpCheck("viz frame bands ease into the idle range", inRange and st.bands[2] > 0.0)
+    tpCheck("viz frame metrics", st.energy = 0.22 and st.bass = st.bands[2] and st.mid = st.bands[24] and st.treble = st.bands[50])
+    tpCheck("viz clock advances", st.timeSec > 0.09 and st.timeSec < 0.11)
+    st2 = pbVizFrame(pbVizState(), 5.0, true)
+    tpCheck("viz dt clamps", st2.timeSec > 0.09 and st2.timeSec < 0.11)
+    st3 = pbVizState()
+    st3.beat = 1.0
+    st3 = pbVizFrame(st3, 0.1, true)
+    tpCheck("viz beat decays", st3.beat > 0.7 and st3.beat < 0.8)
+    st4 = pbVizState()
+    for i = 0 to 30
+        st4 = pbVizFrame(st4, 0.1, true)
+    end for
+    peaksOk = true
+    for i = 0 to 55
+        if st4.peaks[i] < st4.bands[(i * 64) \ 56] - 0.001 then peaksOk = false
+        if st4.peaks[i] > 0.37 then peaksOk = false
+    end for
+    tpCheck("viz peaks ride at or above their bands", peaksOk)
 end sub

@@ -130,8 +130,27 @@
            bottom scrim, the title, the progress line, the
            "OK to go back" chip and the focus target -->
       <Group id="pipGroup" visible="false" />
+      <!-- the track report dialog (ReportIssueDialog): a dim
+           and a painted card -->
+      <Group id="repGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000B3" />
+        <Group id="repCard" />
+      </Group>
+      <!-- the text keyboard (the adventure sheet's search
+           field and the report dialog's note ride it; the
+           Detail page's keyboard, transplanted) -->
+      <Group id="kbGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000D9" />
+        <Label id="kbTitle" translation="[640,150]" width="640" height="48" horizAlign="center" />
+        <MiniKeyboard id="kb" translation="[640,230]" showTextEditBox="true" />
+        <Group id="kbDoneBtn" translation="[850,790]">
+          <Rectangle id="kbDoneBg" width="220" height="56" color="0xFFFFFFFF" />
+          <Label translation="[0,4]" width="220" height="48" horizAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
+        </Group>
+      </Group>
       <Timer id="tickTimer" repeat="true" duration="0.4" />
       <Timer id="hudTimer" repeat="false" duration="5" />
+      <Timer id="vizTimer" repeat="true" duration="0.1" />
     </Group>
   </children>
 

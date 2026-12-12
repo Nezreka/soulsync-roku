@@ -58,8 +58,9 @@
 ' sync (the transcode delay machinery), no minimize /
 ' PiP (Back closes with the close save), no cast, no
 ' downloads / offline copies, no rate prompts, no
-' lyrics / visualizer on the audio face (the Like
-' button, chips row and waveform ARE ported), no
+' lyrics on the audio face (the Like button, chips row
+' and waveform ARE ported; the visualizer ports in its
+' subset form — see the divergence on pbVizState), no
 ' live-guide channel surfing inside the player (Android's
 ' onSurfChannel steps +/-1 through the guide's channel
 ' list; the port's tune hand-off carries ONE channel's
@@ -95,11 +96,13 @@
 ' scrub previews, the actionable Up Next card and resume
 ' chip, the audio face's Like — but not the in-player
 ' party sync or UI, the social layer (reactions / heat /
-' Send), the in-player Info and Report sheets, the
-' rate-at-end stars, or subtitle search / AI subtitles
-' (their endpoints exist and follow the port's ApiTask
-' pattern, but the sheets themselves are a build of
-' their own). They are follow-ups, not silent drops.
+' Send), the video face's in-player Info and Report
+' sheets, the rate-at-end stars, or subtitle search /
+' AI subtitles (their endpoints exist and follow the
+' port's ApiTask pattern, but the sheets themselves are
+' a build of their own). They are follow-ups, not silent
+' drops. The audio face's Info and Report sheets DO
+' port, as the music More rows' sheets (this build).
 
 sub init()
     root = m.top.findNode("video")
@@ -142,6 +145,14 @@ sub init()
     m.pipGroup = m.top.findNode("pipGroup")
     m.tickTimer = m.top.findNode("tickTimer")
     m.hudTimer = m.top.findNode("hudTimer")
+    m.vizTimer = m.top.findNode("vizTimer")
+    m.repGroup = m.top.findNode("repGroup")
+    m.repCard = m.top.findNode("repCard")
+    m.kbGroup = m.top.findNode("kbGroup")
+    m.kb = m.top.findNode("kb")
+    m.kbTitle = m.top.findNode("kbTitle")
+    m.kbDoneBtn = m.top.findNode("kbDoneBtn")
+    m.kbDoneBg = m.top.findNode("kbDoneBg")
 
     m.theme = thDefaultTheme()
     m.baseUrl = ""
@@ -286,6 +297,32 @@ sub init()
     m.likedLoading = false
     m.likePendings = {}
 
+    ' the music More rows' state (the tvMusicMoreActions
+    ' delta: playlist picker, radio, sonic adventure,
+    ' visualizer, song info, report)
+    m.plist = invalid ' the picker { phase, playlists } while its panel is up
+    m.plistAdded = {} ' playlist ids added this picker session (the sheet's addedIds)
+    m.adv = invalid ' the adventure sheet { fromId, fromTitle, query, songs, busy, note, searchSeq, planSeq, pendingQuery, pendingAtMs }
+    m.infoPanel = invalid ' the info sheet { phase, info, errorText, watched } while its panel is up
+    m.report = invalid ' the report dialog's state while it is up (see openReport)
+    m.repItems = [] ' report dialog focus items { node, kind, cx, cy, parts }
+    m.repIdx = 0
+    m.repDoneAtMs = 0& ' the sent state's auto-dismiss deadline
+    m.kbOpen = false ' the text keyboard (adventure query / report note)
+    m.kbField = "" ' "advquery" or "reportnote"
+    m.lastHttpCode = 0 ' the last API answer's status (the info sheet's error text reads it)
+    m.lastResponseBody = ""
+    ' the visualizer (see pbVizState's divergence note):
+    ' off until the More row turns it on; the theme cycles
+    ' the portable subset; the frame state eases in the
+    ' viz timer, the nodes rebuild with the face's cover
+    m.showViz = false
+    m.vizThemeIdx = 0
+    m.vizState = pbVizState()
+    m.vizNodes = invalid ' { kind, bars, capsT, capsB, rings, dots } for the live theme
+    m.vizGroup = invalid ' the live surface group
+    m.vizPaintKey = "" ' theme|item the surface was last painted for (its fade runs once per key)
+
     ' start pipeline state
     m.pendingStart = invalid
     m.ask = invalid
@@ -309,6 +346,7 @@ sub init()
     m.audioSel = -1
     m.subSel = -1
     m.panelFromMore = false
+    m.panelReturnIdx = 0 ' the More row a sub-sheet returns focus to
     m.curAddressFromToken = false
     m.hud = false
     m.panel = "" ' "", "tracks", "more", "eq"
@@ -349,6 +387,9 @@ sub init()
     m.audioBase.observeField("focusedChild", "onAudioFaceFocus")
     m.tickTimer.observeField("fire", "onTick")
     m.hudTimer.observeField("fire", "onHudTimer")
+    m.vizTimer.observeField("fire", "onVizTick")
+    m.repCard.observeField("focusedChild", "onRepFocus")
+    m.kbDoneBtn.observeField("focusedChild", "onKbDoneFocus")
     ' the motion engine (animlogic.brs, docs/motion-study.md)
     anInit()
     m.anTimer.observeField("fire", "anTimerFired")
@@ -427,6 +468,7 @@ sub startPlayer()
     if req <> invalid then beginRequest(req)
     m.top.observeField("playRequest", "onPlayRequestField")
     m.tickTimer.control = "start"
+    updateVizTimer()
 end sub
 
 sub applySettings()
@@ -520,6 +562,7 @@ sub onPlayRequestField()
     if req = invalid then return
     if m.baseUrl = "" then return
     m.tickTimer.control = "start"
+    updateVizTimer()
     beginRequest(req)
 end sub
 
@@ -673,10 +716,25 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.chapGroup.visible = false
     m.vm = invalid
     m.vmGroup.visible = false
+    ' the music More rows' surfaces die with the item
+    ' too (a fresh item never inherits a report, a
+    ' keyboard, or another song's sheets)
+    m.report = invalid
+    m.repItems = []
+    m.repDoneAtMs = 0&
+    m.repGroup.visible = false
+    m.repCard.visible = false
+    m.kbOpen = false
+    m.kbField = ""
+    m.kbGroup.visible = false
+    m.plist = invalid
+    m.adv = invalid
+    m.infoPanel = invalid
     m.chipShown = false
     m.audioChipShown = false
     m.panelScroll = 0
     showFace()
+    updateVizTimer()
     fetchPlayerExtras(it)
     if it.itemType = "live_tv"
         startLiveWait(it)
@@ -1445,6 +1503,14 @@ end sub
 ' video. The shell does the reparenting when parkState lands.
 sub enterPark()
     if m.parked or m.cur = invalid then return
+    ' the keyboard and the report dialog close without
+    ' committing (a parked player holds no modal)
+    if m.kbOpen then psCloseKeyboard(false)
+    if m.report <> invalid
+        m.report = invalid
+        m.repItems = []
+        m.repDoneAtMs = 0&
+    end if
     ' an open side panel closes first (the in-player
     ' navigation that parks a video is picked from the
     ' More panel); its exit flight is superseded by the
@@ -1460,6 +1526,7 @@ sub enterPark()
     applyParkVisuals()
     publishSession()
     m.top.parkState = true
+    updateVizTimer()
 end sub
 
 ' Everything the full player paints goes away; what remains is
@@ -1506,6 +1573,9 @@ sub hidePlayerChrome()
     m.askGroup.visible = false
     m.choiceGroup.visible = false
     m.stillGroup.visible = false
+    m.repGroup.visible = false
+    m.repCard.visible = false
+    m.kbGroup.visible = false
     m.centerLabel.visible = false
     m.hudTimer.control = "stop"
 end sub
@@ -1678,6 +1748,7 @@ sub unparkPlayer()
     if m.choice <> invalid then showChoice()
     if m.stillWatching then m.stillGroup.visible = true
     publishSession()
+    updateVizTimer()
 end sub
 
 ' The session ends for real (the mini bar's Stop, a profile
@@ -1693,6 +1764,7 @@ sub stopSession()
     m.liveWait = invalid
     m.video.control = "stop"
     m.tickTimer.control = "stop"
+    m.vizTimer.control = "stop"
     if m.sessionId <> "" then fireApi("clearpres", "delete", pbClearPresencePath(m.sessionId), "", m.attempt)
     m.cur = invalid
     m.queue = []
@@ -1770,6 +1842,10 @@ sub onApiOutcomeField(event as object)
     data = task.data
     seq = task.epoch
     response = task.response
+    ' the info sheet's error text reads the raw answer
+    ' (DetailScreen's pattern): the last status + body
+    m.lastHttpCode = task.httpCode
+    m.lastResponseBody = response
     m.top.removeChild(task)
     if outcome = "unauthorized"
         if not m.revoked
@@ -2072,6 +2148,39 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onLikeResult(outcome, mid(tag, instr(1, tag, ":") + 1))
         return
     end if
+    if tag = "plist"
+        onPlistResult(outcome, data)
+        return
+    end if
+    if tag = "plistadd"
+        ' fire-and-forget (the sheet marks the row added
+        ' before the call; a failure stays silent)
+        return
+    end if
+    if tag = "radio"
+        onRadioResult(outcome, data, seq)
+        return
+    end if
+    if tag = "advsearch"
+        onAdvSearchResult(outcome, data, seq)
+        return
+    end if
+    if tag = "advplan"
+        onAdvPlanResult(outcome, data, seq)
+        return
+    end if
+    if tag = "info"
+        onInfoResult(outcome, data)
+        return
+    end if
+    if tag = "infowatched"
+        ' fire-and-forget (the pill flips first)
+        return
+    end if
+    if tag = "reportsubmit"
+        onReportSubmitResult(outcome)
+        return
+    end if
 end sub
 
 ' ServerOrders.parse: {"stop": {...}} stops playback with
@@ -2360,6 +2469,18 @@ sub onTick()
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
         m.centerLabel.visible = false
         m.centerUntilMs = 0&
+    end if
+    ' the adventure sheet's debounced search (its 300 ms
+    ' delay rides this tick) and the report dialog's
+    ' sent-state auto-dismiss (900 ms)
+    advNow = m.adv
+    if advNow <> invalid and advNow.pendingAtMs > 0& and now >= advNow.pendingAtMs
+        advNow.pendingAtMs = 0&
+        fireAdvSearch()
+    end if
+    if m.report <> invalid and m.repDoneAtMs > 0& and now >= m.repDoneAtMs
+        m.repDoneAtMs = 0&
+        closeReport()
     end if
     paintBuffering()
     paintSeek()
@@ -2838,6 +2959,7 @@ end sub
 ' and drop the item; startPlayer starts the tick again on a reuse.
 sub finishClose()
     m.tickTimer.control = "stop"
+    m.vizTimer.control = "stop"
     m.cur = invalid
     m.top.playerClosed = true
 end sub
@@ -3880,10 +4002,19 @@ sub paintAudioFace()
     item = m.cur
     if item = invalid or item.isVideo then return
     if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
-    ' the cover, with its shadow
+    ' the cover, with its shadow — or the visualizer
+    ' surface in its place (the More row's toggle;
+    ' Android swaps the two in the same box)
     group.appendChild(uiRound(112, 118, 800, 800, 40, "0x00000059"))
-    art = uiArt(item.artwork, 112, 96, 800, 800, 40, m.theme.card)
-    group.appendChild(art.group)
+    if m.showViz
+        paintVizSurface(group)
+    else
+        m.vizNodes = invalid
+        m.vizGroup = invalid
+        m.vizPaintKey = ""
+        art = uiArt(item.artwork, 112, 96, 800, 800, 40, m.theme.card)
+        group.appendChild(art.group)
+    end if
     ' the chips row
     cx = 992
     q = audioQualityChip()
@@ -4955,8 +5086,7 @@ sub openPanel(kind as string)
     buildPanelRows()
     ' land on the first selectable row
     for i = 0 to m.panelRowsData.Count() - 1
-        k = m.panelRowsData[i].kind
-        if k <> "header" and k <> "note" and k <> "suboff"
+        if panelSelectable(m.panelRowsData[i].kind)
             m.panelIdx = i
             exit for
         end if
@@ -5053,6 +5183,12 @@ sub paintPanelSheet()
         m.panelScrim.color = "0x00000073"
         m.panelBgNode.appendChild(uiRect(1240, 0, 680, 1080, "0x0B0D14FF"))
         m.panelBgNode.appendChild(uiRect(1240, 0, 2, 1080, "0xFFFFFF0F"))
+    else if m.panel = "info"
+        ' the info sheet is 520 dp wide: its frame starts
+        ' further left, on the Panel2 colour
+        m.panelScrim.color = "0x0000008F"
+        m.panelBgNode.appendChild(uiRound(928, 0, 1040, 1080, 48, m.theme.panel2))
+        m.panelBgNode.appendChild(uiRing(928, 0, 1040, 1080, 48, 2, "0xFFFFFF24"))
     else
         m.panelScrim.color = "0x0000008F"
         m.panelBgNode.appendChild(uiRound(1040, 0, 928, 1080, 48, "0x121212F7"))
@@ -5146,11 +5282,103 @@ sub buildPanelRows()
             end if
         end if
     else if m.panel = "more"
+        ' tvMusicMoreActions (TvMusicNowPlaying.kt:401),
+        ' in its order: the track-only rows first, then
+        ' Equalizer, the visualizer pair, Sleep timer,
+        ' Play from the start, Song info, Report a
+        ' problem, Stop playing. (Speed stays out — the
+        ' platform gap the header notes.)
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
+        item = m.cur
+        isTrack = item <> invalid and item.itemType = "track"
+        if isTrack
+            rows.Push({ kind: "more-playlist", label: "Add to a playlist", value: "", icon: "playlist_add", sel: false })
+            rows.Push({ kind: "more-radio", label: "Start a radio from this song", value: "Replaces what's queued after it", icon: "radio", sel: false })
+            if hmIsIntText(item.itemId)
+                rows.Push({ kind: "more-adventure", label: "Sonic adventure", value: "A path from this song to another", icon: "explore", sel: false })
+            end if
+        end if
         rows.Push({ kind: "more-eq", label: "Equalizer", value: pbEqLabel(m.eqPrefs), icon: "equalizer", sel: false })
+        vizLabel = "Show the visualizer"
+        vizIcon = "graphic_eq"
+        if m.showViz
+            vizLabel = "Show the cover"
+            vizIcon = "image"
+        end if
+        rows.Push({ kind: "more-viz", label: vizLabel, value: "", icon: vizIcon, sel: false })
+        if m.showViz
+            themes = pbVizThemes()
+            rows.Push({ kind: "more-vizstyle", label: "Visual style", value: themes[m.vizThemeIdx].label, icon: "graphic_eq", sel: false })
+        end if
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
+        if item <> invalid and pbInfoServerType(item.itemType) <> ""
+            rows.Push({ kind: "more-info", label: "Song info", value: "File, quality and tags", icon: "info", sel: false })
+        end if
+        if item <> invalid
+            rows.Push({ kind: "more-report", label: "Report a problem", value: "", icon: "flag", sel: false })
+        end if
         rows.Push({ kind: "more-stop", label: "Stop playing", value: "", icon: "stop", sel: false })
+    else if m.panel = "plist"
+        ' AddToPlaylistSheet's body: the loading line,
+        ' the empty line, or the personal playlists
+        ' (yours + mirrored, kind "yours" only)
+        if m.plist = invalid or m.plist.phase = "loading"
+            rows.Push({ kind: "plist-msg", label: "Loading playlists…", value: "", sel: false })
+        else if m.plist.playlists.Count() = 0
+            rows.Push({ kind: "plist-msg", label: "No personal playlists yet.", value: "", sel: false })
+        else
+            for each p in m.plist.playlists
+                added = m.plistAdded.DoesExist(p.idStr)
+                rows.Push({ kind: "plist-item", pid: p.idStr, label: p.name, value: iplIntStr(p.trackCount) + " tracks", sel: added, added: added })
+            end for
+        end if
+    else if m.panel = "adv"
+        ' SonicAdventureSheet's body: the search field,
+        ' the busy row, the note, then the songs
+        adv = m.adv
+        if adv <> invalid
+            q = adv.query
+            if q = "" then q = "Where to? Search your songs"
+            rows.Push({ kind: "adv-field", label: q, value: "", sel: false, placeholder: (adv.query = "") })
+            if adv.busy
+                rows.Push({ kind: "adv-msg", label: "Planning the journey…", value: "", sel: false })
+            end if
+            if adv.note <> ""
+                rows.Push({ kind: "adv-msg", label: adv.note, value: "", sel: false, accent: true })
+            end if
+            for each s in adv.songs
+                rows.Push({ kind: "adv-song", songId: s.id, label: s.title, value: pbAdventureSongSub(s), sel: false })
+            end for
+        end if
+    else if m.panel = "info"
+        ' ItemInfoSheet's body: the watched pill (its
+        ' kinds only), then the states / sections
+        ip = m.infoPanel
+        if ip <> invalid
+            if ip.canWatch
+                wl = "Mark Watched"
+                if ip.watched then wl = "Watched"
+                rows.Push({ kind: "info-watched", label: wl, value: "", sel: ip.watched })
+            end if
+            if ip.phase = "loading"
+                rows.Push({ kind: "info-msg", label: "Loading info…", value: "", sel: false })
+            else if ip.phase = "failed"
+                rows.Push({ kind: "info-msg", label: "Couldn't load the info. " + ip.errorText, value: "", sel: false })
+                rows.Push({ kind: "info-retry", label: "Try again", value: "", sel: false })
+            else if ip.phase = "ready"
+                if ip.info.sections.Count() = 0
+                    rows.Push({ kind: "info-msg", label: "The server has no details for this one yet.", value: "", sel: false })
+                else
+                    for each sec in ip.info.sections
+                        if sec.title <> "" then rows.Push({ kind: "infoheader", label: ucase(sec.title), value: "", sel: false })
+                        for each rw in sec.rows
+                            rows.Push({ kind: "info-row", label: rw.label, value: rw.value, sel: false, mono: rw.mono, canCopy: rw.copy })
+                        end for
+                    end for
+                end if
+            end if
+        end if
     else if m.panel = "eq"
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
         onOff = "Off"
@@ -5227,12 +5455,36 @@ end sub
 ' 8 dp + 20 dp, More pads 18 dp), where the rows start
 ' under the fixed head, and the bottom the rows may
 ' reach (28 dp off the foot).
+' The row kinds the panel's focus walk lands on:
+' headers, notes, section titles and message lines
+' paint but never take focus.
+function panelSelectable(kind as string) as boolean
+    if kind = "header" or kind = "note" or kind = "suboff" then return false
+    if kind = "infoheader" or kind = "info-msg" or kind = "plist-msg" or kind = "adv-msg" then return false
+    return true
+end function
+
 function panelMetrics() as object
     if m.panel = "more"
         return { x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
     end if
     if m.panel = "eq"
         return { x: 1096, w: 768, top: 148, bottom: 1024, gap: 24 }
+    end if
+    if m.panel = "plist"
+        ' the picker's head is two lines (title + the
+        ' song's name), its rows sit 8 dp apart
+        return { x: 1096, w: 768, top: 148, bottom: 1024, gap: 16 }
+    end if
+    if m.panel = "adv"
+        ' the adventure head is the title plus its
+        ' two-line brief; the rows sit 4 dp apart
+        return { x: 1096, w: 768, top: 208, bottom: 1024, gap: 8 }
+    end if
+    if m.panel = "info"
+        ' the info sheet is wider (520 dp) and its head
+        ' is the artwork block; rows sit 6 dp apart
+        return { x: 984, w: 928, top: 190, bottom: 1024, gap: 12 }
     end if
     return { x: 1096, w: 768, top: 108, bottom: 1024, gap: 24 }
 end function
@@ -5242,7 +5494,17 @@ function panelItemHeight(r as object) as integer
     if r.kind = "note" then return 58
     if r.kind = "eqpreset" then return 48
     if r.kind = "eqreset" then return 56
-    if r.kind = "more-eq" or r.kind = "more-sleep" or r.kind = "more-startover" or r.kind = "more-stop"
+    if r.kind = "plist-item" then return 104
+    if r.kind = "plist-msg" then return 76
+    if r.kind = "adv-field" then return 88
+    if r.kind = "adv-song" then return 96
+    if r.kind = "adv-msg" then return 64
+    if r.kind = "infoheader" then return 44
+    if r.kind = "info-row" then return 68
+    if r.kind = "info-watched" then return 76
+    if r.kind = "info-msg" then return 76
+    if r.kind = "info-retry" then return 64
+    if left(r.kind, 5) = "more-"
         if r.value <> "" then return 96
         return 80
     end if
@@ -5364,6 +5626,57 @@ sub paintPanelHead(group as object)
     else if m.panel = "more"
         group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
+    else if m.panel = "plist"
+        ' AddToPlaylistSheet's head: the title, then the
+        ' song it adds ("{title} · {artist}", the artist
+        ' being the subtitle's first leg — the same split
+        ' the pick's payload makes)
+        group.appendChild(uiLabel("Add to playlist", 1096, 44, 768, 40, 19, "bold", "0xFFFFFFFF", "left"))
+        if m.cur <> invalid
+            artist = m.cur.subtitle
+            cut = instr(artist, " · ")
+            if cut > 0 then artist = left(artist, cut - 1)
+            group.appendChild(uiLabel(m.cur.title + " · " + artist, 1096, 92, 768, 30, 13, "regular", m.theme.text_secondary, "left"))
+        end if
+    else if m.panel = "adv"
+        ' SonicAdventureSheet's head: the explore glyph
+        ' in AccentLight, the title, then the brief
+        group.appendChild(uiIcon("explore", 1096, 44, 44, m.theme.accent_light))
+        group.appendChild(uiLabel("Sonic adventure", 1156, 44, 700, 44, 20, "bold", "0xFFFFFFFF", "left"))
+        if m.adv <> invalid
+            group.appendChild(uiParagraph("From “" + m.adv.fromTitle + "” to a song you pick, through the songs that sound like the way there.", 1096, 100, 768, 12.5, 17, 2, "regular", m.theme.text_secondary))
+        end if
+    else if m.panel = "info"
+        ' ItemInfoSheet's head: the 52 dp artwork box,
+        ' the title and subtitle from the answer (the
+        ' item's own stand in while it loads), then the
+        ' divider
+        ip = m.infoPanel
+        title = ""
+        subTxt = ""
+        art = ""
+        if ip <> invalid and ip.phase = "ready"
+            title = ip.info.title
+            subTxt = ip.info.subtitle
+            if ip.info.hasArtwork then art = ip.info.artwork
+        end if
+        if ip <> invalid
+            if title = "" then title = ip.fbTitle
+            if subTxt = "" then subTxt = ip.fbSubtitle
+            if art = "" then art = ip.fbArtwork
+        end if
+        if title = "" then title = "Info"
+        group.appendChild(uiRound(984, 44, 104, 104, 20, "0x1D2030FF"))
+        group.appendChild(uiRing(984, 44, 104, 104, 20, 2, "0xFFFFFF1F"))
+        if art <> ""
+            a = uiArt(art, 984, 44, 104, 104, 20, "")
+            group.appendChild(a.group)
+        else
+            group.appendChild(uiIcon("info", 1012, 72, 48, "0xFFFFFFFF"))
+        end if
+        group.appendChild(uiLabel(title, 1112, 52, 824, 40, 16, "bold", "0xFFFFFFFF", "left"))
+        if subTxt <> "" then group.appendChild(uiLabel(subTxt, 1112, 96, 824, 30, 12.5, "regular", m.theme.text_secondary, "left"))
+        group.appendChild(uiRect(984, 168, 928, 2, "0xFFFFFF14"))
     end if
 end sub
 
@@ -5387,6 +5700,22 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         if r.value <> "" then group.appendChild(uiLabel(r.value, x + r.w - 328, y, 300, r.h, 11, "regular", "0xFFFFFF8F", "right"))
         return
     end if
+    if kind = "infoheader"
+        ' ItemInfoSheet's section title: AccentLight,
+        ' uppercased (the rows builder uppercases it)
+        group.appendChild(uiLabel(r.label, x, y + 10, r.w, 24, 11.5, "bold", m.theme.accent_light, "left"))
+        return
+    end if
+    if kind = "info-msg" or kind = "plist-msg"
+        group.appendChild(uiLabel(r.label, x, y + 8, r.w, 30, 13.5, "regular", m.theme.text_soft, "left"))
+        return
+    end if
+    if kind = "adv-msg"
+        c = m.theme.text_secondary
+        if r.accent = true then c = m.theme.accent_light
+        group.appendChild(uiLabel(r.label, x, y + 6, r.w, 28, 13, "regular", c, "left"))
+        return
+    end if
     rg = uiGroup(x, y)
     rg.focusable = true
     parts = {}
@@ -5404,7 +5733,7 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
             parts.detail = uiLabel(r.value, r.w - 328, 0, 300, r.h, 11, "regular", m.theme.text_secondary, "right")
             rg.appendChild(parts.detail)
         end if
-    else if kind = "more-eq" or kind = "more-sleep" or kind = "more-startover" or kind = "more-stop"
+    else if left(kind, 5) = "more-"
         ' MoreRow: radius 24, 12 dp / 10 dp padding, a
         ' 20 dp icon, the label, its detail under it
         parts.bg = uiRound(0, 0, r.w, r.h, 24, "0xFFFFFF00")
@@ -5484,6 +5813,111 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14, "medium", m.theme.accent_light, "left")
         rg.appendChild(parts.label)
         parts.detail = invalid
+    else if kind = "plist-item"
+        ' a playlist row (AddToPlaylistSheet): the name
+        ' and its track count, the round add / check
+        ' button at the right edge. An added row rests
+        ' on the accent wash with the accent ring; the
+        ' style pass owns the colours.
+        if r.added = true
+            parts.bg = uiRound(0, 0, r.w, r.h, 24, thAlpha(m.theme.accent, "29"))
+            rg.appendChild(parts.bg)
+            parts.ring = uiRing(0, 0, r.w, r.h, 24, 2, m.theme.accent)
+            rg.appendChild(parts.ring)
+        else
+            parts.bg = uiRound(0, 0, r.w, r.h, 24, m.theme.card)
+            rg.appendChild(parts.bg)
+            parts.ring = uiRing(0, 0, r.w, r.h, 24, 2, "0xFFFFFF14")
+            rg.appendChild(parts.ring)
+        end if
+        parts.label = uiLabel(r.label, 28, 16, r.w - 140, 34, 15, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        parts.detail = uiLabel(r.value, 28, 54, r.w - 140, 28, 12, "regular", m.theme.text_secondary, "left")
+        rg.appendChild(parts.detail)
+        circX = r.w - 28 - 56
+        circY = (r.h - 56) \ 2
+        if r.added = true
+            parts.circle = uiRound(circX, circY, 56, 56, 28, m.theme.accent)
+            rg.appendChild(parts.circle)
+            parts.icon = uiIcon("check", circX + 10, circY + 10, 36, "0x000000FF")
+            rg.appendChild(parts.icon)
+        else
+            parts.circle = uiRound(circX, circY, 56, 56, 28, "0xFFFFFF14")
+            rg.appendChild(parts.circle)
+            parts.icon = uiIcon("add", circX + 10, circY + 10, 36, "0xFFFFFFFF")
+            rg.appendChild(parts.icon)
+        end if
+    else if kind = "adv-field"
+        ' the adventure's search field: a transparent
+        ' box with the Line ring; the query or its
+        ' placeholder sits inside
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF24")
+        rg.appendChild(parts.ring)
+        lc = "0xFFFFFFFF"
+        if r.placeholder = true then lc = m.theme.text_secondary
+        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14.5, "regular", lc, "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+    else if kind = "adv-song"
+        ' a search song: the title, its artist · album
+        ' line under it, on the white 0.04 wash
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
+        rg.appendChild(parts.bg)
+        parts.ring = invalid
+        parts.label = uiLabel(r.label, 24, 14, r.w - 48, 34, 15, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+        if r.value <> ""
+            parts.detail = uiLabel(r.value, 24, 52, r.w - 48, 28, 12.5, "regular", m.theme.text_secondary, "left")
+            rg.appendChild(parts.detail)
+        end if
+    else if kind = "info-row"
+        ' an info row (ItemInfoSheet's InfoRow): the
+        ' label at its fixed 140 dp, the value beside
+        ' it, the copy glyph at the right edge when the
+        ' row copies. DIVERGENCE (marked, the Detail
+        ' build's): Roku has no clipboard, so the glyph
+        ' shows but a press copies nothing.
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF09")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF00")
+        rg.appendChild(parts.ring)
+        parts.label = uiLabel(r.label, 24, 0, 256, r.h, 12.5, "regular", m.theme.text_secondary, "left")
+        rg.appendChild(parts.label)
+        vsp = 13.5
+        if r.mono = true then vsp = 12
+        parts.detail = uiLabel(r.value, 304, 0, r.w - 304 - 88, r.h, vsp, "regular", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.detail)
+        parts.icon = invalid
+        if r.canCopy = true
+            parts.icon = uiIcon("content_copy", r.w - 64, (r.h - 36) \ 2, 36, m.theme.text_secondary)
+            rg.appendChild(parts.icon)
+        end if
+    else if kind = "info-watched"
+        ' the watched pill (TvAwareOutlinedButton):
+        ' hugs its words at the row's left edge
+        pw = uiTextWidth(r.label, 13.5, "semibold") + 116
+        parts.bg = uiRound(0, 6, pw, 64, 32, "0xFFFFFF0F")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 6, pw, 64, 32, 2, "0xFFFFFF40")
+        rg.appendChild(parts.ring)
+        ic = "visibility"
+        if r.sel then ic = "check_circle"
+        parts.icon = uiIcon(ic, 28, 22, 32, "0xFFFFFFFF")
+        rg.appendChild(parts.icon)
+        parts.label = uiLabel(r.label, 72, 6, pw - 88, 64, 13.5, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
+        parts.pillW = pw
+    else if kind = "info-retry"
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = invalid
+        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14, "medium", m.theme.accent_light, "left")
+        rg.appendChild(parts.label)
+        parts.detail = invalid
     end if
     group.appendChild(rg)
     m.panelNodes.Push({ node: rg, row: r, idx: idx, parts: parts })
@@ -5527,7 +5961,7 @@ sub stylePanelNodes()
             wt = "medium"
             if focused or r.sel then wt = "bold"
             p.label.font = uiFont(14, wt)
-        else if r.kind = "more-eq" or r.kind = "more-sleep" or r.kind = "more-startover" or r.kind = "more-stop"
+        else if left(r.kind, 5) = "more-"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 uiTint(p.icon, "0x0B0D14FF")
@@ -5538,6 +5972,77 @@ sub stylePanelNodes()
                 uiTint(p.icon, "0xFFFFFFE6")
                 p.label.color = "0xFFFFFFFF"
                 if p.detail <> invalid then p.detail.color = "0xFFFFFF8C"
+            end if
+        else if r.kind = "plist-item"
+            if focused and not r.sel
+                uiTint(p.bg, "0xFFFFFFFF")
+                uiTint(p.ring, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+                p.detail.color = "0x0B0D14FF"
+            else if r.sel
+                ' an added row stays on its accent wash,
+                ' focused or not (Android disables it)
+                uiTint(p.bg, thAlpha(m.theme.accent, "29"))
+                uiTint(p.ring, m.theme.accent)
+                p.label.color = "0xFFFFFFFF"
+                p.detail.color = m.theme.text_secondary
+            else
+                uiTint(p.bg, m.theme.card)
+                uiTint(p.ring, "0xFFFFFF14")
+                p.label.color = "0xFFFFFFFF"
+                p.detail.color = m.theme.text_secondary
+            end if
+        else if r.kind = "adv-field"
+            if focused
+                uiTint(p.ring, "0xFFFFFFFF")
+                uiTint(p.bg, "0xFFFFFF0F")
+            else
+                uiTint(p.ring, "0xFFFFFF24")
+                uiTint(p.bg, "0xFFFFFF00")
+            end if
+        else if r.kind = "adv-song"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+                if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, "0xFFFFFF0A")
+                p.label.color = "0xFFFFFFFF"
+                if p.detail <> invalid then p.detail.color = m.theme.text_secondary
+            end if
+        else if r.kind = "info-row"
+            if focused
+                uiTint(p.ring, "0xFFFFFFFF")
+            else
+                uiTint(p.ring, "0xFFFFFF00")
+            end if
+        else if r.kind = "info-watched"
+            if r.sel
+                ' watched: the accent wash + accent ring
+                uiTint(p.bg, thAlpha(m.theme.accent, "38"))
+                p.ring.visible = true
+                uiTint(p.ring, m.theme.accent)
+                uiTint(p.icon, "0xFFFFFFFF")
+                p.label.color = "0xFFFFFFFF"
+            else if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.ring.visible = false
+                uiTint(p.icon, "0x0B0D14FF")
+                p.label.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, "0xFFFFFF0F")
+                p.ring.visible = true
+                uiTint(p.ring, "0xFFFFFF40")
+                uiTint(p.icon, "0xFFFFFFFF")
+                p.label.color = "0xFFFFFFFF"
+            end if
+        else if r.kind = "info-retry"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, "0xFFFFFF00")
+                p.label.color = m.theme.accent_light
             end if
         else if r.kind = "eqpreset"
             if focused
@@ -5585,6 +6090,44 @@ sub stylePanelNodes()
             end if
         end if
     end for
+end sub
+
+' Back on the More panel after a sub-sheet: focus
+' returns to the row that opened the sheet (Android's
+' panel never leaves composition, so its focus never
+' moves). openPanel landed on the first selectable
+' row; put the saved one back — clamped into the
+' rebuilt rows, walking to a selectable row if the
+' saved one no longer is.
+sub restoreMoreFocus()
+    rows = m.panelRowsData
+    n = rows.Count()
+    if n = 0 then return
+    idx = m.panelReturnIdx
+    if idx < 0 then idx = 0
+    if idx >= n then idx = n - 1
+    if not panelSelectable(rows[idx].kind)
+        found = -1
+        for i = idx to n - 1
+            if panelSelectable(rows[i].kind)
+                found = i
+                exit for
+            end if
+        end for
+        if found < 0
+            for i = 0 to idx
+                if panelSelectable(rows[i].kind)
+                    found = i
+                    exit for
+                end if
+            end for
+        end if
+        if found < 0 then return
+        idx = found
+    end if
+    if idx = m.panelIdx then return
+    m.panelIdx = idx
+    paintPanel()
 end sub
 
 sub focusPanelRow(idx as integer)
@@ -6498,7 +7041,7 @@ sub panelMove(delta as integer)
     n = m.panelRowsData.Count()
     if n = 0 then return
     idx = m.panelIdx + delta
-    while idx >= 0 and idx < n and (m.panelRowsData[idx].kind = "header" or m.panelRowsData[idx].kind = "note" or m.panelRowsData[idx].kind = "suboff")
+    while idx >= 0 and idx < n and not panelSelectable(m.panelRowsData[idx].kind)
         idx = idx + delta
     end while
     if idx >= 0 and idx < n
@@ -6546,7 +7089,56 @@ sub panelActivate()
         end if
         buildPanelRows()
         paintPanel()
+    else if r.kind = "more-playlist"
+        m.panelReturnIdx = m.panelIdx
+        openPlistPanel()
+    else if r.kind = "more-radio"
+        startRadio()
+    else if r.kind = "more-adventure"
+        m.panelReturnIdx = m.panelIdx
+        openAdvPanel()
+    else if r.kind = "more-viz"
+        ' the visualizer toggle (keepOpen): the face
+        ' swaps its cover for the visualizer surface and
+        ' the rows rebuild — the style row appears /
+        ' disappears with it
+        m.showViz = not m.showViz
+        m.vizState = pbVizState()
+        paintAudioFace()
+        updateVizTimer()
+        buildPanelRows()
+        paintPanel()
+    else if r.kind = "more-vizstyle"
+        ' Visual style (keepOpen): the next portable
+        ' theme in Android's order
+        themes = pbVizThemes()
+        m.vizThemeIdx = m.vizThemeIdx + 1
+        if m.vizThemeIdx >= themes.Count() then m.vizThemeIdx = 0
+        paintAudioFace()
+        buildPanelRows()
+        paintPanel()
+    else if r.kind = "more-info"
+        m.panelReturnIdx = m.panelIdx
+        openInfoPanel()
+    else if r.kind = "more-report"
+        closePanel()
+        openReport()
+    else if r.kind = "plist-item"
+        addCurToPlaylist(r.pid)
+    else if r.kind = "adv-field"
+        psOpenKeyboard("advquery")
+    else if r.kind = "adv-song"
+        pickAdventureSong(r.songId)
+    else if r.kind = "info-watched"
+        toggleInfoWatched()
+    else if r.kind = "info-retry"
+        fetchInfo()
+    else if r.kind = "info-row"
+        ' a press would copy the value; Roku has no
+        ' clipboard, so the row takes focus and nothing
+        ' more (the Detail build's standing divergence)
     else if r.kind = "more-eq"
+        m.panelReturnIdx = m.panelIdx
         openPanel("eq")
     else if r.kind = "more-sleep"
         m.sleepChoice = m.sleepChoice + 1
@@ -6585,6 +7177,1030 @@ sub panelActivate()
     end if
 end sub
 
+' ------------------------------------------------------------ the music More rows' flows
+'
+' Add to a playlist, Start a radio, Sonic adventure,
+' Song info — the sheets and calls behind the More
+' rows this build adds (tvMusicMoreActions'
+' handlers). Each rides the panel machinery above.
+
+' The playlist picker (AddToPlaylistSheet): open on
+' the loading line, fetch the playlists, keep the
+' personal ones (yours + mirrored filtered to kind
+' "yours" — the sheet's own filter).
+sub openPlistPanel()
+    m.plist = { phase: "loading", playlists: [] }
+    m.plistAdded = {}
+    openPanel("plist")
+    fireApi("plist", "get", "/api/player/playlists", "", m.attempt)
+end sub
+
+sub onPlistResult(outcome as string, data as dynamic)
+    if m.panel <> "plist" or m.plist = invalid then return
+    mine = []
+    if outcome = "success"
+        parsed = muParsePlaylists(data)
+        for each p in parsed.all
+            if p.kind = "yours" then mine.Push(p)
+        end for
+    end if
+    ' a failed fetch lands on the same empty sheet
+    ' (Android clears its loading flag either way)
+    m.plist.phase = "ready"
+    m.plist.playlists = mine
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' A pick: the row marks itself added at once (the
+' sheet's optimistic addedIds) and the write rides
+' fire-and-forget. The payload is the now-playing
+' sheet's SongRefPayload: the artist is the subtitle's
+' first leg, the album absent, the duration only when
+' the item carries one.
+sub addCurToPlaylist(pid as string)
+    if m.plistAdded.DoesExist(pid) then return
+    item = m.cur
+    if item = invalid then return
+    m.plistAdded[pid] = true
+    artist = item.subtitle
+    cut = instr(artist, " · ")
+    if cut > 0 then artist = left(artist, cut - 1)
+    if artist = "" then artist = "Unknown Artist"
+    libId = ""
+    hasLib = false
+    if hmIsIntText(item.itemId)
+        libId = item.itemId
+        hasLib = true
+    end if
+    hasDur = item.durationMs > 0&
+    body = muSongRefBody(item.title, artist, "", false, item.durationMs, hasDur, libId, hasLib)
+    fireApi("plistadd", "post", "/api/user-playlists/" + pid + "/tracks", body, m.attempt)
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' Start a radio (TrackRadioStarter.start from the
+' now-playing surface): the panel closes, the radio
+' fetch runs, and its songs REPLACE what was queued
+' after the current one — the current song keeps
+' playing (the coordinator's replaceUpNext).
+sub startRadio()
+    item = m.cur
+    if item = invalid or item.itemType <> "track" then return
+    if not hmIsIntText(item.itemId) then return
+    closePanel()
+    fireApi("radio", "get", "/api/player/music/radio/" + item.itemId + "?count=50", "", m.attempt)
+end sub
+
+sub onRadioResult(outcome as string, data as dynamic, seq as integer)
+    if seq <> m.attempt then return
+    item = m.cur
+    if item = invalid or item.itemType <> "track" then return
+    if outcome <> "success"
+        showCenter("Couldn't start a radio from this song")
+        return
+    end if
+    radio = pbParseTrackRadio(data)
+    seedTitle = pbRadioSeedTitle(radio.seed, item.title)
+    if radio.tracks.Count() = 0
+        showCenter(pbRadioMessage("none", seedTitle))
+        return
+    end if
+    plays = []
+    for each t in radio.tracks
+        plays.Push(pbTopTrackPlayable(t, m.base))
+    end for
+    replaceUpNext(plays)
+    showCenter(pbRadioMessage(radio.kind, seedTitle))
+end sub
+
+' AudioQueueEdit.replaceAfter, in the port's queue
+' model: the play order's played prefix (through the
+' current song) stays, the new songs follow — in
+' order, or shuffled among themselves while shuffle
+' is on (the coordinator's queue edit keeps the
+' player's shuffle mode; the fresh tail shuffles the
+' way a fresh queue's tail does).
+sub replaceUpNext(plays as object)
+    if m.queue.Count() = 0 or m.order.Count() = 0 then return
+    newQueue = []
+    for i = 0 to m.orderPos
+        if i < m.order.Count()
+            qi = m.order[i]
+            if qi >= 0 and qi < m.queue.Count() then newQueue.Push(m.queue[qi])
+        end if
+    end for
+    curPos = newQueue.Count() - 1
+    if curPos < 0 then return
+    for each p in plays
+        newQueue.Push(p)
+    end for
+    m.queue = newQueue
+    m.qIndex = curPos
+    if m.shuffleOn and plays.Count() > 1
+        tail = pbShuffledOrder(plays.Count(), -1, int(psNowMs() mod 2147483647&))
+        ord = []
+        for i = 0 to curPos
+            ord.Push(i)
+        end for
+        for each t in tail
+            ord.Push(curPos + 1 + t)
+        end for
+        m.order = ord
+    else
+        ord = []
+        for i = 0 to m.queue.Count() - 1
+            ord.Push(i)
+        end for
+        m.order = ord
+    end if
+    m.orderPos = curPos
+    paintAudioFace()
+end sub
+
+' The sonic adventure sheet (SonicAdventureSheet):
+' search the library for a destination, then plan
+' the journey and play it whole.
+sub openAdvPanel()
+    item = m.cur
+    if item = invalid or not hmIsIntText(item.itemId) then return
+    m.adv = {
+        fromId: int(val(item.itemId)), fromTitle: item.title,
+        query: "", songs: [], busy: false, note: "",
+        searchSeq: 0, planSeq: 0, pendingQuery: "", pendingAtMs: 0&,
+        planToId: -1, planToTitle: ""
+    }
+    openPanel("adv")
+end sub
+
+' The keyboard committed a query: the sheet's own
+' rules (a trimmed query under 2 chars clears the
+' list; otherwise the search fires after its 300 ms
+' debounce, which the tick works off).
+sub advCommitQuery(text as string)
+    adv = m.adv
+    if adv = invalid then return
+    adv.query = text
+    adv.note = ""
+    q = hmTrim(text)
+    if len(q) < 2
+        adv.songs = []
+        adv.pendingAtMs = 0&
+        adv.pendingQuery = ""
+    else
+        adv.pendingQuery = q
+        adv.pendingAtMs = psNowMs() + 300&
+    end if
+    buildPanelRows()
+    paintPanel()
+    focusPanelRow(0)
+end sub
+
+sub fireAdvSearch()
+    adv = m.adv
+    if adv = invalid then return
+    adv.searchSeq = adv.searchSeq + 1
+    path = "/api/library/v2/quick-search?q=" + hmUrlEncode(adv.pendingQuery) + "&artists=0&albums=0&songs=15"
+    fireApi("advsearch", "get", path, "", adv.searchSeq)
+end sub
+
+sub onAdvSearchResult(outcome as string, data as dynamic, seq as integer)
+    adv = m.adv
+    if adv = invalid or m.panel <> "adv" then return
+    if seq <> adv.searchSeq then return
+    if outcome = "success"
+        adv.songs = pbAdventureSearchSongs(data, adv.fromId)
+    else
+        adv.songs = []
+    end if
+    buildPanelRows()
+    paintPanel()
+    focusPanelRow(0)
+end sub
+
+sub pickAdventureSong(songId as integer)
+    adv = m.adv
+    if adv = invalid or adv.busy then return
+    adv.busy = true
+    adv.note = ""
+    adv.planSeq = adv.planSeq + 1
+    adv.planToId = songId
+    adv.planToTitle = ""
+    for each s in adv.songs
+        if s.id = songId then adv.planToTitle = s.title
+    end for
+    buildPanelRows()
+    paintPanel()
+    path = "/api/player/music/adventure?from=" + iplIntStr(adv.fromId) + "&to=" + iplIntStr(songId) + "&steps=12"
+    fireApi("advplan", "get", path, "", adv.planSeq)
+end sub
+
+sub onAdvPlanResult(outcome as string, data as dynamic, seq as integer)
+    adv = m.adv
+    if adv = invalid then return
+    if seq <> adv.planSeq then return
+    if m.panel <> "adv"
+        ' the sheet is gone (backed out, or another
+        ' flow took the panel): Android's plan
+        ' coroutine dies with the sheet, so the
+        ' answer lands nowhere
+        adv.busy = false
+        return
+    end if
+    adv.busy = false
+    toTitle = adv.planToTitle
+    parsed = invalid
+    if outcome = "success" then parsed = pbParseSonicAdventure(data)
+    line = pbAdventureResultText(parsed, toTitle)
+    if pbAdventurePlayable(parsed)
+        plays = []
+        for each t in parsed.tracks
+            plays.Push(pbTopTrackPlayable(t, m.base))
+        end for
+        first = plays[0]
+        req = {}
+        for each k in first
+            req[k] = first[k]
+        end for
+        rest = []
+        for i = 1 to plays.Count() - 1
+            rest.Push(plays[i])
+        end for
+        req.queue = rest
+        m.adv = invalid
+        closePanel()
+        beginRequest(req)
+        showCenter(line)
+    else
+        adv.note = line
+        if m.panel = "adv"
+            buildPanelRows()
+            paintPanel()
+        end if
+    end if
+end sub
+
+' Song info (ItemInfoSheet): the info fetch for the
+' current item, its watched pill riding the sheet.
+sub openInfoPanel()
+    item = m.cur
+    if item = invalid then return
+    sType = pbInfoServerType(item.itemType)
+    if sType = "" then return
+    m.infoPanel = {
+        phase: "loading", info: invalid, errorText: "",
+        watched: false, canWatch: pbInfoCanWatch(item.itemType),
+        serverType: sType, itemId: item.itemId, itemType: item.itemType,
+        fbTitle: item.title, fbSubtitle: item.subtitle, fbArtwork: item.artwork
+    }
+    openPanel("info")
+    fetchInfo()
+end sub
+
+sub fetchInfo()
+    ip = m.infoPanel
+    if ip = invalid then return
+    ip.phase = "loading"
+    ip.errorText = ""
+    if m.panel = "info"
+        buildPanelRows()
+        paintPanel()
+    end if
+    fireApi("info", "get", "/api/player/info/" + ip.serverType + "/" + ip.itemId, "", m.attempt)
+end sub
+
+sub onInfoResult(outcome as string, data as dynamic)
+    ip = m.infoPanel
+    if ip = invalid or m.panel <> "info" then return
+    if outcome = "success"
+        parsed = vdInfoParse(data)
+        if parsed.present
+            ip.phase = "ready"
+            ip.info = parsed
+        else
+            ip.phase = "failed"
+            ip.errorText = "The server sent something the app can't read."
+        end if
+    else if outcome = "http_error"
+        ip.phase = "failed"
+        ip.errorText = vdInfoErrorMessage(m.lastHttpCode, m.lastResponseBody)
+    else
+        ip.phase = "failed"
+        ip.errorText = "Can't reach SoulSync."
+    end if
+    ' the head repaints too — the answer carries the
+    ' title and artwork it shows
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' The watched pill: the flag flips first (the sheet
+' reads its own state), the write rides along.
+sub toggleInfoWatched()
+    ip = m.infoPanel
+    item = m.cur
+    if ip = invalid or item = invalid then return
+    ip.watched = not ip.watched
+    fireApi("infowatched", "post", "/api/player/watched", vdMarkWatchedBody(item.itemType, item.itemId, ip.watched, invalid), m.attempt)
+    buildPanelRows()
+    paintPanel()
+end sub
+
+' ------------------------------------------------------------ report a problem
+'
+' ReportIssueDialog for the playing item (the More
+' row's "Report a problem"; the dialog's own title is
+' "Report an issue"). The Detail page's dialog is the
+' port's blueprint — same card, chips, note and
+' buttons; the track variant asks for no copies
+' (askCopy is false from now-playing) and submits
+' without the video mirror (that mirror gates
+' movie / episode / show only).
+
+sub openReport()
+    item = m.cur
+    if item = invalid then return
+    presets = vdIssuePresets(item.itemType)
+    m.report = {
+        itemType: item.itemType, itemId: item.itemId,
+        title: item.title, subtitle: item.subtitle,
+        presets: presets, presetIdx: 0, note: "",
+        error: "", submitting: false, phase: "form"
+    }
+    m.repIdx = 0
+    m.repDoneAtMs = 0&
+    m.repGroup.visible = true
+    m.repCard.visible = true
+    paintReport()
+    focusRepItem(0)
+    ' dialog entrance (docs/motion-study.md): fade +
+    ' a slight scale settle, no Android in-code spec —
+    ' the shell's overlay spec stands in
+    m.repCard.opacity = 0.0
+    m.repCard.scale = [0.97, 0.97]
+    anFade(m.repCard, 1.0, 240.0)
+    anScaleTo(m.repCard, 1.0, 260.0)
+end sub
+
+sub closeReport()
+    m.report = invalid
+    m.repItems = []
+    m.repDoneAtMs = 0&
+    m.repGroup.visible = false
+    m.repCard.visible = false
+    m.top.setFocus(true)
+end sub
+
+function psReportTitleLines() as integer
+    rep = m.report
+    if rep = invalid or rep.title = "" then return 0
+    w = uiTextWidth(rep.title, 13, "regular")
+    lines = (w + 1047) \ 1048
+    if lines < 1 then lines = 1
+    if lines > 2 then lines = 2
+    return lines
+end function
+
+' The chip flow's height: chips pack left to right at
+' 16 px gaps, a row is 58 px at a 74 px pitch.
+function psRepChipFlowH() as integer
+    rep = m.report
+    if rep = invalid then return 0
+    x = 0
+    rowsUsed = 1
+    for each p in rep.presets
+        cw = uiTextWidth(p.label, 12, "semibold") + 48
+        if x > 0 and x + cw > 1048
+            rowsUsed = rowsUsed + 1
+            x = 0
+        end if
+        x = x + cw + 16
+    end for
+    return (rowsUsed - 1) * 74 + 58
+end function
+
+function psReportContentH() as integer
+    rep = m.report
+    if rep = invalid then return 400
+    h = 36 + 44 + 8 + psReportTitleLines() * 34 + 24
+    if rep.phase = "done"
+        return h + 36 + 36
+    end if
+    h = h + 28 + 16 + psRepChipFlowH()
+    h = h + 24 + 32 + 110
+    if rep.error <> "" then h = h + 46
+    return h + 24 + 72 + 36
+end function
+
+sub paintReport()
+    rep = m.report
+    group = m.repCard
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
+    m.repItems = []
+    if rep = invalid then return
+    cardW = 1120
+    cardH = psReportContentH()
+    cardX = (1920 - cardW) \ 2
+    cardY = (1080 - cardH) \ 2
+    group.translation = [cardX, cardY]
+    group.scaleRotateCenter = [cardW \ 2, cardH \ 2]
+    ' the dialog's own card colour (0xFF161822 in
+    ' Android, whatever the theme)
+    group.appendChild(uiRound(0, 0, cardW, cardH, 36, "0x161822FF"))
+    group.appendChild(uiRing(0, 0, cardW, cardH, 36, 2, "0xFFFFFF1F"))
+    cx = 36
+    cw = cardW - 72
+    y = 36
+    group.appendChild(uiLabel("Report an issue", cx, y, cw, 44, 19, "bold", "0xFFFFFFFF", "left"))
+    y = y + 44 + 8
+    if rep.title <> ""
+        group.appendChild(uiParagraph(rep.title, cx, y, cw, 13, 17, 2, "regular", m.theme.text_secondary))
+        y = y + psReportTitleLines() * 34
+    end if
+    y = y + 24
+    if rep.phase = "done"
+        group.appendChild(uiLabel("Sent. Thanks for flagging it.", cx, y, cw, 36, 15, "semibold", "0x8FF0B3FF", "left"))
+        return
+    end if
+    group.appendChild(uiLabel("WHAT'S WRONG?", cx, y, cw, 28, 11.5, "bold", m.theme.text_secondary, "left"))
+    y = y + 28 + 16
+    ' the category chips, flowing
+    chipX = 0
+    chipRowY = y
+    for i = 0 to rep.presets.Count() - 1
+        p = rep.presets[i]
+        chw = uiTextWidth(p.label, 12, "semibold") + 48
+        if chipX > 0 and chipX + chw > cw
+            chipX = 0
+            chipRowY = chipRowY + 74
+        end if
+        cg = uiGroup(cx + chipX, chipRowY)
+        cg.focusable = true
+        bgC = "0xFFFFFF0F"
+        ringC = "0xFFFFFF24"
+        txtC = "0xFFFFFFD9"
+        if i = rep.presetIdx
+            bgC = thAlpha(m.theme.accent, "47")
+            ringC = m.theme.accent
+            txtC = "0xFFFFFFFF"
+        end if
+        cbg = uiRound(0, 0, chw, 58, 29, bgC)
+        cg.appendChild(cbg)
+        cring = uiRing(0, 0, chw, 58, 29, 2, ringC)
+        cg.appendChild(cring)
+        wash = uiRound(0, 0, chw, 58, 29, "0xFFFFFF00")
+        cg.appendChild(wash)
+        clbl = uiLabel(p.label, 0, 0, chw, 58, 12, "semibold", txtC, "center")
+        cg.appendChild(clbl)
+        group.appendChild(cg)
+        m.repItems.Push({ node: cg, kind: "chip", cx: cx + chipX + chw \ 2, cy: chipRowY + 29, parts: { wash: wash, label: clbl, ring: cring, selected: (i = rep.presetIdx) } })
+        chipX = chipX + chw + 16
+    end for
+    y = y + psRepChipFlowH() + 24
+    group.appendChild(uiLabel("Details (optional)", cx, y, cw, 32, 13, "semibold", "0xFFFFFFFF", "left"))
+    y = y + 32
+    ' the note box: the field's words or its hint
+    ng = uiGroup(cx, y)
+    ng.focusable = true
+    nring = uiRing(0, 0, cw, 110, 16, 2, "0xFFFFFF24")
+    ng.appendChild(nring)
+    noteTxt = rep.note
+    noteC = "0xFFFFFFFF"
+    if noteTxt = ""
+        noteTxt = "Timestamp, language, or what went wrong…"
+        noteC = "0xFFFFFF59"
+    end if
+    nlbl = uiParagraph(noteTxt, 24, 16, cw - 48, 13.5, 18, 3, "regular", noteC)
+    ng.appendChild(nlbl)
+    group.appendChild(ng)
+    m.repItems.Push({ node: ng, kind: "note", cx: cx + cw \ 2, cy: y + 55, parts: { ring: nring } })
+    y = y + 110
+    if rep.error <> ""
+        y = y + 14
+        group.appendChild(uiLabel(rep.error, cx, y, cw, 32, 13, "regular", "0xFF7B7BFF", "left"))
+        y = y + 32
+    end if
+    y = y + 24
+    ' the buttons, right-aligned: Cancel, then Submit
+    subW = uiTextWidth("Submit issue", 14, "semibold") + 56
+    if rep.submitting then subW = uiTextWidth("Submitting…", 14, "semibold") + 56
+    canW = uiTextWidth("Cancel", 14, "semibold") + 56
+    subX = cx + cw - subW
+    canX = subX - 16 - canW
+    cg2 = uiGroup(canX, y)
+    cg2.focusable = true
+    cwash = uiRound(0, 0, canW, 72, 36, "0xFFFFFF14")
+    cg2.appendChild(cwash)
+    clbl2 = uiLabel("Cancel", 0, 0, canW, 72, 14, "semibold", "0xFFFFFFFF", "center")
+    cg2.appendChild(clbl2)
+    group.appendChild(cg2)
+    m.repItems.Push({ node: cg2, kind: "cancel", cx: canX + canW \ 2, cy: y + 36, parts: { wash: cwash, label: clbl2 } })
+    sg = uiGroup(subX, y)
+    sg.focusable = true
+    sbg = uiRound(0, 0, subW, 72, 36, m.theme.accent)
+    sg.appendChild(sbg)
+    slbl = uiLabel("Submit issue", 0, 0, subW, 72, 14, "semibold", "0xFFFFFFFF", "center")
+    if rep.submitting then slbl.text = "Submitting…"
+    sg.appendChild(slbl)
+    group.appendChild(sg)
+    m.repItems.Push({ node: sg, kind: "submit", cx: subX + subW \ 2, cy: y + 36, parts: { bg: sbg, label: slbl } })
+    styleRepFocus()
+end sub
+
+' The dialog's focus styling: a chip's focus is its
+' wash + ring, the note's its ring, Cancel's its wash,
+' Submit's the inverted pill (the Detail dialog's
+' vocabulary).
+sub styleRepFocus()
+    rep = m.report
+    if rep = invalid then return
+    locked = rep.submitting
+    for i = 0 to m.repItems.Count() - 1
+        e = m.repItems[i]
+        focused = (i = m.repIdx) and not locked
+        p = e.parts
+        if e.kind = "chip"
+            if focused
+                uiTint(p.wash, "0xFFFFFF30")
+                uiTint(p.ring, "0xFFFFFFFF")
+            else if p.selected
+                uiTint(p.wash, "0xFFFFFF00")
+                uiTint(p.ring, m.theme.accent)
+            else
+                uiTint(p.wash, "0xFFFFFF00")
+                uiTint(p.ring, "0xFFFFFF24")
+            end if
+        else if e.kind = "note"
+            if focused
+                uiTint(p.ring, "0xFFFFFFFF")
+            else
+                uiTint(p.ring, "0xFFFFFF24")
+            end if
+        else if e.kind = "cancel"
+            if focused
+                uiTint(p.wash, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+            else
+                uiTint(p.wash, "0xFFFFFF14")
+                p.label.color = "0xFFFFFFFF"
+            end if
+        else if e.kind = "submit"
+            if focused
+                uiTint(p.bg, "0xFFFFFFFF")
+                p.label.color = "0x0B0D14FF"
+            else
+                uiTint(p.bg, m.theme.accent)
+                p.label.color = "0xFFFFFFFF"
+            end if
+        end if
+    end for
+end sub
+
+sub focusRepItem(idx as integer)
+    if idx < 0 or idx >= m.repItems.Count() then return
+    m.repIdx = idx
+    styleRepFocus()
+    m.repItems[idx].node.setFocus(true)
+end sub
+
+sub onRepFocus()
+    fc = m.repCard.focusedChild
+    if fc = invalid then return
+    for i = 0 to m.repItems.Count() - 1
+        if fc.isSameNode(m.repItems[i].node)
+            if m.repIdx <> i
+                m.repIdx = i
+                styleRepFocus()
+            end if
+            return
+        end if
+    end for
+end sub
+
+' Up / down walk rows by centre distance (the Detail
+' sheet's rule); left / right walk the flat order.
+sub repMove(key as string)
+    n = m.repItems.Count()
+    if n = 0 then return
+    cur = m.repItems[m.repIdx]
+    if key = "left" or key = "right"
+        d = 1
+        if key = "left" then d = -1
+        j = m.repIdx + d
+        if j >= 0 and j < n then focusRepItem(j)
+        return
+    end if
+    best = -1
+    bestScore = 0
+    for i = 0 to n - 1
+        if i <> m.repIdx
+            e = m.repItems[i]
+            dy = e.cy - cur.cy
+            inDir = (key = "up" and dy < -4) or (key = "down" and dy > 4)
+            if inDir
+                score = abs(e.cx - cur.cx) * 4 + abs(dy)
+                if best < 0 or score < bestScore
+                    best = i
+                    bestScore = score
+                end if
+            end if
+        end if
+    end for
+    if best >= 0 then focusRepItem(best)
+end sub
+
+sub repActivate()
+    rep = m.report
+    if rep = invalid or rep.submitting then return
+    e = m.repItems[m.repIdx]
+    if e.kind = "chip"
+        rep.presetIdx = psRepChipOrder(m.repIdx)
+        paintReport()
+        focusRepItem(m.repIdx)
+    else if e.kind = "note"
+        psOpenKeyboard("reportnote")
+    else if e.kind = "cancel"
+        closeReport()
+    else if e.kind = "submit"
+        psSubmitReport()
+    end if
+end sub
+
+' The chips are the items list's first entries, in
+' preset order — a chip item's preset index is its
+' position among the chips.
+function psRepChipOrder(itemIdx as integer) as integer
+    n = 0
+    for i = 0 to itemIdx
+        if m.repItems[i].kind = "chip" then n = n + 1
+    end for
+    return n - 1
+end function
+
+sub psSubmitReport()
+    rep = m.report
+    if rep = invalid or rep.submitting then return
+    rep.submitting = true
+    rep.error = ""
+    paintReport()
+    preset = rep.presets[rep.presetIdx]
+    posSec = int(m.posMs \ 1000&)
+    body = vdIssueBody(rep.itemType, rep.itemId, rep.title, rep.subtitle, preset.category, hmTrim(rep.note), posSec, "")
+    fireApi("reportsubmit", "post", "/api/player/issues", body, m.attempt)
+end sub
+
+sub onReportSubmitResult(outcome as string)
+    rep = m.report
+    if rep = invalid or not rep.submitting then return
+    rep.submitting = false
+    if outcome = "success"
+        rep.phase = "done"
+        m.repDoneAtMs = psNowMs() + 900&
+        paintReport()
+    else
+        rep.error = "Couldn't submit issue. Try again."
+        paintReport()
+        focusRepItem(m.repIdx)
+    end if
+end sub
+
+function reportKey(key as string, press as boolean) as boolean
+    if not press then return true
+    rep = m.report
+    if rep = invalid then return true
+    if rep.phase = "done" then return true
+    if key = "back"
+        if not rep.submitting then closeReport()
+        return true
+    end if
+    if rep.submitting then return true
+    if key = "up" or key = "down" or key = "left" or key = "right"
+        repMove(key)
+        return true
+    end if
+    if key = "OK"
+        repActivate()
+        return true
+    end if
+    return true
+end function
+
+' ------------------------------------------------------------ the text keyboard
+'
+' The Detail page's keyboard, transplanted: the
+' MiniKeyboard plus a Done button. Back commits (the
+' platform keyboard has no cancel of its own — the
+' surfaces that want a discard carry their own).
+
+function psTextBox() as dynamic
+    tb = invalid
+    if m.kb <> invalid
+        tb = m.kb.textEditBox
+        if tb = invalid then tb = m.kb.findNode("textEditBox")
+    end if
+    return tb
+end function
+
+sub psOpenKeyboard(field as string)
+    m.kbField = field
+    m.kbOpen = true
+    tb = psTextBox()
+    if field = "advquery"
+        m.kbTitle.text = "Sonic adventure"
+        m.kbTitle.font = uiFont(20, "bold")
+        m.kbTitle.color = "0xFFFFFFFF"
+        if tb <> invalid
+            startText = ""
+            if m.adv <> invalid then startText = m.adv.query
+            tb.text = startText
+            tb.hintText = "Where to? Search your songs"
+        end if
+    else
+        m.kbTitle.text = "Details (optional)"
+        m.kbTitle.font = uiFont(20, "bold")
+        m.kbTitle.color = "0xFFFFFFFF"
+        if tb <> invalid
+            startText = ""
+            if m.report <> invalid then startText = m.report.note
+            tb.text = startText
+            tb.hintText = "Timestamp, language, or what went wrong…"
+        end if
+    end if
+    psStyleKbDone(false)
+    m.kbGroup.visible = true
+    if m.kb <> invalid then m.kb.setFocus(true)
+end sub
+
+sub psCloseKeyboard(commit as boolean)
+    text = ""
+    tb = psTextBox()
+    if tb <> invalid then text = tb.text
+    m.kbGroup.visible = false
+    m.kbOpen = false
+    field = m.kbField
+    m.kbField = ""
+    if commit
+        if field = "advquery"
+            advCommitQuery(text)
+        else if field = "reportnote"
+            if m.report <> invalid
+                m.report.note = text
+                paintReport()
+                ' land back on the note field
+                for i = 0 to m.repItems.Count() - 1
+                    if m.repItems[i].kind = "note" then focusRepItem(i)
+                end for
+            end if
+        end if
+    else
+        ' no commit (a park): focus returns to the
+        ' surface underneath
+        if field = "reportnote" and m.report <> invalid
+            focusRepItem(m.repIdx)
+        else if m.panel <> ""
+            focusPanelRow(m.panelIdx)
+        end if
+    end if
+end sub
+
+sub psStyleKbDone(focused as boolean)
+    if focused
+        m.kbDoneBg.color = m.theme.accent_light
+        m.kbDoneBtn.scale = [1.08, 1.08]
+        m.kbDoneBtn.scaleRotateCenter = [110, 28]
+    else
+        m.kbDoneBg.color = "0xFFFFFFFF"
+        m.kbDoneBtn.scale = [1.0, 1.0]
+    end if
+end sub
+
+sub onKbDoneFocus()
+    if m.kbDoneBtn.hasFocus() then psStyleKbDone(true)
+end sub
+
+function kbKey(key as string, press as boolean) as boolean
+    if key = "back"
+        if press then psCloseKeyboard(true)
+        return true
+    end if
+    if not press then return true
+    doneFocused = m.kbDoneBtn.hasFocus()
+    if key = "down" and not doneFocused
+        psStyleKbDone(true)
+        m.kbDoneBtn.setFocus(true)
+        return true
+    end if
+    if key = "up" and doneFocused
+        psStyleKbDone(false)
+        if m.kb <> invalid then m.kb.setFocus(true)
+        return true
+    end if
+    if key = "OK" and doneFocused
+        psCloseKeyboard(true)
+        return true
+    end if
+    return false
+end function
+
+' ------------------------------------------------------------ the visualizer
+'
+' The surface lives in the cover box (112, 96, 800 x
+' 800): the near-black field Android draws on, the
+' artwork dimmed under it (its blurred backdrop, as
+' close as the platform gets — DIVERGENCE, marked on
+' pbVizState), then the theme's nodes. The frame
+' timer steps Android's idle synthesis (pbVizFrame)
+' and re-poses the nodes; nothing here runs while the
+' surface is down.
+
+sub paintVizSurface(group as object)
+    item = m.cur
+    themes = pbVizThemes()
+    kind = themes[m.vizThemeIdx].id
+    vg = uiGroup(112, 96)
+    vg.appendChild(uiRound(0, 0, 800, 800, 40, "0x07080FFF"))
+    if item <> invalid and item.artwork <> ""
+        a = uiArt(item.artwork, 0, 0, 800, 800, 40, "")
+        a.group.opacity = 0.22
+        vg.appendChild(a.group)
+    end if
+    nodes = { kind: kind, bars: [], capsT: [], capsB: [], rings: [], dots: [], centre: invalid }
+    if kind = "barscope"
+        ' 56 bars across the middle band (drawBarscope):
+        ' flat AccentLight where Android grades
+        ' AccentLight → Accent → Accent 0.16 (a
+        ' gradient has no rectangle form)
+        nodes.centre = uiRect(0, 415, 800, 2, "0xFFFFFF24")
+        vg.appendChild(nodes.centre)
+        bw = 800.0 / 56.0
+        for i = 0 to 55
+            bx = int(i * bw + bw * 0.18)
+            bwid = int(bw * 0.64)
+            if bwid < 2 then bwid = 2
+            bar = uiRound(bx, 414, bwid, 2, 2, m.theme.accent_light)
+            vg.appendChild(bar)
+            nodes.bars.Push(bar)
+            capT = uiRect(bx, 410, bwid, 3, "0xFFFFFF47")
+            vg.appendChild(capT)
+            nodes.capsT.Push(capT)
+            capB = uiRect(bx, 418, bwid, 3, "0xFFFFFF47")
+            vg.appendChild(capB)
+            nodes.capsB.Push(capB)
+        end for
+    else if kind = "tunnel"
+        ' 14 rings breathing out from the centre
+        ' (drawTunnel); a ring is a 9-patch outline
+        ' resized per frame
+        for i = 0 to 13
+            ring = uiRing(392, 392, 16, 16, 8, 2, m.theme.accent)
+            vg.appendChild(ring)
+            nodes.rings.Push(ring)
+        end for
+    else if kind = "dotplane"
+        ' the 16 x 10 dot field (drawDotPlane)
+        for i = 0 to 159
+            d = uiRound(0, 0, 6, 6, 3, m.theme.accent)
+            vg.appendChild(d)
+            nodes.dots.Push(d)
+        end for
+    end if
+    group.appendChild(vg)
+    m.vizNodes = nodes
+    m.vizGroup = vg
+    ' Android crossfades the surface in over 260 ms —
+    ' on a toggle or a theme / item change, not on the
+    ' face's routine repaints (the sleep chip's
+    ' countdown repaints the face every second)
+    paintKey = kind + "|" + item.itemId
+    if m.vizPaintKey = paintKey
+        vg.opacity = 1.0
+    else
+        m.vizPaintKey = paintKey
+        vg.opacity = 0.0
+        anFade(vg, 1.0, 260.0)
+    end if
+end sub
+
+' The frame timer lives only while the visualizer is
+' composed (Android's frame loop exists only while
+' the visualizer is on screen): an audio item up, the
+' viz toggled on, the player not parked. Everything
+' that changes one of those calls this; onVizTick's
+' own guards stay as backstops, and finishClose /
+' stopSession keep their outright stops.
+sub updateVizTimer()
+    want = m.showViz and not m.parked and m.cur <> invalid and not m.cur.isVideo
+    if want
+        m.vizTimer.control = "start"
+    else
+        m.vizTimer.control = "stop"
+    end if
+end sub
+
+sub onVizTick()
+    if not m.showViz or m.vizNodes = invalid then return
+    if m.cur = invalid or m.cur.isVideo then return
+    if m.parked then return
+    st = pbVizFrame(m.vizState, 0.1, m.playing)
+    m.vizState = st
+    nodes = m.vizNodes
+    t = st.timeSec
+    beat = st.beat
+    if nodes.kind = "barscope"
+        cy = 416.0
+        maxH = 800.0 * 0.42
+        for i = 0 to 55
+            b = (i * 64) \ 56
+            v = st.bands[b]
+            bh = v * maxH
+            if bh < 3.0 then bh = 3.0
+            bar = nodes.bars[i]
+            bar.translation = [bar.translation[0], int(cy - bh)]
+            bar.height = int(bh * 2)
+            pk = st.peaks[i]
+            py = pk * maxH
+            if py < 3.0 then py = 3.0
+            capA = 0.28 + pk * 0.45 + beat * 0.27
+            if capA > 1.0 then capA = 1.0
+            capHex = psAlphaHex(capA)
+            capT = nodes.capsT[i]
+            capT.translation = [capT.translation[0], int(cy - py - 3)]
+            capT.color = "0xFFFFFF" + capHex
+            capB = nodes.capsB[i]
+            capB.translation = [capB.translation[0], int(cy + py + 0.5)]
+            capB.color = "0xFFFFFF" + psAlphaHex(capA * 0.7)
+        end for
+        lineA = 0.14 + beat * 0.18
+        if lineA > 1.0 then lineA = 1.0
+        nodes.centre.color = "0xFFFFFF" + psAlphaHex(lineA)
+    else if nodes.kind = "tunnel"
+        pal = [m.theme.accent, m.theme.accent_light, "0x38BDF8FF"]
+        for i = 0 to 13
+            prog = (i / 14.0 + t * (0.28 + st.energy * 0.22))
+            prog = prog - int(prog)
+            band = st.bands[(i * 4) mod 64]
+            rr = (prog ^ 1.6) * 416.0 * (1.0 + band * 0.12)
+            if rr < 8.0 then rr = 8.0
+            ring = nodes.rings[i]
+            d = int(rr * 2)
+            ring.translation = [int(400 - rr), int(400 - rr)]
+            ring.width = d
+            ring.height = d
+            aF = ((1.0 - prog) * 0.2 + prog * 0.7) * (0.45 + band * 0.55)
+            if aF > 1.0 then aF = 1.0
+            ci = 0
+            if i mod 3 = 0 then ci = 2
+            if i mod 3 <> 0 and i mod 2 = 0 then ci = 1
+            uiTint(ring, pal[ci])
+            ring.opacity = aF
+        end for
+    else if nodes.kind = "dotplane"
+        idx = 0
+        for rI = 0 to 9
+            depth = (rI + 1) / 10.0
+            yBase = 800.0 * (0.30 + depth * depth * 0.62)
+            spread = 0.38 + depth * 0.62
+            for cI = 0 to 15
+                u = cI / 15.0 - 0.5
+                x = 400.0 + u * 800.0 * spread
+                band = st.bands[(cI * 4 + rI) mod 64]
+                lift = (band * 56.0 + sin(t * 2.0 + cI * 0.5 + rI * 0.6) * 8.0) * depth
+                rad = (2.2 + band * 5.5 + beat * 2.0) * depth
+                if rad < 1.0 then rad = 1.0
+                d = nodes.dots[idx]
+                dd = int(rad * 2)
+                if dd < 2 then dd = 2
+                d.translation = [int(x - rad), int(yBase - lift - rad)]
+                d.width = dd
+                d.height = dd
+                if band > 0.55
+                    uiTint(d, m.theme.accent_light)
+                    d.opacity = 0.9
+                else
+                    uiTint(d, m.theme.accent)
+                    aF = 0.35 + depth * 0.5
+                    if aF > 1.0 then aF = 1.0
+                    d.opacity = aF
+                end if
+                idx = idx + 1
+            end for
+        end for
+    end if
+end sub
+
+' An alpha fraction as two hex digits, for the
+' Rectangle colours the frame painter writes.
+function psAlphaHex(f as float) as string
+    v = int(f * 255.0 + 0.5)
+    if v < 0 then v = 0
+    if v > 255 then v = 255
+    digits = "0123456789ABCDEF"
+    return mid(digits, (v \ 16) + 1, 1) + mid(digits, (v mod 16) + 1, 1)
+end function
+
 ' Left/right on an EQ band row: ±1 dB steps (Android's
 ' sliders are continuous; the port steps). Moving a band
 ' turns the preset into Custom from the current curve.
@@ -6614,6 +8230,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
     ' may be pending run their timers invisibly and auto-answer;
     ' their key routes would paint and focus invisible chrome)
     if m.parked then return parkKey(key)
+    if m.kbOpen then return kbKey(key, press)
+    if m.report <> invalid then return reportKey(key, press)
     if m.ask <> invalid then return askKey(key)
     if m.choice <> invalid then return choiceKey(key)
     if m.stillWatching then return stillKey(key)
@@ -6628,8 +8246,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if key = "back"
-            if m.panel = "eq" and m.panelFromMore
+            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "adv" or m.panel = "info")
+                ' a sheet opened from the More panel
+                ' dismisses back onto it (the sub-sheets
+                ' stack over the still-open panel)
                 openPanel("more")
+                restoreMoreFocus()
             else
                 closePanel()
             end if
