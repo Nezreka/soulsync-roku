@@ -362,3 +362,167 @@ function shBackdropUrl(share as object, base as string) as string
     if art <> "" then return art
     return shForItemArtwork(base, share, true)
 end function
+
+' ------------------------------------------------------------ the Send sheet (ShareSheet)
+'
+' ShareSheet's own calls (Social.kt:688): the people
+' list, the send, and the words its button and result
+' states speak. Translated at the same base commit as
+' the header.
+
+' GET /api/player/social/people's parse (SocialPerson,
+' SocialModels.kt:67): id is required; the name is
+' nullable (the sheet reads "Someone" for a null one);
+' the avatar colour / url are nullable; last_sent is a
+' nullable epoch double. One bad element fails the
+' whole list, as in kotlinx — the caller reads invalid
+' as "never loaded". -> [{id, name, color, hasAvatar,
+' avatarUrl, lastSent}] (name "" when null).
+function shParsePeople(data as dynamic) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    if not data.DoesExist("people") or rkType(data.people) <> "roArray" then return invalid
+    out = []
+    for each raw in data.people
+        if rkType(raw) <> "roAssociativeArray" then return invalid
+        idF = lnIntField(raw, "id")
+        nameF = lnStrField(raw, "name")
+        colorF = lnStrField(raw, "avatar_color")
+        avatarF = lnStrField(raw, "avatar_url")
+        sentF = lnDoubleField(raw, "last_sent")
+        if not idF.present then return invalid
+        if not nameF.ok or not colorF.ok or not avatarF.ok or not sentF.ok then return invalid
+        p = { id: idF.value, name: "", color: "", hasAvatar: false, avatarUrl: "", lastSent: 0.0 }
+        if nameF.present then p.name = nameF.value
+        if colorF.present then p.color = colorF.value
+        if avatarF.present
+            p.hasAvatar = true
+            p.avatarUrl = avatarF.value
+        end if
+        if sentF.present then p.lastSent = sentF.value
+        out.Push(p)
+    end for
+    return out
+end function
+
+' PlayerApiClient.shareArtwork (Social.kt:645): the
+' server-relative form of an artwork URL for a share —
+' the URL is trimmed first; the base prefix stripped
+' when the URL starts with it; "/"-relative (but not
+' "//") and "https://" URLs ride; anything else reads
+' "" (no artwork).
+function shShareArtwork(url as string, base as string) as string
+    u = hmTrim(url)
+    if u = "" then return ""
+    if base <> "" and left(u, len(base)) = base then u = mid(u, len(base) + 1)
+    if left(u, 1) = "/" and left(u, 2) <> "//" then return u
+    if left(u, 8) = "https://" then return u
+    return ""
+end function
+
+' POST /api/player/social/send's body (PlayerApiClient
+' .kt:1685): the body is hand-built JsonObject — the
+' picked profile ids, the item (its subtitle /
+' artwork / parent keys riding only when set), the
+' note only when its trim is non-blank, the emoji id
+' only when one is picked. "at" never rides from the
+' detail pages (no moment). item: {itemType, itemId,
+' title, subtitle, artwork, parentId} (artwork
+' already server-relative, "" for none).
+function shSendBody(pickedIds as object, item as object, note as string, emojiId as string) as string
+    ids = []
+    for each pid in pickedIds
+        ids.Push(iplIntStr(pid))
+    end for
+    out = "{""to"":[" + hmJoinParts(ids, ",") + "]"
+    it = "{""item_type"":" + vxEscapeJsonString(item.itemType)
+    it = it + ",""item_id"":" + vxEscapeJsonString(item.itemId)
+    it = it + ",""title"":" + vxEscapeJsonString(item.title)
+    if item.subtitle <> "" then it = it + ",""subtitle"":" + vxEscapeJsonString(item.subtitle)
+    if item.artwork <> "" then it = it + ",""artwork"":" + vxEscapeJsonString(item.artwork)
+    if item.parentId <> "" then it = it + ",""parent_id"":" + vxEscapeJsonString(item.parentId)
+    out = out + ",""item"":" + it + "}"
+    trimmed = hmTrim(note)
+    if trimmed <> "" then out = out + ",""message"":" + vxEscapeJsonString(trimmed)
+    if emojiId <> "" then out = out + ",""emoji"":" + vxEscapeJsonString(emojiId)
+    return out + "}"
+end function
+
+' The send's answer (SendResult, SocialModels.kt:116
+' over the wire envelope at :142): {sent, to, skipped}
+' with null names in "to" dropped. -> {sent, to: [],
+' skipped: []}; an unreadable body reads as zeroes.
+function shSendResult(data as dynamic) as object
+    out = { sent: 0, to: [], skipped: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    out.sent = hmIntOrDef(data.sent, 0)
+    if rkType(data.to) = "roArray"
+        for each n in data.to
+            if rkType(n) = "String" then out.to.Push(n)
+        end for
+    end if
+    if rkType(data.skipped) = "roArray"
+        for each n in data.skipped
+            if rkType(n) = "String" then out.skipped.Push(n)
+        end for
+    end if
+    return out
+end function
+
+' SendButton's names (ShareSheet, Social.kt:820):
+' the picked people in PEOPLE-LIST order, unnamed
+' people dropped (list.filter { it.id in picked }
+' .mapNotNull { it.name }); the port's name "" is a
+' null name decoded.
+function shPickedNames(people as object, pickedIds as object) as object
+    out = []
+    for each p in people
+        picked = false
+        for each pid in pickedIds
+            if p.id = pid then picked = true
+        end for
+        if picked and p.name <> "" then out.Push(p.name)
+    end for
+    return out
+end function
+
+' SendButton's label (ShareSheet): the done text wins;
+' else who it goes to, by pick count.
+function shSendButtonLabel(pickedNames as object, doneText as string) as string
+    if doneText <> "" then return doneText
+    n = pickedNames.Count()
+    if n = 0 then return "Pick someone"
+    if n = 1 then return "Send to " + pickedNames[0]
+    if n = 2 then return "Send to " + pickedNames[0] + " and " + pickedNames[1]
+    return "Send to " + iplIntStr(n) + " people"
+end function
+
+' The done text (ShareSheet): "Sent", "Sent to
+' {name}", or "Sent to {n} people", by who it reached.
+function shSentText(toNames as object) as string
+    n = toNames.Count()
+    if n = 0 then return "Sent"
+    if n = 1 then return "Sent to " + toNames[0]
+    return "Sent to " + iplIntStr(n) + " people"
+end function
+
+' The skipped note (ShareSheet): who could not watch
+' it, joined with " and "; "" when nobody was skipped.
+function shSkippedNote(skippedNames as object) as string
+    if skippedNames.Count() = 0 then return ""
+    return hmJoinParts(skippedNames, " and ") + " can't watch this one, so it didn't go to them."
+end function
+
+' PersonAvatar's initial: the name's first character,
+' or "?" when it has none.
+function shPersonInitial(name as string) as string
+    t = hmTrim(name)
+    if t = "" then return "?"
+    return left(t, 1)
+end function
+
+' The display name for a person row: SocialPerson's
+' name is nullable and the sheet reads "Someone".
+function shPersonName(p as object) as string
+    if p.name <> "" then return p.name
+    return "Someone"
+end function

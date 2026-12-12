@@ -81,6 +81,8 @@ sub main()
     tvTestRatings()
     print "== discovery rails =="
     tvTestDiscovery()
+    print "== more flows =="
+    tvTestMoreFlows()
     st = tvState()
     print ""
     print "VIDEO TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -1127,3 +1129,124 @@ end sub
 function tvCatMovie(id as integer, title as string, year as integer, rating as float, tmdbId as integer, studio as string) as object
     return { id: id, idStr: iplIntStr(id), title: title, year: year, rating: rating, tmdbId: tmdbId, studio: studio, network: "" }
 end function
+
+' ------------------------------------------------------------ more flows (detail More sheets)
+
+sub tvTestMoreFlows()
+    ' vdRelativeArt (OfflineMigration.relativeArtwork)
+    tvEq("relart blank", vdRelativeArt(""), "")
+    tvEq("relart invalid", vdRelativeArt(invalid), "")
+    tvEq("relart full poster", vdRelativeArt("http://host:8008/api/video/poster/movie/5?w=342"), "/api/video/poster/movie/5?w=342")
+    tvEq("relart already relative", vdRelativeArt("/api/x.jpg"), "/api/x.jpg")
+    tvEq("relart external https", vdRelativeArt("https://i.ytimg.com/vi/abc/hq.jpg"), "https://i.ytimg.com/vi/abc/hq.jpg")
+    tvEq("relart trims", vdRelativeArt("  http://h/api/a  "), "/api/a")
+
+    ' vdJsonDouble (kotlinx Double writing)
+    tvEq("jsondouble zero", vdJsonDouble(0.0), "0.0")
+    tvEq("jsondouble integral", vdJsonDouble(4860.0), "4860.0")
+    tvEq("jsondouble fraction", vdJsonDouble(1.5), "1.5")
+
+    ' vdPlaylistEntryJson (VideoPlaylistEntry, field order + nulls)
+    e1 = { itemType: "movie", itemId: "5", title: "Toy Story", subtitle: "1995", hasArtwork: true, artwork: "/api/video/poster/movie/5?w=342", durationS: 4860.0, hasParent: false, parentId: "" }
+    tvEq("entry movie json", vdPlaylistEntryJson(e1), "{""id"":null,""position"":null,""item_type"":""movie"",""item_id"":""5"",""title"":""Toy Story"",""subtitle"":""1995"",""artwork"":""/api/video/poster/movie/5?w=342"",""duration_s"":4860.0,""parent_id"":null}")
+    e2 = { itemType: "episode", itemId: "9", title: "Ep One", subtitle: "Show · S1E1", hasArtwork: false, artwork: "", durationS: 0.0, hasParent: true, parentId: "7" }
+    tvEq("entry episode json", vdPlaylistEntryJson(e2), "{""id"":null,""position"":null,""item_type"":""episode"",""item_id"":""9"",""title"":""Ep One"",""subtitle"":""Show \u00b7 S1E1"",""artwork"":null,""duration_s"":0.0,""parent_id"":""7""}")
+    tvEq("create with item body", vdCreatePlaylistWithItemBody("Faves", vdPlaylistEntryJson(e1)), "{""name"":""Faves"",""description"":"""",""items"":[" + vdPlaylistEntryJson(e1) + "]}")
+    ' the menu-built entry the detail page sends
+    ' (dtPlaylistEntry is screen-level; these are its
+    ' values): duration_s at the model's 0.0 default and
+    ' the episode's own still as its artwork
+    e3 = { itemType: "episode", itemId: "9", title: "Ep One", subtitle: "Show · S1E1", hasArtwork: true, artwork: "/api/video/poster/episode/9?w=500", durationS: 0.0, hasParent: true, parentId: "7" }
+    tvEq("entry episode menu json", vdPlaylistEntryJson(e3), "{""id"":null,""position"":null,""item_type"":""episode"",""item_id"":""9"",""title"":""Ep One"",""subtitle"":""Show \u00b7 S1E1"",""artwork"":""/api/video/poster/episode/9?w=500"",""duration_s"":0.0,""parent_id"":""7""}")
+
+    ' vdInfoParse (wrapped + direct, blank rows / empty sections dropped)
+    wrapped = ParseJSON("{""success"":true,""info"":{""title"":""T"",""subtitle"":""S"",""artwork"":""/a.jpg"",""sections"":[{""title"":""File"",""rows"":[{""label"":""Size"",""value"":""1 GB"",""mono"":false,""copy"":true},{""label"":""Blank"",""value"":""  ""}]},{""title"":""Empty"",""rows"":[{""label"":""X"",""value"":""""}]}]}}")
+    info = vdInfoParse(wrapped)
+    tvCheck("info wrapped present", info.present)
+    tvEq("info title", info.title, "T")
+    tvCheck("info artwork", info.hasArtwork and info.artwork = "/a.jpg")
+    tvEq("info sections kept", info.sections.Count(), 1)
+    tvEq("info rows kept", info.sections[0].rows.Count(), 1)
+    tvCheck("info row copy flag", info.sections[0].rows[0].copy)
+    direct = vdInfoParse(ParseJSON("{""title"":""D"",""sections"":[]}"))
+    tvCheck("info direct present", direct.present)
+    ' ItemInfoParser.parse roots at info only when it is
+    ' an object, and ANY JSON object decodes — an empty
+    ' or unusual body is the sheet's "no details yet"
+    ' state, not its error state
+    emptyInfo = vdInfoParse(ParseJSON("{}"))
+    tvCheck("info empty present", emptyInfo.present)
+    tvEq("info empty no sections", emptyInfo.sections.Count(), 0)
+    tvCheck("info null wrap roots outer", vdInfoParse(ParseJSON("{""info"":null}")).present)
+    junkWrap = vdInfoParse(ParseJSON("{""info"":""junk"",""title"":""Outer"",""sections"":[{""title"":""F"",""rows"":[{""label"":""L"",""value"":""V""}]}]}"))
+    tvCheck("info junk wrap roots outer", junkWrap.present and junkWrap.title = "Outer" and junkWrap.sections.Count() = 1)
+    tvCheck("info array not present", not vdInfoParse(ParseJSON("[1,2]")).present)
+    tvCheck("info invalid not present", not vdInfoParse(invalid).present)
+
+    ' vdInfoErrorMessage (ItemInfoResponse.message)
+    tvEq("info err 404", vdInfoErrorMessage(404, ""), "This isn't on the server any more.")
+    tvEq("info err 403", vdInfoErrorMessage(403, ""), "This profile can't see this.")
+    tvEq("info err 401", vdInfoErrorMessage(401, ""), "Not signed in. Pick your profile again.")
+    tvEq("info err body message", vdInfoErrorMessage(500, "{""message"":""Boom""}"), "Boom")
+    tvEq("info err spaced error", vdInfoErrorMessage(500, "{""error"":""some words here""}"), "some words here")
+    tvEq("info err oneword error", vdInfoErrorMessage(500, "{""error"":""oneword""}"), "The server couldn't load the info. Try again.")
+    tvEq("info err generic", vdInfoErrorMessage(500, ""), "The server couldn't load the info. Try again.")
+
+    ' vdIssuePresets (presetsFor)
+    pm = vdIssuePresets("movie")
+    tvEq("presets movie count", pm.Count(), 6)
+    tvEq("presets movie first", pm[0].key, "playback")
+    hasMissing = false
+    for each p in pm
+        if p.key = "missing" then hasMissing = true
+    end for
+    tvCheck("presets movie no missing", not hasMissing)
+    ps = vdIssuePresets("season")
+    tvEq("presets season count", ps.Count(), 3)
+    tvEq("presets season first", ps[0].key, "missing")
+    tvEq("presets missing category", ps[0].category, "other")
+    pt = vdIssuePresets("track")
+    tvEq("presets track count", pt.Count(), 5)
+    hasSubs = false
+    for each p in pt
+        if p.key = "subtitles" then hasSubs = true
+    end for
+    tvCheck("presets track no subtitles", not hasSubs)
+
+    ' vdEpisodeReportTitle (IssueReport.episode): the
+    ' episode's own title rides only when it has one
+    tvEq("report ep title full", vdEpisodeReportTitle("Show", 1, 2, "Pilot"), "Show · S1E2 · Pilot")
+    tvEq("report ep title bare", vdEpisodeReportTitle("Show", 3, 12, ""), "Show · S3E12")
+
+    ' vdIssueBody / the video-issues mirror
+    tvEq("issue body", vdIssueBody("movie", "5", "Title", "1995", "playback", "note text", 0, ""), "{""item_type"":""movie"",""item_id"":""5"",""title"":""Title"",""subtitle"":""1995"",""category"":""playback"",""note"":""note text"",""position_sec"":0,""part"":null}")
+    tvEq("issue body part", vdIssueBody("movie", "6", "T", "", "audio", "", 0, "99"), "{""item_type"":""movie"",""item_id"":""6"",""title"":""T"",""subtitle"":"""",""category"":""audio"",""note"":"""",""position_sec"":0,""part"":""99""}")
+    tvEq("video category playback", vdVideoIssueCategory("playback"), "playback_issue")
+    tvEq("video category subtitles", vdVideoIssueCategory("subtitles"), "subtitle_issue")
+    tvEq("video category missing", vdVideoIssueCategory("missing"), "missing_content")
+    tvEq("video category other", vdVideoIssueCategory("whatever"), "other")
+    tvEq("video issue body", vdVideoIssueBody("movie", 5, "playback_issue", "Title", "  note  "), "{""entity_type"":""movie"",""entity_id"":5,""category"":""playback_issue"",""title"":""Title"",""description"":""note""}")
+    tvEq("video issue body blank note", vdVideoIssueBody("episode", 9, "other", "T", "   "), "{""entity_type"":""episode"",""entity_id"":9,""category"":""other"",""title"":""T"",""description"":null}")
+
+    ' vdCopyChipLabels / vdMainCopyIndex over TitleVersion rows
+    c1 = { itemId: 5, fileId: 51, height: 1080, resolution: "", videoCodec: "", audioCodec: "", dynamicRange: "", audioChannels: 2.0, atmos: false, edition: "", sizeBytes: 100.0, library: "Movies", fileName: "a.mkv" }
+    c2 = { itemId: 5, fileId: 52, height: 1080, resolution: "", videoCodec: "", audioCodec: "", dynamicRange: "", audioChannels: 2.0, atmos: false, edition: "", sizeBytes: 300.0, library: "Movies 2", fileName: "b.mkv" }
+    c3 = { itemId: 9, fileId: 91, height: 2160, resolution: "", videoCodec: "", audioCodec: "", dynamicRange: "", audioChannels: -1.0, atmos: false, edition: "", sizeBytes: 999.0, library: "Movies", fileName: "c.mkv" }
+    labels = vdCopyChipLabels([c1, c2, c3])
+    tvEq("copy labels count", labels.Count(), 3)
+    tvCheck("copy twin a disambiguated", labels[0] <> labels[1] and instr(1, labels[0], " · ") > 0)
+    ' ReportIssueDialog.kt:299: twins join headline and
+    ' detail with TWO spaces around the dot
+    tvCheck("copy twin sep two spaces", instr(1, labels[0], "Stereo  ·  Movies") > 0)
+    tvCheck("copy unique plain", instr(1, labels[2], " · ") = 0)
+    ' a lone copy with a blank headline falls back to
+    ' its versionDetail; blank twins still get the
+    ' detail appended after the two-space separator
+    c4 = { itemId: 9, fileId: 92, height: 0, resolution: "", videoCodec: "", audioCodec: "", dynamicRange: "", audioChannels: -1.0, atmos: false, edition: "", sizeBytes: 0.0, library: "Lib", fileName: "d.mkv" }
+    c5 = { itemId: 9, fileId: 93, height: 0, resolution: "", videoCodec: "", audioCodec: "", dynamicRange: "", audioChannels: -1.0, atmos: false, edition: "", sizeBytes: 0.0, library: "Lib2", fileName: "e.mkv" }
+    tvEq("copy blank head fallback", vdCopyChipLabels([c4])[0], "Lib")
+    tvEq("copy blank twin label", vdCopyChipLabels([c4, c5])[1], "  ·  Lib2")
+    tvEq("main copy largest own", vdMainCopyIndex([c1, c2, c3], 5), 1)
+    tvEq("main copy fallback first", vdMainCopyIndex([c1, c2], 7), 0)
+    tvEq("main copy none", vdMainCopyIndex([], 5), -1)
+end sub
