@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- ShareScreen: the shared item's landing card
-     (SocialScreens.kt's ShareDetailScreen at dece11d):
+     (SocialScreens.kt's ShareDetailScreen at ee39d5e6):
      who sent it, the picture with its moment chip, the
      note, play/open buttons, and — for a share sent to
      this profile — the reaction tray and the hide row.
-     Static chrome only; the .brs builds the card. -->
+     Full 1920 frame; static chrome only, the .brs
+     builds the card. -->
 <component name="ShareScreen" extends="Group">
   <interface>
     <!-- the share's id, as text -->
@@ -21,19 +22,16 @@
     <function name="startShare" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
     <Group id="bgGroup" />
     <Group id="cardGroup" />
     <Group id="loadingGroup">
-      <Label translation="[320,300]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+      <Label id="loadingLabel" translation="[560,520]" width="800" height="40" horizAlign="center" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
     </Group>
     <Group id="errorGroup" visible="false">
-      <Label id="errorLabel" translation="[320,300]" width="980" height="40" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+      <Label id="errorLabel" translation="[360,520]" width="1200" height="40" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
+    <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="ShareScreen.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -52,6 +50,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/sharelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- CollectionScreen: a studio collection's page
      (CollectionDetailScreen in VideoBrowseScreens.kt at
-     dece11d): header (name, count pill, summary) and the
-     resolved members as a poster grid. Static chrome only;
-     the .brs builds the rows. -->
+     ee39d5e6): header (name, count pill, summary) and the
+     resolved members as a poster grid. Full 1920 frame;
+     static chrome only, the .brs builds the rows. -->
 <component name="CollectionScreen" extends="Group">
   <interface>
     <!-- the collection's id, as text -->
@@ -16,12 +16,12 @@
     <function name="startCollection" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Group id="rowsClip" clippingRect="[0,0,1620,1080]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="loadingGroup">
-      <Label translation="[117,120]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
+      <Label id="loadingLabel" translation="[48,36]" width="900" height="40" color="0xFFFFFFA8" font="font:MediumSystemFont" text="Loading…" />
     </Group>
   </children>
   <script type="text/brightscript" uri="CollectionScreen.brs" />
@@ -40,6 +40,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

@@ -3,7 +3,7 @@
 ' function translation of SocialScreens.kt's
 ' ShareDetailScreen + playShare / sharePage and
 ' Social.kt's ReactionTray words, at Android main
-' dece11d (0.8.4). Parsing and rules live in
+' ee39d5e6 (0.8.5). Parsing and rules live in
 ' source/player/sharelogic.brs; this file owns load
 ' orchestration, rendering and focus.
 '
@@ -22,6 +22,15 @@
 ' DIVERGENCE: the back-arrow card Android draws at the
 ' top-left is not a focus stop here; the remote's Back
 ' pops the screen, as everywhere in this port.
+' DIVERGENCE: Android's card column scrolls (a full
+' share is taller than the frame at TV scale); the
+' port keeps its stops in one card group and follows
+' the focused stop with the group's offset — the same
+' scroll, ridden by focus instead of a scroll state.
+' DIVERGENCE: the note bubble's small top-left corner
+' (4 dp against 20 dp elsewhere) has no stand-in in
+' the port's uniform-radius assets; the bubble draws
+' at a uniform 20 dp radius.
 ' NOTE: Android also refreshes the shares inbox on open
 ' (ShareInbox.refresh) — that only feeds Home's "Sent
 ' to you" row and badge, neither built yet; the port
@@ -32,16 +41,26 @@ sub init()
     m.bgGroup = m.top.findNode("bgGroup")
     m.cardGroup = m.top.findNode("cardGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingLabel = m.top.findNode("loadingLabel")
     m.errorGroup = m.top.findNode("errorGroup")
     m.errorLabel = m.top.findNode("errorLabel")
-    m.clockLabel = m.top.findNode("clockLabel")
+    m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
+    if m.loadingLabel <> invalid
+        m.loadingLabel.font = uiFont(14, "regular")
+        m.loadingLabel.color = m.theme.text_soft
+    end if
+    if m.errorLabel <> invalid
+        m.errorLabel.font = uiFont(16, "regular")
+        m.errorLabel.color = m.theme.text_soft
+    end if
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
     m.clockTimer.observeField("fire", "onClockTimer")
     m.top.appendChild(m.clockTimer)
     resetShareState()
+    shBuildClock()
     updateClock()
     m.clockTimer.control = "start"
 end sub
@@ -52,6 +71,25 @@ sub onThemeData()
         m.theme = td
         if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     end if
+end sub
+
+' The clock pill (TvDetailTopRightHud, DetailScreen's
+' dtBuildClock): top-right, black 36%, a 1 dp white-12%
+' ring, 13 sp SemiBold.
+sub shBuildClock()
+    while m.clockGroup.getChildCount() > 0
+        m.clockGroup.removeChildIndex(0)
+    end while
+    m.clockLabel = uiLabel("", 0, 0, 10, 34, 13, "semibold", "0xFFFFFFFF", "center")
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    g = uiGroup(1920 - 48 - w, 32)
+    g.appendChild(uiRound(0, 0, w, 44, 22, "0x0000005C"))
+    g.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    m.clockLabel.translation = [0, 5]
+    m.clockLabel.width = w
+    g.appendChild(m.clockLabel)
+    m.clockGroup.appendChild(g)
+    m.clockPill = g
 end sub
 
 sub updateClock()
@@ -84,6 +122,7 @@ sub resetShareState()
     m.replyBackup = ""
     m.rows = []
     m.focusRowIdx = 0
+    m.rowYs = {}
     m.attempt = 0
 end sub
 
@@ -206,36 +245,37 @@ end sub
 
 ' ------------------------------------------------------------ card
 
-function shLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+function shText(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string, align as string) as object
+    return uiLabel(text, x, y, w, h, sp, weight, color, align)
 end function
 
-function shPill(x as integer, y as integer, text as string, h as integer) as object
-    w = len(text) * 11 + 40
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [x, y]
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = h
-    g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = h
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:MediumBoldSystemFont"
-    lab.text = text
-    g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, x: x, w: w }
+' Greedy word-wrap line count at a uiTextWidth measure
+' (DetailScreen's dtWrapCount).
+function shWrapCount(text as string, sp as float, weight as string, w as integer) as integer
+    if text = "" then return 0
+    words = text.Split(" ")
+    lines = 1
+    cur = 0
+    spaceW = uiTextWidth(" ", sp, weight)
+    for each word in words
+        ww = uiTextWidth(word, sp, weight)
+        if cur = 0
+            cur = ww
+        else if cur + spaceW + ww <= w
+            cur = cur + spaceW + ww
+        else
+            lines = lines + 1
+            cur = ww
+        end if
+    end for
+    return lines
 end function
 
+' The backdrop: the picture full-bleed, dimmed under
+' the theme's bg, with the bg taking over down the
+' frame (Android's vertical gradient: black-35% at
+' the top into solid BgPrimary; the blur itself is
+' the header divergence).
 sub buildBackdrop()
     while m.bgGroup.getChildCount() > 0
         m.bgGroup.removeChildIndex(0)
@@ -243,18 +283,81 @@ sub buildBackdrop()
     url = shBackdropUrl(m.share, m.baseUrl)
     if url <> ""
         p = CreateObject("roSGNode", "Poster")
-        p.width = 1620
+        p.width = 1920
         p.height = 1080
         p.loadDisplayMode = "scaleToFill"
         rkArt(p, url)
         m.bgGroup.appendChild(p)
     end if
     shade = CreateObject("roSGNode", "Rectangle")
-    shade.width = 1620
+    shade.width = 1920
     shade.height = 1080
-    shade.color = "0x000000B8"
+    shade.color = thAlpha(m.theme.bg, "8C")
     m.bgGroup.appendChild(shade)
+    m.bgGroup.appendChild(uiGradient("grad_v", 0, 540, 1920, 540, m.theme.bg))
+    m.bgGroup.appendChild(uiGradient("grad_vignette", 0, 0, 1920, 486, "0x000000FF"))
 end sub
+
+' A BigButton (SocialScreens.kt): 50 dp tall, a full
+' pill; primary rides the Accent→AccentLight
+' gradient (the port's flat Accent stand-in) with
+' OnAccent words, the plain one a white-12%→8%
+' gradient (flat white-10%) with white words; a
+' 24 dp icon with a 6 dp gap when there is one, the
+' label 15 sp Bold, padding h 20 dp. Focus is the
+' TV control look: white fill, ink words.
+function shBigButton(x as integer, y as integer, text as string, iconName as string, primary as boolean) as object
+    tw = uiTextWidth(text, 15, "bold")
+    iconW = 0
+    if iconName <> "" then iconW = 60
+    w = 40 + iconW + tw + 40
+    g = uiGroup(x, y)
+    bgRest = "0xFFFFFF1A"
+    fgRest = "0xFFFFFFFF"
+    if primary
+        bgRest = m.theme.accent
+        fgRest = m.theme.on_accent
+    end if
+    bg = uiRound(0, 0, w, 100, 50, bgRest)
+    g.appendChild(bg)
+    icon = invalid
+    tx = 40
+    if iconName <> ""
+        icon = uiIcon(iconName, 40, 26, 48, fgRest)
+        g.appendChild(icon)
+        tx = 40 + 60
+    end if
+    lab = uiLabel(text, tx, 0, w - tx - 20, 100, 15, "bold", fgRest, "left")
+    g.appendChild(lab)
+    return { group: g, bg: bg, icon: icon, label: lab, x: x, w: w, bgRest: bgRest, fgRest: fgRest, primary: primary }
+end function
+
+' One ReactionChoice (Social.kt): a 58 dp circle —
+' the glyph at 44 dp centred; selected rides an
+' Accent-28% fill with a 2 dp AccentLight ring,
+' focused a white-16% fill, and the glyph itself
+' lifts (1.28 focused, 1.12 selected).
+function shEmojiChoice(x as integer, y as integer, char as string, selected as boolean) as object
+    g = uiGroup(x, y)
+    bgRest = "0x00000000"
+    if selected then bgRest = thAlpha(m.theme.accent, "47")
+    bg = uiRound(0, 0, 116, 116, 58, bgRest)
+    g.appendChild(bg)
+    ring = uiRing(0, 0, 116, 116, 58, 4, m.theme.accent_light)
+    ring.visible = selected
+    g.appendChild(ring)
+    lab = CreateObject("roSGNode", "Label")
+    lab.translation = [0, 0]
+    lab.width = 116
+    lab.height = 116
+    lab.horizAlign = "center"
+    lab.vertAlign = "center"
+    lab.font = "font:LargeBoldSystemFont"
+    lab.color = "0xFFFFFFFF"
+    lab.text = char
+    g.appendChild(lab)
+    return { group: g, bg: bg, ring: ring, label: lab, x: x, w: 116, sel: selected }
+end function
 
 sub buildCard()
     if m.share = invalid then return
@@ -262,36 +365,18 @@ sub buildCard()
     while m.cardGroup.getChildCount() > 0
         m.cardGroup.removeChildIndex(0)
     end while
+    m.cardGroup.translation = [0, 0]
     m.rows = []
+    m.rowYs = {}
     s = m.share
     g = CreateObject("roSGNode", "Group")
     m.cardGroup.appendChild(g)
-    cx = 320
-    y = 64
-    ' who row: avatar disc + the who line + the age
+    y = 128
+    ' who sent it: a 40 dp avatar, then the who line
+    ' 15 sp Bold over the age 12 sp TextSecondary; the
+    ' row centres as a block (the column's alignment)
     who = shWho(s, m.mine)
-    disc = CreateObject("roSGNode", "Rectangle")
-    disc.translation = [cx, y]
-    disc.width = 56
-    disc.height = 56
-    disc.color = shPersonColor(who.person.avatarColor, who.profileId)
-    g.appendChild(disc)
-    avatarUrl = hmResolveArtwork(m.baseUrl, who.person.avatarUrl)
-    if avatarUrl <> ""
-        av = CreateObject("roSGNode", "Poster")
-        av.translation = [cx, y]
-        av.width = 56
-        av.height = 56
-        av.loadDisplayMode = "scaleToFill"
-        rkArt(av, avatarUrl)
-        g.appendChild(av)
-    else if who.person.name <> ""
-        ini = shLabel(ucase(left(who.person.name, 1)), cx, y, 56, 56, "font:MediumBoldSystemFont", "0xFFFFFFFF")
-        ini.horizAlign = "center"
-        ini.vertAlign = "center"
-        g.appendChild(ini)
-    end if
-    g.appendChild(shLabel(shWhoLine(s, m.mine), cx + 72, y + 2, 800, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
+    whoLine = shWhoLine(s, m.mine)
     dt = CreateObject("roDateTime")
     dt.FromSeconds(int(s.createdAt))
     dt.ToLocalTime()
@@ -299,125 +384,236 @@ sub buildCard()
     createdLabel = months[dt.GetMonth() - 1] + " " + iplIntStr(dt.GetDayOfMonth())
     nowDt = CreateObject("roDateTime")
     ageText = shAgeOf(s.createdAt, nowDt.AsSeconds() * 1.0, createdLabel)
-    g.appendChild(shLabel(ageText, cx + 72, y + 32, 800, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
-    y = y + 72
-    ' the picture: 16:9, at most 520 wide on the TV face
-    artUrl = shBackdropUrl(s, m.baseUrl)
-    picG = CreateObject("roSGNode", "Group")
-    picG.translation = [cx, y]
-    g.appendChild(picG)
-    picBg = CreateObject("roSGNode", "Rectangle")
-    picBg.width = 520
-    picBg.height = 293
-    picBg.color = "0xFFFFFF14"
-    picG.appendChild(picBg)
-    if artUrl <> ""
-        pic = CreateObject("roSGNode", "Poster")
-        pic.width = 520
-        pic.height = 293
-        pic.loadDisplayMode = "scaleToFill"
-        rkArt(pic, artUrl)
-        picG.appendChild(pic)
+    nameW = uiTextWidth(whoLine, 15, "bold")
+    ageW = uiTextWidth(ageText, 12, "regular")
+    textW = nameW
+    if ageW > textW then textW = ageW
+    rowW = 80 + 20 + textW
+    ax = int(960 - rowW / 2)
+    avatarUrl = hmResolveArtwork(m.baseUrl, who.person.avatarUrl)
+    art = uiArt(avatarUrl, ax, y, 80, 80, 40, shPersonColor(who.person.avatarColor, who.profileId))
+    g.appendChild(art.group)
+    if avatarUrl = "" and who.person.name <> ""
+        ini = shText(ucase(left(who.person.name, 1)), ax, y, 80, 80, 17, "semibold", "0xFFFFFFFF", "center")
+        g.appendChild(ini)
     end if
+    g.appendChild(shText(whoLine, ax + 100, y + 6, textW + 4, 36, 15, "bold", "0xFFFFFFFF", "left"))
+    g.appendChild(shText(ageText, ax + 100, y + 44, textW + 4, 29, 12, "regular", m.theme.text_secondary, "left"))
+    y = y + 80 + 36
+    ' the picture: up to 520 dp wide at 16:9, r 20 dp,
+    ' a white-5% fill and a 1 dp white-10% ring; the
+    ' moment chip rides its bottom-left, the sender's
+    ' reaction its top-right corner
+    artUrl = shBackdropUrl(s, m.baseUrl)
+    g.appendChild(uiRound(440, y, 1040, 585, 40, "0xFFFFFF0D"))
+    if artUrl <> ""
+        pic = uiArt(artUrl, 440, y, 1040, 585, 40, "")
+        g.appendChild(pic.group)
+    end if
+    g.appendChild(uiRing(440, y, 1040, 585, 40, 2, "0xFFFFFF1A"))
     if s.hasAt
-        chip = CreateObject("roSGNode", "Rectangle")
-        chip.translation = [12, 293 - 40]
-        chip.width = 110
-        chip.height = 28
-        chip.color = "0x00000099"
-        picG.appendChild(chip)
-        picG.appendChild(shLabel(shFormatMoment(s.at), 12, 293 - 40, 110, 28, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
+        moment = shFormatMoment(s.at)
+        chipW = 20 + 28 + 10 + uiTextWidth(moment, 13, "bold") + 20
+        chipX = 440 + 24
+        chipY = y + 585 - 24 - 48
+        g.appendChild(uiRound(chipX, chipY, chipW, 48, 24, "0x00000099"))
+        g.appendChild(uiIcon("schedule", chipX + 20, chipY + 10, 28, "0xFFFFFFFF"))
+        g.appendChild(shText(moment, chipX + 58, chipY, chipW - 58, 48, 13, "bold", "0xFFFFFFFF", "left"))
     end if
     emojiChar = shEmojiChar(s.emoji)
     if emojiChar <> ""
-        eg = shLabel(emojiChar, cx + 520 - 84, y - 18, 72, 72, "font:LargeBoldSystemFont", "0xFFFFFFFF")
+        eg = CreateObject("roSGNode", "Label")
+        eg.translation = [1372, y - 44]
+        eg.width = 144
+        eg.height = 144
+        eg.horizAlign = "center"
+        eg.vertAlign = "center"
+        eg.font = "font:LargeBoldSystemFont"
+        eg.color = "0xFFFFFFFF"
+        eg.text = emojiChar
         g.appendChild(eg)
     end if
-    y = y + 293 + 20
-    ' title, subtitle, the note
-    titleLab = shLabel(s.title, cx, y, 980, 48, "font:LargeBoldSystemFont", "0xFFFFFFFF")
-    g.appendChild(titleLab)
-    y = y + 52
+    y = y + 585 + 36
+    ' the title 34 sp ExtraBold (up to 2 lines), the
+    ' subtitle 15 sp TextSoft under it, both centred
+    titleLines = shWrapCount(s.title, 34, "extrabold", 1600)
+    if titleLines > 2 then titleLines = 2
+    if titleLines < 1 then titleLines = 1
+    tp = uiParagraph(s.title, 160, y, 1600, 34, 41, 2, "extrabold", "0xFFFFFFFF")
+    tp.horizAlign = "center"
+    g.appendChild(tp)
+    y = y + titleLines * 82 + 4
     if s.subtitle <> ""
-        g.appendChild(shLabel(s.subtitle, cx, y, 980, 30, "font:MediumSystemFont", "0xFFFFFFCC"))
-        y = y + 38
+        g.appendChild(shText(s.subtitle, 160, y, 1600, 36, 15, "regular", m.theme.text_soft, "center"))
+        y = y + 36 + 4
     end if
     if s.message <> ""
-        bubble = CreateObject("roSGNode", "Rectangle")
-        bubble.translation = [cx, y]
-        bubble.width = 700
-        bubble.height = 56
-        bubble.color = "0xFFFFFF14"
-        g.appendChild(bubble)
-        g.appendChild(shLabel("“" + s.message + "”", cx + 16, y + 8, 668, 40, "font:MediumSystemFont", "0xFFFFFFFF"))
-        y = y + 72
+        y = y + 32
+        noteText = "“" + s.message + "”"
+        bw = uiTextWidth(noteText, 16, "regular") + 64
+        lines = 1
+        if bw > 1264
+            bw = 1264
+            lines = shWrapCount(noteText, 16, "regular", 1200)
+        end if
+        bh = lines * 44 + 48
+        bx = int(960 - bw / 2)
+        g.appendChild(uiRound(bx, y, bw, bh, 40, "0xFFFFFF17"))
+        g.appendChild(uiRing(bx, y, bw, bh, 40, 2, "0xFFFFFF1A"))
+        g.appendChild(uiParagraph(noteText, bx + 32, y + 24, bw - 64, 16, 22, lines, "regular", "0xFFFFFFFF"))
+        y = y + bh
     end if
-    ' the buttons row
+    y = y + 44
+    ' the buttons row (BigButtons, 10 dp apart)
     btns = []
-    bx = cx
-    primary = { id: "primary", label: shPrimaryLabel(s) }
+    primary = { id: "primary", label: shPrimaryLabel(s), icon: "play_arrow", primary: true }
     btns.Push(primary)
-    if s.hasAt then btns.Push({ id: "start", label: "From the start" })
+    if s.hasAt then btns.Push({ id: "start", label: "From the start", icon: "", primary: false })
     page = shSharePage(s)
     if page <> invalid and s.itemType <> "show" and s.itemType <> "album"
-        btns.Push({ id: "details", label: "Details" })
+        btns.Push({ id: "details", label: "Details", icon: "info_outlined", primary: false })
     end if
+    totalW = 0
+    for each b in btns
+        b.w = 40 + uiTextWidth(b.label, 15, "bold") + 40
+        if b.icon <> "" then b.w = b.w + 60
+        totalW = totalW + b.w
+    end for
+    totalW = totalW + 20 * (btns.Count() - 1)
+    bx = int(960 - totalW / 2)
     nodes = []
     for each b in btns
-        pill = shPill(bx, y, b.label, 51)
+        pill = shBigButton(bx, y, b.label, b.icon, b.primary)
         g.appendChild(pill.group)
         pill.def = b
-        pill.primary = (b.id = "primary")
         nodes.Push(pill)
-        bx = bx + pill.w + 12
+        bx = bx + pill.w + 20
     end for
     m.rows.Push({ id: "buttons", nodes: nodes, focusIdx: 0 })
-    y = y + 51 + 22
+    m.rowYs["buttons"] = y
+    y = y + 100 + 52
     if m.mine
         line = shStateLine(s)
-        g.appendChild(shLabel(line, cx, y, 900, 30, "font:MediumSystemFont", "0xFFFFFFCC"))
-        y = y + 38
+        stateW = uiTextWidth(line, 14, "regular")
+        reactW = 0
+        if s.replyEmoji <> "" then reactW = 16 + uiTextWidth("They reacted", 14, "regular") + 8 + 56
+        lineW = stateW + reactW
+        lx = int(960 - lineW / 2)
+        g.appendChild(shText(line, lx, y, stateW + 4, 34, 14, "regular", m.theme.text_soft, "left"))
         if s.replyEmoji <> ""
-            g.appendChild(shLabel("They reacted " + shEmojiChar(s.replyEmoji), cx, y, 900, 30, "font:MediumSystemFont", "0xFFFFFFFF"))
-            y = y + 38
+            rx = lx + stateW + 16
+            g.appendChild(shText("They reacted", rx, y, uiTextWidth("They reacted", 14, "regular") + 4, 34, 14, "regular", m.theme.text_soft, "left"))
+            rl = CreateObject("roSGNode", "Label")
+            rl.translation = [rx + uiTextWidth("They reacted", 14, "regular") + 8, y - 11]
+            rl.width = 56
+            rl.height = 56
+            rl.horizAlign = "center"
+            rl.vertAlign = "center"
+            rl.font = "font:LargeBoldSystemFont"
+            rl.color = "0xFFFFFFFF"
+            rl.text = shEmojiChar(s.replyEmoji)
+            g.appendChild(rl)
         end if
+        y = y + 34
     else if m.socialEnabled
-        g.appendChild(shLabel("Send something back", cx, y, 900, 30, "font:MediumBoldSystemFont", "0xFFFFFFFF"))
-        y = y + 42
-        ' the reaction tray: the quick six, or all 18
-        ' once expanded; the expansion stop rides last
+        g.appendChild(shText("Send something back", 160, y, 1600, 29, 12, "semibold", m.theme.text_secondary, "center"))
+        y = y + 29 + 16
+        ' the reaction tray (Social.kt's ReactionTray):
+        ' a glass capsule, r 28 dp, white-14% ring —
+        ' the quick six at 44 dp in 58 dp circles, the
+        ' more toggle a 35 dp circle after them; opened,
+        ' the rest wrap six to a row under the first
         emojis = shQuickEmojis()
         if m.trayExpanded then emojis = shEmojis()
+        capW = 834
+        capH = 132
+        if m.trayExpanded then capH = 372
+        capX = int(960 - capW / 2)
+        g.appendChild(uiRound(capX, y, capW, capH, 56, thAlpha(m.theme.panel_solid, "EB")))
+        g.appendChild(uiRing(capX, y, capW, capH, 56, 2, "0xFFFFFF24"))
         nodes = []
-        ex = cx
-        for each e in emojis
-            pill = shPill(ex, y, e.char, 51)
+        quick = shQuickEmojis()
+        for i = 0 to quick.Count() - 1
+            e = quick[i]
+            pill = shEmojiChoice(capX + 20 + i * 120, y + 8, e.char, s.replyEmoji = e.id)
             g.appendChild(pill.group)
             pill.def = { id: "emoji", emoji: e }
-            pill.sel = (s.replyEmoji = e.id)
             nodes.Push(pill)
-            ex = ex + pill.w + 10
         end for
-        if not m.trayExpanded
-            pill = shPill(ex, y, "More", 51)
-            g.appendChild(pill.group)
-            pill.def = { id: "more" }
-            pill.sel = false
-            nodes.Push(pill)
+        if m.trayExpanded
+            rest = []
+            for i = 6 to emojis.Count() - 1
+                rest.Push(emojis[i])
+            end for
+            for i = 0 to rest.Count() - 1
+                e = rest[i]
+                rowI = i \ 6
+                colI = i mod 6
+                pill = shEmojiChoice(capX + 69 + colI * 120, y + 132 + rowI * 116, e.char, s.replyEmoji = e.id)
+                g.appendChild(pill.group)
+                pill.def = { id: "emoji", emoji: e }
+                nodes.Push(pill)
+            end for
+        else
+            tg = uiGroup(capX + 744, y + 31)
+            tbg = uiRound(0, 0, 70, 70, 35, "0xFFFFFF1A")
+            tg.appendChild(tbg)
+            ticon = uiIcon("add", 19, 19, 32, "0xFFFFFFFF")
+            tg.appendChild(ticon)
+            moreNode = { group: tg, bg: tbg, icon: ticon, x: capX + 744, w: 70 }
+            moreNode.def = { id: "more" }
+            moreNode.sel = false
+            g.appendChild(tg)
+            nodes.Push(moreNode)
         end if
         m.rows.Push({ id: "tray", nodes: nodes, focusIdx: 0 })
-        y = y + 51 + 18
+        m.rowYs["tray"] = y
+        y = y + capH + 36
         nodes = []
-        pill = shPill(cx, y, "Take it off my list", 51)
-        g.appendChild(pill.group)
-        pill.def = { id: "hide" }
-        pill.sel = false
-        nodes.Push(pill)
+        hideText = "Take it off my list"
+        hideW = 24 + 32 + 12 + uiTextWidth(hideText, 13, "regular") + 24
+        hx = int(960 - hideW / 2)
+        hg = uiGroup(hx, y)
+        hbg = uiRound(0, 0, hideW, 64, 32, "0x00000000")
+        hg.appendChild(hbg)
+        hicon = uiIcon("visibility_off_outlined", 24, 16, 32, m.theme.text_secondary)
+        hg.appendChild(hicon)
+        hlab = uiLabel(hideText, 68, 0, hideW - 68 - 12, 64, 13, "regular", m.theme.text_secondary, "left")
+        hg.appendChild(hlab)
+        hideNode = { group: hg, bg: hbg, icon: hicon, label: hlab, x: hx, w: hideW }
+        hideNode.def = { id: "hide" }
+        hideNode.sel = false
+        g.appendChild(hg)
+        nodes.Push(hideNode)
         m.rows.Push({ id: "hide", nodes: nodes, focusIdx: 0 })
-        y = y + 51
+        m.rowYs["hide"] = y
+        y = y + 64
     end if
     if m.focusRowIdx >= m.rows.Count() then m.focusRowIdx = 0
     applyShareFocus()
+end sub
+
+' The focused stop stays in frame (see the header
+' divergence): the card group rides up just enough
+' that the focused row's foot clears the frame's
+' bottom, and settles back as focus climbs.
+sub shFollowFocus()
+    if m.rows.Count() = 0 then return
+    row = m.rows[m.focusRowIdx]
+    if not m.rowYs.DoesExist(row.id) then return
+    ry = m.rowYs[row.id]
+    rh = 100
+    if row.id = "tray"
+        rh = 132
+        if m.trayExpanded then rh = 372
+    else if row.id = "hide"
+        rh = 64
+    end if
+    off = 0
+    if ry + rh > 1040 then off = 1040 - (ry + rh)
+    if ry + off < 64 then off = 64 - ry
+    if off > 0 then off = 0
+    m.cardGroup.translation = [0, off]
 end sub
 
 sub applyShareFocus()
@@ -426,21 +622,60 @@ sub applyShareFocus()
         focused = (ri = m.focusRowIdx)
         for ni = 0 to row.nodes.Count() - 1
             nd = row.nodes[ni]
-            if focused and ni = row.focusIdx
-                nd.bg.color = "0xFFFFFFFF"
-                nd.label.color = m.theme.ink
-            else if nd.DoesExist("sel") and nd.sel
-                nd.bg.color = thAlpha(m.theme.accent, "52")
-                nd.label.color = "0xFFFFFFFF"
-            else if nd.DoesExist("primary") and nd.primary
-                nd.bg.color = m.theme.accent
-                nd.label.color = "0xFFFFFFFF"
-            else
-                nd.bg.color = "0xFFFFFF1F"
-                nd.label.color = "0xFFFFFFFF"
+            isFocus = focused and ni = row.focusIdx
+            if row.id = "buttons"
+                if isFocus
+                    uiTint(nd.bg, "0xFFFFFFFF")
+                    nd.label.color = m.theme.ink
+                    if nd.icon <> invalid then uiTint(nd.icon, m.theme.ink)
+                else
+                    uiTint(nd.bg, nd.bgRest)
+                    nd.label.color = nd.fgRest
+                    if nd.icon <> invalid then uiTint(nd.icon, nd.fgRest)
+                end if
+            else if row.id = "tray"
+                if nd.def.id = "more"
+                    if isFocus
+                        uiTint(nd.bg, "0xFFFFFFFF")
+                        uiTint(nd.icon, m.theme.ink)
+                    else
+                        uiTint(nd.bg, "0xFFFFFF1A")
+                        uiTint(nd.icon, "0xFFFFFFFF")
+                    end if
+                else
+                    if nd.sel
+                        uiTint(nd.bg, thAlpha(m.theme.accent, "47"))
+                        nd.ring.visible = true
+                    else if isFocus
+                        uiTint(nd.bg, "0xFFFFFF29")
+                        nd.ring.visible = false
+                    else
+                        uiTint(nd.bg, "0x00000000")
+                        nd.ring.visible = false
+                    end if
+                    if isFocus
+                        nd.label.scale = 1.28
+                    else if nd.sel
+                        nd.label.scale = 1.12
+                    else
+                        nd.label.scale = 1.0
+                    end if
+                    nd.label.scaleRotateCenter = [58, 58]
+                end if
+            else if row.id = "hide"
+                if isFocus
+                    uiTint(nd.bg, "0xFFFFFFFF")
+                    nd.label.color = m.theme.ink
+                    uiTint(nd.icon, m.theme.ink)
+                else
+                    uiTint(nd.bg, "0x00000000")
+                    nd.label.color = m.theme.text_secondary
+                    uiTint(nd.icon, m.theme.text_secondary)
+                end if
             end if
         end for
     end for
+    shFollowFocus()
 end sub
 
 ' ------------------------------------------------------------ actions

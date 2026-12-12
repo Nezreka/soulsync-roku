@@ -172,6 +172,17 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the tail screens at 0.8.5: the credit poster card (124x186 dp,
+    # r 12), the collection poster card (136x204 dp, r 10), person
+    # photos (110x165 dp, r 12) and stills (220x124 dp, r 12), the
+    # person header avatar (96 dp circle), the collaborator avatar
+    # (88 dp circle), the film-list poster (54x81 dp, r 10), the
+    # video playlist thumbs (80x48 dp and 72x44 dp, r 8), the share
+    # picture (520 dp at 16:9, r 20) and its sender avatar (40 dp
+    # circle), the unowned episode still (160x90 dp, r 8)
+    (248, 372, 24), (272, 408, 20), (220, 330, 24), (440, 248, 24),
+    (192, 192, 96), (176, 176, 88), (108, 162, 20), (160, 96, 16),
+    (144, 88, 16), (1040, 585, 40), (80, 80, 40), (320, 180, 16),
 )
 
 

@@ -1,7 +1,7 @@
 ' CollectionScreen — a studio collection's page.
 ' TRANSLATION (method rule, Dec 10, 2026): a translation of
 ' CollectionDetailScreen (VideoBrowseScreens.kt:1076) at
-' Android main dece11d (0.8.4); the resolution rules live
+' Android main ee39d5e6 (0.8.5); the resolution rules live
 ' as vdCollectionMembers / vdCollectionCountLabel in
 ' source/player/videologic.brs. Study:
 ' docs/pages/collection-detail.md.
@@ -19,7 +19,12 @@ sub init()
     m.canvasRect = m.top.findNode("canvasRect")
     m.rowsGroup = m.top.findNode("rowsGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingLabel = m.top.findNode("loadingLabel")
     m.theme = thDefaultTheme()
+    if m.loadingLabel <> invalid
+        m.loadingLabel.font = uiFont(14, "regular")
+        m.loadingLabel.color = m.theme.text_soft
+    end if
     resetCollectionState()
 end sub
 
@@ -52,7 +57,7 @@ sub resetCollectionState()
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
-    m.rowsBaseY = 64
+    m.rowsBaseY = 16
     m.rowsTotalH = 0
     m.attempt = 0
 end sub
@@ -217,16 +222,18 @@ sub buildRows()
     y = 0
     row = buildHeaderRow(y)
     m.rows.Push(row)
-    y = y + row.height + 18
+    y = y + row.height
     if m.members.Count() = 0
         g = CreateObject("roSGNode", "Group")
         g.translation = [0, y]
         m.rowsGroup.appendChild(g)
-        g.appendChild(csLabel("No matching titles found in this collection.", 117, 0, 1200, 36, "font:MediumSystemFont", "0xFFFFFF9E"))
-        m.rows.Push({ id: "empty", kind: "none", height: 40, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
-        y = y + 58
+        lab = csLabel("No matching titles found in this collection.", 48, 160, 1824, 34, 14, "regular", m.theme.text_primary)
+        lab.horizAlign = "center"
+        g.appendChild(lab)
+        m.rows.Push({ id: "empty", kind: "none", height: 200, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 })
+        y = y + 200
     else
-        per = 7
+        per = 6
         i = 0
         while i < m.members.Count()
             slice = []
@@ -237,11 +244,11 @@ sub buildRows()
             end while
             row = buildGridRow(y, slice)
             m.rows.Push(row)
-            y = y + row.height + 14
+            y = y + row.height + 32
             i = i + per
         end while
     end if
-    m.rowsTotalH = y
+    m.rowsTotalH = y + 64
     m.focusRowIdx = 0
     restored = false
     for ri = 0 to m.rows.Count() - 1
@@ -262,47 +269,41 @@ function firstFocusableRow() as integer
     return 0
 end function
 
-function csLabel(text as string, x as integer, y as integer, w as integer, h as integer, font as string, color as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    return lab
+function csLabel(text as string, x as integer, y as integer, w as integer, h as integer, sp as float, weight as string, color as string) as object
+    return uiLabel(text, x, y, w, h, sp, weight, color, "left")
 end function
 
-function buildBorder(w as integer, h as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    ww = w + (t * 2)
-    hh = h + (t * 2)
-    topR = CreateObject("roSGNode", "Rectangle")
-    topR.width = ww
-    topR.height = t
-    topR.color = color
-    g.appendChild(topR)
-    bottomR = CreateObject("roSGNode", "Rectangle")
-    bottomR.translation = [0, hh - t]
-    bottomR.width = ww
-    bottomR.height = t
-    bottomR.color = color
-    g.appendChild(bottomR)
-    leftR = CreateObject("roSGNode", "Rectangle")
-    leftR.width = t
-    leftR.height = hh
-    leftR.color = color
-    g.appendChild(leftR)
-    rightR = CreateObject("roSGNode", "Rectangle")
-    rightR.translation = [ww - t, 0]
-    rightR.width = t
-    rightR.height = hh
-    rightR.color = color
-    g.appendChild(rightR)
-    g.translation = [-t, -t]
-    return g
+' Greedy word-wrap line count at a uiTextWidth measure
+' (DetailScreen's dtWrapCount).
+function csWrapCount(text as string, sp as float, weight as string, w as integer) as integer
+    if text = "" then return 0
+    words = text.Split(" ")
+    lines = 1
+    cur = 0
+    spaceW = uiTextWidth(" ", sp, weight)
+    for each word in words
+        ww = uiTextWidth(word, sp, weight)
+        if cur = 0
+            cur = ww
+        else if cur + spaceW + ww <= w
+            cur = cur + spaceW + ww
+        else
+            lines = lines + 1
+            cur = ww
+        end if
+    end for
+    return lines
 end function
 
+' The header (CollectionDetailScreen): the name
+' 26 sp ExtraBold (up to 2 lines) with the count pill
+' riding beside it — a circle pill in Accent-22%
+' with a 1 dp AccentLight-45% border and an 11 sp
+' Bold AccentLight label, padding h 10 dp v 4 dp;
+' 10 dp of row spacing between the name and the pill.
+' Under it, 6 dp down, the summary: TextSecondary
+' 13 sp, up to 3 lines; a 14 dp spacer closes the
+' header block. The page padding is 24 dp.
 function buildHeaderRow(topY as integer) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
@@ -315,74 +316,83 @@ function buildHeaderRow(topY as integer) as object
         summary = m.collection.summary
         countText = vdCollectionCountLabel(m.collection, m.members.Count())
     end if
-    g.appendChild(csLabel(name, 117, 0, 1250, 56, "font:LargeBoldSystemFont", "0xFFFFFFFF"))
-    y = 64
+    nameW = uiTextWidth(name, 26, "extrabold")
+    nameLines = 1
+    if nameW > 1400
+        nameLines = csWrapCount(name, 26, "extrabold", 1400)
+        if nameLines > 2 then nameLines = 2
+    end if
+    g.appendChild(uiParagraph(name, 48, 0, 1400, 26, 31, 2, "extrabold", "0xFFFFFFFF"))
+    nameH = nameLines * 62
     if countText <> ""
-        w = len(countText) * 11 + 36
-        pillG = CreateObject("roSGNode", "Group")
-        pillG.translation = [117, y]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = w
-        bg.height = 38
-        bg.color = "0xFFFFFF1F"
-        pillG.appendChild(bg)
-        lab = csLabel(countText, 0, 0, w, 38, "font:SmallBoldSystemFont", "0xFFFFFFFF")
-        lab.horizAlign = "center"
-        lab.vertAlign = "center"
+        pw = uiTextWidth(countText, 11, "bold") + 40
+        px = 48 + nameW + 20
+        if nameLines > 1 then px = 48 + 1400 + 20
+        if px + pw > 1872 then px = 1872 - pw
+        pillG = uiGroup(px, 13)
+        pillG.appendChild(uiRound(0, 0, pw, 36, 18, thAlpha(m.theme.accent, "38")))
+        pillG.appendChild(uiRing(0, 0, pw, 36, 18, 2, thAlpha(m.theme.accent_light, "73")))
+        lab = uiLabel(countText, 0, 0, pw, 36, 11, "bold", m.theme.accent_light, "center")
         pillG.appendChild(lab)
         g.appendChild(pillG)
-        y = y + 50
     end if
-    height = y
+    height = nameH
     if summary <> ""
-        lines = (len(summary) \ 118) + 1
+        lines = csWrapCount(summary, 13, "regular", 1824)
         if lines > 3 then lines = 3
-        sumLab = csLabel(summary, 117, y, 1250, lines * 32, "font:MediumSystemFont", "0xFFFFFFCC")
-        sumLab.wrap = true
-        sumLab.maxLines = 3
-        g.appendChild(sumLab)
-        height = y + lines * 32
+        if lines < 1 then lines = 1
+        g.appendChild(uiParagraph(summary, 48, nameH + 12, 1824, 13, 16, 3, "regular", m.theme.text_secondary))
+        height = nameH + 12 + lines * 32
     end if
+    height = height + 28
     return { id: "header", kind: "none", height: height, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: topY, cellW: 0 }
 end function
 
+' One grid row of PosterCards (PlayerComponents.kt):
+' the adaptive grid fits 6 across the 1824 px content
+' width at the 136 dp minimum, 12 dp across and
+' 16 dp down. A card: art 136x204 dp at r 10 dp on
+' PanelSolid with a 1 dp Line border, the title
+' 13 sp SemiBold TextPrimary 7 dp under the art, the
+' subtitle 11 sp TextSecondary under that. Focus
+' (dpadFocusable, scaleOnFocus, drawRim = false):
+' the art's border turns 2 dp white-92% and the
+' card lifts 1.028.
 function buildGridRow(topY as integer, slice as object) as object
     g = CreateObject("roSGNode", "Group")
     g.translation = [0, topY]
     m.rowsGroup.appendChild(g)
     clip = CreateObject("roSGNode", "Group")
-    clip.clippingRect = [0, 0, 1620, 292]
+    clip.translation = [0, -12]
+    clip.clippingRect = [0, 0, 1920, 512]
     g.appendChild(clip)
     inner = CreateObject("roSGNode", "Group")
+    inner.translation = [0, 12]
     clip.appendChild(inner)
     nodes = []
-    x = 117
+    x = 48
     for each item in slice
         cell = CreateObject("roSGNode", "Group")
         cell.translation = [x, 0]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 156
-        bg.height = 234
-        bg.color = "0xFFFFFF14"
-        cell.appendChild(bg)
-        if item.poster <> ""
-            p = CreateObject("roSGNode", "Poster")
-            p.width = 156
-            p.height = 234
-            p.loadDisplayMode = "scaleToFill"
-            rkArt(p, item.poster)
-            cell.appendChild(p)
+        art = uiArt(item.poster, 0, 0, 272, 408, 20, m.theme.panel_solid)
+        cell.appendChild(art.group)
+        if item.poster = ""
+            cell.appendChild(uiIcon("movie", 104, 172, 64, "0xFFFFFF59"))
         end if
-        ring = buildBorder(156, 234, "0xFFFFFFFF", 4)
-        ring.visible = false
-        cell.appendChild(ring)
-        cell.appendChild(csLabel(item.title, 0, 242, 177, 26, "font:SmallBoldSystemFont", "0xFFFFFFFF"))
-        cell.appendChild(csLabel(item.subtitle, 0, 268, 177, 24, "font:SmallSystemFont", "0xFFFFFF9E"))
+        ringRest = uiRing(0, 0, 272, 408, 20, 2, m.theme.line)
+        cell.appendChild(ringRest)
+        ringFocus = uiRing(0, 0, 272, 408, 20, 5, "0xFFFFFFEB")
+        ringFocus.visible = false
+        cell.appendChild(ringFocus)
+        cell.appendChild(csLabel(item.title, 0, 422, 272, 32, 13, "semibold", m.theme.text_primary))
+        if item.subtitle <> ""
+            cell.appendChild(csLabel(item.subtitle, 0, 454, 272, 27, 11, "regular", m.theme.text_secondary))
+        end if
         inner.appendChild(cell)
-        nodes.Push({ group: cell, ring: ring, x: x, item: item })
-        x = x + 156 + 21
+        nodes.Push({ group: cell, ring: ringFocus, ringRest: ringRest, x: x, item: item, fxScale: 1.028, fxC: [136, 204] })
+        x = x + 272 + 24
     end for
-    return { id: "grid", kind: "cards", height: 292, group: g, inner: inner, nodes: nodes, items: slice, focusIdx: 0, top: topY, cellW: 156 }
+    return { id: "grid", kind: "cards", height: 481, group: g, inner: inner, nodes: nodes, items: slice, focusIdx: 0, top: topY, cellW: 272 }
 end function
 
 ' ------------------------------------------------------------ focus
@@ -396,14 +406,24 @@ sub applyRowFocus()
             tx = 0
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
-                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = (focused and ni = row.focusIdx)
+                isFocus = focused and ni = row.focusIdx
+                if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isFocus
+                if nd.DoesExist("ringRest") and nd.ringRest <> invalid then nd.ringRest.visible = not isFocus
+                if nd.DoesExist("fxScale")
+                    if isFocus
+                        nd.group.scale = nd.fxScale
+                    else
+                        nd.group.scale = 1.0
+                    end if
+                    nd.group.scaleRotateCenter = nd.fxC
+                end if
                 if ni = row.focusIdx
-                    if nd.x + tx < 117 then tx = 117 - nd.x
-                    if nd.x + row.cellW + tx > 1620 - 48 then tx = 1620 - 48 - (nd.x + row.cellW)
+                    if nd.x + tx < 42 then tx = 42 - nd.x
+                    if nd.x + row.cellW + tx > 1872 then tx = 1872 - (nd.x + row.cellW)
                     if tx > 0 then tx = 0
                 end if
             end for
-            if row.inner <> invalid then row.inner.translation = [tx, 0]
+            if row.inner <> invalid then row.inner.translation = [tx, 12]
         end if
     end for
     row = m.rows[m.focusRowIdx]
