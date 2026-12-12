@@ -104,10 +104,30 @@ sub init()
     m.rateTimer.repeat = false
     m.rateTimer.observeField("fire", "dtOnRateTimer")
     m.top.appendChild(m.rateTimer)
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
+    m.sheetPanelNode = invalid
+    m.sheetPanelW = 0
     resetDetailState()
     dtBuildClock()
     updateClock()
     m.clockTimer.control = "start"
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+sub anHandleDone(tag as string)
+    if tag = "sheetout"
+        ' the sheet's fade-out landed: hide the group —
+        ' unless a new sheet has opened in the meantime
+        if m.sheet = invalid then m.sheetGroup.visible = false
+    end if
 end sub
 
 sub onThemeData()
@@ -1429,7 +1449,9 @@ sub dtLayoutButtons(row as object, focusIdx as integer, rowFocused as boolean)
         if labelled then w = nd.wLabel
         nd.group.translation = [x, 0]
         nd.group.scaleRotateCenter = [w / 2, 34]
-        if focused then nd.group.scale = [1.08, 1.08] else nd.group.scale = [1.0, 1.0]
+        ' the hero button's focus scale animates
+        ' (TvDetailParts.kt:201, tween 150)
+        if focused then anScaleTo(nd.group, 1.08, 150.0) else anScaleTo(nd.group, 1.0, 150.0)
         ' the 9-patch posters carry their size in fields:
         ' widen them in place for the grown label
         nd.bg.width = w
@@ -2484,7 +2506,9 @@ sub dtRestyleNode(nd as object, focused as boolean, row as object)
         nd.ring.visible = focused
         if nd.DoesExist("ringRest") then nd.ringRest.visible = not focused
         if nd.DoesExist("badge") then nd.badge.visible = focused
-        if focused then nd.group.scale = [nd.scaleTo, nd.scaleTo] else nd.group.scale = [1.0, 1.0]
+        ' the card's focus scale animates
+        ' (TvCinemaDetailScreens.kt:1486, tween 160)
+        if focused then anScaleTo(nd.group, nd.scaleTo, 160.0) else anScaleTo(nd.group, 1.0, 160.0)
     else if k = "tmdbcard"
         nd.ring.visible = focused
         nd.ringRest.visible = not focused
@@ -2492,10 +2516,10 @@ sub dtRestyleNode(nd as object, focused as boolean, row as object)
     else if k = "strip"
         nd.ring.visible = focused
         if focused
-            nd.group.scale = [nd.scaleTo, nd.scaleTo]
+            anScaleTo(nd.group, nd.scaleTo, 160.0)
             nd.poster.opacity = 1.0
         else
-            nd.group.scale = [1.0, 1.0]
+            anScaleTo(nd.group, 1.0, 160.0)
             nd.poster.opacity = nd.alpha
         end if
     else if k = "synopsis"
@@ -3096,17 +3120,36 @@ end sub
 
 sub dtOpenSheet(sheet as object)
     dtSheetFocusHome()
+    wasOpen = (m.sheet <> invalid)
+    if m.sheetPanelNode <> invalid then anCancel(m.sheetPanelNode, "opacity")
+    m.sheetPanelNode = invalid
     m.sheet = sheet
     m.sheetIdx = 0
     m.sheetGroup.visible = true
     dtBuildSheet()
+    if not wasOpen and m.sheetPanelNode <> invalid
+        ' sheet entrance (AdaptiveTvSheet): the scrim is
+        ' static; the panel fades in over 200 ms while
+        ' sliding in from half its width over 240 ms
+        baseX = 1920 - m.sheetPanelW
+        m.sheetPanelNode.translation = [baseX + m.sheetPanelW / 2, 0]
+        m.sheetPanelNode.opacity = 0.0
+        anSlideX(m.sheetPanelNode, baseX, 240.0)
+        anFade(m.sheetPanelNode, 1.0, 200.0)
+    end if
 end sub
 
 sub dtCloseSheet()
     dtSheetFocusHome()
     m.sheet = invalid
     m.sheetItems = []
-    m.sheetGroup.visible = false
+    if m.sheetPanelNode <> invalid
+        ' the exit is a fade alone (160 ms); the group
+        ' hides when it lands (anHandleDone "sheetout")
+        anFade(m.sheetPanelNode, 0.0, 160.0, "sheetout")
+    else
+        m.sheetGroup.visible = false
+    end if
     if m.loaded then dtApplyFocus()
 end sub
 
@@ -3127,6 +3170,8 @@ function dtSheetPanel(panelW as integer) as object
     panel = uiGroup(1920 - panelW, 0)
     panel.appendChild(uiRect(0, 0, panelW, 1080, m.theme.panel2))
     m.sheetGroup.appendChild(panel)
+    m.sheetPanelNode = panel
+    m.sheetPanelW = panelW
     return panel
 end function
 
@@ -4006,10 +4051,10 @@ sub dtStyleKbDone(focused as boolean)
     if m.kbDoneBtn = invalid then return
     if focused
         m.kbDoneBtn.scaleRotateCenter = [110, 28]
-        m.kbDoneBtn.scale = [1.08, 1.08]
+        anScaleTo(m.kbDoneBtn, 1.08, 150.0)
         if m.kbDoneBg <> invalid then m.kbDoneBg.color = m.theme.accent_light
     else
-        m.kbDoneBtn.scale = [1.0, 1.0]
+        anScaleTo(m.kbDoneBtn, 1.0, 150.0)
         if m.kbDoneBg <> invalid then m.kbDoneBg.color = "0xFFFFFFFF"
     end if
 end sub

@@ -178,6 +178,17 @@ sub init()
     m.gateRetryTimer.observeField("fire", "onGateRetryTimer")
     m.top.appendChild(m.gateRetryTimer)
 
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
+    m.navOutNode = invalid
+    m.gateTitleEntered = false
+    m.gateTilesEntered = false
+    m.gatePinLenSeen = 0
+    m.gatePinErrSeen = ""
+    m.gatePinSlots = invalid
+    m.gatePinDiscs = []
+
     m.sidebar.observeField("selectedDestination", "onDestinationSelected")
     m.sidebar.observeField("railToggled", "onRailToggled")
     m.pairingScreen.observeField("paired", "onPairingCompleted")
@@ -621,14 +632,74 @@ end sub
 ' screen or the stack's top. Screens underneath stay alive
 ' (hidden), which is what makes Back land with focus
 ' restored.
+'
+' Page transition (PlayerShell.kt:815-820, the shell's
+' AnimatedContent): the incoming page fades in over
+' 220 ms while swelling from 0.985 of itself over 240 ms;
+' the outgoing page fades out over 140 ms and only then
+' hides. The incoming page is visible — and focusable —
+' from the first frame; focus never waits on the motion.
 sub activateNode(node as object)
     prev = m.activeNode
-    if prev <> invalid and not prev.isSameNode(node) then prev.visible = false
-    if node <> invalid then node.visible = true
+    sameNode = false
+    if prev <> invalid and node <> invalid then sameNode = prev.isSameNode(node)
+    if prev <> invalid and node <> invalid and not sameNode
+        ' an earlier page still fading out is done hiding NOW
+        if m.navOutNode <> invalid and not m.navOutNode.isSameNode(prev)
+            anSnap(m.navOutNode, "opacity", 1.0)
+            m.navOutNode.visible = false
+            m.navOutNode = invalid
+        end if
+        m.navOutNode = prev
+        anFade(prev, 0.0, 140.0, "navout")
+        node.scaleRotateCenter = [960, 540]
+        node.opacity = 0.0
+        node.scale = [0.985, 0.985]
+        node.visible = true
+        anFade(node, 1.0, 220.0)
+        anAdd({ node: node, field: "scale", from: [0.985, 0.985], to: [1.0, 1.0], dur: 240.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
+    else
+        if prev <> invalid and not sameNode then prev.visible = false
+        if node <> invalid then node.visible = true
+    end if
     m.activeNode = node
     ' the guide's warm trigger hangs off Home's hide —
     ' the one funnel every navigation away passes
     if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then kickGuideWarm()
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+' Tween completions the shell acts on: a faded-out surface
+' hides only when its flight lands (a reopen cancels the
+' tween, so a stale tag can never hide a live surface).
+sub anHandleDone(tag as string)
+    if tag = "navout"
+        if m.navOutNode <> invalid
+            if m.activeNode = invalid or not m.navOutNode.isSameNode(m.activeNode)
+                m.navOutNode.visible = false
+                m.navOutNode.opacity = 1.0
+            end if
+            m.navOutNode = invalid
+        end if
+    else if tag = "sheetout"
+        if not m.sheetOpen and m.sheetGroup <> invalid then m.sheetGroup.visible = false
+    else if tag = "credout"
+        if not m.credOpen and m.credGroup <> invalid
+            m.credGroup.visible = false
+            m.credGroup.opacity = 1.0
+        end if
+    else if tag = "exitout"
+        if not m.exitOpen and m.exitGroup <> invalid
+            m.exitGroup.visible = false
+            m.exitGroup.opacity = 1.0
+        end if
+    end if
 end sub
 
 ' GuidePreload.warm's trigger, ported: Android warms the
@@ -1521,6 +1592,10 @@ sub beginGate(record as object)
     m.gatePinIdx = 0
     m.gatePinOnPill = false
     m.gateRowShift = 0
+    m.gateTitleEntered = false
+    m.gateTilesEntered = false
+    m.gatePinLenSeen = 0
+    m.gatePinErrSeen = ""
     m.sidebar.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.gateBg.color = m.theme.bg
@@ -1585,6 +1660,16 @@ sub settleGateBackdrop(outcome as string, data as dynamic)
     grp.appendChild(uiGradient("grad_picker_radial", 0, 0, 1920, 1080, "0x07080DFF"))
     grp.appendChild(uiGradient("grad_picker_v", 0, 0, 1920, 1080, "0x07080DFF"))
     m.gateBackdropGroup.appendChild(grp)
+    ' the backdrop crossfades in over 1600 ms
+    ' (ProfilePicker.kt:389). DIVERGENCE (forced): Android
+    ' cycles a list of backdrops every 9 s under a slow
+    ' 1.08 -> 1.18 zoom; the port fetches one backdrop
+    ' (the gate build's standing divergence), so only the
+    ' crossfade's first half exists here — and zooming a
+    ' masked full-bleed poster risks the MaskGroup
+    ' scale landmine, so the zoom stays unported.
+    grp.opacity = 0.0
+    anFade(grp, 1.0, 1600.0)
 end sub
 
 sub onGateRetryTimer()
@@ -1661,6 +1746,21 @@ sub renderGate()
     if m.gateMode <> "pin"
         title = uiLabel("Who's watching?", 0, 210, 1920, 96, 40, "extrabold", "0xFFFFFFFF", "center")
         m.gateRows.appendChild(title)
+        if not m.gateTitleEntered
+            ' the picker's title fades in over 520 ms with
+            ' an 18 px lift (ProfilePicker.kt:196-197)
+            m.gateTitleEntered = true
+            title.opacity = 0.0
+            title.translation = [0, 228]
+            anFade(title, 1.0, 520.0)
+            anSlideY(title, 210, 520.0)
+        end if
+    else
+        ' the pad replaces the picker wholesale; when the
+        ' tiles come back they enter again, as Android's
+        ' tiles recompose (ProfilePicker.kt:264-281)
+        m.gateTitleEntered = false
+        m.gateTilesEntered = false
     end if
     if m.gateMode = "loading"
         sub1 = uiLabel("Loading…", 0, 322, 1920, 36, 15, "regular", "0xFFFFFF8C", "center")
@@ -1681,8 +1781,28 @@ sub renderGate()
     profiles = m.gateProfiles
     rowGroup = uiGroup(m.gateRowShift, 420)
     m.gateRowGroup = rowGroup
+    tilesEnter = not m.gateTilesEntered
+    if tilesEnter then m.gateTilesEntered = true
     for i = 0 to profiles.count() - 1
-        rowGroup.appendChild(buildGateTile(profiles[i], i))
+        tile = buildGateTile(profiles[i], i)
+        if tilesEnter
+            ' the tiles enter one after another, a beat
+            ' apart (ProfilePicker.kt:264-281): tile i waits
+            ' 120 + i*70 ms, then a 460 ms flight fades it
+            ' in while it rises 40 px. The flight rides a
+            ' wrapper so styleGateTiles' own writes to the
+            ' tile never fight it.
+            wrap = CreateObject("roSGNode", "Group")
+            wrap.opacity = 0.0
+            wrap.translation = [0, 40]
+            wrap.appendChild(tile)
+            rowGroup.appendChild(wrap)
+            delay = 120.0 + i * 70.0
+            anAdd({ node: wrap, field: "opacity", from: 0.0, to: 1.0, dur: 460.0, delay: delay, ease: "fosi", tag: "", mode: "tween" })
+            anAdd({ node: wrap, field: "translation", from: [0, 40], to: [0, 0], dur: 460.0, delay: delay, ease: "fosi", tag: "", mode: "tween" })
+        else
+            rowGroup.appendChild(tile)
+        end if
     end for
     m.gateRows.appendChild(rowGroup)
     if m.gateError <> ""
@@ -1828,6 +1948,10 @@ end sub
 ' ProfileTile's focus states, as end values: the
 ' focused tile at full strength, scaled 1.12, ring and
 ' glow up, name bold; every other tile dimmed to 0.62.
+' The amounts ANIMATE (ProfilePicker.kt:271-272: scale
+' and the ring fraction both tween 220) — the writes
+' below route through the motion engine and land on
+' exactly these end values.
 sub styleGateTiles()
     for i = 0 to m.gateTileParts.count() - 1
         parts = m.gateTileParts[i]
@@ -1838,16 +1962,16 @@ sub styleGateTiles()
             ' discs misrendered (black bounding square
             ' over the ring) on the direct path on
             ' Boulder's TV. 0.99 is visually identical.
-            parts.group.opacity = 0.99
-            parts.group.scale = [1.12, 1.12]
-            parts.ring.opacity = 1.0
-            parts.glow.opacity = 0.55
+            anFade(parts.group, 0.99, 220.0)
+            anScaleTo(parts.group, 1.12, 220.0)
+            anFade(parts.ring, 1.0, 220.0)
+            anFade(parts.glow, 0.55, 220.0)
             parts.nameLbl.font = uiFont(17, "bold")
         else
-            parts.group.opacity = 0.62
-            parts.group.scale = [1.0, 1.0]
-            parts.ring.opacity = 0.0
-            parts.glow.opacity = 0.0
+            anFade(parts.group, 0.62, 220.0)
+            anScaleTo(parts.group, 1.0, 220.0)
+            anFade(parts.ring, 0.0, 220.0)
+            anFade(parts.glow, 0.0, 220.0)
             parts.nameLbl.font = uiFont(17, "semibold")
         end if
     end for
@@ -1895,20 +2019,51 @@ sub renderGatePinPad()
     slotR = 28
     if boxW < 56 then slotR = boxW \ 2
     sx = 360 + (516 - slotW) \ 2
+    ' the slots ride one group so a wrong PIN can shake
+    ' the row (ProfilePicker.kt:473)
+    slotsGroup = uiGroup(sx, 628)
+    m.gateRows.appendChild(slotsGroup)
+    m.gatePinSlots = slotsGroup
+    m.gatePinDiscs = []
     for j = 0 to slots - 1
-        kx = sx + j * (boxW + gapW)
+        kx = j * (boxW + gapW)
         border = "0xFFFFFF2E"
         if m.gateError <> ""
             border = "0xFFFCA5A5FF"
         else if j = len(m.gatePin)
             border = "0xFFFFFFCC"
         end if
-        m.gateRows.appendChild(uiRound(kx, 628, boxW, 124, slotR, "0xFFFFFF12"))
-        m.gateRows.appendChild(uiRing(kx, 628, boxW, 124, slotR, 3, border))
+        slotsGroup.appendChild(uiRound(kx, 0, boxW, 124, slotR, "0xFFFFFF12"))
+        slotsGroup.appendChild(uiRing(kx, 0, boxW, 124, slotR, 3, border))
         if j < len(m.gatePin)
-            m.gateRows.appendChild(uiRound(kx + (boxW - 32) \ 2, 674, 32, 32, 16, "0xFFFFFFFF"))
+            disc = uiRound(kx + (boxW - 32) \ 2, 46, 32, 32, 16, "0xFFFFFFFF")
+            slotsGroup.appendChild(disc)
+            m.gatePinDiscs.Push(disc)
         end if
     end for
+    ' the disc a new digit just filled pops in — scale
+    ' and alpha 0 -> 1 over 160 ms (ProfilePicker.kt:482)
+    pinLen = len(m.gatePin)
+    if pinLen > m.gatePinLenSeen and pinLen > 0 and m.gatePinDiscs.Count() >= pinLen
+        disc = m.gatePinDiscs[pinLen - 1]
+        disc.scaleRotateCenter = [16, 16]
+        disc.scale = [0.0, 0.0]
+        disc.opacity = 0.0
+        anScaleTo(disc, 1.0, 160.0)
+        anFade(disc, 1.0, 160.0)
+    end if
+    m.gatePinLenSeen = pinLen
+    ' a fresh error shakes the slot row: the offsets
+    ' 22, -18, 14, -10, 6, 0, one eased 55 ms step each
+    ' (ProfilePicker.kt:473)
+    if m.gateError <> "" and m.gateError <> m.gatePinErrSeen
+        shakeKeys = []
+        for each off in [0, 22, -18, 14, -10, 6, 0]
+            shakeKeys.Push([sx + off, 628])
+        end for
+        anAdd({ node: slotsGroup, field: "translation", mode: "keys", keys: shakeKeys, segMs: 55.0, delay: 0.0, ease: "fosi", tag: "", from: [sx, 628] })
+    end if
+    m.gatePinErrSeen = m.gateError
     if m.gateError <> ""
         er = uiLabel(m.gateError, 360, 768, 516, 34, 14, "regular", "0xFFFCA5A5FF", "center")
         m.gateRows.appendChild(er)
@@ -2014,7 +2169,7 @@ sub styleGatePinKeys()
         if focused
             parts.fillRect.color = "0xFFFFFFFF"
             parts.ring.visible = false
-            parts.group.scale = [1.08, 1.08]
+            anScaleTo(parts.group, 1.08, 150.0)
             content = m.theme.ink
         else
             if parts.kind = "ok"
@@ -2023,7 +2178,7 @@ sub styleGatePinKeys()
                 parts.fillRect.color = "0xFFFFFF17"
             end if
             parts.ring.visible = true
-            parts.group.scale = [1.0, 1.0]
+            anScaleTo(parts.group, 1.0, 150.0)
         end if
         if parts.lbl <> invalid then parts.lbl.color = content
         if parts.icon <> invalid then uiTint(parts.icon, content)
@@ -2536,6 +2691,20 @@ sub openProfileSheet()
     ' no panel color to set: the panel is the baked
     ' sheet_panel.png sprite (see MainScene.xml)
     m.sheetGroup.visible = true
+    ' sheet entrance (AdaptiveTvSheet, PlayerComponents.kt:
+    ' 1018-1030): the scrim is static; the panel fades in
+    ' over 200 ms while sliding in from half its width over
+    ' 240 ms. The rows ride the same flight on their own
+    ' group (they are the panel's content, offset by the
+    ' panel's frame padding).
+    m.sheetPanel.translation = [1480, 0]
+    m.sheetPanel.opacity = 0.0
+    m.sheetRows.translation = [1544, 56]
+    m.sheetRows.opacity = 0.0
+    anSlideX(m.sheetPanel, 1040, 240.0)
+    anFade(m.sheetPanel, 1.0, 200.0)
+    anSlideX(m.sheetRows, 1104, 240.0)
+    anFade(m.sheetRows, 1.0, 200.0)
     renderSheet()
     fireProfileTask("pfSheetList", "get", "/api/devices/me/switch-profiles", "")
     ' No setFocus on the sheet's plain group: the
@@ -2547,7 +2716,14 @@ end sub
 sub closeProfileSheet()
     m.sheetOpen = false
     m.sheetCredFor = invalid
-    if m.sheetGroup <> invalid then m.sheetGroup.visible = false
+    if m.sheetGroup <> invalid
+        ' AdaptiveTvSheet's exit is a fade alone (160 ms);
+        ' the group hides when the flight lands (anHandleDone
+        ' "sheetout") — a reopen before then cancels the
+        ' fade and the sheet simply stays.
+        anFade(m.sheetPanel, 0.0, 160.0, "sheetout")
+        anFade(m.sheetRows, 0.0, 160.0)
+    end if
 end sub
 
 sub settleSheetList(outcome as string, data as dynamic)
@@ -2861,6 +3037,17 @@ sub openCred(context as string, p as object)
     m.credErrorLabel.text = ""
     if m.credBox <> invalid then m.credBox.text = ""
     m.credGroup.visible = true
+    ' dialog entrance (the shell overlay spec, PlayerShell
+    ' .kt:1153-1156 — Android's PasswordEntry rides a plain
+    ' Dialog with no spec of its own): the overlay fades in
+    ' over 240 ms, the column swells from 0.97 over 260 ms.
+    ' The keyboard is the overlay's sibling and pops with
+    ' the fade. Focus lands on it immediately, as before.
+    m.credGroup.opacity = 0.0
+    anFade(m.credGroup, 1.0, 240.0)
+    m.credBody.scaleRotateCenter = [960, 564]
+    m.credBody.scale = [0.97, 0.97]
+    anAdd({ node: m.credBody, field: "scale", from: [0.97, 0.97], to: [1.0, 1.0], dur: 260.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
     styleCredButtons()
     m.credKeyboard.setFocus(true)
 end sub
@@ -2868,7 +3055,7 @@ end sub
 sub closeCred()
     m.credOpen = false
     m.credProfile = invalid
-    if m.credGroup <> invalid then m.credGroup.visible = false
+    if m.credGroup <> invalid then anFade(m.credGroup, 0.0, 180.0, "credout")
 end sub
 
 sub onCredFocusChanged()
@@ -3662,6 +3849,14 @@ sub showExitConfirm()
     if not m.exitBuilt then buildExitConfirm()
     styleExitButtons()
     m.exitGroup.visible = true
+    ' dialog entrance (the shell overlay spec — the Android
+    ' dialog names none of its own): fade 240, the panel
+    ' swells from 0.97 over 260 around its own centre.
+    m.exitGroup.opacity = 0.0
+    anFade(m.exitGroup, 1.0, 240.0)
+    m.exitBody.scaleRotateCenter = [420, 240]
+    m.exitBody.scale = [0.97, 0.97]
+    anAdd({ node: m.exitBody, field: "scale", from: [0.97, 0.97], to: [1.0, 1.0], dur: 260.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
     ' REAL focus on Stay (Android: Stay's requester wins
     ' the dialog's initial focus).
     m.exitStayBtn.setFocus(true)
@@ -3669,7 +3864,7 @@ end sub
 
 sub hideExitConfirm()
     m.exitOpen = false
-    m.exitGroup.visible = false
+    if m.exitGroup <> invalid then anFade(m.exitGroup, 0.0, 180.0, "exitout")
 end sub
 
 sub onExitFocus()

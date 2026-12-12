@@ -116,6 +116,15 @@ sub init()
     m.clockTimer.observeField("fire", "onClockTimer")
     m.top.appendChild(m.clockTimer)
 
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
+    m.spotlightKey = ""
+    m.stageFrontNode = invalid
+    m.stageOutNode = invalid
+    m.stageArt = ""
+    m.stageInfoOld = invalid
+
     resetState()
     applyTheme()
     updateClock()
@@ -931,6 +940,17 @@ sub drawContent(preserveFocus as boolean)
 end sub
 
 sub buildStage()
+    ' a rebuild discards the old stage whole: cancel any
+    ' crossfade still writing to its posters and reset
+    ' the ping-pong state for the fresh pair
+    if m.stageBackdrop <> invalid then anCancel(m.stageBackdrop, "opacity")
+    if m.stageBackdropAlt <> invalid then anCancel(m.stageBackdropAlt, "opacity")
+    if m.stageInfo <> invalid then anCancel(m.stageInfo, "opacity")
+    if m.stageInfoOld <> invalid then anCancel(m.stageInfoOld, "opacity")
+    m.stageFrontNode = invalid
+    m.stageOutNode = invalid
+    m.stageArt = ""
+    m.stageInfoOld = invalid
     m.stageGroup = CreateObject("roSGNode", "Group")
     m.pageGroup.appendChild(m.stageGroup)
     ' 1. the focused card's backdrop, top-right, 76% x 68% of the frame,
@@ -942,7 +962,22 @@ sub buildStage()
     m.stageBackdrop.loadWidth = 1280
     m.stageBackdrop.loadHeight = 720
     m.stageBackdrop.loadDisplayMode = "scaleToZoom"
+    m.stageBackdrop.visible = false
     m.stageGroup.appendChild(m.stageBackdrop)
+    ' the crossfade's second poster (TvSpotlightHome.kt:
+    ' 1180-1185): the two ping-pong — the incoming one
+    ' fades in over the outgoing one, whose URI is then
+    ' cleared, so only one backdrop bitmap ever stays
+    ' resident (the memory discipline the study calls for)
+    m.stageBackdropAlt = CreateObject("roSGNode", "Poster")
+    m.stageBackdropAlt.translation = [1920 - 1459, 0]
+    m.stageBackdropAlt.width = 1459
+    m.stageBackdropAlt.height = 734
+    m.stageBackdropAlt.loadWidth = 1280
+    m.stageBackdropAlt.loadHeight = 720
+    m.stageBackdropAlt.loadDisplayMode = "scaleToZoom"
+    m.stageBackdropAlt.visible = false
+    m.stageGroup.appendChild(m.stageBackdropAlt)
     ' feathered into the ambient from the left and the bottom: android's
     ' two brushes, at their own stops, over the whole frame
     m.stageGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))
@@ -1079,21 +1114,133 @@ function activeCard() as object
     return sec.cards[sec.focusIdx]
 end function
 
+' The spotlight backdrop crossfade (TvSpotlightHome.kt:
+' 1180-1185): a new backdrop fades in over 380 ms while
+' the old one fades out over 260 ms and is then cleared,
+' so only one bitmap stays resident. Rapid focus moves
+' retarget: a poster still fading out from an earlier
+' card is cleared on the spot when a newer one takes
+' its place as the outgoing.
+sub setStageBackdrop(art as string)
+    if art = m.stageArt then return
+    m.stageArt = art
+    if art = ""
+        if m.stageFrontNode <> invalid
+            if m.stageOutNode <> invalid and not m.stageOutNode.isSameNode(m.stageFrontNode)
+                rkArt(m.stageOutNode, "")
+                m.stageOutNode.visible = false
+                m.stageOutNode.opacity = 1.0
+            end if
+            m.stageOutNode = m.stageFrontNode
+            m.stageFrontNode = invalid
+            anFade(m.stageOutNode, 0.0, 260.0, "stageout")
+        end if
+        return
+    end if
+    incoming = m.stageBackdrop
+    if m.stageFrontNode <> invalid and m.stageFrontNode.isSameNode(m.stageBackdrop) then incoming = m.stageBackdropAlt
+    if m.stageOutNode <> invalid
+        if m.stageOutNode.isSameNode(incoming)
+            ' the poster still fading out IS the one coming
+            ' in (art -> "" -> new art inside the fade
+            ' window): it takes over as the front, so the
+            ' outgoing slot lets go of it. Leaving it set
+            ' would alias front and out on one node, and
+            ' the NEXT change would eager-clear the live
+            ' front poster below. Its fade-out tween is
+            ' replaced by the fade-in further down, so the
+            ' "stageout" completion never fires for it.
+            m.stageOutNode = invalid
+        else
+            rkArt(m.stageOutNode, "")
+            m.stageOutNode.visible = false
+            m.stageOutNode.opacity = 1.0
+            m.stageOutNode = invalid
+        end if
+    end if
+    if m.stageFrontNode <> invalid and not m.stageFrontNode.isSameNode(incoming)
+        m.stageOutNode = m.stageFrontNode
+        anFade(m.stageOutNode, 0.0, 260.0, "stageout")
+    end if
+    rkArt(incoming, art)
+    incoming.visible = true
+    incoming.opacity = 0.0
+    anFade(incoming, 1.0, 380.0)
+    m.stageFrontNode = incoming
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+sub anHandleDone(tag as string)
+    if tag = "stageout"
+        if m.stageOutNode <> invalid
+            rkArt(m.stageOutNode, "")
+            m.stageOutNode.visible = false
+            m.stageOutNode.opacity = 1.0
+            m.stageOutNode = invalid
+        end if
+    else if tag = "infoout"
+        if m.stageInfoOld <> invalid
+            if m.stageInfoOld.getParent() <> invalid then m.stageInfoOld.getParent().removeChild(m.stageInfoOld)
+            m.stageInfoOld = invalid
+        end if
+    end if
+end sub
+
 sub updateSpotlight()
     if m.stageInfo = invalid then return
     card = activeCard()
-    while m.stageInfo.getChildCount() > 0
-        m.stageInfo.removeChildIndex(0)
-    end while
+    ' Android keys both AnimatedContents (backdrop by URL,
+    ' meta by card key): the same card re-landing — an
+    ' enrichment arriving — rebuilds without a transition
+    sameCard = card <> invalid and m.spotlightKey <> "" and card.key = m.spotlightKey
+    if card <> invalid then m.spotlightKey = card.key else m.spotlightKey = ""
+    if sameCard
+        anSnap(m.stageInfo, "opacity", 1.0)
+        if m.stageInfoOld <> invalid
+            anCancel(m.stageInfoOld, "opacity")
+            if m.stageInfoOld.getParent() <> invalid then m.stageInfoOld.getParent().removeChild(m.stageInfoOld)
+            m.stageInfoOld = invalid
+        end if
+        while m.stageInfo.getChildCount() > 0
+            m.stageInfo.removeChildIndex(0)
+        end while
+    else
+        ' the meta column crossfades (TvSpotlightHome.kt:
+        ' 1261-1265): the old column moves to a dying group
+        ' that fades out over 140 ms while the new one
+        ' fades in over 220 ms
+        if m.stageInfoOld <> invalid
+            anCancel(m.stageInfoOld, "opacity")
+            if m.stageInfoOld.getParent() <> invalid then m.stageInfoOld.getParent().removeChild(m.stageInfoOld)
+            m.stageInfoOld = invalid
+        end if
+        if m.stageInfo.getChildCount() > 0
+            dying = CreateObject("roSGNode", "Group")
+            while m.stageInfo.getChildCount() > 0
+                child = m.stageInfo.getChild(0)
+                m.stageInfo.removeChild(child)
+                dying.appendChild(child)
+            end while
+            m.stageGroup.appendChild(dying)
+            m.stageInfoOld = dying
+            anFade(dying, 0.0, 140.0, "infoout")
+        end if
+        m.stageInfo.opacity = 0.0
+        anFade(m.stageInfo, 1.0, 220.0)
+    end if
     if card = invalid
-        rkArt(m.stageBackdrop, "")
-        m.stageBackdrop.visible = false
+        setStageBackdrop("")
         return
     end if
     art = card.backdropUrl
     if art = "" then art = card.posterUrl
-    m.stageBackdrop.visible = art <> ""
-    if art <> "" then rkArt(m.stageBackdrop, art)
+    setStageBackdrop(art)
 
     ' enrichment: overview/cast from the detail fetch, the logo
     ' from the logos map — both keyed like Android's caches
@@ -1263,9 +1410,12 @@ sub applyFocus()
         s2.rowTx = -s2.focusIdx * (s2.tileW + shelfGap())
         s2.rowGroup.translation = [s2.rowTx, 60]
     end for
-    ' the focused tile: 1.06x, white 2.5 dp ring, shadow
+    ' the focused tile: 1.06x, white 2.5 dp ring, shadow.
+    ' The scale ANIMATES (TvSpotlightHome.kt:1526-1530,
+    ' tween 190) — the writes route through the engine
+    ' and land on exactly 1.06 / 1.0.
     if m.focusedTile <> invalid
-        m.focusedTile.group.scale = [1.0, 1.0]
+        anScaleTo(m.focusedTile.group, 1.0, 190.0)
         m.focusedTile.ring.visible = false
         m.focusedTile.edge.visible = true
         m.focusedTile.shadow.visible = false
@@ -1274,7 +1424,7 @@ sub applyFocus()
     k = sec.focusIdx.toStr()
     if not m.bellFocused and sec.tiles.DoesExist(k)
         t = sec.tiles[k]
-        t.group.scale = [1.06, 1.06]
+        anScaleTo(t.group, 1.06, 190.0)
         t.ring.visible = true
         t.edge.visible = false
         t.shadow.visible = true

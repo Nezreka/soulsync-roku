@@ -106,7 +106,24 @@ sub init()
     m.bubbleTimer.repeat = false
     m.bubbleTimer.observeField("fire", "onBubbleTimer")
     m.top.appendChild(m.bubbleTimer)
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
+    m.confirmBase = invalid
     resetRoomState()
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+sub anHandleDone(tag as string)
+    if tag = "confirmout"
+        if m.confirmMode = "" then m.confirmGroup.visible = false
+    end if
 end sub
 
 sub onThemeData()
@@ -1295,6 +1312,16 @@ end sub
 sub openConfirm(mode as string)
     p = m.party
     if p = invalid then return
+    ' a re-entry while a confirm is already up (or still
+    ' flying in) would capture part-slid translations as
+    ' the bases below; snap home first — the same snap
+    ' closeConfirm performs — so the bases are always
+    ' the rest positions
+    if m.confirmMode <> "" and m.confirmBase <> invalid
+        for each e in m.confirmBase
+            anSnap(e.node, "translation", [e.x, e.y])
+        end for
+    end if
     m.confirmMode = mode
     ' ConfirmSheet puts Cancel first, so a stray OK on a
     ' remote never deletes: focus lands on Cancel
@@ -1315,6 +1342,20 @@ sub openConfirm(mode as string)
     end if
     buildConfirmButtons(okText)
     m.confirmGroup.visible = true
+    ' sheet entrance (AdaptiveTvSheet): the scrim is
+    ' static; the panel and its content fade in over
+    ' 200 ms while sliding in from half the panel's
+    ' width over 240 ms. The bases are read after the
+    ' buttons are built (their y follows the body).
+    m.confirmBase = []
+    for each nd in [m.confirmPanel, m.confirmTitle, m.confirmBody, m.confirmCancelBtn, m.confirmOkBtn]
+        t = nd.translation
+        m.confirmBase.Push({ node: nd, x: t[0], y: t[1] })
+        nd.translation = [t[0] + 440, t[1]]
+        nd.opacity = 0.0
+        anAdd({ node: nd, field: "translation", from: [t[0] + 440, t[1]], to: [t[0], t[1]], dur: 240.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
+        anFade(nd, 1.0, 200.0)
+    end for
     m.confirmCancelBtn.setFocus(true)
 end sub
 
@@ -1352,7 +1393,19 @@ end sub
 
 sub closeConfirm()
     m.confirmMode = ""
-    m.confirmGroup.visible = false
+    ' sheet exit: a lone 160 ms fade (AdaptiveTvSheet's
+    ' exit); positions snap home first so a close
+    ' mid-entrance never leaves the panel part-slid.
+    ' The group hides when the flight lands
+    ' (anHandleDone "confirmout").
+    if m.confirmBase <> invalid
+        for each e in m.confirmBase
+            anSnap(e.node, "translation", [e.x, e.y])
+        end for
+    end if
+    for each nd in [m.confirmPanel, m.confirmTitle, m.confirmBody, m.confirmCancelBtn, m.confirmOkBtn]
+        anFade(nd, 0.0, 160.0, "confirmout")
+    end for
     m.top.setFocus(true)
 end sub
 

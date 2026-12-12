@@ -318,11 +318,46 @@ sub init()
     m.audioBase.observeField("focusedChild", "onAudioFaceFocus")
     m.tickTimer.observeField("fire", "onTick")
     m.hudTimer.observeField("fire", "onHudTimer")
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
     ' playRequest is observed from startPlayer on, not here: the shell
     ' sets the field and then calls startPlayer, which begins it; an
     ' observer from init could fire after that and start the same
     ' request a second time (two progress asks, the second landing on
     ' the playable start's pendingStart: beginWith via=invalid crash)
+end sub
+
+sub anTimerFired()
+    tags = anStep()
+    for each t in tags
+        anHandleDone(t)
+    end for
+end sub
+
+' Tween completions: a faded-out surface hides when its
+' flight lands — each hide is guarded by the surface's
+' own state, so a reopen (which cancels the flight)
+' makes the tag a no-op.
+sub anHandleDone(tag as string)
+    if tag = "panelout"
+        if m.panel = "" then m.panelGroup.visible = false
+    else if tag = "chapout"
+        if m.panel = "" then m.chapGroup.visible = false
+    else if tag = "askout"
+        if m.ask = invalid then m.askGroup.visible = false
+    else if tag = "choiceout"
+        if m.choice = invalid then m.choiceGroup.visible = false
+    else if tag = "hudout"
+        if not m.hud then m.hudGroup.visible = false
+    else if tag = "upnextout"
+        if m.upNextKey = "off"
+            while m.upNextGroup.getChildCount() > 0
+                m.upNextGroup.removeChildIndex(0)
+            end while
+            m.upNextGroup.visible = false
+        end if
+    end if
 end sub
 
 sub onThemeData()
@@ -2340,6 +2375,13 @@ sub showAsk()
     m.askGroup.visible = true
     paintAskButtons()
     focusAskRow(0)
+    ' sheet entrance (AdaptiveTvSheet): fade in over
+    ' 200 ms while sliding in from half the panel's
+    ' width over 240 ms
+    m.askGroup.translation = [400, 0]
+    m.askGroup.opacity = 0.0
+    anSlideX(m.askGroup, 0, 240.0)
+    anFade(m.askGroup, 1.0, 200.0)
 end sub
 
 sub answerAsk(resume as boolean)
@@ -2347,7 +2389,7 @@ sub answerAsk(resume as boolean)
     if ask = invalid then return
     m.ask = invalid
     m.askAutoMs = 0&
-    m.askGroup.visible = false
+    anFade(m.askGroup, 0.0, 160.0, "askout")
     m.top.setFocus(true)
     it = {}
     for each k in ask.item
@@ -2375,7 +2417,7 @@ sub cancelAsk()
     ask = m.ask
     m.ask = invalid
     m.askAutoMs = 0&
-    m.askGroup.visible = false
+    anFade(m.askGroup, 0.0, 160.0, "askout")
     m.top.setFocus(true)
     if ask = invalid then return
     if m.launchedKey = invalid
@@ -2426,6 +2468,15 @@ sub showChoice()
     m.choiceGroup.visible = true
     paintChoiceButtons()
     focusChoiceRow(m.choiceIdx)
+    ' dialog entrance (the shell overlay spec — the
+    ' Android dialog names none of its own): fade in
+    ' over 240 ms, the card swells from 0.97 over
+    ' 260 ms around the frame centre, where the card sits
+    m.choiceGroup.opacity = 0.0
+    m.choiceGroup.scaleRotateCenter = [960, 540]
+    m.choiceGroup.scale = [0.97, 0.97]
+    anFade(m.choiceGroup, 1.0, 240.0)
+    anAdd({ node: m.choiceGroup, field: "scale", from: [0.97, 0.97], to: [1.0, 1.0], dur: 260.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
 end sub
 
 ' The choice sheet's button rows: the player's sheet-row
@@ -2491,7 +2542,7 @@ sub answerChoice(pick as string)
     ch = m.choice
     if ch = invalid then return
     m.choice = invalid
-    m.choiceGroup.visible = false
+    anFade(m.choiceGroup, 0.0, 180.0, "choiceout")
     m.top.setFocus(true)
     m.confirmAnswer = pick
     np = { item: ch.item, seq: m.attempt, autoplay: false }
@@ -2504,7 +2555,7 @@ end sub
 sub cancelChoice()
     ch = m.choice
     m.choice = invalid
-    m.choiceGroup.visible = false
+    anFade(m.choiceGroup, 0.0, 180.0, "choiceout")
     m.top.setFocus(true)
     if ch = invalid then return
     if ch.isReload
@@ -2589,7 +2640,24 @@ sub showHud(b as boolean)
     if not b then m.popup = ""
     wasHud = m.hud
     m.hud = b
-    m.hudGroup.visible = b
+    if b
+        m.hudGroup.visible = true
+        if not wasHud
+            ' the deck's entrance (VideoPlayerOverlay.kt:
+            ' 1686-1689): fade in over 200 ms while rising
+            ' from a seventh of the frame over 240 ms
+            m.hudGroup.translation = [0, 154]
+            m.hudGroup.opacity = 0.0
+            anSlideY(m.hudGroup, 0, 240.0)
+            anFade(m.hudGroup, 1.0, 200.0)
+        end if
+    else if wasHud
+        ' the deck's exit: fade out over 180 ms while
+        ' sinking the same seventh; the group hides when
+        ' the flight lands (anHandleDone "hudout")
+        anSlideY(m.hudGroup, 154, 180.0, "hudout")
+        anFade(m.hudGroup, 0.0, 180.0, "hudout")
+    end if
     if b
         m.hudTimer.control = "stop"
         m.hudTimer.control = "start"
@@ -3545,16 +3613,32 @@ sub paintUpNextCard()
         key = st.nxt.itemType + ":" + st.nxt.itemId + "|" + st.nxt.title + "|" + st.nxt.artwork + "|" + iplIntStr(st.secondsLeft) + "|" + hudBit + "|" + focBit
     end if
     if key = m.upNextKey then return
+    prevKey = m.upNextKey
     m.upNextKey = key
     group = m.upNextGroup
-    while group.getChildCount() > 0
-        group.removeChild(group.getChild(0))
-    end while
     if not st.show or st.nxt = invalid
-        m.upNextGroup.visible = false
+        ' the card's exit (UpNextCard.kt:162-166): slide
+        ' out + fade; the group hides when the flight
+        ' lands (anHandleDone "upnextout")
+        if group.visible and group.getChildCount() > 0
+            inner = group.getChild(0)
+            cur = inner.translation
+            ' the target is measured from the card's
+            ' RESTING x (928, where the entrance lands),
+            ' not its current x: dismissed mid-entrance,
+            ' cur is only partway in, and cur + 293 would
+            ' stop short of the spec offset
+            anAdd({ node: inner, field: "translation", from: cur, to: [928 + 293, cur[1]], dur: 300.0, delay: 0.0, ease: "fosi", tag: "upnextout", mode: "tween" })
+            anFade(inner, 0.0, 300.0, "upnextout")
+        else
+            group.visible = false
+        end if
         if m.popup = "upnext" then m.popup = ""
         return
     end if
+    while group.getChildCount() > 0
+        group.removeChild(group.getChild(0))
+    end while
     nxt = st.nxt
     focused = (m.popup = "upnext")
     cardY = 712
@@ -3588,6 +3672,17 @@ sub paintUpNextCard()
     inner.appendChild(uiLabel("Play now", 408, 158, pw - 64, 52, 13, "bold", pillFg, "left"))
     group.appendChild(inner)
     m.upNextGroup.visible = true
+    if prevKey = "off" or prevKey = ""
+        ' the card's entrance (UpNextCard.kt:162-166):
+        ' slide in from a third of the card's width with
+        ' a fade. DIVERGENCE: Android's default slide is
+        ' a spring; the port's closest equivalent is a
+        ' 300 ms FastOutSlowIn tween.
+        inner.translation = [928 + 293, cardY]
+        inner.opacity = 0.0
+        anSlideX(inner, 928, 300.0)
+        anFade(inner, 1.0, 300.0)
+    end if
 end sub
 
 ' The video Resumed-at chip: a pill at the bottom left,
@@ -3953,6 +4048,14 @@ sub showErrorCard(msg as string)
     m.loading = false
     paintErrorCard()
     paintBuffering()
+    ' dialog entrance (the shell overlay spec): fade in
+    ' over 240 ms, swell from 0.97 over 260 ms around
+    ' the frame centre, where the card is centred
+    m.errGroup.scaleRotateCenter = [960, 540]
+    m.errGroup.opacity = 0.0
+    m.errGroup.scale = [0.97, 0.97]
+    anFade(m.errGroup, 1.0, 240.0)
+    anAdd({ node: m.errGroup, field: "scale", from: [0.97, 0.97], to: [1.0, 1.0], dur: 260.0, delay: 0.0, ease: "fosi", tag: "", mode: "tween" })
 end sub
 
 ' The overlay's error card: a centred column on black
@@ -4296,6 +4399,14 @@ sub openPanel(kind as string)
         m.panelGroup.visible = false
         m.chapGroup.visible = true
         paintChapters()
+        ' the bottom sheet rises: fade in over 200 ms
+        ' while the sheet's 482 px climb the frame over
+        ' 240 ms (the M3 sheet entrance, approximated —
+        ' docs/motion-study.md)
+        m.chapGroup.translation = [0, 482]
+        m.chapGroup.opacity = 0.0
+        anSlideY(m.chapGroup, 0, 240.0)
+        anFade(m.chapGroup, 1.0, 200.0)
         return
     end if
     buildPanelRows()
@@ -4310,6 +4421,30 @@ sub openPanel(kind as string)
     paintPanelSheet()
     m.panelGroup.visible = true
     paintPanel()
+    ' sheet entrances (docs/motion-study.md): tracks and
+    ' EQ ride AdaptiveTvSheet — the scrim is static, the
+    ' panel fades in over 200 ms while sliding in from
+    ' half its width over 240 ms. The More panel has its
+    ' own spec (TvMusicNowPlaying.kt:354-360): the scrim
+    ' fades over 160 ms with it, the panel slides from a
+    ' third of its width over 220 ms.
+    if kind = "more"
+        m.panelScrim.opacity = 0.0
+        anFade(m.panelScrim, 1.0, 160.0)
+        for each g in [m.panelBgNode, m.panelRows]
+            g.translation = [227, 0]
+            g.opacity = 0.0
+            anSlideX(g, 0, 220.0)
+            anFade(g, 1.0, 160.0)
+        end for
+    else
+        for each g in [m.panelBgNode, m.panelRows]
+            g.translation = [440, 0]
+            g.opacity = 0.0
+            anSlideX(g, 0, 240.0)
+            anFade(g, 1.0, 200.0)
+        end for
+    end if
     ' the versions fetch rides the sheet opening (the
     ' overlay fetches them for its sheet the same way)
     if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.versionsLoaded and not m.versionsLoading
@@ -4326,9 +4461,31 @@ sub openPanel(kind as string)
 end sub
 
 sub closePanel()
+    kind = m.panel
     m.panel = ""
-    m.panelGroup.visible = false
-    m.chapGroup.visible = false
+    if kind = "chapters"
+        ' the bottom sheet sinks as it fades (180 / 160 ms)
+        anSlideY(m.chapGroup, 482, 180.0, "chapout")
+        anFade(m.chapGroup, 0.0, 160.0, "chapout")
+    else if kind <> ""
+        ' sheet exits: AdaptiveTvSheet fades alone over
+        ' 160 ms; the More panel fades over 140 ms and
+        ' its scrim goes with it. The groups hide when
+        ' the flights land (anHandleDone "panelout").
+        if kind = "more"
+            anFade(m.panelBgNode, 0.0, 140.0, "panelout")
+            anFade(m.panelRows, 0.0, 140.0)
+            anFade(m.panelScrim, 0.0, 140.0)
+            anSlideX(m.panelBgNode, 227, 180.0, "panelout")
+            anSlideX(m.panelRows, 227, 180.0)
+        else
+            anFade(m.panelBgNode, 0.0, 160.0, "panelout")
+            anFade(m.panelRows, 0.0, 160.0)
+        end if
+    else
+        m.panelGroup.visible = false
+        m.chapGroup.visible = false
+    end if
     m.top.setFocus(true)
     if m.cur <> invalid and m.cur.isVideo then pokeHud()
 end sub

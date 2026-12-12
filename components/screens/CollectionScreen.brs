@@ -25,7 +25,14 @@ sub init()
         m.loadingLabel.font = uiFont(14, "regular")
         m.loadingLabel.color = m.theme.text_soft
     end if
+    ' the motion engine (animlogic.brs, docs/motion-study.md)
+    anInit()
+    m.anTimer.observeField("fire", "anTimerFired")
     resetCollectionState()
+end sub
+
+sub anTimerFired()
+    anStep()
 end sub
 
 sub onThemeData()
@@ -410,12 +417,12 @@ sub applyRowFocus()
                 if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isFocus
                 if nd.DoesExist("ringRest") and nd.ringRest <> invalid then nd.ringRest.visible = not isFocus
                 if nd.DoesExist("fxScale")
-                    if isFocus
-                        nd.group.scale = nd.fxScale
-                    else
-                        nd.group.scale = 1.0
-                    end if
                     nd.group.scaleRotateCenter = nd.fxC
+                    if isFocus
+                        anScaleTo(nd.group, nd.fxScale, 190.0)
+                    else
+                        anScaleTo(nd.group, 1.0, 190.0)
+                    end if
                 end if
                 if ni = row.focusIdx
                     if nd.x + tx < 42 then tx = 42 - nd.x
