@@ -2136,6 +2136,18 @@ function pbParseNotes(data as dynamic) as object
     return out
 end function
 
+' the show id the episode panel falls back to when
+' its context fetch fails: loadMorePanel's
+' ctx?.showId ?: item.parentId?.toIntOrNull() — the
+' playable's parentId, when it carries a usable one.
+' 0 when it doesn't (no fallback: the panel fails).
+function pbVmFallbackShowId(parentId as string) as integer
+    if not hmIsIntText(parentId) then return 0
+    id = int(val(parentId))
+    if id <= 0 then return 0
+    return id
+end function
+
 ' the notes a detail payload carries with it, when it
 ' carries any: loadMorePanel's MorePanelData.notes —
 ' the panel renders marks and comments from them the

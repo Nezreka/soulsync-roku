@@ -683,9 +683,9 @@ function mdChip(x as integer, y as integer, text as string, accentVariant as boo
     ringColor = "0xFFFFFF2E"
     fgColor = "0xFFFFFFFF"
     if accentVariant
-        bgColor = "0x2E34D399"
-        ringColor = "0x6634D399"
-        fgColor = "0xFF6EE7B7"
+        bgColor = "0x34D3992E"
+        ringColor = "0x34D39966"
+        fgColor = "0x6EE7B7FF"
     end if
     m.heroGroup.appendChild(uiRound(x, y, w, 52, 26, bgColor))
     m.heroGroup.appendChild(uiRing(x, y, w, 52, 26, 2, ringColor))

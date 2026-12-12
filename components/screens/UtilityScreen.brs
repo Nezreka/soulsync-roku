@@ -286,11 +286,13 @@ end sub
 sub buildClockPill()
     if m.clockGroup = invalid then return
     w = uiTextWidth("12:00 AM", 13, "semibold") + 48
-    grp = uiGroup(m.clockGroup, 1872 - w, 32)
-    pill = uiRound(grp, 0, 0, w, 44, 22, &h0000005C)
-    pill.blendColor = &h0000005C
-    uiRing(grp, 0, 0, w, 44, 22, 2, &hFFFFFF1F)
-    lbl = uiLabel(grp, "clock", 0, 0, w, 44, 13, "semibold", &hFFFFFFFF)
+    grp = uiGroup(1872 - w, 32)
+    m.clockGroup.appendChild(grp)
+    pill = uiRound(0, 0, w, 44, 22, "0x0000005C")
+    grp.appendChild(pill)
+    grp.appendChild(uiRing(0, 0, w, 44, 22, 2, "0xFFFFFF1F"))
+    lbl = uiLabel("clock", 0, 0, w, 44, 13, "semibold", "0xFFFFFFFF", "center")
+    grp.appendChild(lbl)
     lbl.horizAlign = "center"
     m.clockLabel = lbl
 end sub
@@ -450,6 +452,26 @@ sub resetUtilityState()
         end for
     end if
     m.taskNodes = keptTasks
+    ' a watchlist build still running dies with the
+    ' visit: left tracked, its landing would settle
+    ' "wcat" into the NEW visit and rewrite the title
+    ' maps this reset is about to clear. It tracks in
+    ' m.wlBuildTask when the guide task held the shared
+    ' slot, in the slot itself (m.buildTask) otherwise.
+    ' The guide task in the slot is NOT stopped: a build
+    ' scheduling on it belongs to the cache, and its
+    ' landings are gated on the mode (the cycle note
+    ' above) — teardownGuide owns that task's stop.
+    if m.wlBuildTask <> invalid
+        m.wlBuildTask.control = "STOP"
+        m.top.removeChild(m.wlBuildTask)
+        m.wlBuildTask = invalid
+    end if
+    if m.buildTask <> invalid and (m.guideTask = invalid or not rkSameNode(m.buildTask, m.guideTask))
+        m.buildTask.control = "STOP"
+        m.top.removeChild(m.buildTask)
+        m.buildTask = invalid
+    end if
     if m.pollTimer <> invalid then m.pollTimer.control = "stop"
     m.mode = "guide"
     m.loaded = false
@@ -1332,13 +1354,13 @@ sub usPaintStop(stp as object, focused as boolean)
     fx = stp.fx
     if fx.kind = "pill"
         if focused
-            uiTint(fx.fill, &hFFFFFFFF)
+            uiTint(fx.fill, "0xFFFFFFFF")
             if fx.DoesExist("ring")
-                uiTint(fx.ring, &hFFFFFFFF)
+                uiTint(fx.ring, "0xFFFFFFFF")
                 fx.ring.visible = true
             end if
             for each part in fx.parts
-                if part.node.subtype() = "Label" then part.node.color = &h101014FF else uiTint(part.node, &h101014FF)
+                if part.node.subtype() = "Label" then part.node.color = "0x101014FF" else uiTint(part.node, "0x101014FF")
             end for
         else
             uiTint(fx.fill, fx.fillRest)
@@ -1386,11 +1408,14 @@ function usPill(parent as object, x as integer, y as integer, spec as object) as
     w = textW + spec.padX * 2 + iconSize + iconGap
     radius = h \ 2
     if spec.DoesExist("radius") then radius = spec.radius
-    grp = uiGroup(parent, x, y)
-    fill = uiRound(grp, 0, 0, w, h, radius, spec.fillRest)
+    grp = uiGroup(x, y)
+    parent.appendChild(grp)
+    fill = uiRound(0, 0, w, h, radius, spec.fillRest)
+    grp.appendChild(fill)
     fx = { kind: "pill", fill: fill, fillRest: spec.fillRest, parts: [] }
     if spec.DoesExist("ringRest") and spec.ringRest <> invalid
-        rng = uiRing(grp, 0, 0, w, h, radius, 2, spec.ringRest)
+        rng = uiRing(0, 0, w, h, radius, 2, spec.ringRest)
+        grp.appendChild(rng)
         fx.ring = rng
         fx.ringRest = spec.ringRest
         fx.ringRestVis = true
@@ -1399,11 +1424,13 @@ function usPill(parent as object, x as integer, y as integer, spec as object) as
     end if
     tx = spec.padX
     if iconSize > 0
-        ic = uiIcon(spec.icon, grp, tx, (h - iconSize) \ 2, iconSize, spec.iconRest)
+        ic = uiIcon(spec.icon, tx, (h - iconSize) \ 2, iconSize, spec.iconRest)
+        grp.appendChild(ic)
         fx.parts.Push({ node: ic, rest: spec.iconRest })
         tx = tx + iconSize + iconGap
     end if
-    lbl = uiLabel(grp, spec.label, tx, spec.padY, textW + 4, lineH, sp, weight, spec.labelRest)
+    lbl = uiLabel(spec.label, tx, spec.padY, textW + 4, lineH, sp, weight, spec.labelRest, "center")
+    grp.appendChild(lbl)
     lbl.horizAlign = "center"
     fx.parts.Push({ node: lbl, rest: spec.labelRest })
     return { group: grp, w: w, h: h, fx: fx }
@@ -1414,12 +1441,13 @@ end function
 ' over the card's face, hidden until focused. Returns
 ' the fx record for the stop.
 function usWashFx(cell as object, w as integer, h as integer, radius as integer) as object
-    wash = uiGroup(cell, 0, 0)
-    w1 = uiRound(wash, 0, 0, w, h, radius, thAlpha(m.theme.accent_light, "24"))
-    w1.blendColor = thAlpha(m.theme.accent_light, "24")
-    w2 = uiRound(wash, 0, 0, w, h, radius, &hFFFFFF1A)
-    w2.blendColor = &hFFFFFF1A
-    uiRing(wash, 0, 0, w, h, radius, 4, &hFFFFFFE0)
+    wash = uiGroup(0, 0)
+    cell.appendChild(wash)
+    w1 = uiRound(0, 0, w, h, radius, thAlpha(m.theme.accent_light, "24"))
+    wash.appendChild(w1)
+    w2 = uiRound(0, 0, w, h, radius, "0xFFFFFF1A")
+    wash.appendChild(w2)
+    wash.appendChild(uiRing(0, 0, w, h, radius, 4, "0xFFFFFFE0"))
     wash.visible = false
     return { kind: "wash", cell: cell, cellW: w, cellH: h, wash: wash }
 end function
@@ -1816,16 +1844,20 @@ end sub
 ' the literal uppercase labels, 10.5sp Bold in the
 ' secondary tone).
 sub mkDialogSection(text as string)
-    g = uiGroup(m.rowsGroup, 60, m.yCursor)
-    lbl = uiLabel(g, text, 0, 0, 1200, 26, 10.5, "bold", m.theme.text_secondary)
+    g = uiGroup(60, m.yCursor)
+    m.rowsGroup.appendChild(g)
+    lbl = uiLabel(text, 0, 0, 1200, 26, 10.5, "bold", m.theme.text_secondary, "left")
+    g.appendChild(lbl)
     lbl.vertAlign = "top"
     usPushLineX([], 26, 24)
 end sub
 
 ' The dialog's error line (12sp Bold in the amber).
 sub mkDialogError(text as string)
-    g = uiGroup(m.rowsGroup, 60, m.yCursor)
-    lbl = uiLabel(g, text, 0, 0, 1800, 29, 12, "bold", m.theme.warning)
+    g = uiGroup(60, m.yCursor)
+    m.rowsGroup.appendChild(g)
+    lbl = uiLabel(text, 0, 0, 1800, 29, 12, "bold", m.theme.warning, "left")
+    g.appendChild(lbl)
     lbl.vertAlign = "top"
     usPushLineX([], 29, 24)
 end sub
@@ -1858,12 +1890,13 @@ sub mkDialogChips(chips as object, big as boolean)
     while i < chips.Count()
         stops = []
         y = m.yCursor
-        cg = uiGroup(m.rowsGroup, 0, y)
+        cg = uiGroup(0, y)
+        m.rowsGroup.appendChild(cg)
         cx = 60
         while i < chips.Count()
             if cx + widths[i] > 1860 and stops.Count() > 0 then exit while
             chip = chips[i]
-            fillRest = &hFFFFFF0D
+            fillRest = "0xFFFFFF0D"
             ringRest = m.theme.line
             if chip.selected
                 fillRest = thAlpha(m.theme.accent, "3D")
@@ -1917,10 +1950,11 @@ sub renderMakeForm()
     if cardY < 16 then cardY = 16
     m.lineTopPad = cardY + 32
     usBeginLines()
-    card = uiGroup(m.rowsGroup, 28, cardY)
-    cbg = uiRound(card, 0, 0, 1864, cardH, 40, m.theme.bg)
-    cbg.blendColor = m.theme.bg
-    uiRing(card, 0, 0, 1864, cardH, 40, 2, m.theme.line)
+    card = uiGroup(28, cardY)
+    m.rowsGroup.appendChild(card)
+    cbg = uiRound(0, 0, 1864, cardH, 40, m.theme.bg)
+    card.appendChild(cbg)
+    card.appendChild(uiRing(0, 0, 1864, cardH, 40, 2, m.theme.line))
     buildMakeFormLines()
     m.lineTopPad = 0
 end sub
@@ -1933,31 +1967,38 @@ sub buildMakeFormLines()
     ' dismisses, as it always has here)
     stops = []
     y = m.yCursor
-    hg = uiGroup(m.rowsGroup, 0, y)
-    tl = uiLabel(hg, "Make a Channel", 60, 33, 900, 46, 19, "extrabold", m.theme.text_primary)
+    hg = uiGroup(0, y)
+    m.rowsGroup.appendChild(hg)
+    tl = uiLabel("Make a Channel", 60, 33, 900, 46, 19, "extrabold", m.theme.text_primary, "left")
+    hg.appendChild(tl)
     tl.vertAlign = "top"
-    cg = uiGroup(hg, 1764, 0)
-    cfill = uiRound(cg, 0, 0, 96, 96, 48, &h00000000)
-    cfill.blendColor = &h00000000
-    cic = uiIcon("close", cg, 24, 24, 48, &hFFFFFFFF)
-    cfx = { kind: "pill", fill: cfill, fillRest: &h00000000, parts: [{ node: cic, rest: &hFFFFFFFF }] }
+    cg = uiGroup(1764, 0)
+    hg.appendChild(cg)
+    cfill = uiRound(0, 0, 96, 96, 48, "0x00000000")
+    cg.appendChild(cfill)
+    cic = uiIcon("close", 24, 24, 48, "0xFFFFFFFF")
+    cg.appendChild(cic)
+    cfx = { kind: "pill", fill: cfill, fillRest: "0x00000000", parts: [{ node: cic, rest: "0xFFFFFFFF" }] }
     stops.Push({ x: 1764, y: y, w: 96, h: 96, fx: cfx, action: "mkcancel", data: "" })
     usPushLineX(stops, 96, 24)
     ' the name field: the outlined box — the value in
     ' white, the placeholder in the secondary tone
     stops = []
     y = m.yCursor
-    ng = uiGroup(m.rowsGroup, 0, y)
-    uiRing(ng, 60, 0, 1800, 112, 24, 2, m.theme.line_strong)
+    ng = uiGroup(0, y)
+    m.rowsGroup.appendChild(ng)
+    ng.appendChild(uiRing(60, 0, 1800, 112, 24, 2, m.theme.line_strong))
     nameText = f.name
     nameColor = m.theme.text_primary
     if nameText = ""
         nameText = "Channel name (e.g. Saturday Matinee)"
         nameColor = m.theme.text_secondary
     end if
-    nl = uiLabel(ng, nameText, 92, 41, 1740, 32, 13, "regular", nameColor)
+    nl = uiLabel(nameText, 92, 41, 1740, 32, 13, "regular", nameColor, "left")
+    ng.appendChild(nl)
     nl.vertAlign = "top"
-    ncell = uiGroup(ng, 60, 0)
+    ncell = uiGroup(60, 0)
+    ng.appendChild(ncell)
     nfx = usWashFx(ncell, 1800, 112, 24)
     stops.Push({ x: 60, y: y, w: 1800, h: 112, fx: nfx, action: "mkname", data: "" })
     usPushLineX(stops, 112, 24)
@@ -2012,9 +2053,12 @@ sub buildMakeFormLines()
     y = m.yCursor
     createLabel = "Make Channel"
     if m.makeSaving then createLabel = "Saving…"
-    cgrp = uiGroup(m.rowsGroup, 60, y)
-    cfill2 = uiRound(cgrp, 0, 0, 1800, 88, 44, m.theme.accent)
-    clbl = uiLabel(cgrp, createLabel, 0, 27, 1800, 34, 14, "bold", m.theme.on_accent)
+    cgrp = uiGroup(60, y)
+    m.rowsGroup.appendChild(cgrp)
+    cfill2 = uiRound(0, 0, 1800, 88, 44, m.theme.accent)
+    cgrp.appendChild(cfill2)
+    clbl = uiLabel(createLabel, 0, 27, 1800, 34, 14, "bold", m.theme.on_accent, "center")
+    cgrp.appendChild(clbl)
     clbl.horizAlign = "center"
     cfx2 = { kind: "pill", fill: cfill2, fillRest: m.theme.accent, parts: [{ node: clbl, rest: m.theme.on_accent }] }
     stops.Push({ x: 60, y: y, w: 1800, h: 88, fx: cfx2, action: "mkcreate", data: "" })
@@ -5172,6 +5216,15 @@ sub onWatchlistBuildDone(event as object)
     if task.movieTitles <> invalid then m.wlMovieTitles = task.movieTitles
     if task.showTitles <> invalid then m.wlShowTitles = task.showTitles
     settle("wcat")
+    ' a guide build requested while this build held the
+    ' shared slot only set guideBuildDirty (buildGuide-
+    ' Channels coalesces on any live buildTask, whoever's
+    ' it is): the slot is free now, so start it — the
+    ' flag's only other drain is onGuideBuildDone, which
+    ' never fires for a watchlist build. If settle just
+    ' started the guide build itself the flag is already
+    ' clear and the slot taken, and this stays quiet.
+    if m.guideBuildDirty and m.buildTask = invalid then buildGuideChannels()
 end sub
 
 ' The pre-task title-map build, kept as the no-task
@@ -5204,22 +5257,24 @@ sub renderWatchlist()
         ' title, the 19sp headline 40dp below its top,
         ' the 14sp hint 6dp under the headline. No
         ' stops: nothing here takes focus.
-        g = uiGroup(m.rowsGroup, 0, 0)
-        uiLabel(g, "Watchlist", 156, 64, 1200, 84, 34, "extrabold", m.theme.text_primary)
-        uiLabel(g, "Nothing saved yet", 156, 188, 1400, 46, 19, "bold", m.theme.text_primary)
-        uiLabel(g, "Press Watchlist on any movie or show and it waits here for later.", 156, 246, 1500, 34, 14, "regular", m.theme.text_secondary)
+        g = uiGroup(0, 0)
+        m.rowsGroup.appendChild(g)
+        g.appendChild(uiLabel("Watchlist", 156, 64, 1200, 84, 34, "extrabold", m.theme.text_primary, "left"))
+        g.appendChild(uiLabel("Nothing saved yet", 156, 188, 1400, 46, 19, "bold", m.theme.text_primary, "left"))
+        g.appendChild(uiLabel("Press Watchlist on any movie or show and it waits here for later.", 156, 246, 1500, 34, 14, "regular", m.theme.text_secondary, "left"))
         usPushLineX([], 280, 0)
         return
     end if
     ' the header line: the title, then the kind tabs
     stops = []
     y = m.yCursor
-    hg = uiGroup(m.rowsGroup, 0, y)
-    uiLabel(hg, "Watchlist", 156, 36, 500, 58, 24, "extrabold", m.theme.text_primary)
+    hg = uiGroup(0, y)
+    m.rowsGroup.appendChild(hg)
+    hg.appendChild(uiLabel("Watchlist", 156, 36, 500, 58, 24, "extrabold", m.theme.text_primary, "left"))
     tx = 156 + uiTextWidth("Watchlist", 24, "extrabold") + 24
     for each wt in utWatchlistTabs(m.wlItems)
-        fillRest = &h00000057
-        ringRest = &hFFFFFF24
+        fillRest = "0x00000057"
+        ringRest = "0xFFFFFF24"
         if m.wlTab = wt.key
             fillRest = thAlpha(m.theme.accent, "4D")
             ringRest = m.theme.accent
@@ -5234,7 +5289,8 @@ sub renderWatchlist()
     ' right-aligned at the content edge
     stops = []
     y = m.yCursor
-    sg = uiGroup(m.rowsGroup, 0, y)
+    sg = uiGroup(0, y)
+    m.rowsGroup.appendChild(sg)
     cx = 156
     sortDefs = [{ label: "Recently added", data: "recent", sel: not m.wlByTitle }, { label: "A to Z", data: "title", sel: m.wlByTitle }]
     for each sd in sortDefs
@@ -5242,7 +5298,7 @@ sub renderWatchlist()
         if sd.sel
             spec.fillRest = m.theme.accent
         else
-            spec.fillRest = &h00000000
+            spec.fillRest = "0x00000000"
             spec.ringRest = m.theme.line_strong
         end if
         pill = usPill(sg, cx, 16, spec)
@@ -5251,7 +5307,7 @@ sub renderWatchlist()
     end for
     layoutLbl = "List"
     if not m.wlGrid then layoutLbl = "Grid"
-    lpill = usPill(sg, 0, 16, { label: layoutLbl, sp: 14, weight: "medium", padX: 16, padY: 15, fillRest: &h00000000, labelRest: m.theme.accent_light })
+    lpill = usPill(sg, 0, 16, { label: layoutLbl, sp: 14, weight: "medium", padX: 16, padY: 15, fillRest: "0x00000000", labelRest: m.theme.accent_light })
     lpill.group.translation = [1856 - lpill.w, 16]
     stops.Push({ x: 1856 - lpill.w, y: y + 16, w: lpill.w, h: lpill.h, fx: lpill.fx, action: "wlayout", data: "" })
     usPushLineX(stops, 96, 0)
@@ -5267,15 +5323,18 @@ sub renderWatchlist()
                 if i + j < visible.Count()
                     item = visible[i + j]
                     cellX = 156 + j * 344
-                    cell = uiGroup(m.rowsGroup, cellX, y)
+                    cell = uiGroup(cellX, y)
+                    m.rowsGroup.appendChild(cell)
                     artUrl = utWatchlistArt(item, m.baseUrl)
-                    art = uiArt(cell, artUrl, 0, 0, 320, 480, 20, m.theme.panel_solid, "")
+                    art = uiArt(artUrl, 0, 0, 320, 480, 20, m.theme.panel_solid)
+                    cell.appendChild(art.group)
                     if artUrl = "" then uiTint(art.poster, m.theme.panel_solid)
-                    uiRing(cell, 0, 0, 320, 480, 20, 2, m.theme.line)
-                    fring = uiRing(cell, 0, 0, 320, 480, 20, 4, &hFFFFFFEB)
+                    cell.appendChild(uiRing(0, 0, 320, 480, 20, 2, m.theme.line))
+                    fring = uiRing(0, 0, 320, 480, 20, 4, "0xFFFFFFEB")
+                    cell.appendChild(fring)
                     fring.visible = false
-                    uiLabel(cell, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 0, 494, 320, 32, 13, "semibold", m.theme.text_primary)
-                    uiLabel(cell, utWatchlistSubtitle(item.itemType), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary)
+                    cell.appendChild(uiLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 0, 494, 320, 32, 13, "semibold", m.theme.text_primary, "left"))
+                    cell.appendChild(uiLabel(utWatchlistSubtitle(item.itemType), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary, "left"))
                     stops.Push({ x: cellX, y: y, w: 320, h: 554, fx: { kind: "ring", cell: cell, cellW: 320, cellH: 554, ring: fring }, action: "wcard", data: item })
                 end if
             end for
@@ -5288,22 +5347,28 @@ sub renderWatchlist()
         for each item in visible
             stops = []
             y = m.yCursor
-            rowG = uiGroup(m.rowsGroup, 156, y)
-            rbg = uiRound(rowG, 0, 0, 1700, 168, 24, &hFFFFFF0A)
-            rbg.blendColor = &hFFFFFF0A
+            rowG = uiGroup(156, y)
+            m.rowsGroup.appendChild(rowG)
+            rbg = uiRound(0, 0, 1700, 168, 24, "0xFFFFFF0A")
+            rowG.appendChild(rbg)
             artUrl = utWatchlistArt(item, m.baseUrl)
-            art = uiArt(rowG, artUrl, 20, 20, 104, 148, 16, &hFFFFFF0F, "")
-            if artUrl = "" then uiTint(art.poster, &hFFFFFF0F)
-            ttl = uiLabel(rowG, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 148, 57, 1400, 36, 15, "bold", m.theme.text_primary)
+            art = uiArt(artUrl, 20, 20, 104, 148, 16, "0xFFFFFF0F")
+            rowG.appendChild(art.group)
+            if artUrl = "" then uiTint(art.poster, "0xFFFFFF0F")
+            ttl = uiLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 148, 57, 1400, 36, 15, "bold", m.theme.text_primary, "left")
+            rowG.appendChild(ttl)
             ttl.vertAlign = "top"
-            subL = uiLabel(rowG, utWatchlistSubtitle(item.itemType), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary)
+            subL = uiLabel(utWatchlistSubtitle(item.itemType), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary, "left")
+            rowG.appendChild(subL)
             subL.vertAlign = "top"
             wfx = usWashFx(rowG, 1584, 168, 24)
-            dg = uiGroup(rowG, 1584, 36)
-            dfill = uiRound(dg, 0, 0, 96, 96, 48, &h00000000)
-            dfill.blendColor = &h00000000
-            dic = uiIcon("delete", dg, 24, 24, 48, m.theme.text_secondary)
-            dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+            dg = uiGroup(1584, 36)
+            rowG.appendChild(dg)
+            dfill = uiRound(0, 0, 96, 96, 48, "0x00000000")
+            dg.appendChild(dfill)
+            dic = uiIcon("delete", 24, 24, 48, m.theme.text_secondary)
+            dg.appendChild(dic)
+            dfx = { kind: "pill", fill: dfill, fillRest: "0x00000000", parts: [{ node: dic, rest: m.theme.text_secondary }] }
             stops.Push({ x: 156, y: y, w: 1584, h: 168, fx: wfx, action: "wcard", data: item })
             stops.Push({ x: 1740, y: y + 36, w: 96, h: 96, fx: dfx, action: "wremove", data: item })
             usPushLineX(stops, 168, 20)
@@ -6203,11 +6268,12 @@ sub renderNotifications()
     ' the header line
     stops = []
     y = m.yCursor
-    hg = uiGroup(m.rowsGroup, 0, y)
-    uiLabel(hg, "Notifications", 156, 48, 700, 64, 26, "extrabold", m.theme.text_primary)
+    hg = uiGroup(0, y)
+    m.rowsGroup.appendChild(hg)
+    hg.appendChild(uiLabel("Notifications", 156, 48, 700, 64, 26, "extrabold", m.theme.text_primary, "left"))
     subText = "You're all caught up"
     if unread > 0 then subText = iplIntStr(unread) + " unread"
-    uiLabel(hg, subText, 156, 112, 700, 30, 12.5, "regular", m.theme.text_secondary)
+    hg.appendChild(uiLabel(subText, 156, 112, 700, 30, 12.5, "regular", m.theme.text_secondary, "left"))
     chipDefs = []
     if unread > 0 then chipDefs.Push({ label: "Mark all read", icon: "done_all", action: "nmarkall" })
     chipDefs.Push({ label: "Settings", icon: "settings", action: "nsettings" })
@@ -6217,7 +6283,7 @@ sub renderNotifications()
         revDefs.Push(chipDefs[i])
     end for
     for each cd in revDefs
-        pill = usPill(hg, 0, 71, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: &hFFFFFF0F, ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: &hFFFFFFFF })
+        pill = usPill(hg, 0, 71, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: "0xFFFFFF0F", ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: "0xFFFFFFFF" })
         cx = cx - pill.w
         pill.group.translation = [cx, 71]
         stops.Push({ x: cx, y: y + 71, w: pill.w, h: pill.h, fx: pill.fx, action: cd.action, data: "" })
@@ -6225,8 +6291,10 @@ sub renderNotifications()
     end for
     usPushLineX(stops, 154, 16)
     if m.notifyFailed and m.notifyItems.Count() = 0
-        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
-        el = uiLabel(eg, "Couldn't load notifications.", 156, 0, 1400, 32, 13, "regular", &hFDA4AFFF)
+        eg = uiGroup(0, m.yCursor)
+        m.rowsGroup.appendChild(eg)
+        el = uiLabel("Couldn't load notifications.", 156, 0, 1400, 32, 13, "regular", "0xFDA4AFFF", "left")
+        eg.appendChild(el)
         el.vertAlign = "top"
         usPushLineX([], 48, 0)
         return
@@ -6234,11 +6302,14 @@ sub renderNotifications()
     if m.notifyItems.Count() = 0
         ' the centered empty face: the bell, the
         ' headline, the hint
-        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
-        uiIcon("notifications_none", eg, 920, 96, 80, m.theme.text_secondary)
-        et = uiLabel(eg, "Nothing yet", 460, 192, 1000, 40, 16, "bold", m.theme.text_primary)
+        eg = uiGroup(0, m.yCursor)
+        m.rowsGroup.appendChild(eg)
+        eg.appendChild(uiIcon("notifications_none", 920, 96, 80, m.theme.text_secondary))
+        et = uiLabel("Nothing yet", 460, 192, 1000, 40, 16, "bold", m.theme.text_primary, "center")
+        eg.appendChild(et)
         et.horizAlign = "center"
-        eh = uiLabel(eg, "New episodes, films worth watching and finished requests show up here.", 460, 240, 1000, 32, 13, "regular", m.theme.text_secondary)
+        eh = uiLabel("New episodes, films worth watching and finished requests show up here.", 460, 240, 1000, 32, 13, "regular", m.theme.text_secondary, "center")
+        eg.appendChild(eh)
         eh.horizAlign = "center"
         usPushLineX([], 300, 0)
         return
@@ -6259,33 +6330,37 @@ sub renderNotifications()
         if not item.read then want = "NEW"
         if want <> section
             section = want
-            sg = uiGroup(m.rowsGroup, 0, m.yCursor)
-            sl = uiLabel(sg, section, 156, 16, 600, 27, 11, "bold", m.theme.text_secondary)
+            sg = uiGroup(0, m.yCursor)
+            m.rowsGroup.appendChild(sg)
+            sl = uiLabel(section, 156, 16, 600, 27, 11, "bold", m.theme.text_secondary, "left")
+            sg.appendChild(sl)
             sl.vertAlign = "top"
             usPushLineX([], 48, 16)
         end if
         stops = []
         y = m.yCursor
-        rg = uiGroup(m.rowsGroup, 156, y)
-        fillC = &hFFFFFF08
+        rg = uiGroup(156, y)
+        m.rowsGroup.appendChild(rg)
+        fillC = "0xFFFFFF08"
         ringC = m.theme.line
         if not item.read
             fillC = thAlpha(m.theme.accent, "1A")
             ringC = thAlpha(m.theme.accent, "59")
         end if
-        rbg = uiRound(rg, 0, 0, 1700, 164, 28, fillC)
-        rbg.blendColor = fillC
-        uiRing(rg, 0, 0, 1700, 164, 28, 2, ringC)
+        rbg = uiRound(0, 0, 1700, 164, 28, fillC)
+        rg.appendChild(rbg)
+        rg.appendChild(uiRing(0, 0, 1700, 164, 28, 2, ringC))
         artUrl = hmResolveArtwork(m.baseUrl, item.image)
-        art = uiArt(rg, artUrl, 20, 20, 88, 124, 16, &hFFFFFF0F, "")
+        art = uiArt(artUrl, 20, 20, 88, 124, 16, "0xFFFFFF0F")
+        rg.appendChild(art.group)
         if artUrl = ""
-            uiTint(art.poster, &hFFFFFF0F)
-            uiIcon("notifications", rg, 54, 70, 40, m.theme.text_secondary)
+            uiTint(art.poster, "0xFFFFFF0F")
+            rg.appendChild(uiIcon("notifications", 54, 70, 40, m.theme.text_secondary))
         end if
         tx = 132
         if not item.read
-            dot = uiRound(rg, 132, 26, 14, 14, 7, m.theme.accent_light)
-            dot.blendColor = m.theme.accent_light
+            dot = uiRound(132, 26, 14, 14, 7, m.theme.accent_light)
+            rg.appendChild(dot)
             tx = 158
         end if
         titleText = item.title
@@ -6293,7 +6368,8 @@ sub renderNotifications()
         titleW = "semibold"
         if not item.read then titleW = "bold"
         textW2 = 1604 - tx
-        tp = uiParagraph(rg, titleText, tx, 0, textW2, 14, titleW, m.theme.text_primary, 2)
+        tp = uiParagraph(titleText, tx, 0, textW2, 14, 17, 2, titleW, m.theme.text_primary)
+        rg.appendChild(tp)
         bodyLines = 0
         if item.body <> "" then bodyLines = 2
         estH = 34 + bodyLines * 31 + 27
@@ -6302,17 +6378,21 @@ sub renderNotifications()
         tp.translation = [tx, blockTop]
         by = blockTop + 34
         if item.body <> ""
-            bp = uiParagraph(rg, item.body, tx, by, textW2, 12.5, "regular", m.theme.text_soft, 2)
+            bp = uiParagraph(item.body, tx, by, textW2, 12.5, 15.5, 2, "regular", m.theme.text_soft)
+            rg.appendChild(bp)
             by = by + 62
         end if
-        ag = uiLabel(rg, utNotifyAgo(item.createdAt, ns), tx, by, 800, 27, 11, "regular", m.theme.text_secondary)
+        ag = uiLabel(utNotifyAgo(item.createdAt, ns), tx, by, 800, 27, 11, "regular", m.theme.text_secondary, "left")
+        rg.appendChild(ag)
         ag.vertAlign = "top"
         wfx = usWashFx(rg, 1700, 164, 28)
-        dg = uiGroup(rg, 1616, 50)
-        dfill = uiRound(dg, 0, 0, 64, 64, 32, &h00000000)
-        dfill.blendColor = &h00000000
-        dic = uiIcon("close", dg, 16, 16, 32, m.theme.text_secondary)
-        dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+        dg = uiGroup(1616, 50)
+        rg.appendChild(dg)
+        dfill = uiRound(0, 0, 64, 64, 32, "0x00000000")
+        dg.appendChild(dfill)
+        dic = uiIcon("close", 16, 16, 32, m.theme.text_secondary)
+        dg.appendChild(dic)
+        dfx = { kind: "pill", fill: dfill, fillRest: "0x00000000", parts: [{ node: dic, rest: m.theme.text_secondary }] }
         stops.Push({ x: 156, y: y, w: 1700, h: 164, fx: wfx, action: "nitem", data: item })
         stops.Push({ x: 1772, y: y + 50, w: 64, h: 64, fx: dfx, action: "nremove", data: item })
         usPushLineX(stops, 164, 16)
@@ -6393,8 +6473,9 @@ end sub
 sub renderRatings()
     failed = m.ratingFailed and not m.ratingsHavePage
     ' the head line
-    hg = uiGroup(m.rowsGroup, 0, m.yCursor)
-    uiLabel(hg, "Your ratings", 156, 64, 900, 74, 30, "extrabold", m.theme.text_primary)
+    hg = uiGroup(0, m.yCursor)
+    m.rowsGroup.appendChild(hg)
+    hg.appendChild(uiLabel("Your ratings", 156, 64, 900, 74, 30, "extrabold", m.theme.text_primary, "left"))
     usPushLineX([], 162, 16)
     ' the kind pills, then the sort pills
     pillRows = []
@@ -6411,11 +6492,12 @@ sub renderRatings()
     for each prow in pillRows
         stops = []
         y = m.yCursor
-        pg = uiGroup(m.rowsGroup, 0, y)
+        pg = uiGroup(0, y)
+        m.rowsGroup.appendChild(pg)
         px = 156
         for each pd in prow
-            fillRest = &hFFFFFF0F
-            ringRest = &hFFFFFF1F
+            fillRest = "0xFFFFFF0F"
+            ringRest = "0xFFFFFF1F"
             if pd.sel
                 fillRest = thAlpha(m.theme.accent, "38")
                 ringRest = m.theme.accent_light
@@ -6433,9 +6515,11 @@ sub renderRatings()
         else if m.ratingKind <> ""
             headline = "Nothing rated here yet"
         end if
-        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
-        uiLabel(eg, headline, 156, 60, 1400, 44, 18, "bold", m.theme.text_primary)
-        subL = uiParagraph(eg, "Rate anything from its page, or when it finishes. Songs and albums you rate in a music app show up here too.", 156, 116, 1500, 14, "regular", m.theme.text_secondary)
+        eg = uiGroup(0, m.yCursor)
+        m.rowsGroup.appendChild(eg)
+        eg.appendChild(uiLabel(headline, 156, 60, 1400, 44, 18, "bold", m.theme.text_primary, "left"))
+        subL = uiParagraph("Rate anything from its page, or when it finishes. Songs and albums you rate in a music app show up here too.", 156, 116, 1500, 14, 19, 4, "regular", m.theme.text_secondary)
+        eg.appendChild(subL)
         subL.vertAlign = "top"
         usPushLineX([], 220, 0)
         return
@@ -6448,12 +6532,14 @@ sub renderRatings()
         rowH = artH + 32
         stops = []
         y = m.yCursor
-        rg = uiGroup(m.rowsGroup, 156, y)
+        rg = uiGroup(156, y)
+        m.rowsGroup.appendChild(rg)
         artUrl = hmResolveArtwork(m.baseUrl, row.artwork)
-        art = uiArt(rg, artUrl, 0, 16, 104, artH, 16, &hFFFFFF0F, "")
+        art = uiArt(artUrl, 0, 16, 104, artH, 16, "0xFFFFFF0F")
+        rg.appendChild(art.group)
         if artUrl = ""
-            uiTint(art.poster, &hFFFFFF0F)
-            uiIcon("star", rg, 26, 16 + (artH - 52) \ 2, 52, m.theme.text_secondary)
+            uiTint(art.poster, "0xFFFFFF0F")
+            rg.appendChild(uiIcon("star", 26, 16 + (artH - 52) \ 2, 52, m.theme.text_secondary))
         end if
         ' the text block, vertically centered on the art
         lines = [{ text: row.title, sp: 15, weight: "bold", color: m.theme.text_primary }, { text: utRatingSubtitle(row), sp: 12.5, weight: "regular", color: m.theme.text_secondary }]
@@ -6468,23 +6554,26 @@ sub renderRatings()
         if ty < 16 then ty = 16
         for each ln in lines
             lh = int(ln.sp * 2 * 1.2 + 0.5)
-            tl = uiLabel(rg, ln.text, 128, ty, 1240, lh, ln.sp, ln.weight, ln.color)
+            tl = uiLabel(ln.text, 128, ty, 1240, lh, ln.sp, ln.weight, ln.color, "left")
+            rg.appendChild(tl)
             tl.vertAlign = "top"
             ty = ty + lh
         end for
         ' the right column: the stars over the age
         fill = utStarsFill(row.rating, 0) + utStarsFill(row.rating, 1) + utStarsFill(row.rating, 2) + utStarsFill(row.rating, 3) + utStarsFill(row.rating, 4)
         for i = 0 to 4
-            uiIcon("star_rating", rg, 1544 + i * 32, 16, 28, &hFFFFFF38)
+            rg.appendChild(uiIcon("star_rating", 1544 + i * 32, 16, 28, "0xFFFFFF38"))
         end for
         if fill > 0
-            clip = uiGroup(rg, 1544, 16)
+            clip = uiGroup(1544, 16)
+            rg.appendChild(clip)
             clip.clippingRect = [0, 0, int(fill * 28 + 0.5), 28]
             for i = 0 to 4
-                uiIcon("star_rating", clip, i * 32, 0, 28, m.theme.warning)
+                clip.appendChild(uiIcon("star_rating", i * 32, 0, 28, m.theme.warning))
             end for
         end if
-        age = uiLabel(rg, utRatingAge(row.ratedAt, ns), 1388, 52, 312, 28, 11.5, "regular", m.theme.text_secondary)
+        age = uiLabel(utRatingAge(row.ratedAt, ns), 1388, 52, 312, 28, 11.5, "regular", m.theme.text_secondary, "right")
+        rg.appendChild(age)
         age.horizAlign = "right"
         age.vertAlign = "top"
         ' Android makes the row clickable only when it

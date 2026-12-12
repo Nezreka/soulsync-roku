@@ -3304,7 +3304,7 @@ function dtDialogCard(cardW as integer, cardH as integer, scrim as string) as ob
         m.sheetGroup.removeChildIndex(0)
     end while
     m.sheetGroup.appendChild(uiRect(0, 0, 1920, 1080, scrim))
-    card = uiGroup((1920 - cardW) / 2, (1080 - cardH) / 2)
+    card = uiGroup((1920 - cardW) \ 2, (1080 - cardH) \ 2)
     m.sheetGroup.appendChild(card)
     m.sheetPanelNode = card
     m.sheetPanelW = cardW

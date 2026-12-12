@@ -734,6 +734,28 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.subTracks = []
     m.audioSel = -1
     m.subSel = -1
+    ' the server-track state is per item too: the lists
+    ' in hand, the loaded flag, the key they belong to,
+    ' and the in-flight flag. Left over, the old item's
+    ' lists would serve the new item's tracks sheet —
+    ' and a tracks answer still in flight for the old
+    ' item lands stale (its seq no longer matches), so
+    ' the flag must clear here or fetchServerTracks
+    ' early-returns for the life of this node.
+    m.serverAudio = []
+    m.serverSubs = []
+    m.serverTracksLoaded = false
+    m.tracksKey = ""
+    m.tracksInFlight = false
+    ' "End of this item" is spent with the item: left
+    ' armed, it would pause the NEXT item at its end
+    ' for a choice made about this one, and the sleep
+    ' row would go on naming it. The timed sleep (an
+    ' absolute end) is the coordinator's and persists.
+    if m.sleepAtEnd
+        m.sleepAtEnd = false
+        m.sleepChoice = 0
+    end if
     ' a fresh ServerSubtitleState per item: the server
     ' subs, the selection, the cues and the tab state
     ' all start over (Android creates the state per
@@ -748,6 +770,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.ssDelaySave = invalid
     m.ssCueSeq = m.ssCueSeq + 1
     m.ssCueText = ""
+    m.ssCueRaised = false
     m.cueGroup.visible = false
     m.panelTab = "tracks"
     m.panelSubIdx = 0
@@ -817,7 +840,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.panelGroup.visible = false
     m.chapGroup.visible = false
     m.vm = invalid
-    m.vmDecodeTask = invalid
+    dropVmDecodeTask()
     m.vmGroup.visible = false
     ' the music More rows' surfaces die with the item
     ' too (a fresh item never inherits a report, a
@@ -2540,8 +2563,12 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         return
     end if
     if tag = "tracks"
-        if seq <> m.attempt then return
+        ' the in-flight flag clears BEFORE the staleness
+        ' drop: a skipped item's answer is always stale,
+        ' and dropping it with the flag still set wedged
+        ' fetchServerTracks shut for the node's life
         m.tracksInFlight = false
+        if seq <> m.attempt then return
         refreshed = false
         if outcome = "success"
             parsed = pbParseServerTracks(data)
@@ -2797,6 +2824,23 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
                 ' (loadMorePanel's fetchTitleExtras
                 ' ("show", showId))
                 fireApi("vmextras", "get", "/api/video/detail/show/" + iplIntStr(sid) + "/extras", "", m.attempt)
+                ok = true
+            end if
+        end if
+        if not ok
+            ' a failed context fetch does not fail the
+            ' panel when the playable knows its show:
+            ' loadMorePanel falls back to the item's
+            ' parentId (ctx?.showId ?: item.parentId) and
+            ' carries on with no context — the season /
+            ' episode numbers stay 0 and vmFillShow works
+            ' the ctx-less way. Only with no show id from
+            ' either source is the panel failed.
+            fbShowId = pbVmFallbackShowId(m.vm.parentId)
+            if fbShowId > 0
+                m.vm.showId = fbShowId
+                fireApi("vmdetail", "get", "/api/video/detail/show/" + iplIntStr(fbShowId), "", m.attempt)
+                fireApi("vmextras", "get", "/api/video/detail/show/" + iplIntStr(fbShowId) + "/extras", "", m.attempt)
                 ok = true
             end if
         end if
@@ -3296,6 +3340,7 @@ sub onItemEnded()
         ' so what follows (an advance, the Up Next card,
         ' the still-watching ask) lands on a clean deck
         m.vm = invalid
+        dropVmDecodeTask()
         m.vmGroup.visible = false
         anSnap(m.hudGroup, "opacity", 1.0)
     end if
@@ -3687,6 +3732,7 @@ sub closePlayer()
         return
     end if
     m.closing = true
+    dropVmDecodeTask()
     m.liveWait = invalid
     ' a delay save still owed goes out with the close
     ' (the debouncer's flush on dispose)
@@ -3748,6 +3794,7 @@ end sub
 sub finishClose()
     m.tickTimer.control = "stop"
     m.vizTimer.control = "stop"
+    dropVmDecodeTask()
     m.cur = invalid
     m.top.playerClosed = true
 end sub
@@ -6175,7 +6222,9 @@ sub buildPanelRows()
                 rows.Push({ kind: "more-adventure", label: "Sonic adventure", value: "A path from this song to another", icon: "explore", sel: false })
             end if
         end if
-        rows.Push({ kind: "more-eq", label: "Equalizer", value: pbEqLabel(m.eqPrefs), icon: "equalizer", sel: false })
+        eqOnOff = "Off"
+        if m.eqPrefs.eq_enabled then eqOnOff = "On"
+        rows.Push({ kind: "more-eq", label: "Equalizer", value: eqOnOff, icon: "equalizer", sel: false })
         vizLabel = "Show the visualizer"
         vizIcon = "graphic_eq"
         if m.showViz
@@ -7504,6 +7553,7 @@ sub openVmPanel()
         status: "loading",
         itemType: item.itemType,
         itemId: item.itemId,
+        parentId: item.parentId,
         title: "",
         meta: "",
         overview: "",
@@ -7566,14 +7616,20 @@ sub openVmPanel()
     paintVm()
 end sub
 
-sub closeVmPanel()
-    ' a catalog decode still in flight dies with the
-    ' panel (its done handler also drops a task it no
-    ' longer tracks, this just doesn't wait for it)
+' the panel's catalog decode dies with the panel, the
+' item, or the player: stop the task and drop the
+' handle (its done handler also drops a task it no
+' longer tracks, this just doesn't wait for it)
+sub dropVmDecodeTask()
     if m.vmDecodeTask <> invalid
+        m.vmDecodeTask.control = "STOP"
         m.top.removeChild(m.vmDecodeTask)
         m.vmDecodeTask = invalid
     end if
+end sub
+
+sub closeVmPanel()
+    dropVmDecodeTask()
     m.vm = invalid
     m.vmGroup.visible = false
     m.vmClosedAtMs = psNowMs()
