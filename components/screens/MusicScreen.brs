@@ -31,10 +31,13 @@
 ' playlist queue buttons never appear (the rule is ported
 ' in musiclogic with the input marked false at the call
 ' site in MusicDetailScreen).
-' DIVERGENCE: the page background's radial accent wash is a
-' flat accent rect at the same 0.14 alpha (BrightScript has
-' no gradient fill); tiles get the white focus ring without
-' Android's scale/shadow (the standing treatment).
+' DIVERGENCE: the page background's radial accent wash is
+' a grad_radial Poster tinted with the accent at 0.14 alpha
+' (applyTheme) — the PNG carries the falloff, since
+' BrightScript has no gradient fill; tiles get the white
+' focus ring and Android's focus scale (1.06; the hub hero
+' 1.02) but not Android's focus shadow (the kit has no
+' drop shadows).
 ' DIVERGENCE: artist tiles stay square (see the design
 ' spec); the 350 ms enrichment delay is
 ' not reproduced (the enrichment fires as soon as the stats
@@ -1320,9 +1323,10 @@ function buildSquareCard(item as object, w as integer) as object
 end function
 
 function buildStationCardNode(item as object) as object
-    ' ArtistMixCard: 268x116 dp — the artwork wash under a
-    ' horizontal scrim, the 88 dp mosaic box with its play
-    ' badge, then badge / headline / subtitle at the right.
+    ' ArtistMixCard: 268x116 dp — the artwork under the
+    ' horizontal veil, the 88 dp mosaic box (white 0.14
+    ' border, the play badge inset at its bottom end),
+    ' then badge / headline / subtitle at the right.
     card = item.card
     w = 536
     h = 232
@@ -1332,10 +1336,19 @@ function buildStationCardNode(item as object) as object
     g.appendChild(uiRound(0, 0, w, h, 36, "0x131726FF"))
     if card.tiles.Count() > 0
         wash = uiArt(card.tiles[0], 0, 0, w, h, 36, "")
-        wash.group.opacity = 0.45
         g.appendChild(wash.group)
-        g.appendChild(uiGradient("grad_h", 0, 0, w, h, "0x000000D9"))
+        ' DIVERGENCE: Android's backdrop is one horizontal
+        ' brush over the full-opacity art — 0xEB0E111D ->
+        ' 0xDC131728 -> accent at 0.22. The kit has no
+        ' multi-stop brush, so the veil is a uniform dark
+        ' round at the stops' average weight plus a grad_h
+        ' accent ramp rising to 0.22 at the right edge.
+        g.appendChild(uiRound(0, 0, w, h, 36, "0x0E111DE3"))
+        g.appendChild(uiGradient("grad_h", 268, 0, 268, h, thAlpha(m.theme.accent, "38")))
     end if
+    ' the mosaic box: CardRaised fill under the tiles, then
+    ' Android's 1 dp white 0.14 border (r12 dp) on top
+    g.appendChild(uiRound(24, 28, 176, 176, 24, m.theme.panel_solid))
     if card.tiles.Count() >= 4
         for i = 0 to 3
             tile = uiArt(card.tiles[i], 24 + (i mod 2) * 88, 28 + (i \ 2) * 88, 86, 86, 12, m.theme.panel_solid)
@@ -1344,18 +1357,21 @@ function buildStationCardNode(item as object) as object
     else if card.tiles.Count() > 0
         tile = uiArt(card.tiles[0], 24, 28, 176, 176, 16, m.theme.panel_solid)
         g.appendChild(tile.group)
-    else
-        g.appendChild(uiRound(24, 28, 176, 176, 24, m.theme.panel_solid))
     end if
-    g.appendChild(uiRound(174, 178, 52, 52, 26, "0x000000C7"))
-    g.appendChild(uiIcon("play_arrow", 186, 190, 28, "0xFFFFFFFF"))
+    g.appendChild(uiRing(24, 28, 176, 176, 24, 2, "0xFFFFFF24"))
+    ' the play badge: a 26 dp disc INSET inside the mosaic
+    ' box at its bottom end (5 dp padding), black 0.78 with
+    ' a 1 dp white 0.30 border and the 15 dp arrow centred
+    g.appendChild(uiRound(138, 142, 52, 52, 26, "0x000000C7"))
+    g.appendChild(uiRing(138, 142, 52, 52, 26, 2, "0xFFFFFF4D"))
+    g.appendChild(uiIcon("play_arrow", 149, 153, 30, "0xFFFFFFFF"))
     badgeW = uiTextWidth(card.badge, 9, "extrabold") + 32
-    g.appendChild(uiRound(224, 36, badgeW, 32, 16, thAlpha(m.theme.accent, "3D")))
-    badgeLab = uiLabel(card.badge, 224, 41, badgeW, 24, 9, "extrabold", m.theme.accent_light, "center")
+    g.appendChild(uiRound(224, 40, badgeW, 32, 16, thAlpha(m.theme.accent, "3D")))
+    badgeLab = uiLabel(card.badge, 224, 45, badgeW, 24, 9, "extrabold", m.theme.accent_light, "center")
     g.appendChild(badgeLab)
-    title = uiLabel(card.headline, 224, 78, 288, 34, 14, "extrabold", m.theme.text_primary, "left")
+    title = uiLabel(card.headline, 224, 82, 288, 34, 14, "extrabold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = uiLabel(card.subtitle, 224, 120, 288, 30, 11.5, "regular", "0xFFFFFFA6", "left")
+    subLab = uiLabel(card.subtitle, 224, 124, 288, 30, 11.5, "regular", "0xFFFFFFA6", "left")
     g.appendChild(subLab)
     border = uiRing(0, 0, w, h, 36, 5, "0xFFFFFFFF")
     border.visible = false
@@ -1393,7 +1409,7 @@ function buildHeroNode(item as object) as object
     if hero.kind = "playlist" then titleTxt = hero.item.name
     title = uiLabel(titleTxt, 220, 74, 1250, 50, 21, "extrabold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = uiLabel(muHeroSubtitle(hero), 220, 132, 1250, 32, 12.5, "regular", "0xFFFFFFB8", "left")
+    subLab = uiLabel(muHeroSubtitle(hero), 220, 130, 1250, 32, 12.5, "regular", "0xFFFFFFB8", "left")
     g.appendChild(subLab)
     openW = 56 + 32 + 8 + uiTextWidth("Open", 12.5, "bold")
     openBg = uiRound(w - 32 - openW, 76, openW, 64, 32, m.theme.accent)
@@ -1426,7 +1442,7 @@ function buildTrackRowNode(item as object) as object
     title = uiLabel(song.title, 152, 30, 1050, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
     subTxt = hmJoinParts([song.artistName, song.albumTitle], " · ")
-    subLab = uiLabel(subTxt, 152, 72, 1050, 30, 12.5, "regular", m.theme.text_secondary, "left")
+    subLab = uiLabel(subTxt, 152, 68, 1050, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
     durLab = uiLabel(muFormatDuration(song.duration), 1450, 51, 220, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
@@ -1457,7 +1473,7 @@ function buildListRowNode(item as object) as object
     g.appendChild(artNode.group)
     title = uiLabel(item.title, 168, 34, 1050, 36, 15, "semibold", m.theme.text_primary, "left")
     g.appendChild(title)
-    subLab = uiLabel(item.subtitle, 168, 76, 1050, 32, 13, "regular", m.theme.text_secondary, "left")
+    subLab = uiLabel(item.subtitle, 168, 74, 1050, 32, 13, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
     rightColor = m.theme.text_secondary
     if item.rightHiRes then rightColor = m.theme.hi_res
@@ -1516,6 +1532,18 @@ function buildShortcutNode(item as object, w as integer) as object
     ring = uiRing(0, 0, w, 108, 24, 2, ringColor)
     g.appendChild(ring)
     if item.tiles.Count() >= 4
+        ' the 2x2 mosaic rides in a MaskGroup on the
+        ' 108x108 r24 mask (the uiArt idiom, applied to the
+        ' four posters as one group) so its corners round
+        ' with the pill's left edge instead of poking past
+        ' it as bare squares — Android clips the mosaic box
+        ' with RoundedCornerShape(topStart 12 dp,
+        ' bottomStart 12 dp); the mask rounds all four
+        ' corners, as the single-art path below already does
+        mg = CreateObject("roSGNode", "MaskGroup")
+        mg.maskUri = "pkg:/images/ui/mask_108x108_r24.png"
+        mg.maskSize = [(108 * 2) \ 3, (108 * 2) \ 3]
+        mg.opacity = 0.99
         for i = 0 to 3
             tile = CreateObject("roSGNode", "Poster")
             tile.width = 54
@@ -1523,8 +1551,9 @@ function buildShortcutNode(item as object, w as integer) as object
             tile.loadDisplayMode = "scaleToZoom"
             tile.translation = [(i mod 2) * 54, (i \ 2) * 54]
             rkArt(tile, item.tiles[i])
-            g.appendChild(tile)
+            mg.appendChild(tile)
         end for
+        g.appendChild(mg)
     else
         artNode = uiArt(item.art, 0, 0, 108, 108, 24, m.theme.panel_solid)
         g.appendChild(artNode.group)

@@ -694,14 +694,25 @@ function mdChip(x as integer, y as integer, text as string, accentVariant as boo
 end function
 
 function mdChipsRow(x as integer, y as integer, chips as object) as integer
-    ' Draws {text, accent} chips left to right; returns the
-    ' y under the row (y itself when there are no chips).
+    ' Draws {text, accent} chips left to right at a 16 px
+    ' gap (Android's FlowRow spacedBy 8 dp), WRAPPING to a
+    ' new line at the hero column's right edge (both heroes'
+    ' text columns end at x = 1856) instead of running off
+    ' the frame; returns the y under the last line (y itself
+    ' when there are no chips).
     if chips.Count() = 0 then return y
     cx = x
+    cy = y
     for each chip in chips
-        cx = cx + mdChip(cx, y, chip.text, chip.accent) + 12
+        w = uiTextWidth(chip.text, 11.5, "semibold") + 44
+        if cx > x and cx + w > 1856
+            cx = x
+            cy = cy + 64
+        end if
+        mdChip(cx, cy, chip.text, chip.accent)
+        cx = cx + w + 16
     end for
-    return y + 52
+    return cy + 52
 end function
 
 sub buildSeedHero()
@@ -820,9 +831,13 @@ sub buildAlbumHero()
     badge = muAudioBadge(d.tracks)
     if badge <> invalid then chips.Push({ text: badge.text, accent: badge.lossless })
     if d.label <> "" then chips.Push({ text: d.label, accent: false })
+    ' Android's album chip row is badge + label +
+    ' genres.take(3) — at most five chips before the wrap
+    genreCount = 0
     for each gname in d.genres
+        if genreCount >= 3 then exit for
         chips.Push({ text: gname, accent: false })
-        if chips.Count() >= 6 then exit for
+        genreCount = genreCount + 1
     end for
     y = mdChipsRow(544, y, chips)
     if chips.Count() > 0 then y = y + 24
@@ -1498,11 +1513,17 @@ sub addYouRow()
         barW = (1700 - 72 - (yp.months.Count() - 1) * barGap) \ yp.months.Count()
         bx = 36
         for each mv in yp.months
+            ' Android floors the fraction at 0.08
+            ' (coerceIn(0.08f, 1f)): a zero month still
+            ' draws the short dim bar, and a small month
+            ' never rounds away to nothing
             frac = mv.plays / maxPlays
+            if frac < 0.08 then frac = 0.08
+            if frac > 1 then frac = 1
             barH = int(84 * frac)
             barColor = "0xFFFFFFC7"
             if mv.plays = 0 then barColor = "0xFFFFFF1F"
-            if barH > 0 then panelG.appendChild(uiRect(bx, 336 - barH, barW, barH, barColor))
+            panelG.appendChild(uiRect(bx, 336 - barH, barW, barH, barColor))
             bx = bx + barW + barGap
         end for
     end if
@@ -1551,9 +1572,13 @@ sub addAboutArtistRow()
     long = len(bio) > 180
     lines = 0
     if bio <> ""
-        ' ~120 characters per line at 13.5 sp across the
-        ' panel's inner width
-        lines = (len(bio) + 119) \ 120
+        ' the measured wrap at the draw's own measure —
+        ' 13.5 sp regular across the panel's 1628 px inner
+        ' width, the uiParagraph call below — so the
+        ' reserved height matches the lines the label
+        ' actually takes (a character estimate undercounted
+        ' and the paragraph truncated at the reserved count)
+        lines = mdWrapCount(bio, 13.5, "regular", 1628)
         if not m.aboutExpanded and lines > 4 then lines = 4
         if m.aboutExpanded and lines > 30 then lines = 30
     end if
