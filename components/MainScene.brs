@@ -227,7 +227,13 @@ sub showPairing()
 end sub
 
 sub onPairingCompleted()
-    if m.pairingScreen.paired = true then showShell()
+    ' the profile was just picked while pairing: who's watching
+    ' asking again straight after read as a second sign-in
+    ' (android MainActivity onPaired sets pickedThisLaunch the same way)
+    if m.pairingScreen.paired = true
+        m.gatePicked = true
+        showShell()
+    end if
 end sub
 
 sub showShell()
@@ -1610,15 +1616,9 @@ end sub
 function msDisc(x as integer, y as integer, size as integer, color as string) as object
     g = CreateObject("roSGNode", "MaskGroup")
     g.maskUri = "pkg:/images/ui/mask_" + size.toStr() + "x" + size.toStr() + "_r" + (size \ 2).toStr() + ".png"
-    ' Roku MaskGroup quirk (documented; developer
-    ' forum "Maskgroup Masksize bug"): maskSize is
-    ' measured in 720p units even when the manifest
-    ' declares ui_resolutions=fhd, so the mask lands
-    ' at 1.5x the intended size unless maskSize is
-    ' scaled by 2/3. Any area the mask does not cover
-    ' repeats the mask's edge rows (Roku docs), which
-    ' is what drew smear tails when this was halved.
-    g.maskSize = [(size * 2) \ 3, (size * 2) \ 3]
+    ' maskSize in the device's ui pixels (uiMaskDim, ui.brs): a mask
+    ' smaller than its art repeats its edge rows as bars
+    g.maskSize = [uiMaskDim(size), uiMaskDim(size)]
     g.translation = [x, y]
     g.appendChild(msRect(0, 0, size, size, color))
     return g

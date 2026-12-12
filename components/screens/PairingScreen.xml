@@ -102,7 +102,7 @@
     <Group id="profileGroup" visible="false">
       <Rectangle translation="[458,250]" width="1004" height="684" color="0xFFFFFF1F" />
       <Rectangle translation="[460,252]" width="1000" height="680" color="0x14141CFF" />
-      <Label text="Choose your music profile"
+      <Label text="Choose your profile"
              translation="[516,292]" width="888" height="56"
              color="0xF4F5F7FF" font="font:MediumBoldSystemFont" />
       <Label text="Profiles permitted for music apps on this server:"
@@ -111,7 +111,7 @@
       <Label id="profileError" translation="[516,410]" width="888" height="42"
              color="0xEF4444FF" font="font:MediumSystemFont" visible="false" />
       <Group id="profileRows" translation="[516,466]" />
-      <Label id="profileEmpty" text="No music profiles are available for this device yet."
+      <Label id="profileEmpty" text="No profiles are available for this device yet."
              translation="[516,466]" width="888" height="88" wrap="true"
              color="0xB3B3B3FF" font="font:MediumSystemFont" visible="false" />
       <Group id="profileEmptyBtn" translation="[516,586]" visible="false">

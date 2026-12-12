@@ -2848,7 +2848,7 @@ sub paintScrubBubble(group as object, targetX as integer, targetMs as longintege
         ' MaskGroup measures maskSize in 720p units even
         ' on an fhd manifest (the 2/3 rule), and a masked
         ' group rides at 0.99, never the direct path
-        mg.maskSize = [(bw * 2) \ 3, (bh * 2) \ 3]
+        mg.maskSize = [uiMaskDim(bw), uiMaskDim(bh)]
         mg.opacity = 0.99
         mg.translation = [bx, by]
         bgRect = CreateObject("roSGNode", "Rectangle")

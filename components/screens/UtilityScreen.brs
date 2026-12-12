@@ -2515,7 +2515,7 @@ function gdMosaicTile(ch as object, x as integer, y as integer) as object
     else
         mg = CreateObject("roSGNode", "MaskGroup")
         mg.maskUri = "pkg:/images/ui/mask_72x72_r14.png"
-        mg.maskSize = [48, 48]
+        mg.maskSize = [uiMaskDim(72), uiMaskDim(72)]
         mg.opacity = 0.99
         if urls.Count() >= 4
             positions = [[0, 0], [36, 0], [0, 36], [36, 36]]

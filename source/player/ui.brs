@@ -157,19 +157,29 @@ end function
 
 ' artwork with rounded corners: a MaskGroup when a mask for this size was
 ' generated, else square corners. returns { group, poster }
+' Roku MaskGroup takes maskSize in the device's ui pixels, not the
+' fhd manifest's: a 720p-ui device (Boulder's 4-series tv) scales the
+' app by 2/3 but not the mask, so it needs size * 2/3; a 1080p-ui
+' device (the streaming stick 4k) needs the size as it is. A mask
+' smaller than its art repeats its edge rows, which drew bars out of
+' every avatar on the stick when 2/3 was used everywhere.
+function uiMaskDim(n as integer) as integer
+    if m.uiMaskUiH = invalid
+        h = 1080
+        res = CreateObject("roDeviceInfo").GetUIResolution()
+        if res <> invalid and res.DoesExist("height") and res.height > 0 then h = res.height
+        m.uiMaskUiH = h
+    end if
+    return (n * m.uiMaskUiH) \ 1080
+end function
+
 function uiArt(url as string, x as integer, y as integer, w as integer, h as integer, radius as integer, placeholder as string) as object
     g = CreateObject("roSGNode", "MaskGroup")
     maskUri = "pkg:/images/ui/mask_" + w.toStr() + "x" + h.toStr() + "_r" + radius.toStr() + ".png"
     if uiHasMask(w, h, radius)
         g.maskUri = maskUri
-        ' Roku MaskGroup measures maskSize in 720p
-        ' units even on an fhd manifest (documented
-        ' bug, developer forum "Maskgroup Masksize
-        ' bug") — without the 2/3 factor every mask
-        ' lands 1.5x too large on the device and the
-        ' artwork clips as an arc bite. Verified on
-        ' Boulder's TV Dec 11 2026 via the gate.
-        g.maskSize = [(w * 2) \ 3, (h * 2) \ 3]
+        ' maskSize is in the device's own ui pixels (uiMaskDim)
+        g.maskSize = [uiMaskDim(w), uiMaskDim(h)]
         ' 0.99, not 1.0: at exactly 1.0 the masked group is
         ' composited directly and Boulder's TV paints the mask's
         ' bounding square black behind the rounded art; below 1.0
