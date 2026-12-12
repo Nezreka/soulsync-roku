@@ -105,6 +105,7 @@ smart_display
 speed
 star
 star_border
+star_rating
 stop
 subscriptions
 subtitles

@@ -25,6 +25,37 @@
 ' docs/pages/{guide,calendar,watchlist,watching-now,
 ' notifications,your-ratings}.md (the CODE governs).
 '
+' DESIGN PASS (Dec 11, 2026): the shared chrome and
+' the watchlist / ratings / notifications /
+' make-a-channel faces retranslated 1:1 from the
+' Android TV app at ee39d5e6 (0.8.5): the full-frame
+' scaffold (PlayerShell routes those destinations
+' full-frame; TvPageEdge 78dp), BrowseHeaderAndTabs +
+' TvCinemaPillTab (watchlist header), PosterCard /
+' CompactMediaListRow / EmptyPage (watchlist),
+' YourRatingsScreen + RatingStars (drawn stars) +
+' MomentChoicePublic pills (ratings), NotificationsUi
+' (header chips, section labels, row treatment),
+' MakeGuideChannelDialog (the form as a dialog over a
+' scrim, not a page), and the TV focus system
+' (DpadFocusable.kt / TvFocusFill.kt: white-fill pills,
+' wash + 1.028 card scale, poster rings) carried by
+' usPaintStop / usPill / usWashFx. The guide's
+' rendering and logic, and the calendar / watching
+' faces, are untouched by this pass.
+' DIVERGENCE (design pass): the watchlist's radial
+' backdrop is the baked grad_radial sprite tinted with
+' the accent, not a Compose brush; the dialog's scrim
+' is the port's modal scrim (0x000000B8) — Android's
+' Dialog dim is not specified in its code; the
+' dialog's chip rows wrap (the port's standing flow
+' adaptation) where Android scrolls one LazyRow;
+' section labels carry no letterSpacing (SceneGraph
+' labels have none — the guide marks the same);
+' ratings/notification two-line text is vertically
+' centered by measured estimate (uiParagraph reports
+' no laid-out height).
+'
 ' DIVERGENCE (marked): the guide's channel-viewer
 ' avatars / presence pins are not rendered and the
 ' guide presence poll is not run — the port has no
@@ -82,13 +113,41 @@ sub init()
     m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
     m.gdKbClearBtn = m.top.findNode("gdKbClearBtn")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    if m.loadSpinner <> invalid
+        ' same BusySpinner idiom as the guide's loader
+        m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
+        m.loadSpinner.poster.width = 96
+        m.loadSpinner.poster.height = 96
+    end if
+    m.mkScrim = m.top.findNode("mkScrim")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
     m.mkKbGroup = m.top.findNode("mkKbGroup")
     m.mkKb = m.top.findNode("mkKb")
     m.mkKbDoneBtn = m.top.findNode("mkKbDoneBtn")
     m.mkKbCancelBtn = m.top.findNode("mkKbCancelBtn")
-    m.clockLabel = m.top.findNode("clockLabel")
+    ' The header now speaks in the browse header's voice
+    ' (BrowseHeaderAndTabs: the 24sp ExtraBold title, the
+    ' 12.5sp meta under it). Their XML rects sit at the
+    ' chrome coordinates MainScene's placement produces
+    ' on screen (the component rides at x=300).
+    if m.titleLabel <> invalid
+        m.titleLabel.translation = [393, 12]
+        m.titleLabel.width = 1434
+        m.titleLabel.height = 58
+        m.titleLabel.font = uiFont(24, "extrabold")
+    end if
+    if m.metaLabel <> invalid
+        m.metaLabel.translation = [393, 62]
+        m.metaLabel.width = 1434
+        m.metaLabel.height = 30
+        m.metaLabel.font = uiFont(12.5, "medium")
+    end if
+    ' The clock wears the designed HUD pill (the Detail
+    ' screen's recipe), built here like the detail
+    ' screen's clock is.
+    buildClockPill()
     m.theme = thDefaultTheme()
     m.visitGen = 0
     m.visitBase = 0
@@ -118,7 +177,15 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
-    if m.washRect <> invalid then m.washRect.color = thAlpha(m.theme.accent, "24")
+    ' the watchlist's radial backdrop (WatchlistScreen:
+    ' a radial Accent wash falling to the ink): the
+    ' baked radial sprite, tinted with the accent, shown
+    ' for the watchlist only. DIVERGENCE: a baked sprite
+    ' stands in for the Compose radial brush.
+    if m.washRect <> invalid
+        uiTint(m.washRect, thAlpha(m.theme.accent, "1F"))
+        m.washRect.visible = (m.mode = "watchlist")
+    end if
     if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
     if m.loaded then rebuildLines()
 end sub
@@ -135,6 +202,24 @@ sub updateClock()
     ms = iplIntStr(mins)
     if mins < 10 then ms = "0" + ms
     if m.clockLabel <> invalid then m.clockLabel.text = iplIntStr(h12) + ":" + ms + " " + ap
+end sub
+
+' The HUD clock pill, the Detail screen's recipe
+' (dtBuildClock): a measured dark pill with a hairline
+' ring in the frame's top-right corner. The clock group
+' sits in the chrome group, which cancels the
+' component's +300 placement, so its space is the
+' frame itself: the pill lands at 1920-48-w.
+sub buildClockPill()
+    if m.clockGroup = invalid then return
+    w = uiTextWidth("12:00 AM", 13, "semibold") + 48
+    grp = uiGroup(m.clockGroup, 1872 - w, 32)
+    pill = uiRound(grp, 0, 0, w, 44, 22, &h0000005C)
+    pill.blendColor = &h0000005C
+    uiRing(grp, 0, 0, w, 44, 22, 2, &hFFFFFF1F)
+    lbl = uiLabel(grp, "clock", 0, 0, w, 44, 13, "semibold", &hFFFFFFFF)
+    lbl.horizAlign = "center"
+    m.clockLabel = lbl
 end sub
 
 sub onClockTimer()
@@ -249,7 +334,6 @@ sub resetUtilityState()
     ' preview panel, and the grid's focus/scroll model
     m.guideViewMode = "grid"
     m.guideQuery = ""
-    m.gdChrome = false
     m.gdBuilt = false
     m.gdFocusables = []
     m.gdChromeF = []
@@ -269,8 +353,26 @@ sub resetUtilityState()
     m.gdNowPill = invalid
     m.gdClockLabel = invalid
     m.gdKbOpen = false
-    if m.guideGroup <> invalid then m.guideGroup.visible = false
+    ' Leave the guide's chrome state through the one
+    ' restore path (gdSetChrome(false)): a guide visit
+    ' hid the shared header and clock (gdSetChrome(true)),
+    ' and clearing m.gdChrome as a bare flag here left
+    ' them hidden for the next mode — rebuildLines'
+    ' restore is guarded on the flag this reset used to
+    ' clear first. startUtility re-hides them when the
+    ' guide itself is the mode being entered.
+    gdSetChrome(false)
     if m.gdKbGroup <> invalid then m.gdKbGroup.visible = false
+    if m.mkScrim <> invalid then m.mkScrim.visible = false
+    ' line-engine geometry (chrome pass): the clip height
+    ' applyFocus scrolls against, and the content box the
+    ' shared adders draw into. startUtility sets the
+    ' per-mode values; these are the calendar/watching
+    ' ones (their on-screen geometry is unchanged).
+    m.clipH = 920
+    m.geoX = 393
+    m.geoW = 1434
+    m.lineTopPad = 0
     ' Make-a-Channel form state (docs/pages/make-channel.md)
     m.makeForm = invalid
     m.makeKbOpen = false
@@ -291,7 +393,10 @@ sub resetUtilityState()
     m.wlItems = []
     m.wlTab = "all"
     m.wlByTitle = false
-    m.wlGrid = false
+    ' Android's WatchlistScreen remembers gridView = true:
+    ' the grid is the default face (the port used to
+    ' default to the list).
+    m.wlGrid = true
     m.wlMovieTitles = {}
     m.wlShowTitles = {}
     m.wlFailed = false
@@ -331,8 +436,32 @@ sub startUtility()
     titles = { guide: "Guide", calendar: "Calendar", watchlist: "Watchlist", watching: "Watching Now", notifications: "Notifications", ratings: "Your Ratings" }
     ttl = "Guide"
     if titles.DoesExist(m.mode) then ttl = titles[m.mode]
-    m.titleLabel.text = ttl
-    m.metaLabel.text = ""
+    ' The four full-frame modes (watchlist, ratings,
+    ' notifications, and the guide) draw their own
+    ' headers in flow, at the TV page edge (TvPageEdge
+    ' 78dp = 156px, content 1700 wide) — the shared
+    ' header stays empty for them and their clip runs
+    ' the full frame. Calendar and Watching Now keep
+    ' the shared header and their established geometry.
+    fullFrame = (m.mode = "watchlist" or m.mode = "ratings" or m.mode = "notifications" or m.mode = "guide")
+    if fullFrame
+        m.rowsClip.translation = [0, 0]
+        m.rowsClip.clippingRect = [0, 0, 1920, 1080]
+        m.clipH = 1080
+        m.geoX = 156
+        m.geoW = 1700
+        m.titleLabel.text = ""
+        m.metaLabel.text = ""
+    else
+        m.rowsClip.translation = [0, 150]
+        m.rowsClip.clippingRect = [0, 0, 1920, 930]
+        m.clipH = 920
+        m.geoX = 393
+        m.geoW = 1434
+        m.titleLabel.text = ttl
+        m.metaLabel.text = ""
+    end if
+    if m.washRect <> invalid then m.washRect.visible = (m.mode = "watchlist")
     m.loading = true
     m.loadingGroup.visible = true
     m.rowsClip.visible = false
@@ -485,6 +614,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
                 g = guideStore()
                 g.saved.Push(created)
                 m.makeForm = invalid
+                ' this path returns without rebuildLines,
+                ' the one place scrim visibility is
+                ' derived from the form — hide it here
+                if m.mkScrim <> invalid then m.mkScrim.visible = false
                 buildGuideChannels()
                 return
             end if
@@ -548,17 +681,26 @@ sub usBeginLines()
         m.rowsGroup.removeChild(m.rowsGroup.getChild(0))
     end while
     m.lines = []
-    m.yCursor = 0
+    ' the Make-a-Channel dialog seeds this with the
+    ' card's top padding; every other render starts at 0
+    m.yCursor = m.lineTopPad
 end sub
 
 sub usPushLine(stops as object, height as integer)
+    usPushLineX(stops, height, 10)
+end sub
+
+' usPushLine with the line's own trailing gap (the
+' designed modes space their lines per Android's item
+' spacing instead of the shared 10px).
+sub usPushLineX(stops as object, height as integer, gapAfter as integer)
     m.lines.Push({ y: m.yCursor, h: height, stops: stops })
-    m.yCursor = m.yCursor + height + 10
+    m.yCursor = m.yCursor + height + gapAfter
 end sub
 
 sub usAddSection(text as string)
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 6]
+    g.translation = [m.geoX, m.yCursor + 6]
     lbl = usMkLabel(text, "font:MediumBoldSystemFont", "0xFFFFFFEB", 1200, 30)
     g.appendChild(lbl)
     m.rowsGroup.appendChild(g)
@@ -567,22 +709,25 @@ end sub
 
 sub usAddText(text as string, big as boolean)
     g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 4]
+    g.translation = [m.geoX, m.yCursor + 4]
     fnt = "font:MediumSystemFont"
     if big then fnt = "font:LargeBoldSystemFont"
-    lbl = usMkLabel(text, fnt, "0xFFFFFFC8", 1434, 30)
+    lbl = usMkLabel(text, fnt, "0xFFFFFFC8", m.geoW, 30)
     g.appendChild(lbl)
     m.rowsGroup.appendChild(g)
     usPushLine([], 38)
 end sub
 
 sub usAddChips(chips as object)
-    ' chips: [{label, selected, action, data}]
+    ' chips: [{label, selected, action, data}] — the
+    ' calendar/watching/guide-form chip row (their look
+    ' is unchanged; the width is measured now, not
+    ' estimated per character).
     stops = []
-    x = 93
+    x = m.geoX
     y = m.yCursor
     for each chip in chips
-        w = len(chip.label) * 11 + 34
+        w = uiTextWidth(chip.label, 11, "bold") + 34
         if w < 64 then w = 64
         g = CreateObject("roSGNode", "Group")
         g.translation = [x, y + 4]
@@ -605,8 +750,8 @@ sub usAddCard(spec as object)
     ' rightColor, mainAction, mainData, buttons:
     ' [{label, action, data}]}
     y = m.yCursor
-    x0 = 93
-    cardW = 1434
+    x0 = m.geoX
+    cardW = m.geoW
     cardH = 98
     if spec.DoesExist("h") then cardH = spec.h
     g = CreateObject("roSGNode", "Group")
@@ -677,6 +822,8 @@ sub rebuildLines()
         return
     end if
     if m.gdChrome then gdSetChrome(false)
+    ' the Make-a-Channel dialog dims the page behind it
+    if m.mkScrim <> invalid then m.mkScrim.visible = (m.makeForm <> invalid)
     usBeginLines()
     if m.mode = "guide"
         renderGuide()
@@ -707,20 +854,130 @@ sub applyFocus()
         line = m.lines[li]
         for si = 0 to line.stops.Count() - 1
             stp = line.stops[si]
-            if li = m.lineIdx and si = m.stopIdx
-                stp.bg.color = "0xFFFFFF40"
-            else
-                stp.bg.color = stp.baseColor
-            end if
+            usPaintStop(stp, li = m.lineIdx and si = m.stopIdx)
         end for
     end for
     if m.lines.Count() = 0 then return
     line = m.lines[m.lineIdx]
     if line.y - m.scrollY < 0 then m.scrollY = line.y
-    if line.y + line.h - m.scrollY > 920 then m.scrollY = line.y + line.h - 920
+    if line.y + line.h - m.scrollY > m.clipH then m.scrollY = line.y + line.h - m.clipH
     if m.scrollY < 0 then m.scrollY = 0
     m.rowsGroup.translation = [0, -m.scrollY]
 end sub
+
+' One stop, painted for its focus state. Stops built
+' before this pass carry no fx record and keep the
+' original treatment exactly (the bg brightens). The
+' designed stops translate Android's TV focus system
+' (DpadFocusable.kt / TvFocusFill.kt): a control
+' without art takes a solid white fill with its
+' content inked ("pill"); a card with art keeps its
+' face and gains the focus wash plus the card scale
+' ("wash"); a poster gains its white ring plus the
+' scale ("ring").
+sub usPaintStop(stp as object, focused as boolean)
+    if not stp.DoesExist("fx")
+        if focused
+            stp.bg.color = "0xFFFFFF40"
+        else
+            stp.bg.color = stp.baseColor
+        end if
+        return
+    end if
+    fx = stp.fx
+    if fx.kind = "pill"
+        if focused
+            uiTint(fx.fill, &hFFFFFFFF)
+            if fx.DoesExist("ring")
+                uiTint(fx.ring, &hFFFFFFFF)
+                fx.ring.visible = true
+            end if
+            for each part in fx.parts
+                if part.node.subtype() = "Label" then part.node.color = &h101014FF else uiTint(part.node, &h101014FF)
+            end for
+        else
+            uiTint(fx.fill, fx.fillRest)
+            if fx.DoesExist("ring")
+                uiTint(fx.ring, fx.ringRest)
+                fx.ring.visible = fx.ringRestVis
+            end if
+            for each part in fx.parts
+                if part.node.subtype() = "Label" then part.node.color = part.rest else uiTint(part.node, part.rest)
+            end for
+        end if
+    else if fx.kind = "wash"
+        ' TvFocusIndication: the wash and rim only —
+        ' the scale belongs to art cards (the ring kind)
+        fx.wash.visible = focused
+    else if fx.kind = "ring"
+        fx.ring.visible = focused
+        if focused
+            fx.cell.scaleRotateCenter = [fx.cellW / 2, fx.cellH / 2]
+            fx.cell.scale = [1.028, 1.028]
+        else
+            fx.cell.scale = [1, 1]
+        end if
+    end if
+end sub
+
+' A measured pill in Android's TV focus family: a
+' rounded fill + ring with a centered label (and an
+' optional leading icon), painted by usPaintStop's
+' "pill" path. spec: {label, sp, weight, padX, padY,
+' radius (0 = half height), fillRest, ringRest (invalid
+' = no ring), ringRestVis, labelRest, icon ("" = none),
+' iconSize, iconRest}. Returns {group, w, h, fx}.
+function usPill(parent as object, x as integer, y as integer, spec as object) as object
+    sp = spec.sp
+    weight = "semibold"
+    if spec.DoesExist("weight") then weight = spec.weight
+    lineH = int(sp * 2 * 1.2 + 0.5)
+    h = lineH + spec.padY * 2
+    iconSize = 0
+    if spec.DoesExist("iconSize") then iconSize = spec.iconSize
+    iconGap = 0
+    if iconSize > 0 then iconGap = 12
+    textW = uiTextWidth(spec.label, sp, weight)
+    w = textW + spec.padX * 2 + iconSize + iconGap
+    radius = h \ 2
+    if spec.DoesExist("radius") then radius = spec.radius
+    grp = uiGroup(parent, x, y)
+    fill = uiRound(grp, 0, 0, w, h, radius, spec.fillRest)
+    fx = { kind: "pill", fill: fill, fillRest: spec.fillRest, parts: [] }
+    if spec.DoesExist("ringRest") and spec.ringRest <> invalid
+        rng = uiRing(grp, 0, 0, w, h, radius, 2, spec.ringRest)
+        fx.ring = rng
+        fx.ringRest = spec.ringRest
+        fx.ringRestVis = true
+        if spec.DoesExist("ringRestVis") then fx.ringRestVis = spec.ringRestVis
+        rng.visible = fx.ringRestVis
+    end if
+    tx = spec.padX
+    if iconSize > 0
+        ic = uiIcon(spec.icon, grp, tx, (h - iconSize) \ 2, iconSize, spec.iconRest)
+        fx.parts.Push({ node: ic, rest: spec.iconRest })
+        tx = tx + iconSize + iconGap
+    end if
+    lbl = uiLabel(grp, spec.label, tx, spec.padY, textW + 4, lineH, sp, weight, spec.labelRest)
+    lbl.horizAlign = "center"
+    fx.parts.Push({ node: lbl, rest: spec.labelRest })
+    return { group: grp, w: w, h: h, fx: fx }
+end function
+
+' The focus wash for an art card (TvFocusIndication):
+' the two translucent washes under a white rim, drawn
+' over the card's face, hidden until focused. Returns
+' the fx record for the stop.
+function usWashFx(cell as object, w as integer, h as integer, radius as integer) as object
+    wash = uiGroup(cell, 0, 0)
+    w1 = uiRound(wash, 0, 0, w, h, radius, thAlpha(m.theme.accent_light, "24"))
+    w1.blendColor = thAlpha(m.theme.accent_light, "24")
+    w2 = uiRound(wash, 0, 0, w, h, radius, &hFFFFFF1A)
+    w2.blendColor = &hFFFFFF1A
+    uiRing(wash, 0, 0, w, h, radius, 4, &hFFFFFFE0)
+    wash.visible = false
+    return { kind: "wash", cell: cell, cellW: w, cellH: h, wash: wash }
+end function
 
 ' ------------------------------------------------------------ modal
 
@@ -1104,24 +1361,75 @@ sub openMakeForm()
     rebuildLines()
 end sub
 
-sub usAddMakeError(text as string)
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [93, m.yCursor + 4]
-    lbl = usMkLabel(text, "font:MediumSystemFont", "0xFFFBBF24", 1434, 30)
-    g.appendChild(lbl)
-    m.rowsGroup.appendChild(g)
-    usPushLine([], 38)
+' The dialog's section label (MakeGuideChannelDialog:
+' the literal uppercase labels, 10.5sp Bold in the
+' secondary tone).
+sub mkDialogSection(text as string)
+    g = uiGroup(m.rowsGroup, 60, m.yCursor)
+    lbl = uiLabel(g, text, 0, 0, 1200, 26, 10.5, "bold", m.theme.text_secondary)
+    lbl.vertAlign = "top"
+    usPushLineX([], 26, 24)
 end sub
 
-sub mkChipLines(chips as object, perLine as integer)
+' The dialog's error line (12sp Bold in the amber).
+sub mkDialogError(text as string)
+    g = uiGroup(m.rowsGroup, 60, m.yCursor)
+    lbl = uiLabel(g, text, 0, 0, 1800, 29, 12, "bold", m.theme.warning)
+    lbl.vertAlign = "top"
+    usPushLineX([], 29, 24)
+end sub
+
+' The dialog's toggle chips, flowed across the card
+' (Android scrolls one LazyRow per section; the port
+' wraps — its standing flow adaptation). The faces
+' are the dialog's: on = the accent wash + the
+' AccentLight ring, off = white@0.05 + the hairline;
+' focus is the TvFocusIndication wash. big = the
+' sources row's larger padding and type.
+sub mkDialogChips(chips as object, big as boolean)
+    sp = 11.5
+    weight = "semibold"
+    padX = 24
+    padY = 12
+    rowGap = 12
+    if big
+        sp = 12
+        weight = "bold"
+        padX = 28
+        padY = 14
+        rowGap = 16
+    end if
+    widths = []
+    for each chip in chips
+        widths.Push(uiTextWidth(chip.label, sp, weight) + padX * 2)
+    end for
     i = 0
     while i < chips.Count()
-        slice = []
-        for j = 0 to perLine - 1
-            if i + j < chips.Count() then slice.Push(chips[i + j])
-        end for
-        usAddChips(slice)
-        i = i + perLine
+        stops = []
+        y = m.yCursor
+        cg = uiGroup(m.rowsGroup, 0, y)
+        cx = 60
+        while i < chips.Count()
+            if cx + widths[i] > 1860 and stops.Count() > 0 then exit while
+            chip = chips[i]
+            fillRest = &hFFFFFF0D
+            ringRest = m.theme.line
+            if chip.selected
+                fillRest = thAlpha(m.theme.accent, "3D")
+                ringRest = m.theme.accent_light
+            end if
+            pill = usPill(cg, cx, 0, { label: chip.label, sp: sp, weight: weight, padX: padX, padY: padY, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+            wfx = usWashFx(pill.group, pill.w, pill.h, pill.h \ 2)
+            stops.Push({ x: cx, y: y, w: pill.w, h: pill.h, fx: wfx, action: chip.action, data: chip.data })
+            cx = cx + pill.w + rowGap
+            i = i + 1
+        end while
+        ' rows inside a section space tight; the
+        ' section's last row hands the dialog's uniform
+        ' 24 to whatever follows
+        gapAfter = rowGap
+        if i >= chips.Count() then gapAfter = 24
+        usPushLineX(stops, pill.h, gapAfter)
     end while
 end sub
 
@@ -1132,52 +1440,134 @@ function mkInList(list as object, value as dynamic) as boolean
     return false
 end function
 
+' MakeGuideChannelDialog (GuideScreen.kt): Android
+' presents the form as a dialog — a BgPrimary card
+' (r20dp, a hairline ring) over the dimmed page, not
+' a page of its own. The port renders it in the line
+' list over the mkScrim: a first pass measures the
+' content so the card can be centered on the frame,
+' the second draws the card behind the same lines.
+' DIVERGENCE: when the content outgrows the frame
+' (a long genre / YouTube list), the card is clamped
+' to the top and scrolls with the lines — a sheet —
+' where Android keeps the card fixed and scrolls
+' the content inside it. Splitting the dialog into
+' a fixed card plus an inner clip means a second
+' scroll path in applyFocus, which scrolls the one
+' rowsGroup for all six modes; not done here rather
+' than risk the other modes' scrolling.
 sub renderMakeForm()
+    m.lineTopPad = 0
+    usBeginLines()
+    buildMakeFormLines()
+    contentH = m.yCursor - 24
+    cardH = contentH + 64
+    cardY = (1080 - cardH) \ 2
+    if cardY < 16 then cardY = 16
+    m.lineTopPad = cardY + 32
+    usBeginLines()
+    card = uiGroup(m.rowsGroup, 28, cardY)
+    cbg = uiRound(card, 0, 0, 1864, cardH, 40, m.theme.bg)
+    cbg.blendColor = m.theme.bg
+    uiRing(card, 0, 0, 1864, cardH, 40, 2, m.theme.line)
+    buildMakeFormLines()
+    m.lineTopPad = 0
+end sub
+
+sub buildMakeFormLines()
     f = m.makeForm
-    usAddText("Make a channel", true)
-    nameLabel = "Name: " + f.name
-    if f.name = "" then nameLabel = "Name: Channel name"
-    usAddChips([{ label: nameLabel, selected: false, action: "mkname", data: "" }])
+    ' the header: the title, the Close button at the
+    ' card's right edge (Android's dismiss affordance
+    ' — the dialog has no Cancel button; Back also
+    ' dismisses, as it always has here)
+    stops = []
+    y = m.yCursor
+    hg = uiGroup(m.rowsGroup, 0, y)
+    tl = uiLabel(hg, "Make a Channel", 60, 33, 900, 46, 19, "extrabold", m.theme.text_primary)
+    tl.vertAlign = "top"
+    cg = uiGroup(hg, 1764, 0)
+    cfill = uiRound(cg, 0, 0, 96, 96, 48, &h00000000)
+    cfill.blendColor = &h00000000
+    cic = uiIcon("close", cg, 24, 24, 48, &hFFFFFFFF)
+    cfx = { kind: "pill", fill: cfill, fillRest: &h00000000, parts: [{ node: cic, rest: &hFFFFFFFF }] }
+    stops.Push({ x: 1764, y: y, w: 96, h: 96, fx: cfx, action: "mkcancel", data: "" })
+    usPushLineX(stops, 96, 24)
+    ' the name field: the outlined box — the value in
+    ' white, the placeholder in the secondary tone
+    stops = []
+    y = m.yCursor
+    ng = uiGroup(m.rowsGroup, 0, y)
+    uiRing(ng, 60, 0, 1800, 112, 24, 2, m.theme.line_strong)
+    nameText = f.name
+    nameColor = m.theme.text_primary
+    if nameText = ""
+        nameText = "Channel name (e.g. Saturday Matinee)"
+        nameColor = m.theme.text_secondary
+    end if
+    nl = uiLabel(ng, nameText, 92, 41, 1740, 32, 13, "regular", nameColor)
+    nl.vertAlign = "top"
+    ncell = uiGroup(ng, 60, 0)
+    nfx = usWashFx(ncell, 1800, 112, 24)
+    stops.Push({ x: 60, y: y, w: 1800, h: 112, fx: nfx, action: "mkname", data: "" })
+    usPushLineX(stops, 112, 24)
+    ' SOURCES
+    mkDialogSection("SOURCES")
     kindChips = []
     for each k in [{ key: "movies", label: "Movies" }, { key: "tv", label: "TV" }, { key: "youtube", label: "YouTube" }]
         kindChips.Push({ label: k.label, selected: mkInList(f.kinds, k.key), action: "mkkind", data: k.key })
     end for
-    usAddChips(kindChips)
-    if f.genreOptions.Count() > 0
-        usAddSection("Genres")
-        genreChips = []
-        for each gn in f.genreOptions
-            genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
-        end for
-        mkChipLines(genreChips, 4)
-    end if
-    usAddSection("Decades")
-    decadeChips = []
-    for each d in utMakeChannelDecades()
-        decadeChips.Push({ label: iplIntStr(d), selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
-    end for
-    mkChipLines(decadeChips, 7)
+    mkDialogChips(kindChips, true)
+    ' YOUTUBE CHANNELS (OPTIONAL) — only with the
+    ' YouTube source on and options to offer
     if mkInList(f.kinds, "youtube") and f.ytOptions.Count() > 0
-        usAddSection("YouTube channels")
+        mkDialogSection("YOUTUBE CHANNELS (OPTIONAL)")
         ytChips = []
         for each cn in f.ytOptions
             ytChips.Push({ label: cn, selected: mkInList(f.yt, cn), action: "mkyt", data: cn })
         end for
-        mkChipLines(ytChips, 3)
+        mkDialogChips(ytChips, false)
     end if
+    ' GENRES (OPTIONAL) and DECADES (OPTIONAL) — only
+    ' with a Movies/TV source on (genres also need
+    ' options to offer)
+    if mkInList(f.kinds, "movies") or mkInList(f.kinds, "tv")
+        if f.genreOptions.Count() > 0
+            mkDialogSection("GENRES (OPTIONAL)")
+            genreChips = []
+            for each gn in f.genreOptions
+                genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
+            end for
+            mkDialogChips(genreChips, false)
+        end if
+        mkDialogSection("DECADES (OPTIONAL)")
+        decadeChips = []
+        for each d in utMakeChannelDecades()
+            decadeChips.Push({ label: iplIntStr(d) + "s", selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
+        end for
+        mkDialogChips(decadeChips, false)
+    end if
+    ' the order / kids row
     kidsLabel = "Kids Only"
     if f.kids then kidsLabel = "✓ Kids Only"
-    usAddChips([
-        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" },
-        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" }
-    ])
-    if f.error <> "" then usAddMakeError(f.error)
+    mkDialogChips([
+        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" },
+        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" }
+    ], false)
+    if f.error <> "" then mkDialogError(f.error)
+    ' the create button: full width, the accent face
+    ' (TvAwareButton — the white fill and inked label
+    ' when focused ride the pill paint)
+    stops = []
+    y = m.yCursor
     createLabel = "Make Channel"
     if m.makeSaving then createLabel = "Saving…"
-    usAddChips([
-        { label: createLabel, selected: false, action: "mkcreate", data: "" },
-        { label: "Cancel", selected: false, action: "mkcancel", data: "" }
-    ])
+    cgrp = uiGroup(m.rowsGroup, 60, y)
+    cfill2 = uiRound(cgrp, 0, 0, 1800, 88, 44, m.theme.accent)
+    clbl = uiLabel(cgrp, createLabel, 0, 27, 1800, 34, 14, "bold", m.theme.on_accent)
+    clbl.horizAlign = "center"
+    cfx2 = { kind: "pill", fill: cfill2, fillRest: m.theme.accent, parts: [{ node: clbl, rest: m.theme.on_accent }] }
+    stops.Push({ x: 60, y: y, w: 1800, h: 88, fx: cfx2, action: "mkcreate", data: "" })
+    usPushLineX(stops, 88, 24)
 end sub
 
 sub doMakeCreate()
@@ -3266,80 +3656,129 @@ sub applyWatchlistCatalog(cat as dynamic)
     end if
 end sub
 
+' WatchlistScreen (GuideWatchlistWatchingScreens.kt)
+' on the browse scaffold: the shared header row
+' (BrowseHeaderAndTabs — the 24sp title at the page
+' edge, the TvCinemaPillTab kind tabs beside it), the
+' sort row (the two Material FilterChips and the
+' AccentLight List/Grid text button), then the poster
+' grid (LazyVerticalGrid Adaptive 148dp — five 320px
+' columns on this 1700px content width, PosterCard
+' cells) or the compact list (CompactMediaListRow).
+' The empty face is PlayerComponents' EmptyPage.
 sub renderWatchlist()
     if m.wlItems.Count() = 0
-        usAddText("Nothing saved yet", true)
-        usAddText("Movies, shows and videos you save show up here.", false)
+        ' EmptyPage: the block starts at the page edge,
+        ' 32dp under the frame top — the 34sp page
+        ' title, the 19sp headline 40dp below its top,
+        ' the 14sp hint 6dp under the headline. No
+        ' stops: nothing here takes focus.
+        g = uiGroup(m.rowsGroup, 0, 0)
+        uiLabel(g, "Watchlist", 156, 64, 1200, 84, 34, "extrabold", m.theme.text_primary)
+        uiLabel(g, "Nothing saved yet", 156, 188, 1400, 46, 19, "bold", m.theme.text_primary)
+        uiLabel(g, "Press Watchlist on any movie or show and it waits here for later.", 156, 246, 1500, 34, 14, "regular", m.theme.text_secondary)
+        usPushLineX([], 280, 0)
         return
     end if
-    chips = []
-    for each wt in utWatchlistTabs(m.wlItems)
-        chips.Push({ label: wt.label, selected: m.wlTab = wt.key, action: "wtab", data: wt.key })
-    end for
-    usAddChips(chips)
-    sortLbl = "Recently added"
-    if m.wlByTitle then sortLbl = "A to Z"
-    layoutLbl = "List"
-    if m.wlGrid then layoutLbl = "Grid"
-    usAddChips([
-        { label: sortLbl, selected: false, action: "wsort", data: "" },
-        { label: layoutLbl, selected: false, action: "wlayout", data: "" }
-    ])
-    visible = utWatchlistVisible(m.wlItems, m.wlTab, m.wlByTitle, m.wlMovieTitles, m.wlShowTitles)
-    if visible.Count() = 0
-        usAddText("Nothing saved yet", false)
-        return
-    end if
-    if m.wlGrid
-        i = 0
-        while i < visible.Count()
-            rowItems = []
-            for j = 0 to 5
-                if i + j < visible.Count() then rowItems.Push(visible[i + j])
-            end for
-            usAddGridRow(rowItems)
-            i = i + 6
-        end while
-    else
-        for each item in visible
-            buttons = [{ label: "✕", action: "wremove", data: item }]
-            usAddCard({
-                art: utWatchlistArt(item, m.baseUrl),
-                title: utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles),
-                line1: utWatchlistSubtitle(item.itemType), line2: "",
-                mainAction: "wcard", mainData: item, buttons: buttons
-            })
-        end for
-    end if
-end sub
-
-sub usAddGridRow(items as object)
+    ' the header line: the title, then the kind tabs
     stops = []
     y = m.yCursor
-    x = 93
-    for each item in items
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [x, y]
-        bg = usMkRect(222, 268, "0xFFFFFF0D")
-        g.appendChild(bg)
-        art = utWatchlistArt(item, m.baseUrl)
-        if art <> ""
-            p = CreateObject("roSGNode", "Poster")
-            rkArt(p, art)
-            p.width = 198
-            p.height = 196
-            p.loadDisplayMode = "scaleToFill"
-            p.translation = [12, 10]
-            g.appendChild(p)
+    hg = uiGroup(m.rowsGroup, 0, y)
+    uiLabel(hg, "Watchlist", 156, 36, 500, 58, 24, "extrabold", m.theme.text_primary)
+    tx = 156 + uiTextWidth("Watchlist", 24, "extrabold") + 24
+    for each wt in utWatchlistTabs(m.wlItems)
+        fillRest = &h00000057
+        ringRest = &hFFFFFF24
+        if m.wlTab = wt.key
+            fillRest = thAlpha(m.theme.accent, "4D")
+            ringRest = m.theme.accent
         end if
-        lbl = usMkLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), "font:SmallBoldSystemFont", "0xFFFFFFFF", 198, 52)
-        lbl.translation = [12, 212]
-        g.appendChild(lbl)
-        m.rowsGroup.appendChild(g)
-        stops.Push({ x: x, y: y, w: 222, h: 268, bg: bg, baseColor: "0xFFFFFF0D", action: "wcard", data: item })
-        x = x + 234
+        pill = usPill(hg, tx, 38, { label: wt.label, sp: 12.5, weight: "bold", padX: 28, padY: 12, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+        stops.Push({ x: tx, y: y + 38, w: pill.w, h: pill.h, fx: pill.fx, action: "wtab", data: wt.key })
+        tx = tx + pill.w + 16
     end for
-    usPushLine(stops, 268)
+    usPushLineX(stops, 110, 0)
+    ' the sort line: the FilterChips (the selected one
+    ' wears the solid accent), the layout text button
+    ' right-aligned at the content edge
+    stops = []
+    y = m.yCursor
+    sg = uiGroup(m.rowsGroup, 0, y)
+    cx = 156
+    sortDefs = [{ label: "Recently added", data: "recent", sel: not m.wlByTitle }, { label: "A to Z", data: "title", sel: m.wlByTitle }]
+    for each sd in sortDefs
+        spec = { label: sd.label, sp: 14, weight: "medium", padX: 32, padY: 15, radius: 16, labelRest: m.theme.text_primary }
+        if sd.sel
+            spec.fillRest = m.theme.accent
+        else
+            spec.fillRest = &h00000000
+            spec.ringRest = m.theme.line_strong
+        end if
+        pill = usPill(sg, cx, 16, spec)
+        stops.Push({ x: cx, y: y + 16, w: pill.w, h: pill.h, fx: pill.fx, action: "wsort", data: sd.data })
+        cx = cx + pill.w + 16
+    end for
+    layoutLbl = "List"
+    if not m.wlGrid then layoutLbl = "Grid"
+    lpill = usPill(sg, 0, 16, { label: layoutLbl, sp: 14, weight: "medium", padX: 16, padY: 15, fillRest: &h00000000, labelRest: m.theme.accent_light })
+    lpill.group.translation = [1856 - lpill.w, 16]
+    stops.Push({ x: 1856 - lpill.w, y: y + 16, w: lpill.w, h: lpill.h, fx: lpill.fx, action: "wlayout", data: "" })
+    usPushLineX(stops, 96, 0)
+    visible = utWatchlistVisible(m.wlItems, m.wlTab, m.wlByTitle, m.wlMovieTitles, m.wlShowTitles)
+    if visible.Count() = 0 then return
+    if m.wlGrid
+        usPushLineX([], 24, 0)
+        i = 0
+        while i < visible.Count()
+            stops = []
+            y = m.yCursor
+            for j = 0 to 4
+                if i + j < visible.Count()
+                    item = visible[i + j]
+                    cellX = 156 + j * 344
+                    cell = uiGroup(m.rowsGroup, cellX, y)
+                    artUrl = utWatchlistArt(item, m.baseUrl)
+                    art = uiArt(cell, artUrl, 0, 0, 320, 480, 20, m.theme.panel_solid, "")
+                    if artUrl = "" then uiTint(art.poster, m.theme.panel_solid)
+                    uiRing(cell, 0, 0, 320, 480, 20, 2, m.theme.line)
+                    fring = uiRing(cell, 0, 0, 320, 480, 20, 4, &hFFFFFFEB)
+                    fring.visible = false
+                    uiLabel(cell, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 0, 494, 320, 32, 13, "semibold", m.theme.text_primary)
+                    uiLabel(cell, utWatchlistSubtitle(item.itemType), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary)
+                    stops.Push({ x: cellX, y: y, w: 320, h: 554, fx: { kind: "ring", cell: cell, cellW: 320, cellH: 554, ring: fring }, action: "wcard", data: item })
+                end if
+            end for
+            usPushLineX(stops, 554, 32)
+            i = i + 5
+        end while
+        usPushLineX([], 72, 0)
+    else
+        usPushLineX([], 20, 0)
+        for each item in visible
+            stops = []
+            y = m.yCursor
+            rowG = uiGroup(m.rowsGroup, 156, y)
+            rbg = uiRound(rowG, 0, 0, 1700, 168, 24, &hFFFFFF0A)
+            rbg.blendColor = &hFFFFFF0A
+            artUrl = utWatchlistArt(item, m.baseUrl)
+            art = uiArt(rowG, artUrl, 20, 20, 104, 148, 16, &hFFFFFF0F, "")
+            if artUrl = "" then uiTint(art.poster, &hFFFFFF0F)
+            ttl = uiLabel(rowG, utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 148, 57, 1400, 36, 15, "bold", m.theme.text_primary)
+            ttl.vertAlign = "top"
+            subL = uiLabel(rowG, utWatchlistSubtitle(item.itemType), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary)
+            subL.vertAlign = "top"
+            wfx = usWashFx(rowG, 1584, 168, 24)
+            dg = uiGroup(rowG, 1584, 36)
+            dfill = uiRound(dg, 0, 0, 96, 96, 48, &h00000000)
+            dfill.blendColor = &h00000000
+            dic = uiIcon("delete", dg, 24, 24, 48, m.theme.text_secondary)
+            dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+            stops.Push({ x: 156, y: y, w: 1584, h: 168, fx: wfx, action: "wcard", data: item })
+            stops.Push({ x: 1740, y: y + 36, w: 96, h: 96, fx: dfx, action: "wremove", data: item })
+            usPushLineX(stops, 168, 20)
+        end for
+        usPushLineX([], 72, 0)
+    end if
 end sub
 
 sub activateWatchlistStop(stp as object)
@@ -3350,7 +3789,15 @@ sub activateWatchlistStop(stp as object)
         m.stopIdx = 0
         rebuildLines()
     else if a = "wsort"
-        m.wlByTitle = not m.wlByTitle
+        ' the two FilterChips name their sort outright
+        ' (the old single chip toggled)
+        if stp.data = "recent"
+            m.wlByTitle = false
+        else if stp.data = "title"
+            m.wlByTitle = true
+        else
+            m.wlByTitle = not m.wlByTitle
+        end if
         rebuildLines()
     else if a = "wlayout"
         m.wlGrid = not m.wlGrid
@@ -3521,24 +3968,56 @@ function notifyUnreadCount() as integer
     return n
 end function
 
+' NotificationsScreen (NotificationsUi.kt): the
+' in-flow header (the 26sp title, the unread sub-line,
+' the HeaderChip actions right-aligned), the NEW /
+' EARLIER section labels, and the notification rows —
+' accent-tinted while unread, a hairline ring, the
+' unread dot, the artwork, and the circular delete as
+' its own focus stop.
 sub renderNotifications()
+    unread = notifyUnreadCount()
+    ' the header line
+    stops = []
+    y = m.yCursor
+    hg = uiGroup(m.rowsGroup, 0, y)
+    uiLabel(hg, "Notifications", 156, 48, 700, 64, 26, "extrabold", m.theme.text_primary)
+    subText = "You're all caught up"
+    if unread > 0 then subText = iplIntStr(unread) + " unread"
+    uiLabel(hg, subText, 156, 112, 700, 30, 12.5, "regular", m.theme.text_secondary)
+    chipDefs = []
+    if unread > 0 then chipDefs.Push({ label: "Mark all read", icon: "done_all", action: "nmarkall" })
+    chipDefs.Push({ label: "Settings", icon: "settings", action: "nsettings" })
+    cx = 1856
+    revDefs = []
+    for i = chipDefs.Count() - 1 to 0 step -1
+        revDefs.Push(chipDefs[i])
+    end for
+    for each cd in revDefs
+        pill = usPill(hg, 0, 71, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: &hFFFFFF0F, ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: &hFFFFFFFF })
+        cx = cx - pill.w
+        pill.group.translation = [cx, 71]
+        stops.Push({ x: cx, y: y + 71, w: pill.w, h: pill.h, fx: pill.fx, action: cd.action, data: "" })
+        cx = cx - 16
+    end for
+    usPushLineX(stops, 154, 16)
     if m.notifyFailed and m.notifyItems.Count() = 0
-        usAddText("Couldn't load notifications.", true)
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        el = uiLabel(eg, "Couldn't load notifications.", 156, 0, 1400, 32, 13, "regular", &hFDA4AFFF)
+        el.vertAlign = "top"
+        usPushLineX([], 48, 0)
         return
     end if
-    unread = notifyUnreadCount()
-    if unread > 0
-        m.metaLabel.text = iplIntStr(unread) + " unread"
-    else
-        m.metaLabel.text = "You're all caught up"
-    end if
-    chips = []
-    if unread > 0 then chips.Push({ label: "Mark all read", selected: false, action: "nmarkall", data: "" })
-    chips.Push({ label: "Settings", selected: false, action: "nsettings", data: "" })
-    usAddChips(chips)
     if m.notifyItems.Count() = 0
-        usAddText("Nothing yet", true)
-        usAddText("New episodes, films worth watching and finished requests show up here.", false)
+        ' the centered empty face: the bell, the
+        ' headline, the hint
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        uiIcon("notifications_none", eg, 920, 96, 80, m.theme.text_secondary)
+        et = uiLabel(eg, "Nothing yet", 460, 192, 1000, 40, 16, "bold", m.theme.text_primary)
+        et.horizAlign = "center"
+        eh = uiLabel(eg, "New episodes, films worth watching and finished requests show up here.", 460, 240, 1000, 32, 13, "regular", m.theme.text_secondary)
+        eh.horizAlign = "center"
+        usPushLineX([], 300, 0)
         return
     end if
     ns = nowSec()
@@ -3553,22 +4032,69 @@ sub renderNotifications()
     end for
     section = ""
     for each item in ordered
-        want = "Earlier"
-        if not item.read then want = "New"
+        want = "EARLIER"
+        if not item.read then want = "NEW"
         if want <> section
             section = want
-            usAddSection(section)
+            sg = uiGroup(m.rowsGroup, 0, m.yCursor)
+            sl = uiLabel(sg, section, 156, 16, 600, 27, 11, "bold", m.theme.text_secondary)
+            sl.vertAlign = "top"
+            usPushLineX([], 48, 16)
         end if
-        ago = utNotifyAgo(item.createdAt, ns)
-        line1 = utNotifyKindLabel(item.kind)
-        if ago <> "" then line1 = line1 + " · " + ago
-        buttons = [{ label: "✕", action: "nremove", data: item }]
-        usAddCard({
-            art: hmResolveArtwork(m.baseUrl, item.image), title: item.title,
-            line1: line1, line2: item.body,
-            mainAction: "nitem", mainData: item, buttons: buttons
-        })
+        stops = []
+        y = m.yCursor
+        rg = uiGroup(m.rowsGroup, 156, y)
+        fillC = &hFFFFFF08
+        ringC = m.theme.line
+        if not item.read
+            fillC = thAlpha(m.theme.accent, "1A")
+            ringC = thAlpha(m.theme.accent, "59")
+        end if
+        rbg = uiRound(rg, 0, 0, 1700, 164, 28, fillC)
+        rbg.blendColor = fillC
+        uiRing(rg, 0, 0, 1700, 164, 28, 2, ringC)
+        artUrl = hmResolveArtwork(m.baseUrl, item.image)
+        art = uiArt(rg, artUrl, 20, 20, 88, 124, 16, &hFFFFFF0F, "")
+        if artUrl = ""
+            uiTint(art.poster, &hFFFFFF0F)
+            uiIcon("notifications", rg, 54, 70, 40, m.theme.text_secondary)
+        end if
+        tx = 132
+        if not item.read
+            dot = uiRound(rg, 132, 26, 14, 14, 7, m.theme.accent_light)
+            dot.blendColor = m.theme.accent_light
+            tx = 158
+        end if
+        titleText = item.title
+        if titleText = "" then titleText = utNotifyKindLabel(item.kind)
+        titleW = "semibold"
+        if not item.read then titleW = "bold"
+        textW2 = 1604 - tx
+        tp = uiParagraph(rg, titleText, tx, 0, textW2, 14, titleW, m.theme.text_primary, 2)
+        bodyLines = 0
+        if item.body <> "" then bodyLines = 2
+        estH = 34 + bodyLines * 31 + 27
+        blockTop = (164 - estH) \ 2
+        if blockTop < 8 then blockTop = 8
+        tp.translation = [tx, blockTop]
+        by = blockTop + 34
+        if item.body <> ""
+            bp = uiParagraph(rg, item.body, tx, by, textW2, 12.5, "regular", m.theme.text_soft, 2)
+            by = by + 62
+        end if
+        ag = uiLabel(rg, utNotifyAgo(item.createdAt, ns), tx, by, 800, 27, 11, "regular", m.theme.text_secondary)
+        ag.vertAlign = "top"
+        wfx = usWashFx(rg, 1700, 164, 28)
+        dg = uiGroup(rg, 1616, 50)
+        dfill = uiRound(dg, 0, 0, 64, 64, 32, &h00000000)
+        dfill.blendColor = &h00000000
+        dic = uiIcon("close", dg, 16, 16, 32, m.theme.text_secondary)
+        dfx = { kind: "pill", fill: dfill, fillRest: &h00000000, parts: [{ node: dic, rest: m.theme.text_secondary }] }
+        stops.Push({ x: 156, y: y, w: 1700, h: 164, fx: wfx, action: "nitem", data: item })
+        stops.Push({ x: 1772, y: y + 50, w: 64, h: 64, fx: dfx, action: "nremove", data: item })
+        usPushLineX(stops, 164, 16)
     end for
+    usPushLineX([], 220, 0)
 end sub
 
 sub activateNotifyStop(stp as object)
@@ -3632,49 +4158,121 @@ sub onRatingsResult(tag as string, outcome as string, data as dynamic)
     settle(tag)
 end sub
 
+' YourRatingsScreen (feature/ratings): the in-flow
+' 30sp head, the two MomentChoicePublic pill rows
+' (kinds, then sorts), then MyRatingRow lines — the
+' artwork at the page edge, the title block, and the
+' right column of drawn stars (RatingStars.kt's
+' StarsDisplay: gold fill fractions over white@0.22
+' star shapes) over the age. The failed face keeps
+' the pills and swaps the list for its message block,
+' as Android's does.
 sub renderRatings()
-    if m.ratingFailed and not m.ratingsHavePage
-        usAddText("Couldn't load your ratings", true)
-        return
-    end if
-    chips = []
+    failed = m.ratingFailed and not m.ratingsHavePage
+    ' the head line
+    hg = uiGroup(m.rowsGroup, 0, m.yCursor)
+    uiLabel(hg, "Your ratings", 156, 64, 900, 74, 30, "extrabold", m.theme.text_primary)
+    usPushLineX([], 162, 16)
+    ' the kind pills, then the sort pills
+    pillRows = []
+    kindRow = []
     for each pill in utRatingPills(m.ratingCounts)
-        chips.Push({ label: pill.label, selected: m.ratingKind = pill.key, action: "rkind", data: pill.key })
+        kindRow.Push({ label: pill.label, sel: m.ratingKind = pill.key, action: "rkind", data: pill.key })
     end for
-    usAddChips(chips)
-    sortChips = []
+    pillRows.Push(kindRow)
+    sortRow = []
     for each s in utRatingSorts()
-        sortChips.Push({ label: s.label, selected: m.ratingSort = s.key, action: "rsort", data: s.key })
+        sortRow.Push({ label: s.label, sel: m.ratingSort = s.key, action: "rsort", data: s.key })
     end for
-    usAddChips(sortChips)
-    if m.ratingRows.Count() = 0
-        if m.ratingKind <> ""
-            usAddText("Nothing rated here yet", true)
-        else
-            usAddText("Nothing rated yet", true)
+    pillRows.Push(sortRow)
+    for each prow in pillRows
+        stops = []
+        y = m.yCursor
+        pg = uiGroup(m.rowsGroup, 0, y)
+        px = 156
+        for each pd in prow
+            fillRest = &hFFFFFF0F
+            ringRest = &hFFFFFF1F
+            if pd.sel
+                fillRest = thAlpha(m.theme.accent, "38")
+                ringRest = m.theme.accent_light
+            end if
+            pill = usPill(pg, px, 8, { label: pd.label, sp: 13, weight: "semibold", padX: 28, padY: 16, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+            stops.Push({ x: px, y: y + 8, w: pill.w, h: pill.h, fx: pill.fx, action: pd.action, data: pd.data })
+            px = px + pill.w + 16
+        end for
+        usPushLineX(stops, 64, 16)
+    end for
+    if failed or m.ratingRows.Count() = 0
+        headline = "Nothing rated yet"
+        if failed
+            headline = "Couldn't load your ratings"
+        else if m.ratingKind <> ""
+            headline = "Nothing rated here yet"
         end if
+        eg = uiGroup(m.rowsGroup, 0, m.yCursor)
+        uiLabel(eg, headline, 156, 60, 1400, 44, 18, "bold", m.theme.text_primary)
+        subL = uiParagraph(eg, "Rate anything from its page, or when it finishes. Songs and albums you rate in a music app show up here too.", 156, 116, 1500, 14, "regular", m.theme.text_secondary)
+        subL.vertAlign = "top"
+        usPushLineX([], 220, 0)
         return
     end if
     ns = nowSec()
     for each row in m.ratingRows
-        stars = ""
-        for i = 0 to 4
-            if utStarsFill(row.rating, i) >= 0.5 then stars = stars + "★" else stars = stars + "☆"
-        end for
-        line2 = ""
-        if row.hasReview and not row.reviewSpoiler and hmTrim(row.reviewBody) <> ""
-            line2 = chr(8220) + row.reviewBody + chr(8221)
+        square = utRatingSquareKind(row.itemType)
+        artH = 152
+        if square then artH = 104
+        rowH = artH + 32
+        stops = []
+        y = m.yCursor
+        rg = uiGroup(m.rowsGroup, 156, y)
+        artUrl = hmResolveArtwork(m.baseUrl, row.artwork)
+        art = uiArt(rg, artUrl, 0, 16, 104, artH, 16, &hFFFFFF0F, "")
+        if artUrl = ""
+            uiTint(art.poster, &hFFFFFF0F)
+            uiIcon("star", rg, 26, 16 + (artH - 52) \ 2, 52, m.theme.text_secondary)
         end if
-        artW = 46
-        if utRatingSquareKind(row.itemType) then artW = 82
-        usAddCard({
-            art: hmResolveArtwork(m.baseUrl, row.artwork), artW: artW,
-            title: row.title,
-            line1: utRatingSubtitle(row), line2: line2,
-            right: stars + "  " + utRatingAge(row.ratedAt, ns),
-            mainAction: "rrow", mainData: row, buttons: []
-        })
+        ' the text block, vertically centered on the art
+        lines = [{ text: row.title, sp: 15, weight: "bold", color: m.theme.text_primary }, { text: utRatingSubtitle(row), sp: 12.5, weight: "regular", color: m.theme.text_secondary }]
+        if row.hasReview and not row.reviewSpoiler and hmTrim(row.reviewBody) <> ""
+            lines.Push({ text: chr(8220) + row.reviewBody + chr(8221), sp: 13, weight: "regular", color: m.theme.text_soft })
+        end if
+        blockH = 0
+        for each ln in lines
+            blockH = blockH + int(ln.sp * 2 * 1.2 + 0.5)
+        end for
+        ty = 16 + (artH - blockH) \ 2
+        if ty < 16 then ty = 16
+        for each ln in lines
+            lh = int(ln.sp * 2 * 1.2 + 0.5)
+            tl = uiLabel(rg, ln.text, 128, ty, 1240, lh, ln.sp, ln.weight, ln.color)
+            tl.vertAlign = "top"
+            ty = ty + lh
+        end for
+        ' the right column: the stars over the age
+        fill = utStarsFill(row.rating, 0) + utStarsFill(row.rating, 1) + utStarsFill(row.rating, 2) + utStarsFill(row.rating, 3) + utStarsFill(row.rating, 4)
+        for i = 0 to 4
+            uiIcon("star_rating", rg, 1544 + i * 32, 16, 28, &hFFFFFF38)
+        end for
+        if fill > 0
+            clip = uiGroup(rg, 1544, 16)
+            clip.clippingRect = [0, 0, int(fill * 28 + 0.5), 28]
+            for i = 0 to 4
+                uiIcon("star_rating", clip, i * 32, 0, 28, m.theme.warning)
+            end for
+        end if
+        age = uiLabel(rg, utRatingAge(row.ratedAt, ns), 1388, 52, 312, 28, 11.5, "regular", m.theme.text_secondary)
+        age.horizAlign = "right"
+        age.vertAlign = "top"
+        ' Android makes the row clickable only when it
+        ' resolves somewhere (enabled = hrefFor != null)
+        if utHrefFor(row) <> ""
+            wfx = usWashFx(rg, 1700, rowH, 28)
+            stops.Push({ x: 156, y: y, w: 1700, h: rowH, fx: wfx, action: "rrow", data: row })
+        end if
+        usPushLineX(stops, rowH, 16)
     end for
+    usPushLineX([], 240, 0)
 end sub
 
 sub activateRatingsStop(stp as object)

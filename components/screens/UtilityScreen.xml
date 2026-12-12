@@ -3,11 +3,16 @@
      component, selected by the mode field — Live Guide,
      Calendar, Watchlist, Watching Now, Notifications and
      Your Ratings — the way ListeningScreen serves three
-     hubs. Static chrome only: the canvas + accent wash,
-     the header (title, meta, chip strip), the rows clip,
-     the loading skeleton, the clock pill, and the modal
-     layer (calendar item actions); the .brs builds every
-     row. -->
+     hubs. Static chrome only: everything non-guide lives
+     in chromeGroup, shifted back to the frame origin (the
+     shell places the component at +300) so the shared
+     chrome draws on the full 1920 frame like the guide's
+     own surface below: the canvas + the watchlist radial
+     wash, the header (title, meta, chip strip), the
+     Make-a-Channel dialog scrim, the rows clip, the
+     loading spinner, the clock pill (built by the .brs)
+     and the modal layer (calendar item actions); the .brs
+     builds every row. -->
 <component name="UtilityScreen" extends="Group">
   <interface>
     <!-- "guide", "calendar", "watchlist", "watching",
@@ -31,53 +36,66 @@
     <function name="startUtility" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Rectangle id="washRect" width="1620" height="1080" color="0x00000000" />
-    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
-      <Group id="rowsGroup" />
-    </Group>
-    <Group id="headerGroup">
-      <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Label id="metaLabel" translation="[93,58]" width="1100" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
-      <Group id="chipsGroup" translation="[93,92]" />
-    </Group>
-    <Group id="loadingGroup">
-      <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,190]" width="1428" height="92" color="0x14141CFF" />
-      <Rectangle translation="[93,298]" width="1428" height="92" color="0x14141CFF" />
-      <Rectangle translation="[93,406]" width="1428" height="92" color="0x14141CFF" />
-      <Rectangle translation="[93,514]" width="1428" height="92" color="0x14141CFF" />
-    </Group>
-    <Group id="modalGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000B8" />
-      <Rectangle id="modalCard" translation="[360,240]" width="900" height="600" color="0x14141CFF" />
-      <Group id="modalContent" translation="[360,240]" />
+    <Group id="chromeGroup" translation="[-300,0]">
+      <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+      <!-- the watchlist's radial accent wash (Android's
+           Brush.radialGradient Accent 0.12 -> Ink over the
+           canvas), shown for that mode only -->
+      <Poster id="washRect" width="1920" height="1080" uri="pkg:/images/ui/grad_radial.png" visible="false" />
+      <Group id="headerGroup">
+        <Label id="titleLabel" translation="[393,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
+        <Label id="metaLabel" translation="[393,58]" width="1100" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
+        <Group id="chipsGroup" translation="[393,92]" />
+      </Group>
+      <!-- the Make-a-Channel dialog's scrim: above the
+           canvas and header, below the rows the dialog
+           itself is drawn into -->
+      <Rectangle id="mkScrim" width="1920" height="1080" color="0x000000B8" visible="false" />
+      <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1920,930]">
+        <Group id="rowsGroup" />
+      </Group>
+      <Group id="loadingGroup">
+        <BusySpinner id="loadSpinner" translation="[912,492]" />
+      </Group>
+      <Group id="modalGroup" visible="false">
+        <Rectangle width="1920" height="1080" color="0x000000B8" />
+        <Rectangle id="modalCard" translation="[510,240]" width="900" height="600" color="0x14141CFF" />
+        <Group id="modalContent" translation="[510,240]" />
+      </Group>
+      <!-- the clock pill is built by the .brs (the
+           designed screens' measured HUD pill) -->
+      <Group id="clockGroup" />
     </Group>
     <!-- the Make-a-Channel name keyboard (the Search
-         screen's MiniKeyboard pattern) -->
+         screen's MiniKeyboard pattern), centred on the
+         full frame like the guide's filter keyboard.
+         This group is a direct child of the component,
+         so its children live in component space (the
+         shell places the component at +300): each x
+         below is 300 less than the guide keyboard's,
+         which lives inside the [-300,0]-shifted
+         guideGroup — both land on the same
+         frame-centred spot. The scrim keeps its own
+         [-300,0] shift so it spans the full frame. -->
     <Group id="mkKbGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000D9" />
-      <Label translation="[490,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Name the channel" />
-      <MiniKeyboard id="mkKb" translation="[490,240]" showTextEditBox="true" />
-      <Group id="mkKbDoneBtn" translation="[560,760]">
+      <Rectangle translation="[-300,0]" width="1920" height="1080" color="0x000000D9" />
+      <Label translation="[340,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="Name the channel" />
+      <MiniKeyboard id="mkKb" translation="[340,240]" showTextEditBox="true" />
+      <Group id="mkKbDoneBtn" translation="[410,760]">
         <Rectangle width="220" height="56" color="0xFFFFFFFF" />
         <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" font="font:MediumBoldSystemFont" text="Done" />
       </Group>
-      <Group id="mkKbCancelBtn" translation="[840,760]">
+      <Group id="mkKbCancelBtn" translation="[690,760]">
         <Rectangle width="220" height="56" color="0xFFFFFF1F" />
         <Label width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="Cancel" />
       </Group>
-    </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
     </Group>
     <!-- the guide's own full-frame surface (GuideScreen's
          time grid): the component is placed at +300 by the
          shell like every non-full-bleed screen, so this
          group shifts back to the frame origin and draws
          its own 1920-wide background — the other five
-         modes keep the 1620 canvas above. Everything
+         modes keep the chromeGroup canvas above. Everything
          inside is built by the .brs (gd* functions). -->
     <Group id="guideGroup" translation="[-300,0]" visible="false">
       <Rectangle id="gdBg" width="1920" height="1080" color="0x07070AFF" />

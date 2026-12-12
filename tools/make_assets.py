@@ -172,6 +172,12 @@ MASKS = (
     # the player's audio face cover (74% of the 1080 frame, r 20 dp) and
     # the up-next card thumbnail (150 dp 16:9, r 8 dp)
     (800, 800, 40), (300, 169, 16),
+    # the utility chrome pass: the watchlist grid poster (160x240 dp
+    # cell, r 10), the watchlist list art (52x74 dp, r 8), the
+    # notification art (44x62 dp, r 8), the ratings art (52x76 dp
+    # poster / 52x52 dp square, r 8)
+    (320, 480, 20), (104, 148, 16), (88, 124, 16), (104, 152, 16),
+    (104, 104, 16),
 )
 
 
@@ -676,12 +682,31 @@ def sky():
     print("sky assets done")
 
 
+def rating_star():
+    # RatingStars.kt's starPath: the web's star (viewBox 24), drawn as a
+    # path, not the Material glyph — so it is baked as a polygon here.
+    # white on transparent, like the icons (tinted on the box).
+    pts24 = [(12, 2.6), (14.9, 8.7), (21.5, 9.5), (16.6, 14.1),
+             (17.9, 20.7), (12, 17.4), (6.1, 20.7), (7.4, 14.1),
+             (2.5, 9.5), (9.1, 8.7)]
+    big = 96 * 4
+    k = big / 24.0
+    im = Image.new("L", (big, big), 0)
+    dr = ImageDraw.Draw(im)
+    dr.polygon([(x * k, y * k) for x, y in pts24], fill=255)
+    im = im.resize((96, 96), Image.LANCZOS)
+    rgba = Image.new("RGBA", (96, 96), (255, 255, 255, 0))
+    rgba.putalpha(im)
+    rgba.save(out("images", "icons", "star_rating.png"), optimize=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--sky":
         sky()
     else:
         fonts()
         icons()
+        rating_star()
         patches()
         masks()
         gradients()
