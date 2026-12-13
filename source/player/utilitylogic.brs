@@ -142,8 +142,8 @@ function utFnv1a(text as string) as longinteger
         for i = 1 to len(text)
             c = asc(mid(text, i, 1)) * 1&
             x = (h or c) and (not (h and c))
-            xl = x mod 65536&
-            h = (xl * 403& + ((xl * 256& + (x \ 65536&) * 403&) mod 65536&) * 65536&) mod 4294967296&
+            ' x < 2^32 and the prime < 2^25: the product fits a LongInteger
+            h = (x * 16777619&) mod 4294967296&
         end for
         return h
     end if
@@ -181,16 +181,13 @@ function utMbNextNative(st as object) as double
     s = t \ 32768&
     x = (t or s) and (not (t and s))
     y = t or 1&
-    xl = x mod 65536&
-    yl = y mod 65536&
-    t = (xl * yl + ((xl * (y \ 65536&) + (x \ 65536&) * yl) mod 65536&) * 65536&) mod 4294967296&
+    ' mul32 in two products (each under 2^48), not three
+    t = (x * (y mod 65536&) + ((x * (y \ 65536&)) mod 65536&) * 65536&) mod 4294967296&
     ' inner = mul32(t xor (t >> 7), t or 61)
     s = t \ 128&
     x = (t or s) and (not (t and s))
     y = t or 61&
-    xl = x mod 65536&
-    yl = y mod 65536&
-    inner = (xl * yl + ((xl * (y \ 65536&) + (x \ 65536&) * yl) mod 65536&) * 65536&) mod 4294967296&
+    inner = (x * (y mod 65536&) + ((x * (y \ 65536&)) mod 65536&) * 65536&) mod 4294967296&
     ' t = t xor (t + inner)
     s = (t + inner) mod 4294967296&
     t = (t or s) and (not (t and s))

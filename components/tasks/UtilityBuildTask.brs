@@ -61,6 +61,7 @@ sub runGuideTune()
 end sub
 
 sub runGuideBuild()
+    gclk = CreateObject("roTimespan")
     data = m.top.catalogData
     if data <> invalid and data.Count() > 0
         m.catalog = invalid
@@ -91,6 +92,8 @@ sub runGuideBuild()
     if m.top.clock <> invalid then offMin = m.top.clock.offsetMin
     ns = CreateObject("roDateTime").AsSeconds() * 1&
     dayStartMs = utGuideDayStartMs(ns * 1000&, offMin)
+    print "[guide] decode "; gclk.TotalMilliseconds(); "ms"
+    gclk.Mark()
     raw = utBuildRawChannels(catalog, m.top.homeItems, m.top.songs, m.top.playlistDetails, m.top.musicChannels, m.top.collections, m.top.saved, m.top.base, ns * 1000&)
     winStart = utGuideWindowStartSec(ns, m.top.offsetHours)
     winEnd = utGuideWindowEndSec(winStart)
@@ -111,7 +114,11 @@ sub runGuideBuild()
     ' re-read as a duplicate) — the screen taints such a
     ' build and rebuilds clean rather than show a lineup
     ' with a hole in it.
+    print "[guide] raw channels "; gclk.TotalMilliseconds(); "ms "; raw.Count()
+    gclk.Mark()
     prep = utFinishPrep(raw, m.top.lineup, m.top.premieres, m.top.base)
+    print "[guide] prep "; gclk.TotalMilliseconds(); "ms"
+    gclk.Mark()
     commercials = m.top.commercials
     m.musicPools = {}
     chans = []
@@ -139,6 +146,7 @@ sub runGuideBuild()
             m.top.guideDelta = { seq: deltaSeq, channels: chunk }
             chunk = invalid
             published = chans.Count()
+            print "[guide] "; published; " channels at "; gclk.TotalMilliseconds(); "ms"
         end if
     end for
     if published = 0 and live.Count() > 0
@@ -197,10 +205,10 @@ end sub
 ' must match every other device's).
 sub guideBitsSelfCheck()
     ok = true
-    for each seed in [0&, 12345&, 4294967295&, 2166136261&, 1831565813&]
+    for each seed in [0&, 1&, 12345&, 65535&, 65536&, 2147483647&, 2147483648&, 4294967295&, 2166136261&, 1831565813&, 3735928559&]
         stN = { a: seed }
         stS = { a: seed }
-        for k = 0 to 3
+        for k = 0 to 63
             n = utMbNextNative(stN)
             m.utSoftBits = true
             s = utMbNext(stS)
@@ -208,7 +216,7 @@ sub guideBitsSelfCheck()
             if n <> s or stN.a <> stS.a then ok = false
         end for
     end for
-    for each w in ["abc", "netflix|2026-12-11|brk|1797026090733", ""]
+    for each w in ["abc", "netflix|2026-12-11|brk|1797026090733", "", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz~~~~", "101|2026-12-12"]
         hn = utFnv1a(w)
         m.utSoftBits = true
         hs = utFnv1a(w)
