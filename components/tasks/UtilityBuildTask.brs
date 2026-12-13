@@ -132,6 +132,10 @@ sub runGuideBuild()
     ' keeps the lineup in number order as they land.
     order = utFavoritesFirst(prep.numbered, m.top.favorites)
     for each i in order
+        ' a video playing over the guide comes first: the
+        ' build waits (checked every few channels; a global
+        ' field read is a rendezvous)
+        if chans.Count() mod 4 = 0 then waitWhileVideoBusy()
         chans.Push(utFinishOne(prep, i, commercials, winStart, winEnd, offMin))
         if utGuideChunkDue(chans.Count(), published, n)
             chunk = []
@@ -234,4 +238,16 @@ sub guideBitsSelfCheck()
         print "[guide] native bit math MISMATCH: using the software path"
         m.utSoftBits = true
     end if
+end sub
+
+' Waits while a video plays (m.global.videoBusy, set by the
+' player), at most ten minutes at a time, so a schedule
+' never fights the player for a stick's processor.
+sub waitWhileVideoBusy()
+    if not m.global.hasField("videoBusy") then return
+    waited = 0
+    while m.global.videoBusy and waited < 600000
+        sleep(500)
+        waited = waited + 500
+    end while
 end sub

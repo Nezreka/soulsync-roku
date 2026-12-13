@@ -3118,6 +3118,14 @@ end sub
 
 sub onVideoState()
     st = m.video.state
+    ' the guide schedules its channels on a task while a
+    ' video plays over it: on a stick that starved the
+    ' player (a 4K start took minutes, a channel's next
+    ' item stalled into a retry). it waits while this is set
+    if m.global.hasField("videoBusy")
+        busy = (st = "playing" or st = "buffering")
+        if m.global.videoBusy <> busy then m.global.videoBusy = busy
+    end if
     if st = "playing"
         m.playing = true
         refreshTracks()
@@ -3809,6 +3817,7 @@ end sub
 ' from Home, a ghost beating an empty up-next item). Stop the tick
 ' and drop the item; startPlayer starts the tick again on a reuse.
 sub finishClose()
+    if m.global.hasField("videoBusy") then m.global.videoBusy = false
     m.tickTimer.control = "stop"
     m.vizTimer.control = "stop"
     dropVmDecodeTask()

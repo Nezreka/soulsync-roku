@@ -76,6 +76,9 @@ sub init()
         if not m.global.hasField("catalogStore") then m.global.addFields({ catalogStore: m.catalogStore })
         m.global.catalogStore = m.catalogStore
     end if
+    ' a video is playing or filling its buffer: the guide's
+    ' background build waits for it (UtilityBuildTask)
+    if not m.global.hasField("videoBusy") then m.global.addFields({ videoBusy: false })
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
     m.sessionHost = m.top.findNode("sessionHost")
