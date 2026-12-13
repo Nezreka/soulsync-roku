@@ -58,8 +58,11 @@ end function
 ' take these; everything else goes through playAudio. (The
 ' coordinator copies isVideo=true onto video items itself —
 ' the port derives it here, from the same call-site split.)
+' A guide's commercial break and a music video are pictures
+' too (Android's VIDEO set): played as audio, the break
+' opened the music screen and the channel stopped after it.
 function pbIsVideoType(itemType as string) as boolean
-    return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home" or itemType = "live_tv" or itemType = "trailer"
+    return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home" or itemType = "live_tv" or itemType = "trailer" or itemType = "commercial" or itemType = "music_video"
 end function
 
 ' ResumeRules.RESUMABLE_TYPES.

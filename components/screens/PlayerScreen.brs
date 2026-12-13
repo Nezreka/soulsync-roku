@@ -3155,6 +3155,16 @@ end sub
 ' own message.
 sub onVideoError()
     item = m.cur
+    ' a guide commercial that won't decode is skipped into
+    ' the next programme, never an error card (Android's
+    ' VideoPlayerOverlay does the same)
+    if item <> invalid and item.isLiveGuide and item.itemType = "commercial"
+        if not m.ended
+            m.ended = true
+            onItemEnded()
+        end if
+        return
+    end if
     if item <> invalid
         act = pbNodeErrorAction(m.curAddressFromToken, m.retried, m.playKind = "transcode", m.fallbackUrl <> "", m.fallbackUsed)
         if act = "refetch"
