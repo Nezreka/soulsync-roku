@@ -30,31 +30,28 @@
     <function name="startListening" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Rectangle id="washRect" width="1620" height="1080" color="0x00000000" />
-    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,0,1620,930]">
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Rectangle id="washRect" width="1920" height="1080" color="0x00000000" />
+    <Group id="rowsClip" translation="[0,150]" clippingRect="[0,-24,1920,954]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="headerGroup">
-      <Label id="titleLabel" translation="[93,24]" width="900" height="34" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" />
-      <Label id="metaLabel" translation="[330,38]" width="700" height="24" color="0xFFFFFF8F" font="font:SmallBoldSystemFont" text="" />
-      <Group id="tabsGroup" translation="[93,68]" />
+      <Label id="titleLabel" translation="[156,30]" width="1000" height="64" color="0xFFFFFFFF" text="" />
+      <Label id="metaLabel" translation="[420,44]" width="900" height="40" color="0xFFFFFF8F" text="" />
+      <Group id="tabsGroup" translation="[156,112]" />
     </Group>
     <Group id="loadingGroup">
-      <Rectangle translation="[93,150]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[585,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[831,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[1077,190]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[1323,190]" width="198" height="222" color="0x14141CFF" />
-      <Rectangle translation="[93,470]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,510]" width="222" height="222" color="0x14141CFF" />
-      <Rectangle translation="[339,190]" width="222" height="222" color="0x14141CFF" />
+      <Rectangle translation="[156,150]" width="400" height="400" color="0x14141CFF" />
+      <Rectangle translation="[616,190]" width="560" height="56" color="0x14141CFF" />
+      <Rectangle translation="[616,270]" width="380" height="32" color="0x14141CFF" />
+      <Rectangle translation="[156,620]" width="316" height="316" color="0x14141CFF" />
+      <Rectangle translation="[508,620]" width="316" height="316" color="0x14141CFF" />
+      <Rectangle translation="[860,620]" width="316" height="316" color="0x14141CFF" />
+      <Rectangle translation="[1212,620]" width="316" height="316" color="0x14141CFF" />
+      <Rectangle translation="[1564,620]" width="200" height="316" color="0x14141CFF" />
     </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
+    <Group id="clockGroup" translation="[1716,32]">
+      <Label id="clockLabel" width="156" height="46" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" text="" />
     </Group>
   </children>
   <script type="text/brightscript" uri="ListeningScreen.brs" />
@@ -73,6 +70,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
 </component>

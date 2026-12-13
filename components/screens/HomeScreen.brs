@@ -325,7 +325,6 @@ sub drawSnapshot(record as object)
     m.snapDrawn = false
     m.snapPath = hmSnapPath(record, m.baseUrl)
     if m.snapPath = "" then return
-    if not CreateObject("roFileSystem").Exists(m.snapPath) then return
     raw = ReadAsciiFile(m.snapPath)
     if raw = "" then return
     shelves = ParseJSON(raw)

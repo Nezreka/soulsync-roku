@@ -4689,7 +4689,7 @@ end sub
 ' 300 px sidebar zone until their own pass
 sub msPlaceScreen(node as object)
     if node = invalid then return
-    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true, PersonScreen: true, UnownedScreen: true, CollectionScreen: true, VideoPlaylistsScreen: true, ShareScreen: true, SearchScreen: true, PartyStartScreen: true, PartyRoomScreen: true, MusicScreen: true, MusicDetailScreen: true, DownloadsScreen: true, SettingsScreen: true }
+    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true, PersonScreen: true, UnownedScreen: true, CollectionScreen: true, VideoPlaylistsScreen: true, ShareScreen: true, SearchScreen: true, PartyStartScreen: true, PartyRoomScreen: true, MusicScreen: true, MusicDetailScreen: true, DownloadsScreen: true, SettingsScreen: true, ListeningScreen: true }
     if full.DoesExist(node.subtype())
         node.translation = [0, 0]
     else

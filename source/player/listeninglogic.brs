@@ -99,6 +99,18 @@ function lnStrictDouble(v as dynamic) as dynamic
     return invalid
 end function
 
+' lnStrField, but a number is read as its json text (kotlinx isLenient)
+function lnLenientStrField(raw as object, key as string) as object
+    out = lnStrField(raw, key)
+    if out.ok then return out
+    v = raw[key]
+    t = rkType(v)
+    if t = "Integer" or t = "LongInteger" or t = "Float" or t = "Double"
+        return { ok: true, present: true, value: FormatJSON(v) }
+    end if
+    return out
+end function
+
 function lnStrField(raw as object, key as string) as object
     ' {ok, present, value} for a kotlinx String field:
     ' absent or null is not present; a present value must
@@ -691,8 +703,12 @@ function lnParseBook(raw as dynamic) as object
     narratorF = lnStrField(raw, "narrator")
     seriesF = lnStrField(raw, "series_title")
     coverF = lnStrField(raw, "cover_url")
-    seqF = lnStrField(raw, "series_sequence")
-    importedF = lnStrField(raw, "imported_at")
+    ' lenient, as Android's Json reads them: the server sends imported_at
+    ' as a number (a REAL column), which the strict read refused, and one
+    ' refused field fails the whole list: the Audiobooks page said
+    ' "Couldn't load your audiobooks" over a good answer (Dec 12 2026)
+    seqF = lnLenientStrField(raw, "series_sequence")
+    importedF = lnLenientStrField(raw, "imported_at")
     if not authorF.ok or not narratorF.ok or not seriesF.ok or not coverF.ok or not seqF.ok or not importedF.ok then return invalid
     asin = asinF.value
     title = titleF.value
