@@ -978,6 +978,13 @@ sub onPlayableResult(outcome as string, data as dynamic)
             if pend.DoesExist("autoplay") and pend.autoplay then ch.autoMs = psNowMs() + 10000&
             m.choice = ch
             m.pendingStart = invalid
+            ' the guide is a channel, not a pick: it answers
+            ' with the default pick at once (converting a 4K
+            ' file this screen can't show), no sheet
+            if item.isLiveGuide and ch.defaultPick <> ""
+                answerChoice(ch.defaultPick)
+                return
+            end if
             showLoading(false)
             showChoice()
             return
