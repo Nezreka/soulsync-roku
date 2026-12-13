@@ -46,6 +46,7 @@
     <field id="musicChannels" type="array" />
     <field id="collections" type="array" />
     <field id="saved" type="array" />
+    <field id="favorites" type="array" />
     <field id="lineup" type="array" />
     <field id="premieres" type="array" />
     <field id="commercials" type="assocarray" />

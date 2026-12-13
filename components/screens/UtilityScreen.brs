@@ -2204,6 +2204,7 @@ sub startGuideBuild()
     task.musicChannels = g.musicChannels
     task.collections = g.collections
     task.saved = g.saved
+    task.favorites = g.favorites
     task.lineup = g.lineup
     task.premieres = g.premieres
     task.commercials = g.commercials
@@ -2257,7 +2258,7 @@ sub applyGuideDelta(task as object)
     target = m.guideStaged
     if m.guideAppendDirect then target = m.guideChannels
     for each c in d.channels
-        target.Push(c)
+        utGuideInsertByNumber(target, c)
     end for
     m.guideWinStart = task.guideWinStart
     m.guideWinEnd = task.guideWinEnd

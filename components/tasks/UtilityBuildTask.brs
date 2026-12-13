@@ -126,7 +126,12 @@ sub runGuideBuild()
     m.top.guideTotal = live.Count() + n
     published = 0
     deltaSeq = 0
-    for i = 0 to n - 1
+    ' favourites schedule first, so the Favorites row is
+    ' whole in seconds: a saved channel numbers last and
+    ' was the last to schedule, minutes in. the screen
+    ' keeps the lineup in number order as they land.
+    order = utFavoritesFirst(prep.numbered, m.top.favorites)
+    for each i in order
         chans.Push(utFinishOne(prep, i, commercials, winStart, winEnd, offMin))
         if utGuideChunkDue(chans.Count(), published, n)
             chunk = []

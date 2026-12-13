@@ -5230,3 +5230,52 @@ function utParseCreatedChannel(data as dynamic, sentSpec as object) as object
     end if
     return { id: id, scope: scope, spec: spec }
 end function
+
+function utFavoritesFirst(numbered as object, favorites as dynamic) as object
+    ' the schedule order: the favourites' indices, then
+    ' every other channel's, each in number order.
+    fav = {}
+    if favorites <> invalid
+        for each f in favorites
+            if type(f) = "String" or type(f) = "roString" then fav[f] = true
+        end for
+    end if
+    first = []
+    rest = []
+    for i = 0 to numbered.Count() - 1
+        if fav.DoesExist(numbered[i].ch.id) then first.Push(i) else rest.Push(i)
+    end for
+    for each i in rest
+        first.Push(i)
+    end for
+    return first
+end function
+
+sub utGuideInsertByNumber(list as object, c as object)
+    ' a numbered channel goes before the first numbered
+    ' one with a higher number (favourites schedule out of
+    ' order); anything else (live) keeps its place.
+    if c = invalid or not c.DoesExist("number") or rkType(c.number) <> "Integer"
+        list.Push(c)
+        return
+    end if
+    j = list.Count()
+    while j > 0
+        prev = list[j - 1]
+        if prev = invalid or not prev.DoesExist("number") or rkType(prev.number) <> "Integer" then exit while
+        if prev.number <= c.number then exit while
+        j = j - 1
+    end while
+    if j = list.Count()
+        list.Push(c)
+        return
+    end if
+    tail = []
+    while list.Count() > j
+        tail.Push(list.Pop())
+    end while
+    list.Push(c)
+    for k = tail.Count() - 1 to 0 step -1
+        list.Push(tail[k])
+    end for
+end sub
