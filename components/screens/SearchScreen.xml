@@ -25,8 +25,10 @@
   </interface>
   <children>
     <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
-    <Group id="barGroup" />
-    <Group id="rowsClip" clippingRect="[0,138,1920,942]">
+    <!-- content starts past the sidebar rail and under the clock (android's
+         search sits at 92 dp x 66 dp; the bar ran under the clock pill) -->
+    <Group id="barGroup" translation="[136,100]" />
+    <Group id="rowsClip" translation="[136,100]" clippingRect="[-136,138,1920,842]">
       <Group id="rowsGroup" />
     </Group>
     <Group id="kbGroup" visible="false">

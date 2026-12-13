@@ -1246,6 +1246,7 @@ function dtBuildHeroSection(y as integer) as integer
         logo.height = logoH
         logo.loadDisplayMode = "scaleToFit"
         rkArt(logo, logoUrl)
+        rkLogoBottomStart(logo)
         g.appendChild(logo)
         y = y + logoH
     else
@@ -1347,6 +1348,7 @@ function dtDrawSeasonHero(g as object, y as integer) as integer
         logo.height = 104
         logo.loadDisplayMode = "scaleToFit"
         rkArt(logo, logoUrl)
+        rkLogoBottomStart(logo)
         g.appendChild(logo)
         y = y + 104
     else

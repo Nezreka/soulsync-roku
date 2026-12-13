@@ -959,8 +959,8 @@ sub buildBar()
     end while
     m.barNodes = []
     q = hmTrim(m.query)
-    barW = 1824
-    if q <> "" then barW = 1712
+    barW = 1688
+    if q <> "" then barW = 1576
     g = uiGroup(48, 20)
     fill = uiRound(0, 0, barW, 100, 50, m.theme.panel_solid)
     g.appendChild(fill)
@@ -983,7 +983,7 @@ sub buildBar()
     m.barGroup.appendChild(g)
     m.barNodes.Push({ group: g, fill: fill, wash: wash, ring: ring, label: lab, def: { id: "query" }, x: 48, w: barW })
     if q <> ""
-        cg = uiGroup(1780, 24)
+        cg = uiGroup(1644, 24)
         cfill = uiRound(0, 0, 92, 92, 46, m.theme.panel_solid)
         cg.appendChild(cfill)
         cwash = uiRound(0, 0, 92, 92, 46, thAlpha(m.theme.accent_light, "24"))
@@ -993,11 +993,11 @@ sub buildBar()
         cg.appendChild(cring)
         cg.appendChild(uiIcon("close", 26, 26, 40, "0xFFFFFFFF"))
         m.barGroup.appendChild(cg)
-        m.barNodes.Push({ group: cg, fill: cfill, wash: cwash, ring: cring, label: invalid, def: { id: "clear" }, x: 1780, w: 92 })
+        m.barNodes.Push({ group: cg, fill: cfill, wash: cwash, ring: cring, label: invalid, def: { id: "clear" }, x: 1644, w: 92 })
     end if
     busy = m.musicPending or m.missingPending or m.link.mode = "loading"
     if busy and q <> ""
-        m.barGroup.appendChild(uiRound(96, 122, 1728, 6, 3, thAlpha(m.theme.accent_light, "B3")))
+        m.barGroup.appendChild(uiRound(96, 122, 1592, 6, 3, thAlpha(m.theme.accent_light, "B3")))
     end if
     applySearchFocus()
 end sub
@@ -1133,14 +1133,14 @@ function ssRecentRow(y as integer, titleText as string) as object
     g = uiGroup(0, y)
     m.rowsGroup.appendChild(g)
     focusG = uiGroup(48, 0)
-    focusG.appendChild(uiRound(0, 0, 1824, 96, 20, thAlpha(m.theme.accent_light, "24")))
-    focusG.appendChild(uiRing(0, 0, 1824, 96, 20, 4, "0xFFFFFFE0"))
+    focusG.appendChild(uiRound(0, 0, 1688, 96, 20, thAlpha(m.theme.accent_light, "24")))
+    focusG.appendChild(uiRing(0, 0, 1688, 96, 20, 4, "0xFFFFFFE0"))
     focusG.visible = false
     g.appendChild(focusG)
     g.appendChild(uiIcon("history", 48, 30, 36, m.theme.text_secondary))
     g.appendChild(uiLabel(titleText, 112, 0, 1700, 96, 16, "regular", m.theme.text_primary, "left"))
     nd = { group: g, ring: focusG, x: 48, item: { title: titleText } }
-    return { id: "recent", kind: "cards", height: 96, group: g, inner: g, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1824 }
+    return { id: "recent", kind: "cards", height: 96, group: g, inner: g, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1688 }
 end function
 
 ' a browse tile (SearchStart's BrowseTile): a white
@@ -1435,17 +1435,17 @@ function ssTopRow(y as integer, top as object) as object
     m.rowsGroup.appendChild(g)
     card = uiGroup(48, 0)
     g.appendChild(card)
-    card.appendChild(uiRound(0, 0, 1824, cardH, 36, "0x141624FF"))
+    card.appendChild(uiRound(0, 0, 1688, cardH, 36, "0x141624FF"))
     art = ssTopArt(top)
     if art <> ""
-        backdrop = uiArt(art, 0, 0, 1824, cardH, 36, "")
-        backdrop.group.appendChild(uiGradient("grad_top_shade", 0, 0, 1824, cardH, "0x10121EFF"))
+        backdrop = uiArt(art, 0, 0, 1688, cardH, 36, "")
+        backdrop.group.appendChild(uiGradient("grad_top_shade", 0, 0, 1688, cardH, "0x10121EFF"))
         card.appendChild(backdrop.group)
     end if
-    card.appendChild(uiRing(0, 0, 1824, cardH, 36, 2, thAlpha(m.theme.accent, "52")))
+    card.appendChild(uiRing(0, 0, 1688, cardH, 36, 2, thAlpha(m.theme.accent, "52")))
     focusG = uiGroup(0, 0)
-    focusG.appendChild(uiRound(0, 0, 1824, cardH, 36, thAlpha(m.theme.accent_light, "24")))
-    focusG.appendChild(uiRing(0, 0, 1824, cardH, 36, 4, "0xFFFFFFE0"))
+    focusG.appendChild(uiRound(0, 0, 1688, cardH, 36, thAlpha(m.theme.accent_light, "24")))
+    focusG.appendChild(uiRing(0, 0, 1688, cardH, 36, 4, "0xFFFFFFE0"))
     focusG.visible = false
     card.appendChild(focusG)
     ' the artwork: a poster for movies and shows, the
@@ -1475,7 +1475,7 @@ function ssTopRow(y as integer, top as object) as object
         pillIcon = "play_arrow"
     end if
     pillW = uiTextWidth(pillText, 12.5, "bold") + 56 + 32 + 8
-    pillX = 1824 - 28 - pillW
+    pillX = 1688 - 28 - pillW
     textX = 28 + artW + 32
     ' the words, centred as one column: chip, title, sub
     colH = 34 + 10 + 50
@@ -1497,7 +1497,7 @@ function ssTopRow(y as integer, top as object) as object
     pill.appendChild(playLabel)
     card.appendChild(pill)
     nd = { group: g, ring: focusG, x: 48, item: top, playBg: playBg, playIcon: playIcon, playLabel: playLabel }
-    return { id: "top", kind: "cards", height: cardH, group: g, inner: g, nodes: [nd], items: [top], focusIdx: 0, top: y, cellW: 1824, edgeL: 48 }
+    return { id: "top", kind: "cards", height: cardH, group: g, inner: g, nodes: [nd], items: [top], focusIdx: 0, top: y, cellW: 1688, edgeL: 48 }
 end function
 
 ' a song (SearchSongRow): borderless — no card, no
@@ -1513,7 +1513,7 @@ end function
 function ssSongRow(y as integer, s as object, isLast as boolean) as object
     g = uiGroup(0, y)
     m.rowsGroup.appendChild(g)
-    wash = uiRound(48, 0, 1824, 128, 20, "0xFFFFFF1A")
+    wash = uiRound(48, 0, 1688, 128, 20, "0xFFFFFF1A")
     wash.visible = false
     g.appendChild(wash)
     art = ""
@@ -1545,7 +1545,7 @@ function ssSongRow(y as integer, s as object, isLast as boolean) as object
     g.appendChild(uiLabel(dur, 1572, 49, 284, 30, 12, "medium", m.theme.text_secondary, "right"))
     if not isLast then g.appendChild(uiRect(184, 130, 1672, 2, "0xFFFFFF0F"))
     nd = { group: g, ring: wash, x: 48, item: s }
-    return { id: "songs", kind: "cards", height: 132, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1824 }
+    return { id: "songs", kind: "cards", height: 132, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1688 }
 end function
 
 function ssTopArt(top as object) as string
@@ -1724,7 +1724,8 @@ sub applySearchFocus()
         return
     end if
     row = m.rows[m.focusRowIdx]
-    viewH = 1080 - m.rowsBaseY
+    ' the rows sit 100 px lower than they were drawn for (under the clock)
+    viewH = 1080 - 100 - m.rowsBaseY
     if row.top - m.rowsScrollY < 0 then m.rowsScrollY = row.top
     if row.top + row.height - m.rowsScrollY > viewH then m.rowsScrollY = row.top + row.height - viewH
     maxScroll = m.rowsTotalH - viewH

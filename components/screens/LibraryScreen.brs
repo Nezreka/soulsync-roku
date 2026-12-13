@@ -1001,6 +1001,7 @@ sub updateStage()
             logo.height = 120
             logo.loadDisplayMode = "scaleToFit"
             rkArt(logo, logoUrl)
+            rkLogoBottomStart(logo)
             m.stageInfo.appendChild(logo)
         else if b.kind = "title"
             m.stageInfo.appendChild(uiParagraph(card.title, 156, y, 957, 26, 34, 2, "extrabold", "0xFFFFFFFF"))

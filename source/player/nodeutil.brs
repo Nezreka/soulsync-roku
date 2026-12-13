@@ -68,3 +68,44 @@ function rkType(v as dynamic) as string
     if t = "roInvalid" then return "Invalid"
     return t
 end function
+
+' a title logo drawn as android draws it (ContentScale.Fit, aligned
+' bottom-start): a Poster's scaleToFit centers the art in its box, so a
+' wide box put a tall logo in the middle of the page (Movies, a show's
+' page). Once the bitmap is in, the box shrinks to the art's own shape,
+' keeping its left edge and its bottom.
+sub rkLogoBottomStart(p as object)
+    if rkType(p) <> "roSGNode" then return
+    ' a logo already in the texture cache can be ready before the observer
+    if p.loadStatus = "ready"
+        rkFitLogo(p)
+    else
+        p.observeField("loadStatus", "rkOnLogoBottomStart")
+    end if
+end sub
+
+sub rkOnLogoBottomStart(event as object)
+    p = event.getRoSGNode()
+    if p = invalid or p.loadStatus <> "ready" then return
+    p.unobserveField("loadStatus")
+    rkFitLogo(p)
+end sub
+
+sub rkFitLogo(p as object)
+    bw = p.bitmapWidth
+    bh = p.bitmapHeight
+    if bw <= 0 or bh <= 0 then return
+    boxW = p.width
+    boxH = p.height
+    if boxW <= 0 or boxH <= 0 then return
+    fitW = boxH * bw / bh
+    if fitW <= boxW
+        p.width = int(fitW + 0.5)
+    else
+        fitH = int(boxW * bh / bw + 0.5)
+        t = p.translation
+        p.translation = [t[0], t[1] + boxH - fitH]
+        p.height = fitH
+    end if
+end sub
+

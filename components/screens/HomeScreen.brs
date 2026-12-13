@@ -1497,6 +1497,7 @@ sub updateSpotlight()
             logo.loadingBitmapUri = ""
             rkArt(logo, logoUrl)
             logo.observeField("loadStatus", "onLogoLoaded")
+            rkLogoBottomStart(logo)
             m.stageInfo.appendChild(logo)
         else if bl.kind = "title"
             t = uiParagraph(card.title, x0, y, infoW, 26, 36, 2, "extrabold", "0xFFFFFFFF")
