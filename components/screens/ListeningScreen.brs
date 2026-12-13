@@ -182,6 +182,7 @@ sub resetListenState()
     m.subs = []
     m.subsLoaded = false
     m.subsFailed = false
+    m.ytFailed = false
     m.shows = []
     m.feedQueue = []
     m.feedOrder = []
@@ -378,6 +379,11 @@ sub onYtResult(tag as string, outcome as string, data as dynamic)
             ' bump marks every yt derivation stale
             m.pendingOvData = data
             m.derivedGen = m.derivedGen + 1
+            m.ytFailed = false
+        else if ytIsEmpty()
+            ' nothing held and the load failed: say so with a retry, not
+            ' "No channels yet" (what a busy server read as on Dec 12)
+            m.ytFailed = true
         end if
         ' a load Error is SWALLOWED on Android (the Error
         ' branch is Unit): the page shows whatever it holds,
@@ -1325,6 +1331,10 @@ end sub
 ' ------------------------------------------------------------ youtube rows
 
 sub buildYtRows()
+    if m.ytFailed = true and ytIsEmpty()
+        addRetryRows("Couldn't load YouTube")
+        return
+    end if
     if ytIsEmpty()
         ' EmptyPage("YouTube", "No channels yet", ...) as
         ' non-focusable rows under the header
@@ -2014,7 +2024,8 @@ sub onRowOK(row as object)
         ' on any startListening)
         if m.kind = "podcasts" then m.subsFailed = false
         if m.kind = "audiobooks" then m.booksFailed = false
-        if (m.kind = "podcasts" and m.subs.Count() = 0) or (m.kind = "audiobooks" and m.books.Count() = 0)
+        if m.kind = "youtube" then m.ytFailed = false
+        if (m.kind = "podcasts" and m.subs.Count() = 0) or (m.kind = "audiobooks" and m.books.Count() = 0) or m.kind = "youtube"
             m.loaded = false
             m.loading = true
             m.loadingGroup.visible = true

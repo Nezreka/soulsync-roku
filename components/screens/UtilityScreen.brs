@@ -887,7 +887,9 @@ sub startLoads()
 end sub
 
 sub onPollTimer()
-    if m.mode = "watching" and m.loaded and not m.revoked
+    ' hidden under another page the mode stays "watching": three calls
+    ' every 8 s for a page nobody was looking at
+    if m.mode = "watching" and m.loaded and not m.revoked and m.top.visible
         fireApi("ppresence", "get", "/api/player/presence", "")
         fireApi("pparties", "get", "/api/player/parties", "")
         fireApi("ptogether", "get", "/api/player/presence/together", "")
