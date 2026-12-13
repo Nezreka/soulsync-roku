@@ -3071,3 +3071,56 @@ function hmSortStringsAsc(items as object) as object
     end for
     return out
 end function
+
+' where Home saves the rows this profile last saw (HomeBuildTask writes
+' it, Home draws it at once on the next launch, the profile gate takes
+' its backdrop from it). cachefs: survives a relaunch while the device
+' has room; "" when the record has no profile
+function hmSnapPath(record as object, baseUrl as string) as string
+    if record = invalid then return ""
+    pid = ""
+    if record.DoesExist("profile_id") and record.profile_id <> invalid then pid = record.profile_id + ""
+    if pid = "" then return ""
+    safe = ""
+    for i = 1 to len(pid)
+        c = mid(pid, i, 1)
+        if (c >= "0" and c <= "9") or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or c = "-" or c = "_" then safe = safe + c
+    end for
+    b = baseUrl
+    while right(b, 1) = "/"
+        b = left(b, len(b) - 1)
+    end while
+    ba = CreateObject("roByteArray")
+    ba.FromAsciiString(b)
+    dig = CreateObject("roEVPDigest")
+    dig.Setup("md5")
+    return "cachefs:/home_v1_" + safe + "_" + left(dig.Process(ba), 10) + ".json"
+end function
+
+' the profile gate's backdrop from the saved Home rows: the first card
+' with a family rating and a backdrop (what pfPickerBackdropUrl picks
+' from the catalog, without fetching and decoding the whole catalog on
+' the render thread at launch: 3 MB and seconds on a big library)
+function hmSnapFamilyBackdrop(path as string) as string
+    if path = "" then return ""
+    raw = ReadAsciiFile(path)
+    if raw = "" then return ""
+    shelves = ParseJSON(raw)
+    raw = ""
+    if shelves = invalid or rkType(shelves) <> "roArray" then return ""
+    family = { "G": true, "PG": true, "TV-G": true, "TV-Y": true, "TV-Y7": true, "TV-PG": true }
+    for each shelf in shelves
+        if rkType(shelf) = "roAssociativeArray" and shelf.DoesExist("cards") and rkType(shelf.cards) = "roArray"
+            for each card in shelf.cards
+                if rkType(card) = "roAssociativeArray"
+                    r = ""
+                    if rkType(card.contentRating) = "String" then r = hmTrim(card.contentRating)
+                    u = ""
+                    if rkType(card.backdropUrl) = "String" then u = card.backdropUrl
+                    if u <> "" and family.DoesExist(r) and instr(1, u, "/backdrop/") > 0 then return u
+                end if
+            end for
+        end if
+    end for
+    return ""
+end function

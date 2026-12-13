@@ -55,6 +55,20 @@
 ' takes the seed as a parameter for exactly this reason).
 
 sub init()
+    ' the session's catalog store (CatalogStoreTask): the page asks it
+    ' for its lists instead of fetching + decoding the catalog itself
+    m.store = invalid
+    if m.global.hasField("catalogStore") then m.store = m.global.catalogStore
+    if m.store <> invalid then m.store.observeField("libraryOut", "onStoreLibrary")
+    m.storeSeq = 0
+    m.storeReqId = ""
+    m.storeBusy = false
+    m.waitCollections = false
+    m.collectionsTimer = CreateObject("roSGNode", "Timer")
+    m.collectionsTimer.duration = 2
+    m.collectionsTimer.repeat = false
+    m.collectionsTimer.observeField("fire", "endWaitCollections")
+    m.top.appendChild(m.collectionsTimer)
     m.canvasRect = m.top.findNode("canvasRect")
     m.bgGroup = m.top.findNode("bgGroup")
     m.contentGroup = m.top.findNode("contentGroup")
@@ -170,6 +184,9 @@ sub resetBrowseState()
     end if
     m.dataTask = invalid
     m.dataDirty = false
+    m.storeReqId = ""
+    m.storeBusy = false
+    m.waitCollections = false
     m.pendingCatalogData = invalid
     m.dataBuilt = false
     m.catalog = invalid
@@ -277,8 +294,16 @@ sub startLibrary()
     m.pageKey = m.top.kind + ":" + iplIntStr(m.top.libraryId)
     if m.anchors.DoesExist(m.pageKey) then m.pendingAnchor = m.anchors[m.pageKey]
     buildHeader()
-    fireApi("catalog", "get", "/api/player/video-catalog", "")
     fireApi("collections", "get", "/api/player/collections", "")
+    if m.store <> invalid
+        ' the store has the catalog (or fetches it). the build waits for
+        ' the collections call (a few hundred ms) so the page is derived
+        ' once, not once without its collection shelves and again with
+        m.waitCollections = true
+        m.collectionsTimer.control = "start"
+    else
+        fireApi("catalog", "get", "/api/player/video-catalog", "")
+    end if
     fireApi("pagelayout", "get", "/api/player/page-layout/" + pageLayoutPage() + pageLayoutDeviceQuery(), "")
 end sub
 
@@ -337,7 +362,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             m.collections = hmParseCollections(data)
         end if
         m.collectionsLanded = true
-        if m.loaded then rebuildData()
+        if m.waitCollections
+            endWaitCollections()
+        else if m.loaded
+            rebuildData()
+        end if
         return
     end if
     if tag = "pagelayout"
@@ -471,7 +500,7 @@ sub refreshShelves()
 end sub
 
 sub rebuildData()
-    if m.dataTask <> invalid
+    if m.dataTask <> invalid or m.storeBusy
         m.dataDirty = true
         return
     end if
@@ -479,6 +508,20 @@ sub rebuildData()
 end sub
 
 sub startDataBuild()
+    if m.store <> invalid
+        dt = CreateObject("roDateTime")
+        m.storeSeq = m.storeSeq + 1
+        m.storeReqId = "lib:" + m.top.kind + ":" + m.storeSeq.toStr()
+        m.storeBusy = true
+        m.dataDirty = false
+        ' five minutes, Android's catalog age (fetchVideoCatalog)
+        m.store.request = {
+            id: m.storeReqId, op: "library", maxAge: 300,
+            base: m.baseUrl, kind: m.top.kind, libraryId: m.top.libraryId,
+            collections: m.collections, year: dt.GetYear()
+        }
+        return
+    end if
     task = CreateObject("roSGNode", "LibraryBuildTask")
     if task = invalid
         ' No task, no page: fall back to the old inline
@@ -502,6 +545,29 @@ sub startDataBuild()
     task.control = "RUN"
 end sub
 
+sub endWaitCollections()
+    if not m.waitCollections then return
+    m.waitCollections = false
+    m.collectionsTimer.control = "stop"
+    if not m.revoked then onCatalogLanded()
+end sub
+
+sub onStoreLibrary(event as object)
+    out = event.getData()
+    if out = invalid or rkType(out) <> "roAssociativeArray" then return
+    if m.storeReqId = "" or out.id <> m.storeReqId then return
+    m.storeBusy = false
+    if out.outcome = "unauthorized"
+        if not m.revoked
+            m.revoked = true
+            m.top.deviceRevoked = true
+        end if
+        return
+    end if
+    if m.revoked then return
+    applyDataBuild(out)
+end sub
+
 sub onDataDone(event as object)
     task = invalid
     if event <> invalid then task = event.getRoSGNode()
@@ -519,6 +585,14 @@ sub onDataDone(event as object)
     ' guards the same way): draw nothing, fire nothing.
     if m.revoked then return
     if task.catalogOut <> invalid then m.catalog = task.catalogOut
+    applyDataBuild({
+        pageItems: task.pageItems, rowItems: task.rowItems, sortables: task.sortables,
+        decades: task.decades, knowsWatch: task.knowsWatch, shelves: task.shelves,
+        genreCounts: task.genreCounts, namedGroups: task.namedGroups, pageCount: task.pageCount
+    })
+end sub
+
+sub applyDataBuild(task as object)
     m.pageItems = task.pageItems
     m.rowItems = task.rowItems
     m.sortables = task.sortables
@@ -1097,13 +1171,40 @@ end function
 ' focus and its artwork is a MaskGroup (the device
 ' lesson: a scaled group holding a mask paints its
 ' bounding box black on the direct render path).
+' posters for the shelves in view (the focused one, one above, two
+' below) from just left of each row's scroll to a screen past it
+sub libLoadArtWindow()
+    if m.sections.Count() = 0 then return
+    for si = m.focusSection - 1 to m.focusSection + 2
+        if si >= 0 and si < m.sections.Count()
+            sec = m.sections[si]
+            first = int(-sec.rowTx / 292)
+            for ti = first - 1 to first + 8
+                if ti >= 0 and ti < sec.tiles.Count()
+                    tile = sec.tiles[ti]
+                    if not tile.artSet and tile.art <> invalid
+                        tile.artSet = true
+                        rkArt(tile.art, tile.card.posterUrl)
+                    end if
+                end if
+            end for
+        end if
+    end for
+end sub
+
 function buildBrowseTile(card as object) as object
     group = uiGroup(0, 0)
     group.scaleRotateCenter = [132, 196]
     group.opacity = 0.99
     group.appendChild(uiRound(0, 0, 264, 392, 22, m.theme.panel2))
+    artNode = invalid
     if card.posterUrl <> ""
-        art = uiArt(card.posterUrl, 0, 0, 264, 392, 22, "")
+        ' the poster loads when the tile comes near the screen
+        ' (libLoadArtWindow): built with its url, every tile of every
+        ' shelf asked for its poster at once and the ones on screen
+        ' waited behind hundreds off it
+        art = uiArt("", 0, 0, 264, 392, 22, "")
+        artNode = art.poster
         group.appendChild(art.group)
     else
         group.appendChild(uiLabel(ucase(left(card.title, 1)), 0, 0, 264, 392, 40, "extrabold", m.theme.text_secondary, "center"))
@@ -1132,7 +1233,7 @@ function buildBrowseTile(card as object) as object
     ring = uiRing(0, 0, 264, 392, 22, 5, "0xFFFFFFFF")
     ring.visible = false
     group.appendChild(ring)
-    return { group: group, ring: ring, card: card }
+    return { group: group, ring: ring, card: card, art: artNode, artSet: false }
 end function
 
 ' ------------------------------------------------------------ library (the grid)
@@ -1298,7 +1399,7 @@ sub buildCollections()
             for each it in row.items
                 if taken >= 4 then exit for
                 u = ""
-                if kind = "movie" then u = hmMoviePosterW(m.baseUrl, it.id, 500) else u = hmShowPosterW(m.baseUrl, it.id, 500)
+                if kind = "movie" then u = hmMoviePosterW(m.baseUrl, it.id, 185) else u = hmShowPosterW(m.baseUrl, it.id, 185)
                 if u <> ""
                     posters.Push(u)
                     taken = taken + 1
@@ -1376,17 +1477,25 @@ sub applyFocus()
     buildHeader()
     if m.mode = "DISCOVER"
         if m.shelvesGroup = invalid then return
-        for si = 0 to m.sections.Count() - 1
-            sec = m.sections[si]
-            for ti = 0 to sec.tiles.Count() - 1
-                tile = sec.tiles[ti]
-                focused = (m.focusZone = "content" and si = m.focusSection and ti = sec.focusIdx)
-                tile.ring.visible = focused
-                ' the browse tile's focus scale animates
-                ' (TvCinemaVideoBrowse.kt:1386, tween 180)
-                if focused then anScaleTo(tile.group, 1.06, 180.0) else anScaleTo(tile.group, 1.0, 180.0)
-            end for
-        end for
+        ' only the tile losing focus and the one gaining it change (the
+        ' old loop re-tweened every tile on the page on each key)
+        newTile = invalid
+        if m.focusZone = "content" and m.focusSection >= 0 and m.focusSection < m.sections.Count()
+            fsec = m.sections[m.focusSection]
+            if fsec.focusIdx >= 0 and fsec.focusIdx < fsec.tiles.Count() then newTile = fsec.tiles[fsec.focusIdx]
+        end if
+        old = m.libFocusedTile
+        if old <> invalid and (newTile = invalid or not rkSameNode(old.group, newTile.group))
+            old.ring.visible = false
+            ' the browse tile's focus scale animates
+            ' (TvCinemaVideoBrowse.kt:1386, tween 180)
+            anScaleTo(old.group, 1.0, 180.0)
+        end if
+        if newTile <> invalid
+            newTile.ring.visible = true
+            anScaleTo(newTile.group, 1.06, 180.0)
+        end if
+        m.libFocusedTile = newTile
         if m.sections.Count() > 0
             sec = m.sections[m.focusSection]
             ' bring into view: the focused shelf's header
@@ -1418,6 +1527,7 @@ sub applyFocus()
             end if
         end if
         m.shelvesGroup.translation = [0, 437 - m.scrollY]
+        libLoadArtWindow()
     else if m.mode = "LIBRARY"
         stylePills()
         buildGridWindow()

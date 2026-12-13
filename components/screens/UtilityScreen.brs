@@ -843,6 +843,13 @@ sub startLoads()
         m.guideNeedsSecondBuild = false
         m.guideCycleBuilt = false
         m.guideCacheBase = m.baseUrl
+        ' the guide's catalog + schedule peak near the channel memory
+        ' limit: the shared browse catalog lets go first (the next page
+        ' that needs it fetches it again), the memory shape the guide
+        ' had when Home released its own catalog on hide
+        if m.global.hasField("catalogStore") and m.global.catalogStore <> invalid
+            m.global.catalogStore.request = { id: "guide", op: "release" }
+        end if
         fireApi("gcat", "get", "/api/player/video-catalog?guide=1", "")
         fireApi("gprem", "get", "/api/player/guide/premieres", "")
         fireApi("gsaved", "get", "/api/player/guide/channels", "")

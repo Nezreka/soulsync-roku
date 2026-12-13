@@ -101,6 +101,13 @@ sub init()
     m.top.appendChild(m.refreshTimer)
     m.homeReleased = false
     m.top.observeField("visible", "onHomeVisible")
+    ' the session's catalog store (CatalogStoreTask): when it exists
+    ' Home never fetches or decodes the catalog itself
+    m.store = invalid
+    if m.global.hasField("catalogStore") then m.store = m.global.catalogStore
+    if m.store <> invalid then m.store.observeField("homeOut", "onStoreHome")
+    m.storeSeq = 0
+    m.storeReqId = ""
 
     ' secondary calls land one by one: rebuild once for the batch, not
     ' once per call (each rebuild is hundreds of nodes)
@@ -109,6 +116,14 @@ sub init()
     m.rebuildTimer.repeat = false
     m.rebuildTimer.observeField("fire", "onRebuildTimer")
     m.top.appendChild(m.rebuildTimer)
+
+    ' the longest Home waits on the secondary batch before its one
+    ' redraw over the saved rows
+    m.waitTimer = CreateObject("roSGNode", "Timer")
+    m.waitTimer.duration = 5
+    m.waitTimer.repeat = false
+    m.waitTimer.observeField("fire", "endWaitSecondary")
+    m.top.appendChild(m.waitTimer)
 
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
@@ -200,6 +215,17 @@ sub resetState()
     m.results = {}
     m.refreshPending = 0
     m.shelves = []
+    ' the shelves json on screen (the build skips an identical redraw)
+    ' and the saved copy a launch draws from before the network answers
+    m.drawnSig = ""
+    m.summarySig = ""
+    m.storeReqId = ""
+    m.snapPath = ""
+    m.snapDrawn = false
+    m.waitSecondary = false
+    m.secondaryPending = 0
+    m.logoQueue = []
+    m.logoInFlight = false
     m.sections = []
     m.focusSection = -1
     m.scrollY = 0
@@ -265,6 +291,7 @@ sub beginLoad()
     m.pageGroup.visible = false
     m.results = {}
     m.revoked = false
+    drawSnapshot(record)
 
     ' The primary trio gates the screen. A catalog under 120 s
     ' old for this base URL is reused (HomeWarmCache.isCatalogFresh
@@ -273,7 +300,9 @@ sub beginLoad()
     ' ONLY; this screen always rides the layout along (it is one
     ' cheap call and the editor's scope state stays current).
     tags = ["continue", "layout"]
-    if catalogCacheFresh()
+    if m.store <> invalid
+        ' the store fetches it (or has it) when the build asks
+    else if catalogCacheFresh()
         m.results["catalog"] = { outcome: "success", data: invalid, cached: true }
     else
         tags.Push("catalog")
@@ -284,6 +313,28 @@ sub beginLoad()
     end for
     fireApi("settings", "get", "/api/player/settings", "")
     if m.pendingCount = 0 then finishLoad()
+end sub
+
+' The last Home this profile saw, saved by the build task
+' (cachefs: survives a relaunch while the device has room). Drawn
+' at once, so a launch shows rows in well under a second instead of
+' a skeleton for the 4-6 s the catalog fetch + decode + build take;
+' the real build replaces it in place (focus kept) when it lands,
+' or leaves it be when nothing changed.
+sub drawSnapshot(record as object)
+    m.snapDrawn = false
+    m.snapPath = hmSnapPath(record, m.baseUrl)
+    if m.snapPath = "" then return
+    if not CreateObject("roFileSystem").Exists(m.snapPath) then return
+    raw = ReadAsciiFile(m.snapPath)
+    if raw = "" then return
+    shelves = ParseJSON(raw)
+    if shelves = invalid or rkType(shelves) <> "roArray" or shelves.Count() = 0 then return
+    m.shelves = shelves
+    m.drawnSig = raw
+    drawContent(false)
+    m.snapDrawn = true
+    homeMark("snapshot drawn")
 end sub
 
 function catalogCacheFresh() as boolean
@@ -349,6 +400,7 @@ end sub
 
 sub fireSecondary()
     m.secondaryAt = CreateObject("roDateTime").AsSeconds()
+    m.secondaryPending = 6
     for each tag in ["watchlist", "albumsRecent", "collections", "podcasts", "audiobooks", "discover"]
         fireLoadCall(tag)
     end for
@@ -398,7 +450,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         end if
         return
     end if
-    if tag = "logos"
+    if tag = "logos" or tag = "logo1"
+        if tag = "logos"
+            m.logoInFlight = false
+            fireNextLogos()
+        end if
         if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray" and data.DoesExist("logos") and rkType(data.logos) = "roAssociativeArray"
             for each k in data.logos
                 v = hmResolveArtwork(m.baseUrl, hmPrimStr(data.logos[k]))
@@ -490,10 +546,17 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             if tag = "podcasts" then m.podcasts = hmParsePodcasts(data)
             if tag = "audiobooks" then m.books = hmParseBooks(data)
             if tag = "discover" then m.discover = hmParseDiscoverPlaylists(data)
-            if m.loaded then scheduleRebuild()
         else if tag = "albumsRecent"
             ' fetchRecentAlbums falls back to the album page
             fireLoadCall("albums")
+            ' (its answer counts for this one)
+            return
+        end if
+        m.secondaryPending = m.secondaryPending - 1
+        if m.waitSecondary
+            if m.secondaryPending <= 0 then endWaitSecondary()
+        else if outcome = "success" and m.loaded
+            scheduleRebuild()
         end if
         return
     end if
@@ -632,8 +695,18 @@ sub finishLoad()
     m.loaded = true
     ' The loading state stays up until the first build
     ' lands and drawContent flips the page visible.
-    buildContent(false)
-    if secondaryStale() then fireSecondary()
+    ' With the saved rows on screen, a build of the trio alone would
+    ' swap in a shorter Home and then grow it back as the secondary
+    ' calls land (rows vanishing and returning): wait for the batch,
+    ' a few seconds at most, and redraw once.
+    stale = secondaryStale()
+    if stale then fireSecondary()
+    if m.snapDrawn and stale
+        m.waitSecondary = true
+        m.waitTimer.control = "start"
+    else
+        buildContent(false)
+    end if
     m.refreshTimer.control = "start"
 end sub
 
@@ -643,6 +716,17 @@ end sub
 ' limit (Dec 11 2026). Its drawn rows stay; coming back shows
 ' them at once and a refresh rebuilds them behind.
 sub onHomeVisible()
+    if m.store <> invalid
+        ' the store keeps the catalog; back on screen, Home checks
+        ' Continue Watching + layout (what changes after watching
+        ' something) and rebuilds over the store's copy, redrawing
+        ' only if a row changed
+        if m.top.visible and m.loaded and not m.revoked
+            m.refreshPending = 0
+            onRefreshTimer()
+        end if
+        return
+    end if
     if m.top.visible
         ' stays released until a build brings the catalog back
         ' (startBuild clears it), so nothing draws an empty Home
@@ -669,9 +753,13 @@ sub onRefreshTimer()
     ' memory limit, Dec 11 2026); the next tick on screen catches up
     if not m.top.visible then return
     if m.refreshPending > 0 then return
-    m.refreshPending = 3
+    if m.store <> invalid
+        m.refreshPending = 2
+    else
+        m.refreshPending = 3
+        fireLoadCall("catalog")
+    end if
     fireLoadCall("continue")
-    fireLoadCall("catalog")
     fireLoadCall("layout")
     if secondaryStale() then fireSecondary()
 end sub
@@ -768,6 +856,13 @@ end sub
 ' card key where possible) is restored — data refreshes land
 ' without yanking the user back to the top.
 
+sub endWaitSecondary()
+    if not m.waitSecondary then return
+    m.waitSecondary = false
+    m.waitTimer.control = "stop"
+    if m.loaded and not m.revoked then buildContent(true)
+end sub
+
 sub scheduleRebuild()
     m.rebuildTimer.control = "stop"
     m.rebuildTimer.control = "start"
@@ -796,6 +891,10 @@ sub buildContent(preserveFocus as boolean)
 end sub
 
 sub startBuild(preserveFocus as boolean)
+    if m.store <> invalid
+        storeBuild(preserveFocus)
+        return
+    end if
     ' one long-lived build task per load: it keeps the decoded
     ' catalog between builds (see HomeBuildTask.xml)
     task = m.buildTask
@@ -849,6 +948,8 @@ sub startBuild(preserveFocus as boolean)
     task.discover = m.discover
     task.month0 = dt.GetMonth() - 1
     task.dayOfMonth = dt.GetDayOfMonth()
+    task.lastSig = m.drawnSig
+    task.snapPath = m.snapPath
     m.buildHadData = (m.pendingCatalogData <> invalid)
     if m.buildHadData then m.homeReleased = false
     m.pendingCatalogData = invalid
@@ -862,6 +963,61 @@ sub startBuild(preserveFocus as boolean)
     else
         task.request = true
     end if
+end sub
+
+' the build on the catalog store's thread: the same inputs as
+' HomeBuildTask; the store fetches the catalog when its copy is
+' older than two minutes (Home's own cache age) and keeps it
+sub storeBuild(preserveFocus as boolean)
+    dt = CreateObject("roDateTime")
+    m.storeSeq = m.storeSeq + 1
+    m.storeReqId = "home:" + m.storeSeq.toStr()
+    m.buildPreserve = preserveFocus
+    m.buildDirty = false
+    m.buildBusy = true
+    homeMark("store build asked")
+    m.store.request = {
+        id: m.storeReqId, op: "home", maxAge: 120,
+        base: m.baseUrl, layout: m.layout, continueItems: m.continueItems,
+        watchlist: m.watchlist, albums: m.albums, podcasts: m.podcasts,
+        books: m.books, collections: m.collections, discover: m.discover,
+        month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth(),
+        lastSig: m.drawnSig, snapPath: m.snapPath
+    }
+end sub
+
+sub onStoreHome(event as object)
+    out = event.getData()
+    if out = invalid or rkType(out) <> "roAssociativeArray" then return
+    if out.id <> m.storeReqId then return
+    m.buildBusy = false
+    homeMark("store build done")
+    if out.outcome = "unauthorized"
+        if not m.revoked
+            m.revoked = true
+            m.top.deviceRevoked = true
+        end if
+        return
+    end if
+    if m.revoked then return
+    if out.summary <> invalid and out.summarySig <> m.summarySig
+        m.summarySig = out.summarySig
+        m.catalogSummary = out.summary
+        publishLibraries()
+    end if
+    firstDraw = not m.firstDrawDone
+    m.firstDrawDone = true
+    if out.unchanged and m.drawnSig <> ""
+        homeMark("unchanged, kept")
+    else
+        m.shelves = out.shelves
+        m.drawnSig = out.shelvesSig
+        drawContent(m.buildPreserve or m.snapDrawn)
+        homeMark("drawn")
+    end if
+    m.snapDrawn = false
+    if firstDraw then afterFirstDraw()
+    if m.buildDirty then buildContent(m.buildPreserve)
 end sub
 
 sub onBuildDone(event as object)
@@ -890,11 +1046,18 @@ sub onBuildDone(event as object)
         end if
         publishLibraries()
     end if
-    m.shelves = task.shelves
     firstDraw = not m.firstDrawDone
     m.firstDrawDone = true
-    drawContent(m.buildPreserve)
-    homeMark("drawn")
+    if task.unchanged and m.drawnSig <> ""
+        homeMark("unchanged, kept")
+    else
+        m.shelves = task.shelves
+        m.drawnSig = task.shelvesSig
+        ' the saved rows were on screen: keep the place in them
+        drawContent(m.buildPreserve or m.snapDrawn)
+        homeMark("drawn")
+    end if
+    m.snapDrawn = false
     if firstDraw then afterFirstDraw()
     if m.buildDirty then buildContent(m.buildPreserve)
 end sub
@@ -1290,7 +1453,7 @@ sub updateSpotlight()
         if m.logos.DoesExist(logoKey) then logoUrl = m.logos[logoKey]
         if logoUrl = "" and not m.logoRequested.DoesExist(logoKey)
             m.logoRequested[logoKey] = true
-            fireApi("logos", "get", "/api/player/logos?items=" + logoKey, "")
+            fireApi("logo1", "get", "/api/player/logos?items=" + logoKey, "")
         end if
     end if
 
@@ -1411,9 +1574,19 @@ sub prefetchLogos()
             if items <> "" then items = items + ","
             items = items + k
         end for
-        if items <> "" then fireApi("logos", "get", "/api/player/logos?items=" + items, "")
+        if items <> "" then m.logoQueue.Push(items)
         start = start + 12
     end while
+    fireNextLogos()
+end sub
+
+' one logos batch in flight at a time: each is up to 12 cold tmdb
+' lookups (seconds), and six at once held the server's attention while
+' the posters on screen waited behind them
+sub fireNextLogos()
+    if m.logoInFlight or m.logoQueue.Count() = 0 then return
+    m.logoInFlight = true
+    fireApi("logos", "get", "/api/player/logos?items=" + m.logoQueue.Shift(), "")
 end sub
 
 ' ------------------------------------------------------------ focus
@@ -1472,7 +1645,7 @@ end sub
 function onKeyEvent(key as string, press as boolean) as boolean
     if m.editorOpen then return true
     if not press then return true
-    if not m.loaded
+    if not m.loaded and not m.snapDrawn
         ' the skeleton is up: swallow everything but back, which
         ' the shell owns (Home is the root; back exits)
         if key = "back" then return false

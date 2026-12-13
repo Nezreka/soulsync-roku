@@ -40,9 +40,17 @@
     <field id="discover" type="array" />
     <field id="month0" type="integer" value="0" />
     <field id="dayOfMonth" type="integer" value="1" />
+    <!-- the shelves json the screen has on screen now: a build that
+         comes out the same publishes unchanged=true and no shelves
+         (no deep copy, no redraw). snapPath: where a changed build
+         is saved for the next launch's instant first draw -->
+    <field id="lastSig" type="string" value="" />
+    <field id="snapPath" type="string" value="" />
     <!-- outputs -->
     <field id="summary" type="assocarray" />
     <field id="shelves" type="array" />
+    <field id="shelvesSig" type="string" value="" />
+    <field id="unchanged" type="boolean" value="false" />
     <field id="done" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/HomeBuildTask.brs" />

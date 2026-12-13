@@ -66,8 +66,22 @@ sub buildOnce()
     print "[home] task shelves "; clock.TotalMilliseconds(); "ms "; shelves.Count(); " rows"
     clock.Mark()
     if decoded then m.top.summary = m.summary
-    m.top.shelves = shelves
+    ' the same rows as on screen: say so and skip the copy + redraw
+    ' (every 60 s refresh and every return to Home rebuilt and redrew
+    ' hundreds of nodes for nothing, a hitch mid-browse)
+    sig = FormatJSON(shelves)
+    if sig <> "" and sig = m.top.lastSig
+        m.top.unchanged = true
+        print "[home] task unchanged "; clock.TotalMilliseconds(); "ms"
+    else
+        m.top.unchanged = false
+        m.top.shelvesSig = sig
+        m.top.shelves = shelves
+        path = m.top.snapPath
+        if path <> "" and sig <> "" then WriteAsciiFile(path, sig)
+        print "[home] task publish "; clock.TotalMilliseconds(); "ms "; len(sig); "b"
+    end if
+    sig = ""
     shelves = invalid
-    print "[home] task publish "; clock.TotalMilliseconds(); "ms"
     m.top.done = true
 end sub

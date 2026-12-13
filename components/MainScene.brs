@@ -65,6 +65,17 @@
 
 sub init()
     m.background = m.top.findNode("background")
+    m.guideWarmTimer = invalid
+    m.guideWarmPending = false
+    ' the session's one video catalog (CatalogStoreTask.xml): Home and
+    ' the library pages ask it instead of fetching + decoding their own
+    m.catalogStore = CreateObject("roSGNode", "CatalogStoreTask")
+    if m.catalogStore <> invalid
+        m.top.appendChild(m.catalogStore)
+        m.catalogStore.control = "RUN"
+        if not m.global.hasField("catalogStore") then m.global.addFields({ catalogStore: m.catalogStore })
+        m.global.catalogStore = m.catalogStore
+    end if
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
     m.sessionHost = m.top.findNode("sessionHost")
@@ -711,7 +722,44 @@ sub activateNode(node as object)
     m.activeNode = node
     ' the guide's warm trigger hangs off Home's hide —
     ' the one funnel every navigation away passes
-    if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then kickGuideWarm()
+    if prev <> invalid and node <> invalid and m.homeScreen <> invalid and prev.isSameNode(m.homeScreen) and not node.isSameNode(m.homeScreen) then scheduleGuideWarm()
+    ' any page change pushes a pending warm back: it waits for a quiet
+    ' moment instead of landing on the page just opened
+    if m.guideWarmPending then scheduleGuideWarm()
+end sub
+
+' the warm is seconds of fetching and scheduling (934 channels on
+' Boulder's server): fired on the first Home hide it ran alongside
+' whatever page was opening (a movie, Movies, a show) and made that
+' page the slow one. it now waits for 12 s with no page change, and
+' never runs under playback (Dec 12 2026)
+sub scheduleGuideWarm()
+    if m.guideWarmKicked then return
+    if m.guideWarmTimer = invalid
+        m.guideWarmTimer = CreateObject("roSGNode", "Timer")
+        m.guideWarmTimer.duration = 12
+        m.guideWarmTimer.repeat = false
+        m.guideWarmTimer.observeField("fire", "onGuideWarmTimer")
+        m.top.appendChild(m.guideWarmTimer)
+    end if
+    m.guideWarmPending = true
+    m.guideWarmTimer.control = "stop"
+    m.guideWarmTimer.control = "start"
+end sub
+
+sub onGuideWarmTimer()
+    if not m.guideWarmPending or m.guideWarmKicked then return
+    node = m.activeNode
+    if node <> invalid and node.subtype() = "PlayerScreen"
+        m.guideWarmTimer.control = "start"
+        return
+    end if
+    if m.playerParked
+        m.guideWarmTimer.control = "start"
+        return
+    end if
+    m.guideWarmPending = false
+    kickGuideWarm()
 end sub
 
 ' activateNode without the page transition: the incoming
@@ -1691,7 +1739,14 @@ sub beginGate(record as object)
     ' so the gate fires its own fetch under its own tag; the
     ' backdrop lands when it lands and the picker never
     ' waits on it.
-    fireProfileTask("pfBackdrop", "get", "/api/player/video-catalog", "")
+    ' the saved Home rows give it for free; only a device that has
+    ' never drawn Home fetches the catalog for it
+    snapArt = hmSnapFamilyBackdrop(hmSnapPath(record, base))
+    if snapArt <> ""
+        showGateBackdrop(snapArt)
+    else
+        fireProfileTask("pfBackdrop", "get", "/api/player/video-catalog", "")
+    end if
     ' No setFocus here: the loading state has nothing
     ' focusable, and a focus call inside init() (the
     ' paired-launch path runs beginGate from init) does
@@ -1725,6 +1780,11 @@ sub settleGateBackdrop(outcome as string, data as dynamic)
     if outcome <> "success" then return
     url = pfPickerBackdropUrl(data, m.baseUrl)
     if url = "" then return
+    showGateBackdrop(url)
+end sub
+
+sub showGateBackdrop(url as string)
+    if not m.gateOpen then return
     grp = CreateObject("roSGNode", "Group")
     art = uiArt(url, 0, 0, 1920, 1080, 0, "")
     art.poster.opacity = 0.55

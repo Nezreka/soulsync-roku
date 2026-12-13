@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  CatalogStoreTask: the one video catalog of the session, kept on
+  one long-lived thread (MainScene makes it, m.global.catalogStore).
+
+  Before it, every page fetched /api/player/video-catalog itself,
+  had the ApiTask parse it, copied the parsed body to the render
+  thread, copied it again into its own build task and decoded it
+  there: Home on every return, Movies / TV / 4K / CAM on every
+  open. 1 MB and ~3 s on the Kids profile, 3 MB and ~10 s on a big
+  one, each time (Dec 12 2026). Android keeps its catalog for five
+  minutes and skips the rebuild when the body is unchanged
+  (PlayerApiClient.fetchVideoCatalog); this is that.
+
+  The store fetches on its own thread (no field crossing for the
+  raw or decoded catalog at all), decodes once, and answers
+  derived results only: Home's shelves, a library page's lists.
+  It follows the vault's profile + base url: a profile switch
+  drops the catalog on the next request.
+
+  request: { id, op, maxAge (s), ... op inputs }
+    op "home":    Home's build inputs (HomeBuildTask's fields)
+    op "library": base, kind, libraryId, collections, year
+    op "release": drop the catalog (the guide needs the memory)
+  homeOut / libraryOut: { id, outcome, ... } per op
+-->
+<component name="CatalogStoreTask" extends="Task">
+  <interface>
+    <field id="request" type="assocarray" alwaysNotify="true" />
+    <field id="homeOut" type="assocarray" alwaysNotify="true" />
+    <field id="libraryOut" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/CatalogStoreTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/storelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>
