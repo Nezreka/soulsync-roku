@@ -262,14 +262,34 @@ end function
 ' is PlayerArtwork.movieBackdrop(id, width = 300): on TV
 ' largeScreen is set, so w() asks for 300 * 3 / 2 = 450.
 function pfPickerBackdropUrl(data as dynamic, baseUrl as string) as string
+    ' read straight off the catalog's positional rows, stopping at
+    ' the first fit: decoding the whole catalog here, on the render
+    ' thread, timed out the watchdog on the first launch after an
+    ' install (no home snapshot yet, Dec 13 2026)
     if data = invalid or rkType(data) <> "roAssociativeArray" then return ""
-    catalog = hmDecodeCatalog(data)
+    rows = data.movies
+    if rows = invalid or rkType(rows) <> "roArray" then return ""
+    fields = invalid
+    if data.fields <> invalid and rkType(data.fields) = "roAssociativeArray" then fields = data.fields.movie
+    iId = pfFieldIndex(fields, "id", 0)
+    iRating = pfFieldIndex(fields, "content_rating", 4)
+    iBackdrop = pfFieldIndex(fields, "has_backdrop", 9)
     family = { "G": true, "PG": true, "TV-G": true, "TV-Y": true, "TV-Y7": true, "TV-PG": true }
-    for each mv in catalog.movies
-        if mv.hasBackdrop
-            r = hmTrim(mv.contentRating)
-            if family.DoesExist(r) then return hmMovieBackdropW(baseUrl, mv.id, 450)
+    for each row in rows
+        if row <> invalid and rkType(row) = "roArray" and row.Count() > iBackdrop and row.Count() > iRating
+            if hmBoolOrDef(row[iBackdrop], false) or hmIntOrDef(row[iBackdrop], 0) = 1
+                r = hmTrim(hmPrimStr(row[iRating]))
+                if family.DoesExist(r) then return hmMovieBackdropW(baseUrl, hmIntOrDef(row[iId], 0), 450)
+            end if
         end if
     end for
     return ""
+end function
+
+function pfFieldIndex(fields as dynamic, name as string, fallback as integer) as integer
+    if fields = invalid or rkType(fields) <> "roArray" then return fallback
+    for i = 0 to fields.Count() - 1
+        if hmPrimStr(fields[i]) = name then return i
+    end for
+    return fallback
 end function
