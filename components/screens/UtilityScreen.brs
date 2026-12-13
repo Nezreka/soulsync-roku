@@ -2182,6 +2182,9 @@ sub startGuideBuild()
         task.observeField("guideDelta", "onGuideDelta")
         task.observeField("tuneResult", "onGuideTuneResult")
         task.mode = "guide"
+        ' the server schedules the guide when it can (the
+        ' task falls back to building here when it can't)
+        task.serverFirst = true
     end if
     ' this build's publish bookkeeping: deltas append to
     ' the showing lineup only when there is none (a first

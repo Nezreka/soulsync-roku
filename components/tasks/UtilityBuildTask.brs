@@ -61,6 +61,9 @@ sub runGuideTune()
 end sub
 
 sub runGuideBuild()
+    if m.top.serverFirst and not m.serverOff = true
+        if runServerGuideBuild() then return
+    end if
     gclk = CreateObject("roTimespan")
     data = m.top.catalogData
     if data <> invalid and data.Count() > 0
@@ -251,3 +254,152 @@ sub waitWhileVideoBusy()
         waited = waited + 500
     end while
 end sub
+
+' ------------------------------------------------------------ the server's schedule
+'
+' The guide scheduled on the server (core/player/guide, the
+' web guide's own schedule): this thread only maps rows,
+' where building and scheduling every channel took about two
+' minutes on a stick and starved playback. Published in
+' runGuideBuild's chunks and order (live tv and favourites
+' first), so the screen can't tell the difference. False when
+' the server can't (an older one, a timeout) before anything
+' was published: runGuideBuild carries on and builds here.
+function runServerGuideBuild() as boolean
+    gclk = CreateObject("roTimespan")
+    record = vaultLoad()
+    if record = invalid then return false
+    origin = record.last_working_base_url
+    while right(origin, 1) = "/"
+        origin = left(origin, len(origin) - 1)
+    end while
+    token = record.device_token
+    base = m.top.base
+    offMin = invalid
+    if m.top.clock <> invalid then offMin = m.top.clock.offsetMin
+    ns = CreateObject("roDateTime").AsSeconds() * 1&
+    dayStartMs = utGuideDayStartMs(ns * 1000&, offMin)
+    winStart = utGuideWindowStartSec(ns, m.top.offsetHours)
+    winEnd = utGuideWindowEndSec(winStart)
+    live = utBuildLiveChannels(m.top.liveChannels, m.top.livePrograms, winStart, winEnd, m.top.base)
+    favorites = m.top.favorites
+    if favorites = invalid then favorites = []
+    published = 0
+    deltaSeq = 0
+    sent = {}
+    pageSize = 60
+    offset = 0
+    total = -1
+    first = true
+    while true
+        ids = invalid
+        if first and favorites.Count() > 0 then ids = favorites
+        answer = guideServerGet(origin, token, utServerSchedulePath(winStart, winEnd, offset, pageSize, ids))
+        if answer = invalid
+            if published = 0
+                print "[guide] the server's schedule isn't there: building here"
+                m.serverOff = true
+                return false
+            end if
+            exit while
+        end if
+        baseSec = utServerBaseSec(answer)
+        if ids = invalid and total < 0
+            total = hmIntOrDef(answer.total, 0)
+            m.top.guideTotal = live.Count() + total
+        end if
+        chunk = []
+        if published = 0
+            for each c in live
+                chunk.Push(c)
+            end for
+        end if
+        rows = answer.channels
+        if rows = invalid then rows = []
+        for each c in rows
+            ch = utServerChannel(c, baseSec, base)
+            if ch.id <> "" and not sent.DoesExist(ch.id)
+                sent[ch.id] = true
+                chunk.Push(ch)
+            end if
+        end for
+        if ids = invalid then offset = offset + rows.Count()
+        first = false
+        if chunk.Count() > 0
+            stripMusicPools(chunk)
+            m.top.guideWinStart = winStart
+            m.top.guideWinEnd = winEnd
+            m.top.guideDayStartMs = dayStartMs
+            deltaSeq = deltaSeq + 1
+            m.top.guideDelta = { seq: deltaSeq, channels: chunk }
+            published = published + chunk.Count()
+            print "[guide] server "; published; " channels at "; gclk.TotalMilliseconds(); "ms"
+        end if
+        chunk = invalid
+        ' the favourites' page is followed by the numbered pages
+        if ids = invalid and (rows.Count() = 0 or (total >= 0 and offset >= total)) then exit while
+    end while
+    if total < 0 then m.top.guideTotal = published
+    ' the channel builder's pickers (genres, youtube channels) still
+    ' come from the catalog: decoded last, after the guide is up
+    data = m.top.catalogData
+    if data <> invalid and data.Count() > 0
+        m.catalog = invalid
+        m.catalog = hmDecodeCatalog(data)
+        data = invalid
+        m.top.catalogData = {}
+        m.top.catalogSummary = {
+            genreOptions: utMakeChannelGenres(m.catalog),
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+        }
+    end if
+    m.top.guideWinStart = winStart
+    m.top.guideWinEnd = winEnd
+    m.top.guideDayStartMs = dayStartMs
+    m.top.done = true
+    return true
+end function
+
+' A GET of the server's schedule with this device's token:
+' the answer's JSON, or invalid for anything but a success
+' (404 on a server from before it, a failure, no answer).
+' 202 means the day's schedule is still being made: asked
+' again shortly, for up to a minute.
+function guideServerGet(origin as string, token as string, path as string) as dynamic
+    tries = 0
+    while tries < 30
+        tries = tries + 1
+        port = CreateObject("roMessagePort")
+        xfer = CreateObject("roUrlTransfer")
+        xfer.SetMessagePort(port)
+        xfer.SetUrl(origin + path)
+        if lcase(left(origin, 8)) = "https://"
+            xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
+            xfer.EnablePeerVerification(true)
+            xfer.EnableHostVerification(false)
+        end if
+        if token <> "" then xfer.AddHeader("Authorization", "Bearer " + token)
+        if not xfer.AsyncGetToString() then return invalid
+        code = 0
+        body = ""
+        span = CreateObject("roTimespan")
+        while span.TotalMilliseconds() < 25000
+            msg = wait(200, port)
+            if msg <> invalid and rkType(msg) = "roUrlEvent"
+                code = msg.GetResponseCode()
+                body = msg.GetString()
+                exit while
+            end if
+        end while
+        if code = 202
+            sleep(2000)
+        else if code >= 200 and code < 300
+            parsed = ParseJSON(body)
+            if parsed <> invalid and rkType(parsed) = "roAssociativeArray" and parsed.channels <> invalid then return parsed
+            return invalid
+        else
+            return invalid
+        end if
+    end while
+    return invalid
+end function

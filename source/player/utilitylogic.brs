@@ -2536,6 +2536,14 @@ function utScheduleMusicBlocks(channel as object, windowStartSec as longinteger,
     ' track pool (no commercials, no premieres), merged
     ' into blocks of at least 1800s.
     raw = utScheduleVideoPrograms(channel.id, channel.pool, false, windowStartSec, windowEndSec, invalid, [], offsetMin)
+    return utMusicBlocksFrom(channel, raw)
+end function
+
+function utMusicBlocksFrom(channel as object, raw as object) as object
+    ' the grid's blocks of a music channel's run (raw:
+    ' its tracks in airing order, scheduled here or on
+    ' the server): at least 1800s each, titled by the
+    ' channel, subtitled by up to two artists.
     if raw.Count() = 0 then return []
     blocks = []
     current = []
@@ -5279,3 +5287,113 @@ sub utGuideInsertByNumber(list as object, c as object)
         list.Push(tail[k])
     end for
 end sub
+
+' ------------------------------------------------------------ the server's schedule
+'
+' GET /api/player/guide/schedule (core/player/guide): the
+' guide scheduled on the server, the web guide's own
+' schedule, so this device skips building and scheduling
+' every channel itself (about two minutes on a stick). A
+' row is [start, end, type, id, detail_id, title,
+' subtitle, art, premiere], start and end in seconds after
+' the answer's base_s (small: exact even as the 32-bit
+' floats ParseJSON can hand back).
+
+function utServerSchedulePath(winStartSec as longinteger, winEndSec as longinteger, offset as integer, limit as integer, ids as object) as string
+    q = "/api/player/guide/schedule?from=" + vxLongToStr(winStartSec * 1000&) + "&to=" + vxLongToStr(winEndSec * 1000&)
+    if ids <> invalid and ids.Count() > 0
+        safe = []
+        for each id in ids
+            t = hmPrimStr(id)
+            ok = t <> ""
+            for i = 1 to len(t)
+                c = mid(t, i, 1)
+                if not ((c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c = "-" or c = "_" or c = ".")
+                    ok = false
+                    exit for
+                end if
+            end for
+            if ok then safe.Push(t)
+        end for
+        if safe.Count() > 0 then return q + "&ids=" + hmJoinParts(safe, ",")
+    end if
+    return q + "&offset=" + iplIntStr(offset) + "&limit=" + iplIntStr(limit)
+end function
+
+function utServerBaseSec(answer as object) as longinteger
+    if answer = invalid then return 0&
+    t = hmPrimStr(answer.base_s)
+    if t = "" then return 0&
+    out = 0&
+    for i = 1 to len(t)
+        c = mid(t, i, 1)
+        if c < "0" or c > "9" then return 0&
+        out = out * 10& + (asc(c) - 48)
+    end for
+    return out
+end function
+
+function utServerProgram(row as object, baseSec as longinteger, base as string) as object
+    detail = -1
+    if row.Count() > 4 and row[4] <> invalid then detail = hmIntOrDef(row[4], -1)
+    art = ""
+    if row.Count() > 7 then art = hmResolveArtwork(base, hmPrimStr(row[7]))
+    return {
+        itemType: hmPrimStr(row[2]),
+        itemId: hmPrimStr(row[3]),
+        detailId: detail,
+        title: hmPrimStr(row[5]),
+        subtitle: hmPrimStr(row[6]),
+        artworkUrl: art,
+        startSec: baseSec + muLongOr(row[0], 0&),
+        endSec: baseSec + muLongOr(row[1], 0&),
+        premiere: row.Count() > 8 and hmIntOrDef(row[8], 0) = 1
+    }
+end function
+
+' one channel of the answer, in utFinishOne's shape, so the
+' grid, the tuner and favourites treat it like one built
+' here. A music channel's blocks are merged here and its
+' pool is the window's tracks in airing order (a tune
+' starts at the one on now and plays on in that order).
+function utServerChannel(c as object, baseSec as longinteger, base as string) as object
+    mosaic = []
+    if c.art <> invalid and rkType(c.art) = "roArray"
+        for each a in c.art
+            u = hmResolveArtwork(base, hmPrimStr(a))
+            if u <> "" then mosaic.Push(u)
+        end for
+    end if
+    raw = []
+    if c.programs <> invalid and rkType(c.programs) = "roArray"
+        for each row in c.programs
+            if row <> invalid and rkType(row) = "roArray" and row.Count() >= 7 then raw.Push(utServerProgram(row, baseSec, base))
+        end for
+    end if
+    kind = hmPrimStr(c.kind)
+    isMusic = hmBoolOrDef(c.music, false)
+    ch = {
+        id: hmPrimStr(c.id),
+        number: hmIntOrDef(c.number, 0),
+        name: hmPrimStr(c.name),
+        kind: kind,
+        kindLabel: utKindLabel(kind),
+        blurb: hmPrimStr(c.blurb),
+        isMusic: isMusic,
+        ordered: hmBoolOrDef(c.ordered, false),
+        mosaic: mosaic,
+        programs: raw,
+        musicPool: [],
+        liveTvChannelId: ""
+    }
+    if isMusic
+        pool = []
+        for each p in raw
+            pool.Push({ key: "track:" + p.itemId, itemType: "track", itemId: p.itemId, detailId: p.detailId, title: p.title, subtitle: p.subtitle, seconds: (p.endSec - p.startSec), posterUrl: p.artworkUrl, backdropUrl: p.artworkUrl })
+        end for
+        ch.musicPool = pool
+        ch.programs = utMusicBlocksFrom(ch, raw)
+    end if
+    return ch
+end function
+
