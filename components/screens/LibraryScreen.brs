@@ -1340,6 +1340,12 @@ sub buildGridWindow()
                 card = m.gridCards[idx]
                 cell = uiGroup(156 + c * 292, 158 + (r - first) * 470)
                 tile = buildBrowseTile(card)
+                ' the grid is windowed already: its posters load at once
+                ' (buildBrowseTile leaves the uri for the shelves' lazy window)
+                if tile.art <> invalid
+                    rkArt(tile.art, card.posterUrl)
+                    tile.artSet = true
+                end if
                 cell.appendChild(tile.group)
                 cell.appendChild(uiLabel(card.title, 0, 404, 264, 29, 12, "semibold", "0xFFFFFFEB", "left"))
                 m.gridGroup.appendChild(cell)
