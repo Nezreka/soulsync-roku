@@ -5505,7 +5505,13 @@ sub paintBuffering()
     headline = "Loading stream…"
     if transcoding then headline = "Starting transcode…"
     subText = ""
-    if elapsed >= 18000&
+    if transcoding and elapsed >= 8000&
+        ' a conversion that is slow to start is the server
+        ' converting, not a drive spinning up: saying so sent
+        ' people looking at their disks
+        headline = "Still preparing the converted stream…"
+        subText = "The server is converting this file (" + iplIntStr(secs) + "s)"
+    else if elapsed >= 18000&
         headline = "Still waking storage drive…"
         subText = "Sleeping drives can take up to 30 seconds to spin up (" + iplIntStr(secs) + "s)"
     else if elapsed >= 8000&
