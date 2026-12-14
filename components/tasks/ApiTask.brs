@@ -45,12 +45,22 @@ sub runTaskBody()
     if left(path, 1) <> "/" then path = "/" + path
     clock = CreateObject("roTimespan")
     result = apiHttp(op, base + path, m.top.body, token)
+    ' a busy server turns api calls away with 503 for a moment (its
+    ' request watchdog keeps the pages up when every thread is taken):
+    ' a read is safe to ask again, so wait it out a few times rather
+    ' than fail the screen ("Couldn't load the guide." on a busy night)
+    waits = apiBusyWaits(op)
+    tries = 0
+    while result <> invalid and result.code = 503 and tries < waits.Count()
+        print "[api] "; ucase(op); " "; apiShownPath(path); " -> 503 busy, again in "; waits[tries]; "ms"
+        sleep(waits[tries])
+        tries = tries + 1
+        result = apiHttp(op, base + path, m.top.body, token)
+    end while
     fetchMs = clock.TotalMilliseconds()
     ' one line per call on the debug console: the path without its query
     ' (queries can carry search text), the status. never the token
-    shown = path
-    q = instr(1, shown, "?")
-    if q > 0 then shown = left(shown, q - 1)
+    shown = apiShownPath(path)
     if result = invalid
         print "[api] "; ucase(op); " "; shown; " -> no answer"
     else
@@ -168,4 +178,20 @@ function apiHostOf(url as string) as string
         out = out + c
     end for
     return out
+end function
+
+' how long to wait before asking again after a busy 503: reads only (a
+' write may have landed before the answer was lost), about ten seconds in
+' all, past the watchdog's usual burst
+function apiBusyWaits(op as string) as object
+    if lcase(op) <> "get" then return []
+    return [1500, 3000, 5000]
+end function
+
+' the path for the debug console: without its query (queries can carry
+' search text)
+function apiShownPath(path as string) as string
+    q = instr(1, path, "?")
+    if q > 0 then return left(path, q - 1)
+    return path
 end function

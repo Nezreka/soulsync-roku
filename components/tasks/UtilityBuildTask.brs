@@ -367,6 +367,7 @@ end function
 ' again shortly, for up to a minute.
 function guideServerGet(origin as string, token as string, path as string) as dynamic
     tries = 0
+    busy = 0
     while tries < 30
         tries = tries + 1
         port = CreateObject("roMessagePort")
@@ -393,6 +394,14 @@ function guideServerGet(origin as string, token as string, path as string) as dy
         end while
         if code = 202
             sleep(2000)
+        else if code = 503 and busy < 3
+            ' the server's request watchdog turning calls away for a
+            ' moment (every thread busy): wait it out, don't give the
+            ' server's schedule up for the session over it. a guide the
+            ' server can't build answers 500
+            busy = busy + 1
+            print "[guide] the server is busy: asking again"
+            sleep(1500 * busy)
         else if code >= 200 and code < 300
             parsed = ParseJSON(body)
             if parsed <> invalid and rkType(parsed) = "roAssociativeArray" and parsed.channels <> invalid then return parsed
