@@ -99,7 +99,9 @@
 ' party sync or UI, the social layer (reactions / heat /
 ' Send), the video face's in-player Info and Report
 ' sheets until Dec 13 (now the deck's Info and Report
-' pills, Android's TvRightPills), the rate-at-end stars.
+' pills, Android's TvRightPills), the rate-at-end stars
+' until Dec 13 (now rateTick / paintRate, review writing
+' left to the phone and web).
 ' They are follow-ups, not silent drops. The audio
 ' face's Info and Report sheets port as the music More
 ' rows' sheets.
@@ -254,6 +256,13 @@ sub init()
     ' the design pass's per-item state (reset in launch):
     ' skip markers + their session rules, chapters,
     ' trickplay, the HLS quality session, versions
+    ' "how was it?" at the end: the strip's state, titles it
+    ' timed out on this player, the social prefs (read once),
+    ' and its own top-most group
+    m.rate = invalid
+    m.rateTimedOut = {}
+    m.rateSocial = invalid
+    m.rateGroup = invalid
     ' the live lineup CH - / CH + step through (read once)
     m.surfList = invalid
     m.surfPending = invalid
@@ -2786,6 +2795,30 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onPrevShowDetail(outcome, data)
         return
     end if
+    if tag = "ratesocial"
+        if outcome = "success" then m.rateSocial = pbRateSocial(data) else m.rateSocial = { enabled: false, ratePrompt: false }
+        rateDecide()
+        return
+    end if
+    if tag = "rating"
+        if m.rate <> invalid and seq = m.attempt
+            if outcome = "success" then m.rate.rating = pbParseTitleRating(data) else m.rate.rating = { present: false, stars: 0.0, canRate: false }
+            rateDecide()
+        end if
+        return
+    end if
+    if tag = "rateprompt"
+        if m.rate <> invalid and seq = m.attempt
+            m.rate.serverAsks = (outcome = "success" and pbRatePromptAsks(data))
+            m.rate.asked = true
+            rateDecide()
+        end if
+        return
+    end if
+    if tag = "ratesave"
+        if outcome <> "success" then showCenter("Couldn't save your rating")
+        return
+    end if
     if tag = "surflist"
         if outcome = "success" then m.surfList = pbLiveSurfList(data)
         paintTransport()
@@ -3291,6 +3324,7 @@ sub onTick()
     ' the subtitle delay's debounced save, when its
     ' 600 ms are up (DelaySaveDebouncer on the tick)
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
+    if item.isVideo then rateTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
@@ -10172,6 +10206,10 @@ function stillKey(key as string) as boolean
 end function
 
 function videoKey(key as string) as boolean
+    ' the end-of-title stars hold the remote while focused;
+    ' Up with the controls hidden takes them (EndRating's
+    ' RateAtEndFocus)
+    if rateKey(key) then return true
     ' a scrub preview owns the keys while it runs: more
     ' presses grow it, OK / Down commit it, Back cancels
     if m.preview <> invalid
@@ -10483,6 +10521,210 @@ function audioKey(key as string) as boolean
     end if
     return true
 end function
+
+' ------------------------------------------------------------ rate at the end
+'
+' RateAtEnd.kt on the TV: small stars at the bottom when
+' the credits start (by their marker) or when it ends,
+' never over the scene after the credits. Nothing takes
+' the focus: Up (controls hidden) reaches the stars, Left /
+' Right set half stars and save once they settle (0.9 s),
+' OK saves now, Down or Back hand the remote back. Unused
+' for 30 s it fades and isn't asked again on this player.
+' Writing a review stays on the phone and web (a remote
+' is no keyboard).
+
+sub rateTick(now as longinteger)
+    item = m.cur
+    if item = invalid then return
+    key = item.itemType + ":" + item.itemId
+    moment = pbRateMoment(item.itemType, item.isLiveGuide, m.markers, m.posMs, m.ended)
+    r = m.rate
+    if r <> invalid and r.key <> key
+        rateHide()
+        r = invalid
+    end if
+    if moment and r = invalid and not m.rateTimedOut.DoesExist(key)
+        m.rate = {
+            key: key, phase: "loading", rating: invalid, serverAsks: invalid, asked: false,
+            show: "none", asking: false, stars: 0.0, focused: false, shownAtMs: 0&, saveAtMs: 0&, paintedHud: false
+        }
+        if m.rateSocial = invalid then fireApi("ratesocial", "get", "/api/player/social", "", m.attempt)
+        fireApi("rating", "get", pbRatingPath(item.itemType, item.itemId), "", m.attempt)
+        return
+    end if
+    if r = invalid then return
+    if r.saveAtMs > 0& and now >= r.saveAtMs then rateSave()
+    if r.phase <> "shown" then return
+    if not moment
+        rateHide()
+        return
+    end if
+    ' its 30 seconds: running only while nobody's on the stars
+    if r.focused
+        r.shownAtMs = now
+    else if now - r.shownAtMs > 30000&
+        m.rateTimedOut[key] = true
+        rateHide()
+        r.phase = "done"
+        return
+    end if
+    ' the controls coming and going move it
+    if r.paintedHud <> m.hud then paintRate()
+end sub
+
+' both answers in (the social prefs, the title's rating):
+' ask the server when there's no rating yet, then show
+sub rateDecide()
+    r = m.rate
+    item = m.cur
+    if r = invalid or item = invalid or r.phase <> "loading" then return
+    if m.rateSocial = invalid or r.rating = invalid then return
+    inParty = (item.partyId <> "")
+    if not r.asked and pbRateAskServer(m.rateSocial, inParty, r.rating)
+        r.asked = true
+        fireApi("rateprompt", "post", "/api/player/ratings/prompt", pbRatePromptBody(item), m.attempt)
+        return
+    end if
+    r.show = pbRateShow(m.rateSocial, inParty, r.rating, r.serverAsks)
+    if r.show = "none"
+        r.phase = "done"
+        return
+    end if
+    ' started by asking: the stars stay the stars after a rating
+    r.asking = (r.show = "ask")
+    r.stars = r.rating.stars
+    r.phase = "shown"
+    r.shownAtMs = psNowMs()
+    paintRate()
+end sub
+
+function rateVisible() as boolean
+    r = m.rate
+    return r <> invalid and r.phase = "shown" and m.panel = "" and m.vm = invalid and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
+end function
+
+function rateKey(key as string) as boolean
+    r = m.rate
+    if r = invalid or r.phase <> "shown" then return false
+    if not r.focused
+        if key = "up" and not m.hud and m.preview = invalid and rateVisible()
+            r.focused = true
+            paintRate()
+            return true
+        end if
+        return false
+    end if
+    if key = "left" or key = "right"
+        v = pbStarKey(r.stars, key = "right")
+        if v >= 0
+            r.stars = v
+            ' a cleared row isn't saved (RatingsHub.rate: only a value saves)
+            if v > 0 then r.saveAtMs = psNowMs() + 900& else r.saveAtMs = 0&
+            paintRate()
+        end if
+        return true
+    end if
+    if key = "OK"
+        if r.stars > 0 then rateSave()
+        return true
+    end if
+    if key = "down" or key = "back"
+        r.focused = false
+        paintRate()
+        return true
+    end if
+    ' nothing above the stars: stay put
+    return key = "up"
+end function
+
+sub rateSave()
+    r = m.rate
+    item = m.cur
+    if r = invalid or item = invalid then return
+    r.saveAtMs = 0&
+    if r.stars <= 0 then return
+    fireApi("ratesave", "put", pbRatingPath(item.itemType, item.itemId), pbRatingBody(r.stars, item), m.attempt)
+end sub
+
+sub rateHide()
+    r = m.rate
+    if r <> invalid
+        if r.saveAtMs > 0& then rateSave()
+        r.focused = false
+    end if
+    if m.rateGroup <> invalid then m.rateGroup.visible = false
+    m.rate = invalid
+end sub
+
+' the strip: black 0.55 / 0.62 on a 16 dp radius, the
+' words, then five stars (22 dp), centred at the bottom,
+' above the controls while they're up; the focus is a
+' white ring
+sub paintRate()
+    if m.rateGroup = invalid
+        m.rateGroup = uiGroup(0, 0)
+        m.top.appendChild(m.rateGroup)
+    end if
+    g = m.rateGroup
+    while g.getChildCount() > 0
+        g.removeChild(g.getChild(0))
+    end while
+    r = m.rate
+    item = m.cur
+    if r = invalid or item = invalid or not rateVisible()
+        g.visible = false
+        return
+    end if
+    g.visible = true
+    r.paintedHud = m.hud
+    words = "How was " + item.title + "?"
+    ' plain words: the stars beside them show the rating (a ★ glyph
+    ' may not be in the TV's font)
+    if not r.asking and r.stars > 0
+        words = "You gave it " + pbStarText(r.stars)
+        if r.stars = 1 then words = words + " star" else words = words + " stars"
+    end if
+    tw = uiTextWidth(words, 15, "semibold")
+    if tw > 520 then tw = 520
+    starSize = 44
+    starsW = 5 * starSize + 4 * 8
+    w = 28 + tw + 20 + starsW + 28
+    h = 92
+    x = (1920 - w) \ 2
+    bottom = 112
+    if m.hud then bottom = 472
+    y = 1080 - bottom - h
+    bg = "0x0000008C"
+    if not m.hud then bg = "0x0000009E"
+    g.appendChild(uiRound(x, y, w, h, 32, bg))
+    if r.focused
+        g.appendChild(uiRing(x, y, w, h, 32, 4, "0xFFFFFFFF"))
+    else
+        g.appendChild(uiRing(x, y, w, h, 32, 2, "0xFFFFFF1F"))
+    end if
+    g.appendChild(uiLabel(words, x + 28, y, tw, h, 15, "semibold", "0xFFFFFFFF", "left"))
+    sx = x + 28 + tw + 20
+    sy = y + (h - starSize) \ 2
+    on = m.theme.accent_light
+    for i = 0 to 4
+        fill = r.stars - i
+        g.appendChild(uiIcon("star_border", sx, sy, starSize, "0xFFFFFF8C"))
+        if fill >= 1
+            g.appendChild(uiIcon("star", sx, sy, starSize, on))
+        else if fill >= 0.5
+            half = CreateObject("roSGNode", "Group")
+            half.translation = [sx, sy]
+            half.clippingRect = [0, 0, starSize \ 2, starSize]
+            half.appendChild(uiIcon("star", 0, 0, starSize, on))
+            g.appendChild(half)
+        end if
+        sx = sx + starSize + 8
+    end for
+    if r.focused
+        g.appendChild(uiLabel("Left / Right to rate · OK saves", x, y + h + 8, w, 32, 11, "regular", "0xFFFFFFB3", "center"))
+    end if
+end sub
 
 ' CH - / CH +: tune the live channel next to this one in
 ' the lineup (wrapping), then play it as the guide's

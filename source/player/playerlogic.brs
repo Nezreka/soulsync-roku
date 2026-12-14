@@ -3102,3 +3102,142 @@ function pbSurfPlayable(ch as object, playlistUrl as string, artwork as string) 
         channelId: "livetv:" + ch.id, channelName: ch.name, channelNumber: ch.number
     })
 end function
+
+' ------------------------------------------------------------ rate at the end
+
+' "how was it?" at the credits or the end (EndRating.kt,
+' the web player's rate-at-end.tsx): movies and episodes,
+' never live, at the credits by their marker (not over the
+' scene after them) or once it has played to the end
+function pbRateMoment(itemType as string, live as boolean, markers as object, posMs as longinteger, ended as boolean) as boolean
+    if itemType <> "movie" and itemType <> "episode" then return false
+    if live then return false
+    if ended then return true
+    credits = invalid
+    for each mk in markers
+        if mk.kind = "credits"
+            credits = mk
+            exit for
+        end if
+    end for
+    if credits = invalid then return false
+    if posMs < credits.startMs - 500& then return false
+    if credits.postStartMs >= 0& and posMs >= credits.postStartMs - 500& then return false
+    return true
+end function
+
+' the social switch and "ask me to rate what I finish"
+' (GET /api/player/social): both default on, as Settings
+' reads them
+function pbRateSocial(data as dynamic) as object
+    out = { enabled: false, ratePrompt: true }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    out.enabled = hmBoolOrDef(data.enabled, false)
+    p = data.prefs
+    if p <> invalid and rkType(p) = "roAssociativeArray" then out.ratePrompt = hmBoolOrDef(p.rate_prompt, true)
+    return out
+end function
+
+' your rating and what the server lets this profile do
+' (GET /api/player/ratings/<kind>/<id>): stars snap to
+' halves (StarMath.snap), 0 when none
+function pbParseTitleRating(data as dynamic) as object
+    out = { present: false, stars: 0.0, canRate: false }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    out.present = true
+    r = hmFloatOrInvalid(data.rating)
+    if r <> invalid and r > 0 then out.stars = pbStarSnap(r)
+    can = data.can
+    if can <> invalid and rkType(can) = "roAssociativeArray" then out.canRate = hmBoolOrDef(can.rate, false)
+    return out
+end function
+
+function pbStarSnap(v as float) as float
+    if v <= 0 then return 0.0
+    h = int(v * 2 + 0.5)
+    if h < 1 then h = 1
+    if h > 10 then h = 10
+    return h / 2.0
+end function
+
+' what the strip shows: "none", "ask" (How was it? and
+' empty stars) or "gave" (You gave it N). nothing for the
+' guest (social off), "don't ask me", a watch party, a
+' profile that can't rate, or when the server didn't ask
+function pbRateShow(social as object, inParty as boolean, rating as object, serverAsks as dynamic) as string
+    if not social.enabled or not social.ratePrompt or inParty then return "none"
+    if rating = invalid or not rating.present or not rating.canRate then return "none"
+    if rating.stars > 0 then return "gave"
+    if serverAsks = true then return "ask"
+    return "none"
+end function
+
+' the strip asks the server only when there's no rating yet
+function pbRateAskServer(social as object, inParty as boolean, rating as object) as boolean
+    if not social.enabled or not social.ratePrompt or inParty then return false
+    if rating = invalid or not rating.present or not rating.canRate then return false
+    return rating.stars <= 0
+end function
+
+' a remote press on the stars (StarMath.key): Right adds a
+' half (to 5), Left takes one off and clears below a half;
+' Left on empty stars isn't the stars' to take (-1)
+function pbStarKey(current as float, right as boolean) as float
+    if right
+        v = current + 0.5
+        if v > 5 then v = 5.0
+        return v
+    end if
+    if current <= 0 then return -1.0
+    if current <= 0.5 then return 0.0
+    return current - 0.5
+end function
+
+' 4.5 -> "4.5", 4 -> "4"
+function pbStarText(v as float) as string
+    if v <= 0 then return ""
+    if int(v) = v then return iplIntStr(int(v))
+    return iplIntStr(int(v)) + ".5"
+end function
+
+function pbRatingPath(itemType as string, itemId as string) as string
+    return "/api/player/ratings/" + itemType + "/" + itemId
+end function
+
+' the save (PUT the rating path) and the prompt (POST
+' /api/player/ratings/prompt, at_end) carry what the app
+' knows of the title, for lists and Home
+function pbRateMetaJson(item as object) as string
+    q = chr(34)
+    parts = []
+    if item.title <> "" then parts.Push(q + "title" + q + ":" + vxEscapeJsonString(item.title))
+    if item.subtitle <> "" then parts.Push(q + "subtitle" + q + ":" + vxEscapeJsonString(item.subtitle))
+    if item.artwork <> "" then parts.Push(q + "artwork" + q + ":" + vxEscapeJsonString(item.artwork))
+    if item.parentId <> "" then parts.Push(q + "parent_id" + q + ":" + vxEscapeJsonString(item.parentId))
+    return "{" + vxJoin(parts, ",") + "}"
+end function
+
+function pbRatingBody(stars as float, item as object) as string
+    q = chr(34)
+    return "{" + q + "rating" + q + ":" + pbStarJson(stars) + "," + q + "meta" + q + ":" + pbRateMetaJson(item) + "}"
+end function
+
+function pbRatePromptBody(item as object) as string
+    q = chr(34)
+    out = "{" + q + "item_type" + q + ":" + vxEscapeJsonString(item.itemType)
+    out = out + "," + q + "item_id" + q + ":" + vxEscapeJsonString(item.itemId)
+    out = out + "," + q + "meta" + q + ":" + pbRateMetaJson(item)
+    return out + "," + q + "at_end" + q + ":true}"
+end function
+
+function pbStarJson(v as float) as string
+    if int(v) = v then return iplIntStr(int(v))
+    return iplIntStr(int(v)) + ".5"
+end function
+
+' the prompt's answer: ask only with a title the server names
+function pbRatePromptAsks(data as dynamic) as boolean
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return false
+    if not hmBoolOrDef(data.ask, false) then return false
+    return hmPrimStr(data.item_type) <> "" and hmPrimStr(data.item_id) <> ""
+end function
