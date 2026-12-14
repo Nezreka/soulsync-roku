@@ -917,6 +917,8 @@ sub fireApi(tag as string, operation as string, path as string, body as string)
     task.path = path
     task.body = body
     task.epoch = stamp
+    ' a live tune waits on the server for the first playlist (#2698)
+    if tag = "gtune" then task.deadlineMs = 130000
     task.control = "RUN"
 end sub
 

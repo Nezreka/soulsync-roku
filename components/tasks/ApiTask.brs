@@ -44,7 +44,8 @@ sub runTaskBody()
     path = m.top.path
     if left(path, 1) <> "/" then path = "/" + path
     clock = CreateObject("roTimespan")
-    result = apiHttp(op, base + path, m.top.body, token)
+    deadline = apiDeadlineMs(m.top.deadlineMs)
+    result = apiHttp(op, base + path, m.top.body, token, deadline)
     ' a busy server turns api calls away with 503 for a moment (its
     ' request watchdog keeps the pages up when every thread is taken):
     ' a read is safe to ask again, so wait it out a few times rather
@@ -55,7 +56,7 @@ sub runTaskBody()
         print "[api] "; ucase(op); " "; apiShownPath(path); " -> 503 busy, again in "; waits[tries]; "ms"
         sleep(waits[tries])
         tries = tries + 1
-        result = apiHttp(op, base + path, m.top.body, token)
+        result = apiHttp(op, base + path, m.top.body, token, deadline)
     end while
     fetchMs = clock.TotalMilliseconds()
     ' one line per call on the debug console: the path without its query
@@ -117,7 +118,7 @@ end function
 ' on transport failure / timeout. A response code < 0 (DNS,
 ' connect, TLS failure inside roUrlTransfer) is a transport
 ' failure, not an HTTP result.
-function apiHttp(method as string, url as string, body as string, token as string) as object
+function apiHttp(method as string, url as string, body as string, token as string, deadlineMs = 10000 as integer) as object
     port = CreateObject("roMessagePort")
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
@@ -157,7 +158,7 @@ function apiHttp(method as string, url as string, body as string, token as strin
     if not started then return invalid
 
     span = CreateObject("roTimespan")
-    while span.TotalMilliseconds() < 10000
+    while span.TotalMilliseconds() < deadlineMs
         msg = wait(200, port)
         if msg <> invalid and rkType(msg) = "roUrlEvent"
             if msg.GetResponseCode() < 0 then return invalid
@@ -194,4 +195,16 @@ function apiShownPath(path as string) as string
     q = instr(1, path, "?")
     if q > 0 then return left(path, q - 1)
     return path
+end function
+
+' a call's own deadline: 10 s unless the caller set one. a live tune waits
+' on the server for the channel's first playlist (the admin's startup wait,
+' up to 120 s): 10 s gave up on a cold converted channel the server went on
+' to start (#2698)
+function apiDeadlineMs(asked as dynamic) as integer
+    if asked = invalid then return 10000
+    n = asked
+    if n < 1000 then return 10000
+    if n > 180000 then return 180000
+    return n
 end function

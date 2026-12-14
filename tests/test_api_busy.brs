@@ -24,5 +24,10 @@ sub main()
     tbEq(st, "nor a delete", apiBusyWaits("delete").Count(), 0)
     tbEq(st, "the console path drops the query", apiShownPath("/api/search?q=secret"), "/api/search")
     tbEq(st, "a path without one is kept", apiShownPath("/api/player/home"), "/api/player/home")
+    ' a call's own deadline (#2698): the live tune waits past 10 s
+    tbEq(st, "no deadline set is the usual 10 s", apiDeadlineMs(0), 10000)
+    tbEq(st, "an unset field is the usual 10 s", apiDeadlineMs(invalid), 10000)
+    tbEq(st, "a tune's long deadline", apiDeadlineMs(130000), 130000)
+    tbEq(st, "never past three minutes", apiDeadlineMs(999999), 180000)
     print "api busy: "; st.pass; " passed, "; st.fail; " failed"
 end sub

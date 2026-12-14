@@ -47,6 +47,8 @@
          device token on any route not marked @device_playback -->
     <field id="anonymous" type="boolean" value="false" />
     <field id="tag" type="string" value="" />
+    <!-- this call's deadline in ms; 0: the usual 10 s (a live tune waits longer, #2698) -->
+    <field id="deadlineMs" type="integer" value="0" />
     <!-- caller-owned correlation stamp: the shell sets its
          current epoch on every fetch and drops outcomes
          stamped with an older one (a profile switch /
