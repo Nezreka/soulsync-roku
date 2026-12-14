@@ -98,9 +98,11 @@
 ' chip, the audio face's Like — but not the in-player
 ' party sync or UI, the social layer (reactions / heat /
 ' Send), the video face's in-player Info and Report
-' sheets, the rate-at-end stars. They are follow-ups,
-' not silent drops. The audio face's Info and Report
-' sheets DO port, as the music More rows' sheets.
+' sheets until Dec 13 (now the deck's Info and Report
+' pills, Android's TvRightPills), the rate-at-end stars.
+' They are follow-ups, not silent drops. The audio
+' face's Info and Report sheets port as the music More
+' rows' sheets.
 ' The subtitle subsystems (Dec 12, 2026) ARE in: the
 ' tracks sheet carries the server's text subtitles with
 ' app-drawn WebVTT cues and the SubtitleDelayControl,
@@ -4672,6 +4674,10 @@ function currentButtons() as object
             out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio & Subs", side: "right" })
         end if
         if m.chapters.Count() > 0 then out.Push({ id: "chapters", kind: "pill", label: "Chapters", side: "right" })
+        ' Info and Report, as Android's TV pills (Info for the
+        ' kinds the info route knows, Report always)
+        if pbInfoServerType(item.itemType) <> "" then out.Push({ id: "info", kind: "pill", icon: "info_outlined", label: "Info", side: "right" })
+        out.Push({ id: "report", kind: "pill", icon: "flag", label: "Report", side: "right" })
         return out
     end if
     out = []
@@ -10498,6 +10504,11 @@ sub activateButton()
             openPanel("tracks")
         end if
         if id = "chapters" then openPanel("chapters")
+        if id = "info"
+            m.panelFromMore = false
+            openInfoPanel()
+        end if
+        if id = "report" then openReport()
     else
         if id = "playpause" then togglePlayPause()
         if id = "next" then audioNext()
