@@ -933,18 +933,7 @@ sub tpTestTrickplayScrub()
     tpEq("step: fifth", pbSeekStepMs(4, 3600000&), 30000&)
     tpEq("step: fifteenth floor", pbSeekStepMs(14, 3600000&), 60000&)
     tpEq("step: fifteenth long", pbSeekStepMs(20, 10800000&), 108000&)
-    ' waveform: deterministic, in range, seed-sensitive
-    bars = pbWaveform("track:42", 64)
-    tpEq("waveform: count", bars.Count(), 64)
-    inRange = true
-    for each b in bars
-        if b <= 0.0 or b > 1.0 then inRange = false
-    end for
-    tpCheck("waveform: range", inRange)
-    bars2 = pbWaveform("track:42", 64)
-    tpEq("waveform: deterministic", bars2[10], bars[10])
-    bars3 = pbWaveform("track:43", 64)
-    tpCheck("waveform: seed differs", bars3[10] <> bars[10] or bars3[11] <> bars[11])
+    tpTestWaveAndLyrics()
     tpEq("remaining text", pbRemainingText(125000&), "-2:05")
     tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
 end sub
@@ -1511,4 +1500,85 @@ sub tpTestMusicMore()
         if st4.peaks[i] > 0.37 then peaksOk = false
     end for
     tpCheck("viz peaks ride at or above their bands", peaksOk)
+end sub
+
+' the scrubber's bars from the song's real levels, and
+' the lyrics on the audio face (WaveformBars.kt and
+' LyricsLrc.kt's rules)
+sub tpTestWaveAndLyrics()
+    ph = pbWavePlaceholder(76)
+    tpEq("wave placeholder: count", ph.Count(), 76)
+    tpEq("wave placeholder: even and quiet", ph[40], 0.3)
+    ' a loud stretch in the middle of quiet: the middle bar is the loudest
+    levels = []
+    for i = 0 to 199
+        if i >= 90 and i < 110 then levels.Push(255) else levels.Push(40)
+    end for
+    bars = pbWaveFromLevels(levels, 76)
+    tpEq("wave: count", bars.Count(), 76)
+    tpEq("wave: the loud stretch is full height", bars[38], 1.0)
+    tpCheck("wave: a quiet stretch is low but visible", bars[2] >= 0.14 and bars[2] < 0.2)
+    ' a single loud level inside a bar's stretch still shows (peak, not average)
+    spike = []
+    for i = 0 to 199
+        spike.Push(10)
+    end for
+    spike[101] = 200
+    sb = pbWaveFromLevels(spike, 20)
+    tpEq("wave: a beat between quiet shows", sb[10], 1.0)
+    tpCheck("wave: silence draws nothing", pbWaveFromLevels([0, 0, 0], 10) = invalid)
+    tpCheck("wave: no levels draws nothing", pbWaveFromLevels([], 10) = invalid)
+    tpCheck("wave: not an array", pbWaveFromLevels(invalid, 10) = invalid)
+    ' the device's ParseJSON gives floats: still read
+    lv = pbParseWaveLevels(ParseJSON("{""analysis"":{""waveform"":[1,2.0,255]}}"))
+    tpEq("wave levels: read", lv.Count(), 3)
+    tpCheck("wave levels: not analysed", pbParseWaveLevels(ParseJSON("{""analysis"":null}")) = invalid)
+    tpCheck("wave levels: empty", pbParseWaveLevels(ParseJSON("{""analysis"":{""waveform"":[]}}")) = invalid)
+    tpEq("wave path", pbWavePath("42"), "/api/analysis/track/42?now=1")
+
+    tpEq("lyrics path", pbLyricsPath("42"), "/api/player/lyrics/track/42")
+    tpEq("lyrics best: enhanced first", pbLyricsBest({ enhanced: "[00:01.00]<00:01.00>a", synced: "[00:01.00]a" }), "[00:01.00]<00:01.00>a")
+    tpEq("lyrics best: blank skipped", pbLyricsBest({ enhanced: "  ", synced: "[00:01.00]a" }), "[00:01.00]a")
+    tpEq("lyrics best: none", pbLyricsBest({ plain: invalid }), "")
+
+    lrc = "[ti:Song]" + chr(10) + "[00:12.50]First line" + chr(13) + chr(10) + "[00:20.00][01:00.00]The chorus" + chr(10) + "[00:30.00]" + chr(10) + "[00:40.00]Third"
+    L = pbParseLrc(lrc)
+    tpEq("lrc: tags and pauses dropped, chorus twice", L.Count(), 4)
+    tpEq("lrc: first ms", L[0].ms, 12500)
+    tpEq("lrc: first text (no CR)", L[0].text, "First line")
+    tpEq("lrc: chorus first stamp", L[1].text, "The chorus")
+    tpEq("lrc: sorted, chorus again last", L[3].ms, 60000)
+    tpEq("lrc: sorted third", L[2].text, "Third")
+    ' [offset:+500]: half a second sooner
+    O = pbParseLrc("[offset:+500]" + chr(10) + "[00:10.00]a" + chr(10) + "[00:00.20]b")
+    tpEq("lrc offset: sooner", O[1].ms, 9500)
+    tpEq("lrc offset: never below zero", O[0].ms, 0)
+    ' a translation on the same stamp is the line's sub
+    T = pbParseLrc("[00:05.00]Hola" + chr(10) + "[00:05.00]Hello" + chr(10) + "[00:09.00]Adios")
+    tpEq("lrc sub: one line", T.Count(), 2)
+    tpEq("lrc sub: text", T[0].text, "Hola")
+    tpEq("lrc sub: translation", T[0].sub, "Hello")
+    ' word stamps, duet voices and backing vocals
+    W = pbParseLrc("[00:01.00]v2: <00:01.00>Hello <00:01.50>there [bg: <00:02.00>ooh]")
+    tpEq("lrc words: plain line", W[0].text, "Hello there")
+    tpCheck("lrc words: second voice", W[0].v2)
+    tpEq("lrc words: backing vocals", W[0].bg, "ooh")
+    ' a byte-order mark doesn't hide the first stamp
+    B = pbParseLrc(chr(65279) + "[00:03.00]x")
+    tpEq("lrc bom: kept", B.Count(), 1)
+    ' no stamps: plain, unsynced
+    P = pbParseLrc("Line one" + chr(10) + chr(10) + "Line two")
+    tpEq("lrc plain: lines", P.Count(), 2)
+    tpEq("lrc plain: no time", P[0].ms, -1)
+    tpEq("lrc empty", pbParseLrc("").Count(), 0)
+
+    tpEq("lyric index: before the first", pbLyricIndex(L, 1000), -1)
+    tpEq("lyric index: on a stamp", pbLyricIndex(L, 12500), 0)
+    tpEq("lyric index: between", pbLyricIndex(L, 25000), 1)
+    tpEq("lyric index: past the end", pbLyricIndex(L, 999999), 3)
+    tpEq("lyric index: plain lyrics never sing", pbLyricIndex(P, 5000), -1)
+    tpEq("lyric window: start", pbLyricWindow(20, 0, 5), 0)
+    tpEq("lyric window: centred", pbLyricWindow(20, 10, 5), 8)
+    tpEq("lyric window: end", pbLyricWindow(20, 19, 5), 15)
+    tpEq("lyric window: short song", pbLyricWindow(3, 2, 5), 0)
 end sub

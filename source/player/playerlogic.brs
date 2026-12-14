@@ -2485,25 +2485,270 @@ function pbSeekStepMs(repeats as integer, durMs as longinteger) as longinteger
     return 10000&
 end function
 
-' SonicWaveform's bars: deterministic per item (Android
-' seeds its Random by the item id), heights in (0, 1].
-' A string hash + LCG — the same family as the port's
-' shuffle seed, so a queue's bars never change between
-' paints.
-function pbWaveform(seedKey as string, count as integer) as object
-    h = 5381&
-    for i = 1 to len(seedKey)
-        h = ((h * 33&) + asc(mid(seedKey, i, 1))) mod 2147483647&
-    end for
-    state = h
-    if state <= 0& then state = 987654321&
+' The now playing scrubber's bars, from the song's
+' measured loudness (WaveformBars.kt): the server's
+' music analysis keeps 200 rms levels per song (0..255).
+' Before they're known the bars are even and quiet, so
+' nothing pretends to be the song (the bars used to be
+' seeded from the track id: the same made-up shape
+' whatever played).
+function pbWavePlaceholder(count as integer) as object
     bars = []
     for i = 0 to count - 1
-        state = (state * 1103515245& + 12345&) mod 2147483647&
-        v = ((state \ 256&) mod 1000&) / 1000.0
-        bars.Push(0.12 + 0.88 * v)
+        bars.Push(0.3)
     end for
     return bars
+end function
+
+' The levels squeezed into count bars: each bar is the
+' loudest level in its stretch (a quiet bridge between
+' two loud beats still shows the beats), scaled to the
+' song's own loudest, on a gentle curve with a floor.
+' invalid when there is nothing to draw.
+function pbWaveFromLevels(levels as dynamic, count as integer) as dynamic
+    if levels = invalid or type(levels) <> "roArray" or count <= 0 then return invalid
+    n = levels.Count()
+    if n = 0 then return invalid
+    top = 0.0
+    for each v in levels
+        if v > top then top = v
+    end for
+    if top <= 0 then return invalid
+    bars = []
+    for i = 0 to count - 1
+        a = int((i * n) / count)
+        b = int(((i + 1) * n + count - 1) / count)
+        if b > n then b = n
+        if b < a + 1 then b = a + 1
+        peak = 0.0
+        for j = a to b - 1
+            k = j
+            if k > n - 1 then k = n - 1
+            if levels[k] > peak then peak = levels[k]
+        end for
+        f = peak / top
+        h = 0.14 + 0.86 * f * f
+        if h < 0.14 then h = 0.14
+        if h > 1.0 then h = 1.0
+        bars.Push(h)
+    end for
+    return bars
+end function
+
+' the song's analysis, with its levels; now=1 analyses a
+' song not analysed yet, so asking again a few seconds
+' later finds it (newer servers)
+function pbWavePath(trackId as string) as string
+    return "/api/analysis/track/" + trackId + "?now=1"
+end function
+
+' the analysis answer's 200 levels, or invalid
+function pbParseWaveLevels(data as dynamic) as dynamic
+    if data = invalid or type(data) <> "roAssociativeArray" then return invalid
+    a = data.analysis
+    if a = invalid or type(a) <> "roAssociativeArray" then return invalid
+    w = a.waveform
+    if w = invalid or type(w) <> "roArray" or w.Count() = 0 then return invalid
+    out = []
+    for each v in w
+        t = type(v)
+        if t = "roInt" or t = "roInteger" or t = "Integer" or t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double" or t = "LongInteger" or t = "roLongInteger"
+            out.Push(v)
+        end if
+    end for
+    if out.Count() = 0 then return invalid
+    return out
+end function
+
+' ------------------------------------------------------------ lyrics
+
+function pbLyricsPath(trackId as string) as string
+    return "/api/player/lyrics/track/" + trackId
+end function
+
+' the richest text the lyrics answer has: word timings,
+' else line timings, else plain (LyricsResponse.best)
+function pbLyricsBest(data as dynamic) as string
+    if data = invalid or type(data) <> "roAssociativeArray" then return ""
+    for each k in ["enhanced", "synced", "plain", "lyrics"]
+        v = data[k]
+        if v <> invalid and (type(v) = "roString" or type(v) = "String")
+            if v.Trim() <> "" then return v
+        end if
+    end for
+    return ""
+end function
+
+' LRC to lines, the same rules as Android (LyricsLrc.kt)
+' and the web player: a line with several stamps (a
+' chorus) is one entry per stamp; [ti:]-style tags aren't
+' lyrics; [offset:+ms] shows the lyrics sooner; v1:/v2:
+' mark a duet's voices; [bg:...] is backing vocals under
+' the line; word stamps <mm:ss.xx> are dropped (lines
+' light whole); lines sharing one stamp are one line, the
+' rest its sub (a translation); a stamp with no words is
+' a pause. No stamps at all: plain lyrics, ms = -1.
+' Each line: { ms, text, sub (string), bg, v2 }.
+function pbParseLrc(raw as string) as object
+    out = []
+    if raw = invalid or raw.Trim() = "" then return out
+    if left(raw, 1) = chr(65279) then raw = mid(raw, 2)
+    rows = raw.Split(chr(10))
+    stampRe = CreateObject("roRegex", "\[(\d+):(\d+(?:\.\d+)?)\]", "")
+    wordRe = CreateObject("roRegex", "<\d+:\d+(?:\.\d+)?>", "")
+    agentRe = CreateObject("roRegex", "^(v[12])\s*:\s*", "i")
+    bgRe = CreateObject("roRegex", "\[bg:\s*(.*?)\]\s*$", "i")
+    offRe = CreateObject("roRegex", "^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", "i")
+    tagRe = CreateObject("roRegex", "^\[[^\]]*\]\s*", "")
+    spaceRe = CreateObject("roRegex", "\s+", "")
+    fileOffset = 0
+    for each row in rows
+        mo = offRe.Match(row)
+        if mo.Count() > 1
+            fileOffset = val(mo[1], 10)
+            exit for
+        end if
+    end for
+    plainRows = []
+    for each row0 in rows
+        row = row0
+        if right(row, 1) = chr(13) then row = left(row, len(row) - 1)
+        if not offRe.IsMatch(row)
+            plainRows.Push(row)
+            pbLrcRow(row, out, stampRe, wordRe, agentRe, bgRe, spaceRe)
+        end if
+    end for
+    if out.Count() = 0
+        lines = []
+        for each row in plainRows
+            cleaned = tagRe.Replace(row.Trim(), "").Trim()
+            if cleaned <> "" then lines.Push({ ms: -1, text: cleaned, sub: "", bg: "", v2: false })
+        end for
+        return lines
+    end if
+    if fileOffset <> 0
+        for each l in out
+            l.ms = l.ms - fileOffset
+            if l.ms < 0 then l.ms = 0
+        end for
+    end if
+    out = pbSortLinesStable(out)
+    grouped = []
+    for each l in out
+        if not pbLrcJoin(grouped, l) then grouped.Push(l)
+    end for
+    kept = []
+    for each l in grouped
+        if l.text <> "" or l.bg <> "" then kept.Push(l)
+    end for
+    return kept
+end function
+
+' one LRC row's entries (one per stamp) onto out
+sub pbLrcRow(row as string, out as object, stampRe as object, wordRe as object, agentRe as object, bgRe as object, spaceRe as object)
+    hits = stampRe.MatchAll(row)
+    if hits.Count() = 0 then return
+    stamps = []
+    for each mm in hits
+        stamps.Push(int(val(mm[1], 10)) * 60000 + int(val(mm[2]) * 1000 + 0.5))
+    end for
+    body = stampRe.ReplaceAll(row, "").Trim()
+    v2 = false
+    ma = agentRe.Match(body)
+    if ma.Count() > 1
+        v2 = (lcase(ma[1]) = "v2")
+        body = agentRe.Replace(body, "").Trim()
+    end if
+    bg = ""
+    mb = bgRe.Match(body)
+    if mb.Count() > 1
+        bg = spaceRe.ReplaceAll(wordRe.ReplaceAll(mb[1], ""), " ").Trim()
+        body = bgRe.Replace(body, "").Trim()
+    end if
+    text = spaceRe.ReplaceAll(wordRe.ReplaceAll(body, ""), " ").Trim()
+    for each t in stamps
+        out.Push({ ms: t, text: text, sub: "", bg: bg, v2: v2 })
+    end for
+end sub
+
+' a line on the same stamp as the last one kept (within
+' 5 ms: LRC writes hundredths) joins it: the first is the
+' line, the rest its sub; backing vocals alone go under
+' it. true when l was folded in (not a line of its own)
+function pbLrcJoin(grouped as object, l as object) as boolean
+    if grouped.Count() = 0 then return false
+    last = grouped[grouped.Count() - 1]
+    d = l.ms - last.ms
+    if d < 0 then d = -d
+    if d >= 5 then return false
+    if l.text = ""
+        if last.bg = "" then last.bg = l.bg
+        return true
+    end if
+    if last.text = ""
+        if l.bg = "" then l.bg = last.bg
+        grouped[grouped.Count() - 1] = l
+    else if l.text <> last.text
+        if last.sub = "" then last.sub = l.text else last.sub = last.sub + " / " + l.text
+    end if
+    return true
+end function
+
+' a stable merge sort by ms (the harness's SortBy is not
+' stable; a file's own order must stay for same stamps)
+function pbSortLinesStable(a as object) as object
+    n = a.Count()
+    if n <= 1 then return a
+    mid0 = n \ 2
+    l = []
+    r = []
+    for i = 0 to n - 1
+        if i < mid0 then l.Push(a[i]) else r.Push(a[i])
+    end for
+    l = pbSortLinesStable(l)
+    r = pbSortLinesStable(r)
+    out = []
+    i = 0
+    j = 0
+    while i < l.Count() and j < r.Count()
+        if r[j].ms < l[i].ms
+            out.Push(r[j])
+            j = j + 1
+        else
+            out.Push(l[i])
+            i = i + 1
+        end if
+    end while
+    while i < l.Count()
+        out.Push(l[i])
+        i = i + 1
+    end while
+    while j < r.Count()
+        out.Push(r[j])
+        j = j + 1
+    end while
+    return out
+end function
+
+' the line sung at posMs: the last line started by then
+' (-1 before the first, and always for plain lyrics)
+function pbLyricIndex(lines as object, posMs as dynamic) as integer
+    found = -1
+    for i = 0 to lines.Count() - 1
+        if lines[i].ms < 0 then return -1
+        if lines[i].ms <= posMs then found = i else exit for
+    end for
+    return found
+end function
+
+' the five-line window shown on the face, centred on
+' the focus line (the sung line, or the one picked)
+function pbLyricWindow(total as integer, focusIdx as integer, size as integer) as integer
+    if total <= size then return 0
+    start = focusIdx - size \ 2
+    if start < 0 then start = 0
+    if start > total - size then start = total - size
+    return start
 end function
 
 ' The timeline's remaining-time label: "-M:SS".

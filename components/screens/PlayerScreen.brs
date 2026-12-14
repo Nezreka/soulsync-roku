@@ -57,10 +57,11 @@
 ' omitted rather than faked or shipped blind. No audio
 ' sync (the transcode delay machinery), no minimize /
 ' PiP (Back closes with the close save), no cast, no
-' downloads / offline copies, no rate prompts, no
-' lyrics on the audio face (the Like button, chips row
-' and waveform ARE ported; the visualizer ports in its
-' subset form — see the divergence on pbVizState), no
+' downloads / offline copies, no rate prompts (the
+' Like button, chips row, lyrics (Dec 13: line-synced,
+' no word-by-word lighting) and the real waveform ARE
+' ported; the visualizer ports in its subset form — see
+' the divergence on pbVizState), no
 ' live-guide channel surfing inside the player (Android's
 ' onSurfChannel steps +/-1 through the guide's channel
 ' list; the port's tune hand-off carries ONE channel's
@@ -251,6 +252,16 @@ sub init()
     ' the design pass's per-item state (reset in launch):
     ' skip markers + their session rules, chapters,
     ' trickplay, the HLS quality session, versions
+    ' the song's lyrics and real levels (the audio face)
+    m.lyrics = []
+    m.lyricShown = -2
+    m.lyricSel = 0
+    m.lyricsGroup = invalid
+    m.middle = "lyrics"
+    m.middleShown = ""
+    m.waveBars = invalid
+    m.waveRetryAt = 0&
+    m.waveRetried = false
     m.markers = []
     m.skipDeclined = {} ' span keys declined this item (undo / seek-back)
     m.skippedSpans = {} ' span keys already skipped this item
@@ -906,7 +917,49 @@ sub fetchPlayerExtras(it as object)
         end if
     else if it.itemType = "track"
         ensureLikedLoaded()
+        ' the song's lyrics and its real levels for the
+        ' scrubber (TvMusicNowPlaying's middle and
+        ' WaveformBars): both best-effort
+        resetSongExtras()
+        fireApi("lyrics", "get", pbLyricsPath(it.itemId), "", m.attempt)
+        fireApi("wave", "get", pbWavePath(it.itemId), "", m.attempt)
+    else
+        resetSongExtras()
     end if
+end sub
+
+' a new item: no lyrics or levels until its own land
+sub resetSongExtras()
+    m.lyrics = []
+    m.lyricShown = -2
+    m.waveBars = invalid
+    m.waveRetryAt = 0&
+    m.waveRetried = false
+    if m.zone = "lyrics" then m.zone = "buttons"
+    m.middle = "lyrics"
+end sub
+
+' the lyrics answer: the richest text, as lines
+sub onLyricsAnswer(outcome as string, data as dynamic)
+    m.lyrics = []
+    if outcome = "success" then m.lyrics = pbParseLrc(pbLyricsBest(data))
+    m.lyricShown = -2
+    cur = m.cur
+    if cur <> invalid and not cur.isVideo then paintAudioFace()
+end sub
+
+' the levels answer; a song not analysed yet is asked
+' once more 6 s later (now=1 analyses it meanwhile)
+sub onWaveAnswer(outcome as string, data as dynamic)
+    levels = invalid
+    if outcome = "success" then levels = pbParseWaveLevels(data)
+    if levels = invalid
+        if not m.waveRetried then m.waveRetryAt = psNowMs() + 6000&
+        return
+    end if
+    m.waveBars = pbWaveFromLevels(levels, 76)
+    cur = m.cur
+    if cur <> invalid and not cur.isVideo then paintAudioSeek()
 end sub
 
 ' The playable answer landed (or failed): pick the address.
@@ -2723,6 +2776,16 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onPrevShowDetail(outcome, data)
         return
     end if
+    if tag = "lyrics"
+        if seq <> m.attempt then return
+        onLyricsAnswer(outcome, data)
+        return
+    end if
+    if tag = "wave"
+        if seq <> m.attempt then return
+        onWaveAnswer(outcome, data)
+        return
+    end if
     if tag = "markers"
         if seq <> m.attempt then return
         if outcome = "success" then m.markers = pbParseMarkers(data)
@@ -3209,6 +3272,12 @@ sub onTick()
     ' the subtitle delay's debounced save, when its
     ' 600 ms are up (DelaySaveDebouncer on the tick)
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
+    ' a song's levels asked once more, if it wasn't analysed yet
+    if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
+        m.waveRetryAt = 0&
+        m.waveRetried = true
+        fireApi("wave", "get", pbWavePath(item.itemId), "", m.attempt)
+    end if
     ' the AI job poll, on its 3-second spacing
     ssPollAi()
     ' the live playlist wait's next probe, on its spacing
@@ -4195,6 +4264,9 @@ sub paintSeek()
         paintTimeline()
     else
         paintAudioSeek()
+        if m.lyrics <> invalid and m.lyrics.Count() > 0 and m.middleShown = "lyrics"
+            if pbLyricIndex(m.lyrics, m.posMs) <> m.lyricShown then paintLyrics()
+        end if
     end if
 end sub
 
@@ -4897,7 +4969,7 @@ sub paintAudioFace()
         meta = meta + "Track " + iplIntStr(m.qIndex + 1) + " of " + iplIntStr(m.queue.Count())
     end if
     if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
-    paintAudioQueueInto(group)
+    paintMiddleInto(group)
     ' the resumed chip, over the queue's foot: a real
     ' focusable (Android's chip takes the focus the same
     ' way, ResumeControls' AudioResumedChip)
@@ -4927,7 +4999,7 @@ sub paintAudioFace()
     ' rows, then focus goes back to the zone's node) — only
     ' while no sheet or modal is up over the face
     if m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
-        if m.zone = "queue"
+        if m.zone = "queue" and m.middleShown = "queue"
             focusQueueRow()
         else if m.zone = "chip" and m.chipNode <> invalid
             m.chipNode.setFocus(true)
@@ -4944,6 +5016,104 @@ sub paintAudioQueue()
     paintAudioFace()
 end sub
 
+' The face's middle (TvMusicNowPlaying): the song's
+' lyrics when it has any, else what's next. With both,
+' two segment pills switch them (Left / Right inside
+' either); a track without lyrics says so beside the
+' queue's pill.
+sub paintMiddleInto(group as object)
+    item = m.cur
+    m.middleShown = ""
+    m.lyricsGroup = invalid
+    if item = invalid or item.isVideo then return
+    hasLyrics = (m.lyrics <> invalid and m.lyrics.Count() > 0)
+    hasQueue = (m.queue.Count() > 1)
+    if hasLyrics and (m.middle <> "queue" or not hasQueue)
+        m.middleShown = "lyrics"
+    else if hasQueue
+        m.middleShown = "queue"
+    end if
+    if hasLyrics
+        x = 992
+        x = x + drawSegment(group, x, "Lyrics", "lyrics", m.middleShown = "lyrics") + 12
+        if hasQueue
+            drawSegment(group, x, "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex), "queue_music", m.middleShown = "queue")
+        end if
+    end if
+    if m.middleShown = "queue"
+        if hasLyrics
+            paintAudioQueueRows(group)
+        else
+            paintAudioQueueInto(group)
+            if item.itemType = "track" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", "0xFFFFFF61", "right"))
+        end if
+    else if m.middleShown = "lyrics"
+        m.queueNodes = []
+        lg = uiGroup(0, 0)
+        group.appendChild(lg)
+        m.lyricsGroup = lg
+        paintLyrics()
+    else if item.itemType = "track"
+        group.appendChild(uiLabel("No lyrics for this song", 992, 430, 848, 44, 12, "regular", "0xFFFFFF61", "left"))
+    end if
+end sub
+
+' one segment pill: white 0.14 when it's the one showing
+function drawSegment(group as object, x as integer, text as string, icon as string, selected as boolean) as integer
+    w = uiTextWidth(text, 12, "bold") + 76
+    bg = "0xFFFFFF0A"
+    fg = "0xFFFFFF99"
+    if selected
+        bg = "0xFFFFFF24"
+        fg = "0xFFFFFFFF"
+    end if
+    group.appendChild(uiRound(x, 430, w, 44, 22, bg))
+    group.appendChild(uiIcon(icon, x + 18, 438, 28, fg))
+    group.appendChild(uiLabel(text, x + 52, 430, w - 64, 44, 12, "bold", fg, "left"))
+    return w
+end function
+
+' The lyrics (SyncedLyricsView at the face's scale):
+' five lines centred on the sung line, it white and
+' larger, the rest dim. In the lyrics zone the picked
+' line wears the ring and OK plays from it. Its own
+' group, so the tick repaints only this as the song
+' moves on.
+sub paintLyrics()
+    lg = m.lyricsGroup
+    if lg = invalid then return
+    while lg.getChildCount() > 0
+        lg.removeChild(lg.getChild(0))
+    end while
+    lines = m.lyrics
+    if lines = invalid or lines.Count() = 0 then return
+    sung = pbLyricIndex(lines, m.posMs)
+    m.lyricShown = sung
+    picking = (m.zone = "lyrics")
+    focusIdx = sung
+    if picking then focusIdx = m.lyricSel
+    if focusIdx < 0 then focusIdx = 0
+    start = pbLyricWindow(lines.Count(), focusIdx, 5)
+    shown = 0
+    while shown < 5 and start + shown < lines.Count()
+        i = start + shown
+        l = lines[i]
+        y = 486 + shown * 52
+        text = l.text
+        if text = "" then text = "(" + l.bg + ")"
+        if picking and i = m.lyricSel
+            lg.appendChild(uiRound(992, y, 848, 48, 24, "0xFFFFFF14"))
+            lg.appendChild(uiRing(992, y, 848, 48, 24, 3, "0xFFFFFFFF"))
+        end if
+        if i = sung
+            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 17, "bold", "0xFFFFFFFF", "center"))
+        else
+            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 15, "regular", "0xFFFFFF59", "center"))
+        end if
+        shown = shown + 1
+    end while
+end sub
+
 ' The queue block (AudioNowPlayingSheet's UpNextQueueList,
 ' the compact TV form): the segment pill ("Up next · N"),
 ' then rows on a 12 dp radius — white 0.04 at rest, the
@@ -4963,6 +5133,13 @@ sub paintAudioQueueInto(group as object)
     hw = uiTextWidth(head, 12, "bold") + 40
     group.appendChild(uiRound(992, 430, hw, 44, 22, "0xFFFFFF24"))
     group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", "0xFFFFFFFF", "center"))
+    paintAudioQueueRows(group)
+end sub
+
+' the queue's rows (under its pill, or under the
+' segments when the song has lyrics too)
+sub paintAudioQueueRows(group as object)
+    m.queueNodes = []
     upcoming = m.order.Count() - 1 - m.orderPos
     if upcoming <= 0
         group.appendChild(uiLabel("Queue is empty", 992, 502, 848, 36, 14, "regular", m.theme.text_secondary, "center"))
@@ -5038,8 +5215,9 @@ sub onAudioFaceFocus()
     end for
 end sub
 
-' The Sonic waveform scrubber: bars seeded by the item
-' (pbWaveform), the played stretch white, the rest
+' The Sonic waveform scrubber: the song's real levels
+' (pbWaveFromLevels; even placeholder bars until they
+' land), the played stretch white, the rest
 ' white 0.35; while a scrub preview runs, the stretch
 ' up to the target tints AccentLight.
 sub paintAudioSeek()
@@ -5058,7 +5236,8 @@ sub paintAudioSeek()
     if frac > 1.0 then frac = 1.0
     targetFrac = frac
     if m.preview <> invalid and dur > 0& then targetFrac = m.preview.targetMs / dur
-    bars = pbWaveform(item.itemType + ":" + item.itemId, 76)
+    bars = m.waveBars
+    if bars = invalid then bars = pbWavePlaceholder(76)
     maxH = 56
     if m.zone = "seek" then maxH = 64
     midY = 780
@@ -10142,6 +10321,17 @@ function audioKey(key as string) as boolean
         end if
         return true
     end if
+    if key = "back" and m.zone = "lyrics"
+        ' picking a line: Back is the buttons again, the
+        ' lyrics follow the song
+        m.zone = "buttons"
+        paintTransport()
+        paintLyrics()
+        return true
+    end if
+    if (key = "left" or key = "right") and (m.zone = "lyrics" or m.zone = "queue") and middleSwitch(key)
+        return true
+    end if
     if key = "back"
         ' Android: Back on the audio sheet dismisses the sheet
         ' only (PlayerShell.kt:472 — showAudioSheet = false);
@@ -10193,6 +10383,15 @@ function audioKey(key as string) as boolean
         else if m.zone = "queue"
             m.zone = "buttons"
             paintAudioQueue()
+        else if m.zone = "lyrics"
+            ' back through the lines; above the first, the buttons
+            if m.lyricSel > 0
+                m.lyricSel = m.lyricSel - 1
+            else
+                m.zone = "buttons"
+                paintTransport()
+            end if
+            paintLyrics()
         end if
         return true
     end if
@@ -10203,6 +10402,18 @@ function audioKey(key as string) as boolean
         else if m.zone = "seek"
             m.zone = "buttons"
             paintTransport()
+        else if m.zone = "buttons" and m.middleShown = "lyrics"
+            ' into the lyrics, at the line being sung
+            m.zone = "lyrics"
+            m.lyricSel = pbLyricIndex(m.lyrics, m.posMs)
+            if m.lyricSel < 0 then m.lyricSel = 0
+            paintTransport()
+            paintLyrics()
+        else if m.zone = "lyrics"
+            if m.lyricSel < m.lyrics.Count() - 1
+                m.lyricSel = m.lyricSel + 1
+                paintLyrics()
+            end if
         else if m.zone = "buttons" and m.order.Count() > 1
             m.zone = "queue"
             m.queueIdx = 0
@@ -10225,6 +10436,12 @@ function audioKey(key as string) as boolean
             togglePlayPause()
         else if m.zone = "buttons"
             activateButton()
+        else if m.zone = "lyrics"
+            ' play from the picked line (plain lyrics have no time)
+            if m.lyricSel >= 0 and m.lyricSel < m.lyrics.Count()
+                at = m.lyrics[m.lyricSel].ms
+                if at >= 0 then seekToMs(at)
+            end if
         else if m.zone = "queue"
             targetPos = m.orderPos + 1 + m.queueIdx
             if targetPos < m.order.Count()
@@ -10237,6 +10454,29 @@ function audioKey(key as string) as boolean
         return true
     end if
     return true
+end function
+
+' Left / Right in the face's middle: Lyrics <-> Up next,
+' when the song has both. true when it switched.
+function middleSwitch(key as string) as boolean
+    hasLyrics = (m.lyrics <> invalid and m.lyrics.Count() > 0)
+    if not hasLyrics or m.queue.Count() <= 1 then return false
+    if key = "right" and m.middleShown = "lyrics"
+        m.middle = "queue"
+        m.zone = "queue"
+        m.queueIdx = 0
+        paintAudioFace()
+        return true
+    end if
+    if key = "left" and m.middleShown = "queue"
+        m.middle = "lyrics"
+        m.zone = "lyrics"
+        m.lyricSel = pbLyricIndex(m.lyrics, m.posMs)
+        if m.lyricSel < 0 then m.lyricSel = 0
+        paintAudioFace()
+        return true
+    end if
+    return false
 end function
 
 sub activateButton()
