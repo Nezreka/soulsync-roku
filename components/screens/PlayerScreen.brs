@@ -61,12 +61,12 @@
 ' Like button, chips row, lyrics (Dec 13: line-synced,
 ' no word-by-word lighting) and the real waveform ARE
 ' ported; the visualizer ports in its subset form — see
-' the divergence on pbVizState), no
-' live-guide channel surfing inside the player (Android's
-' onSurfChannel steps +/-1 through the guide's channel
-' list; the port's tune hand-off carries ONE channel's
-' session and no channel list, so there is nothing to surf
-' to) or queue refill inside the player (the guide hands
+' the divergence on pbVizState). Live TV channels surf
+' inside the player (Dec 13: CH - / CH + read the live
+' lineup once and tune the neighbour); SoulSync's own
+' guide channels don't (their schedule lives on the
+' guide task, not here). No queue refill inside the
+' player (the guide hands
 ' its queue at tune time), party
 ' items play as given without party state sync (the party
 ' room is its own milestone).
@@ -254,6 +254,9 @@ sub init()
     ' the design pass's per-item state (reset in launch):
     ' skip markers + their session rules, chapters,
     ' trickplay, the HLS quality session, versions
+    ' the live lineup CH - / CH + step through (read once)
+    m.surfList = invalid
+    m.surfPending = invalid
     ' the song's lyrics and real levels (the audio face)
     m.lyrics = []
     m.lyricShown = -2
@@ -904,6 +907,7 @@ end sub
 sub fetchPlayerExtras(it as object)
     if it.isVideo
         if it.itemType <> "trailer" then m.videosStarted = m.videosStarted + 1
+        if it.itemType = "live_tv" and m.surfList = invalid then fireApi("surflist", "get", "/api/live/channels", "", m.attempt)
         if it.itemType = "live_tv" or it.itemType = "trailer" then return
         if it.itemType = "movie" or it.itemType = "episode"
             fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
@@ -2543,6 +2547,10 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' cast token in its url; a device token makes the server refuse it
     ' (403 device_not_allowed: the route is public, not @device_playback)
     if tag = "tstart" then task.anonymous = true
+    ' a surf's tune answers once the channel's first
+    ' playlist exists: a cold converted channel takes
+    ' longer than the default 10 s (#2698)
+    if tag = "surftune" then task.deadlineMs = 130000
     task.control = "RUN"
 end sub
 
@@ -2776,6 +2784,15 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
     end if
     if tag = "showDetail"
         onPrevShowDetail(outcome, data)
+        return
+    end if
+    if tag = "surflist"
+        if outcome = "success" then m.surfList = pbLiveSurfList(data)
+        paintTransport()
+        return
+    end if
+    if tag = "surftune"
+        onSurfTuned(outcome, data)
         return
     end if
     if tag = "lyrics"
@@ -4668,6 +4685,11 @@ function currentButtons() as object
         out.Push({ id: "plus10", kind: "circle", icon: "forward_10" })
         if nextVideoItem() <> invalid and item.partyId = "" and not item.isLiveGuide
             out.Push({ id: "next", kind: "circle", icon: "skip_next" })
+        end if
+        ' CH - / CH + on a live channel (Android's onSurfChannel)
+        if item.itemType = "live_tv" and m.surfList <> invalid and m.surfList.Count() > 1
+            out.Push({ id: "chdown", kind: "pill", label: "CH −" })
+            out.Push({ id: "chup", kind: "pill", label: "CH +" })
         end if
         if canStartOver and not hasPrev then out.Push({ id: "startover", kind: "circle", icon: "restart_alt" })
         if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded) or m.hlsCaps <> invalid or item.itemType = "movie" or item.itemType = "episode"
@@ -10462,6 +10484,38 @@ function audioKey(key as string) as boolean
     return true
 end function
 
+' CH - / CH +: tune the live channel next to this one in
+' the lineup (wrapping), then play it as the guide's
+' tune does. One surf at a time; the server lets the old
+' channel go when this viewer joins the new one.
+sub surfChannel(delta as integer)
+    item = m.cur
+    if item = invalid or item.itemType <> "live_tv" or m.surfList = invalid then return
+    if m.surfPending <> invalid then return
+    i = pbSurfIndex(m.surfList, item.itemId, delta)
+    if i < 0 then return
+    ch = m.surfList[i]
+    m.surfPending = ch
+    showCenterTimed("CH " + iplIntStr(ch.number) + "  " + ch.name, 4000&)
+    fireApi("surftune", "post", "/api/live/tune/" + ch.id, "{}", m.attempt)
+end sub
+
+sub onSurfTuned(outcome as string, data as dynamic)
+    ch = m.surfPending
+    m.surfPending = invalid
+    if ch = invalid or m.closing then return
+    url = ""
+    if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray"
+        sess = data.session
+        if sess <> invalid and rkType(sess) = "roAssociativeArray" then url = pbStrOf(sess.playlist_url)
+    end if
+    if url = ""
+        showCenter("Couldn't tune " + ch.name)
+        return
+    end if
+    beginRequest(pbSurfPlayable(ch, pbAbsolutize(m.baseUrl, url), ""))
+end sub
+
 ' Left / Right in the face's middle: Lyrics <-> Up next,
 ' when the song has both. true when it switched.
 function middleSwitch(key as string) as boolean
@@ -10509,6 +10563,8 @@ sub activateButton()
             openInfoPanel()
         end if
         if id = "report" then openReport()
+        if id = "chdown" then surfChannel(-1)
+        if id = "chup" then surfChannel(1)
     else
         if id = "playpause" then togglePlayPause()
         if id = "next" then audioNext()

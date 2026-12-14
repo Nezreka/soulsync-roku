@@ -3040,3 +3040,65 @@ function pbVizFrame(state as object, dtSec as float, playing as boolean) as obje
     state.treble = state.bands[50]
     return state
 end function
+
+' ------------------------------------------------------------ channel surfing
+
+' The live lineup the deck's CH - / CH + step through
+' (Android's onSurfChannel), in the server's order: id,
+' name, and the guide's number (guide_number up to the
+' first ".", else its place + 1, as the guide numbers it).
+function pbLiveSurfList(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    chans = data.channels
+    if chans = invalid or rkType(chans) <> "roArray" then return out
+    for each raw in chans
+        if raw <> invalid and rkType(raw) = "roAssociativeArray"
+            id = pbStrOf(raw.id)
+            name = pbStrOf(raw.name)
+            if id <> "" and name <> ""
+                num = out.Count() + 1
+                gn = pbStrOf(raw.guide_number)
+                if gn <> ""
+                    dot = instr(1, gn, ".")
+                    head = gn
+                    if dot > 0 then head = left(gn, dot - 1)
+                    n = hmIntOrInvalid(head)
+                    if n <> invalid then num = n
+                end if
+                out.Push({ id: id, name: name, number: num })
+            end if
+        end if
+    end for
+    return out
+end function
+
+' the channel delta steps from the one playing, wrapping
+' at the ends; -1 when there is nowhere to go
+function pbSurfIndex(list as object, currentId as string, delta as integer) as integer
+    n = list.Count()
+    if n < 2 then return -1
+    at = -1
+    for i = 0 to n - 1
+        if list[i].id = currentId
+            at = i
+            exit for
+        end if
+    end for
+    if at < 0
+        if delta > 0 then return 0
+        return n - 1
+    end if
+    return ((at + delta) mod n + n) mod n
+end function
+
+' the playable a surf tunes into: the guide's live hand-off
+' (utGuideLivePlayable) for a channel the player picked
+function pbSurfPlayable(ch as object, playlistUrl as string, artwork as string) as object
+    return pbNormalizePlayable({
+        itemType: "live_tv", itemId: ch.id, title: ch.name,
+        subtitle: "LIVE · CH " + iplIntStr(ch.number) + " " + ch.name,
+        artwork: artwork, streamUrl: playlistUrl, isLiveGuide: true,
+        channelId: "livetv:" + ch.id, channelName: ch.name, channelNumber: ch.number
+    })
+end function
