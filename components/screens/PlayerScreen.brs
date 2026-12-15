@@ -123,6 +123,9 @@
 sub init()
     root = m.top.findNode("video")
     m.video = root
+    ' the brightness setting dims the picture (it was saved but never shown)
+    m.videoDim = m.top.findNode("videoDim")
+    applyBrightness()
     m.audioFace = m.top.findNode("audioFace")
     m.audioBg = m.top.findNode("audioBg")
     m.audioBase = m.top.findNode("audioBase")
@@ -387,7 +390,7 @@ sub init()
     m.panelReturnIdx = 0 ' the More row a sub-sheet returns focus to
     m.curAddressFromToken = false
     m.hud = false
-    m.panel = "" ' "", "tracks", "more", "eq"
+    m.panel = "" ' "", "tracks", "video", "more", "eq"
     m.panelRowsData = []
     m.panelIdx = 0
     ' the video More panel's state (invalid while closed)
@@ -1939,7 +1942,7 @@ sub loadHlsPlaylist(url as string)
     setContent(it, url)
     keepPausedIfPaused()
     paintTransport()
-    if m.panel = "tracks"
+    if m.panel = "tracks" or m.panel = "video"
         buildPanelRows()
         paintPanel()
     end if
@@ -2876,7 +2879,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         else
             m.hlsCapsLoaded = false
         end if
-        if m.panel = "tracks"
+        if m.panel = "tracks" or m.panel = "video"
             buildPanelRows()
             paintPanel()
         end if
@@ -2889,7 +2892,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
             m.versions = pbParseVersions(data)
             m.versionsLoaded = true
         end if
-        if m.panel = "tracks"
+        if m.panel = "tracks" or m.panel = "video"
             buildPanelRows()
             paintPanel()
         end if
@@ -4727,8 +4730,10 @@ function currentButtons() as object
         end if
         if canStartOver and not hasPrev then out.Push({ id: "startover", kind: "circle", icon: "restart_alt" })
         if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded) or m.hlsCaps <> invalid or item.itemType = "movie" or item.itemType = "episode"
-            out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio & Subs", side: "right" })
+            out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio", side: "right" })
         end if
+        ' Video: quality, versions and brightness (android's Video button)
+        out.Push({ id: "video", kind: "pill", icon: "tune", label: "Video", side: "right" })
         if m.chapters.Count() > 0 then out.Push({ id: "chapters", kind: "pill", label: "Chapters", side: "right" })
         ' Info and Report, as Android's TV pills (Info for the
         ' kinds the info route knows, Report always)
@@ -6245,14 +6250,14 @@ sub openPanel(kind as string)
     if kind = "tracks" and m.cur <> invalid and m.cur.isVideo then fetchServerTracks(m.cur)
     ' the versions fetch rides the sheet opening (the
     ' overlay fetches them for its sheet the same way)
-    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.versionsLoaded and not m.versionsLoading
+    if (kind = "tracks" or kind = "video") and m.cur <> invalid and m.cur.isVideo and not m.versionsLoaded and not m.versionsLoading
         m.versionsLoading = true
         fireApi("versions", "get", pbVersionsPath(m.cur.itemType, m.cur.itemId), "", m.attempt)
     end if
     ' the HLS capabilities retry rides the sheet opening
     ' too, when an earlier fetch failed (the answer's
     ' handler clears the gate on failure)
-    if kind = "tracks" and m.cur <> invalid and m.cur.isVideo and not m.hlsCapsLoaded
+    if (kind = "tracks" or kind = "video") and m.cur <> invalid and m.cur.isVideo and not m.hlsCapsLoaded
         m.hlsCapsLoaded = true
         fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
     end if
@@ -6359,27 +6364,6 @@ sub buildPanelRows()
             canTab = pbCanSubsTab(m.cur.itemType, m.cur.itemId)
         end if
         if canTab then rows.Push({ kind: "tabs", label: "", value: "" })
-        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
-            ' VIDEO QUALITY (AudioSubsSheet's first
-            ' section): Direct Play, then the server's
-            ' HLS rungs. A quality pick replaces the
-            ' stream — the session machinery is
-            ' startHlsAt / pickQuality.
-            if m.hlsCaps <> invalid and m.hlsCaps.has
-                rows.Push({ kind: "header", label: "VIDEO QUALITY", value: "" })
-                ' the mark is what's actually playing:
-                ' with no session running that is the
-                ' Direct row — unless a conversion is
-                ' playing, which is no row's pick
-                rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and not onConversion()) })
-                for each q in m.hlsCaps.qualities
-                    rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.hls <> invalid and m.hls.quality = q.id) })
-                end for
-                if m.tcBurn >= 0
-                    rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
-                end if
-            end if
-        end if
         if canTab and m.panelTab = "search"
             ' the Find Subtitles tab (AudioSubsSheet's
             ' search side): the language chips, the AI
@@ -6467,17 +6451,48 @@ sub buildPanelRows()
             end for
             ssDelayRows(rows)
         end if
-        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv" and not (canTab and m.panelTab = "search")
-            ' VERSIONS: the item's copies, fetched when the
-            ' sheet opens; a pick replays the item from
-            ' that copy at the position reached
-            if m.versionsLoaded and m.versions.Count() > 1
-                rows.Push({ kind: "header", label: "VERSIONS", value: "" })
-                for each v in m.versions
-                    rows.Push({ kind: "version", fileId: v.fileId, label: v.headline, value: v.detail, sel: (v.fileId = m.selVersionFileId) })
-                end for
-            end if
-        end if
+    else if m.panel = "video"
+        ' the Video sheet (android's Video button): the
+        ' stream's quality, the item's versions and the
+        ' picture's brightness, out of Audio & Subtitles
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+            ' VIDEO QUALITY (AudioSubsSheet's first
+            ' section): Direct Play, then the server's
+            ' HLS rungs. A quality pick replaces the
+            ' stream — the session machinery is
+            ' startHlsAt / pickQuality.
+            if m.hlsCaps <> invalid and m.hlsCaps.has
+                rows.Push({ kind: "header", label: "VIDEO QUALITY", value: "" })
+                ' the mark is what's actually playing:
+                ' with no session running that is the
+                ' Direct row — unless a conversion is
+                ' playing, which is no row's pick
+                rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and not onConversion()) })
+                for each q in m.hlsCaps.qualities
+                    rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.hls <> invalid and m.hls.quality = q.id) })
+                end for
+                if m.tcBurn >= 0
+                    rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
+                end if
+            end if
+        end if
+        if m.cur <> invalid and m.cur.isVideo and not m.cur.isLiveGuide and m.cur.itemType <> "live_tv"
+            ' VERSIONS: the item's copies, fetched when the
+            ' sheet opens; a pick replays the item from
+            ' that copy at the position reached
+            if m.versionsLoaded and m.versions.Count() > 1
+                rows.Push({ kind: "header", label: "VERSIONS", value: "" })
+                for each v in m.versions
+                    rows.Push({ kind: "version", fileId: v.fileId, label: v.headline, value: v.detail, sel: (v.fileId = m.selVersionFileId) })
+                end for
+            end if
+        end if
+        rows.Push({ kind: "header", label: "BRIGHTNESS", value: "" })
+        cur = dpBrightnessStepFor(dpLoad().brightness)
+        steps = dpBrightnessSteps()
+        for i = steps.Count() - 1 to 0 step -1
+            rows.Push({ kind: "brightness", stp: steps[i], label: dpBrightnessLabel(steps[i]), value: "", sel: (steps[i] = cur) })
+        end for
     else if m.panel = "more"
         ' tvMusicMoreActions (TvMusicNowPlaying.kt:401),
         ' in its order: the track-only rows first, then
@@ -6887,6 +6902,8 @@ end sub
 sub paintPanelHead(group as object)
     if m.panel = "tracks"
         group.appendChild(uiLabel("Audio & Subtitles", 1096, 44, 768, 40, 18, "bold", "0xFFFFFFFF", "left"))
+    else if m.panel = "video"
+        group.appendChild(uiLabel("Video", 1096, 44, 768, 40, 18, "bold", "0xFFFFFFFF", "left"))
     else if m.panel = "eq"
         group.appendChild(uiLabel("Equalizer", 1096, 44, 560, 44, 20, "bold", "0xFFFFFFFF", "left"))
         group.appendChild(uiLabel("Shapes every song on this device, crossfades included.", 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left"))
@@ -7004,7 +7021,7 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     rg = uiGroup(x, y)
     rg.focusable = true
     parts = {}
-    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub"
+    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub" or kind = "brightness"
         ' TrackOptionRow: radius 20, 14 dp / 11 dp padding,
         ' the label, the detail right-aligned at 11 sp
         parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
@@ -7326,7 +7343,7 @@ sub stylePanelNodes()
         focused = (e.idx = m.panelIdx)
         r = e.row
         p = e.parts
-        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub"
+        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub" or r.kind = "brightness"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.ring.visible = false
@@ -8850,6 +8867,12 @@ sub panelActivate()
     r = m.panelRowsData[m.panelIdx]
     if r.kind = "quality"
         pickQuality(r.qid)
+    else if r.kind = "brightness"
+        prefs = dpLoad()
+        prefs.brightness = r.stp
+        dpSave(prefs)
+        applyBrightness()
+        buildPanelRows()
     else if r.kind = "version"
         pickVersion(r.fileId)
     else if r.kind = "audio"
@@ -10799,6 +10822,10 @@ sub activateButton()
             m.panelFromMore = false
             openPanel("tracks")
         end if
+        if id = "video"
+            m.panelFromMore = false
+            openPanel("video")
+        end if
         if id = "chapters" then openPanel("chapters")
         if id = "info"
             m.panelFromMore = false
@@ -10824,4 +10851,14 @@ sub activateButton()
             openPanel("more")
         end if
     end if
+end sub
+
+' The device's brightness over the video: a black layer
+' (android's dimAlpha = 1 - brightness, at most 0.85).
+sub applyBrightness()
+    if m.videoDim = invalid then return
+    shade = 1.0 - dpLoad().brightness
+    if shade < 0 then shade = 0
+    if shade > 0.85 then shade = 0.85
+    m.videoDim.opacity = shade
 end sub

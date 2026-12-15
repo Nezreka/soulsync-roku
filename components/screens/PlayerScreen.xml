@@ -57,6 +57,8 @@
   <children>
     <Group translation="[-300,0]">
       <Video id="video" width="1920" height="1080" visible="true" />
+      <!-- the brightness setting: black over the picture -->
+      <Rectangle id="videoDim" width="1920" height="1080" color="0x000000FF" opacity="0" />
       <!-- the audio face: chrome painted whole by PlayerScreen.brs
            (audioBase: cover, chips, titles, queue, resume chip;
            audioSeekGroup: the waveform + times; audioTransportGroup:
