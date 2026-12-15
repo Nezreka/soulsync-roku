@@ -892,7 +892,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     fetchPlayerExtras(it)
     if it.itemType = "live_tv"
         startLiveWait(it)
-    else if it.itemType = "trailer"
+    else if it.itemType = "trailer" or it.itemType = "game_watch"
+        ' a live game watched (game_watch): its HLS stream as it is
         setContent(it, it.streamUrl)
     else
         m.pendingStart = { item: it, seq: m.attempt, autoplay: m.startAuto }
@@ -920,7 +921,7 @@ sub fetchPlayerExtras(it as object)
     if it.isVideo
         if it.itemType <> "trailer" then m.videosStarted = m.videosStarted + 1
         if it.itemType = "live_tv" and m.surfList = invalid then fireApi("surflist", "get", "/api/live/channels", "", m.attempt)
-        if it.itemType = "live_tv" or it.itemType = "trailer" then return
+        if it.itemType = "live_tv" or it.itemType = "trailer" or it.itemType = "game_watch" then return
         if it.itemType = "movie" or it.itemType = "episode"
             fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
             if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
@@ -3152,7 +3153,7 @@ end sub
 ' PlaybackCoordinator.reportPresence.
 sub reportPresence(paused as boolean)
     item = m.cur
-    if item = invalid or item.itemType = "trailer" then return
+    if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" then return
     if m.sessionId = "" then return
     body = pbPresenceBody(m.sessionId, item, m.posMs, m.durMs, paused, m.baseUrl)
     fireApi("presence", "post", "/api/player/presence", body, m.attempt)
@@ -3366,7 +3367,7 @@ sub onTick()
     ' presence beats: video 8 s, audio 10 s
     beatMs = 10000&
     if item.isVideo then beatMs = 8000&
-    if item.itemType <> "trailer" and now - m.lastBeatMs >= beatMs
+    if item.itemType <> "trailer" and item.itemType <> "game_watch" and now - m.lastBeatMs >= beatMs
         reportPresence(not m.playing)
     end if
 
@@ -3892,6 +3893,10 @@ sub closePlayer()
     m.video.control = "stop"
     if item.itemType = "live_tv"
         fireApi("liveleave", "post", pbLiveLeavePath(item.itemId), "{}", m.attempt)
+    end if
+    if item.itemType = "game_watch"
+        ' stop counting this roku as a viewer of the live game
+        fireApi("gameleave", "post", "/api/games/sessions/" + hmUrlEncode(item.itemId) + "/watch/leave", "{}", m.attempt)
     end if
     if item.isVideo
         decision = pbCloseSave(item, m.posMs, m.durMs)
@@ -5508,7 +5513,7 @@ end sub
 function currentSkipOffer() as dynamic
     item = m.cur
     if item = invalid or not item.isVideo then return invalid
-    if item.isLiveGuide or item.itemType = "trailer" then return invalid
+    if item.isLiveGuide or item.itemType = "trailer" or item.itemType = "game_watch" then return invalid
     if m.markers.Count() = 0 then return invalid
     sk = pbSkipAt(m.markers, m.posMs, m.durMs)
     if sk = invalid then return invalid

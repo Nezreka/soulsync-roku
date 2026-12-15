@@ -62,7 +62,7 @@ end function
 ' too (Android's VIDEO set): played as audio, the break
 ' opened the music screen and the channel stopped after it.
 function pbIsVideoType(itemType as string) as boolean
-    return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home" or itemType = "live_tv" or itemType = "trailer" or itemType = "commercial" or itemType = "music_video"
+    return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home" or itemType = "live_tv" or itemType = "trailer" or itemType = "commercial" or itemType = "music_video" or itemType = "game_watch"
 end function
 
 ' ResumeRules.RESUMABLE_TYPES.
@@ -1334,7 +1334,7 @@ end function
 ' 400 ms loop): every 30 s while playing, and once as it
 ' pauses, past 10 s in; never a trailer or the live guide.
 function pbVideoSaveDue(item as object, isPlaying as boolean, pausedJustNow as boolean, positionMs as longinteger, lastSaveMs as longinteger, nowMs as longinteger) as boolean
-    if item.itemType = "trailer" or item.isLiveGuide then return false
+    if item.itemType = "trailer" or item.itemType = "game_watch" or item.isLiveGuide then return false
     if positionMs <= 10000& then return false
     if isPlaying and nowMs - lastSaveMs >= 30000& then return true
     return pausedJustNow
@@ -1377,7 +1377,7 @@ end function
 ' (saveOrQueue's first line).
 function pbCloseSave(item as object, positionMs as longinteger, durationMs as longinteger) as object
     out = { save: false, finished: false, markWatched: false }
-    if item.itemType = "trailer" then return out
+    if item.itemType = "trailer" or item.itemType = "game_watch" then return out
     reached = pbReachedCredits(positionMs, durationMs)
     if item.isLiveGuide
         out.markWatched = reached and item.itemType = "movie"
@@ -1393,7 +1393,7 @@ end function
 ' blocks a save below its mark unless the save finishes or
 ' marks watched (finished || markWatched in the call).
 function pbSaveAllowed(holds as object, item as object, positionMs as longinteger, finishedOrWatched as boolean) as boolean
-    if item.itemType = "trailer" then return false
+    if item.itemType = "trailer" or item.itemType = "game_watch" then return false
     return pbHoldAllows(holds, pbHoldKey(item), positionMs, finishedOrWatched)
 end function
 

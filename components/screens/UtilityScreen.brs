@@ -629,6 +629,8 @@ sub resetUtilityState()
     m.watchPresence = invalid
     m.watchParties = []
     m.watchTogether = []
+    ' live games anyone can watch (a roku only watches)
+    m.watchGames = []
     m.pendingJoinPlay = invalid
     ' watching stage state (the wn* section): the stage
     ' surface is up, the shelf/card focus model, and the
@@ -878,6 +880,7 @@ sub startLoads()
         fireApi("ppresence", "get", "/api/player/presence", "")
         fireApi("pparties", "get", "/api/player/parties", "")
         fireApi("ptogether", "get", "/api/player/presence/together", "")
+        fireApi("pgames", "get", "/api/games/sessions", "")
         m.pollTimer.control = "start"
     else if m.mode = "notifications"
         fireApi("nfeed", "get", "/api/player/notifications?limit=100", "")
@@ -893,6 +896,7 @@ sub onPollTimer()
         fireApi("ppresence", "get", "/api/player/presence", "")
         fireApi("pparties", "get", "/api/player/parties", "")
         fireApi("ptogether", "get", "/api/player/presence/together", "")
+        fireApi("pgames", "get", "/api/games/sessions", "")
     end if
 end sub
 
@@ -5447,6 +5451,16 @@ sub onWatchingResult(tag as string, outcome as string, data as dynamic)
             parsed = utParseTogether(data)
             if parsed <> invalid then m.watchTogether = parsed
         end if
+    else if tag = "pgames"
+        ' a server without games (or one that refuses) just has none
+        if ok then m.watchGames = utParseGameSessions(data) else m.watchGames = []
+    else if tag = "pgwatch"
+        ' counted as a viewer (or not): the stream plays either way
+        if m.pendingJoinPlay <> invalid
+            m.top.playRequest = m.pendingJoinPlay
+            m.pendingJoinPlay = invalid
+        end if
+        return
     else if tag = "pjoin"
         if m.pendingJoinPlay <> invalid
             m.top.playRequest = m.pendingJoinPlay
@@ -5478,6 +5492,24 @@ sub wnBuildShelves()
     ' sharing-off suffix rides on it, utWatchSummary)
     m.wnSummary = utWatchSummary(sessions, m.watchParties, sharing)
     shelves = []
+    if m.watchGames.Count() > 0
+        cards = []
+        for each g in m.watchGames
+            chips = []
+            if g.systemCode <> "" then chips.Push(ucase(g.systemCode))
+            chips.Push("OK: Watch")
+            art = ""
+            if g.boxart <> "" then art = utResolveServerPath(m.baseUrl, g.boxart)
+            cards.Push({
+                key: "g-" + g.id, kind: "game", data: g,
+                title: g.gameName, subtitle: "Watch live · " + iplIntStr(g.viewers) + " watching", chips: chips, overview: "",
+                posterUrl: art, backdropUrl: art, fallbackIcon: "movie",
+                hasProgress: false, progress: 0.0,
+                badge: "LIVE", watched: false, isLive: true
+            })
+        end for
+        shelves.Push({ id: "live-games", title: "Live games", subtitle: "", form: "wide", cards: cards })
+    end if
     if sessions.Count() > 0
         cards = []
         for each s in sessions
@@ -6188,6 +6220,13 @@ end function
 
 sub wnActivateCard(card as object)
     ' OK on a card: the card's own click (TvWatchingNow)
+    if card.kind = "game"
+        ' watch a live game: join as a viewer (the host starts the
+        ' stream's AAC for watchers), then play its HLS stream
+        m.pendingJoinPlay = utGameWatchPlayable(m.baseUrl, card.data)
+        fireApi("pgwatch", "post", "/api/games/sessions/" + hmUrlEncode(card.data.id) + "/watch/join", "{""client_kind"":""roku""}")
+        return
+    end if
     if card.kind = "session"
         activateWatchingStop({ action: "wsession", data: card.data })
     else if card.kind = "party"
@@ -6212,6 +6251,11 @@ sub wnOpenMenu(card as object)
     ' order, in the shared modal — its rows are the
     ' actions themselves, so OK in the modal runs the
     ' same activateWatchingStop paths as the cards
+    ' a live game has one thing to do: watch it
+    if card.kind = "game"
+        wnActivateCard(card)
+        return
+    end if
     stops = []
     body = []
     if card.kind = "session"

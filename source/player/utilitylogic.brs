@@ -5397,3 +5397,64 @@ function utServerChannel(c as object, baseSec as longinteger, base as string) as
     return ch
 end function
 
+
+' ------------------------------------------------------------ live games (watch only)
+' GET /api/games/sessions: the live game sessions anyone
+' may watch (the server keeps the profile's age rating).
+' A roku only ever watches a game: no games section, no
+' co-op, no controller handoff. A row missing its id is
+' skipped, never the whole list.
+function utParseGameSessions(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if not data.DoesExist("sessions") or rkType(data.sessions) <> "roArray" then return out
+    for each raw in data.sessions
+        if raw <> invalid and rkType(raw) = "roAssociativeArray"
+            id = utGameStr(raw, "id")
+            if id <> ""
+                viewers = 0
+                if raw.DoesExist("viewer_count") and raw.viewer_count <> invalid
+                    t = rkType(raw.viewer_count)
+                    if t = "roInt" or t = "roInteger" or t = "Integer" or t = "roFloat" or t = "Float" or t = "Double" or t = "roDouble" then viewers = int(raw.viewer_count)
+                end if
+                out.Push({
+                    id: id,
+                    gameName: utGameStr(raw, "game_name"),
+                    systemCode: utGameStr(raw, "system_code"),
+                    boxart: utGameStr(raw, "boxart_url"),
+                    hls: utGameStr(raw, "hls_url"),
+                    viewers: viewers
+                })
+            end if
+        end if
+    end for
+    return out
+end function
+
+function utGameStr(raw as object, key as string) as string
+    if not raw.DoesExist(key) then return ""
+    v = raw[key]
+    if v = invalid then return ""
+    t = rkType(v)
+    if t = "roString" or t = "String" then return v
+    return ""
+end function
+
+' the watch play request: the session's HLS stream, live
+function utGameWatchPlayable(base as string, g as object) as object
+    art = ""
+    if g.boxart <> "" then art = utResolveServerPath(base, g.boxart)
+    return {
+        itemType: "game_watch",
+        itemId: g.id,
+        title: g.gameName,
+        subtitle: "LIVE · " + ucase(g.systemCode),
+        artwork: art,
+        streamUrl: utResolveServerPath(base, g.hls),
+        resumeMs: 0&,
+        durationMs: 0&,
+        parentId: "",
+        isLiveGuide: false,
+        startIntent: "watch"
+    }
+end function
