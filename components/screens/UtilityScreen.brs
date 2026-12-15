@@ -5455,11 +5455,16 @@ sub onWatchingResult(tag as string, outcome as string, data as dynamic)
         ' a server without games (or one that refuses) just has none
         if ok then m.watchGames = utParseGameSessions(data) else m.watchGames = []
     else if tag = "pgwatch"
-        ' counted as a viewer (or not): the stream plays either way
-        if m.pendingJoinPlay <> invalid
+        ' only a join the server took plays: a refusal (the
+        ' profile's age rating, watching turned off, a game
+        ' that just ended) would be refused by the stream too.
+        ' the shelf is fetched again, so the card goes
+        if ok and m.pendingJoinPlay <> invalid
             m.top.playRequest = m.pendingJoinPlay
-            m.pendingJoinPlay = invalid
+        else if not ok
+            fireApi("pgames", "get", "/api/games/sessions", "")
         end if
+        m.pendingJoinPlay = invalid
         return
     else if tag = "pjoin"
         if m.pendingJoinPlay <> invalid
