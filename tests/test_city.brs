@@ -225,12 +225,21 @@ end sub
 sub ctLandmarks(plan as object)
     ' the lighthouse holds still against the street while the bay's start
     ' is far right of the middle (clamped), then drifts
+    ctCheck("holiday dates", cySeason(12, 24, 4) = "christmas" and cySeason(11, 26, 4) = "thanksgiving" and cySeason(11, 26, 5) = "normal")
+    ctCheck("seasonal water", cyWaterTile(36, 42) = 30 and cyWaterTile(24, 42) = -1 and cyWaterTile(30, 36) = 30)
+    carPlan = cyPlan(invalid)
+    locals = 0
+    for v = -90 to 89
+        model = cyLocalCar(carPlan, v, 7, 0, "normal")
+        if model <> "" then locals = locals + 1
+    end for
+    ctCheck("one local per three slots including past zero", locals = 60)
     a1 = cyBayAnchor(3000, 1920) + 0
     a2 = cyBayAnchor(2900, 1920)
-    ctCheck("bay anchor moves with the street when clamped", ctNear(a1 - a2, 100, 0.01))
+    ctCheck("bay anchor moves with the street far offshore", a1 - a2 > 90 and a1 - a2 < 100)
     m1 = cyBayAnchor(-1000, 1920)
     m2 = cyBayAnchor(-1100, 1920)
-    ctCheck("bay anchor drifts at 0.42 mid-bay", ctNear(m1 - m2, 42, 0.01))
+    ctCheck("bay anchor drifts at 0.42 mid-bay", ctNear(m1 - m2, 42, 1))
     fr = cyAnchorFrames("bay", 2 * 6480, 300, 520, plan, 1920, 2)
     ctCheck("anchor frames start at 0 and end at 1", fr.key[0] = 0 and fr.key[fr.key.Count() - 1] = 1)
     beam = cyBeamLoop(plan, 48)

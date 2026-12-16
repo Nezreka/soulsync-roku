@@ -225,16 +225,17 @@ function cyCirrus(i as integer, j as integer) as object
 end function
 
 function cyCirrusSpeed(j as integer) as float
-    return 4 + j * 4
+    if j = 1 then return 6.2
+    return 1.65
 end function
 
 ' city(): the ridge rows, mirror-tiled. tile n of row j on its plane
 function cyRidge(n as integer, j as integer) as object
     span = 2340
-    alpha = 0.35
+    alpha = 1.0
     if j = 1
         span = 1860
-        alpha = 0.56
+        alpha = 1.0
     end if
     h = span * 724 / 2108
     return { x: n * span, y: 953 - h, w: span + 1, h: h, flip: (n mod 2) <> 0, alpha: alpha }
@@ -251,8 +252,8 @@ function cyTowers(plan as object, i as integer) as object
     if cyDistrict(plan, i) <> "downtown" then return []
     base = i * plan.spacing * 0.56
     return [
-        { key: i.ToStr() + "a", x: base - 120, w: 2470, bottom: 899, alpha: 0.84 },
-        { key: i.ToStr() + "b", x: base + 2290, w: 1810, bottom: 901, alpha: 0.68 }
+        { key: i.ToStr() + "a", x: base - 120, w: 2470, bottom: 899, alpha: 1.0 },
+        { key: i.ToStr() + "b", x: base + 2290, w: 1810, bottom: 901, alpha: 1.0 }
     ]
 end function
 
@@ -353,7 +354,7 @@ function cyTrafficGroup(g as integer, lane as object, seed as integer) as object
     sign = 1
     if lane.speed < 0 then sign = -1
     key = g * 4 + seed + sign * 103
-    clearance = lane.width * 1.9
+    clearance = lane.width * 2.62
     slack = 4 * (lane.spacing - clearance)
     offs = []
     for i = 0 to 3
@@ -429,13 +430,13 @@ end function
 ' the lighthouse and the liner (bay()): screen x of their anchor while
 ' their district (screen x = x) passes
 function cyBayAnchor(x as float, w as float) as float
-    return x + 2160 + cyClamp((w / 2 - x - 2160) * 0.58, -1160, 1160)
+    return x + 2160 + 1160 * cyDrift((w / 2 - x - 2160) / 2000)
 end function
 
 ' the castle hill and the cove cabin (railway())
 function cyCastleHill(x as float, speed as float) as float
     seconds = -x / speed
-    return x + 2460 + cyClamp((seconds - 42) * 14, -620, 620)
+    return x + 2460 + 620 * cyDrift((seconds - 42) / 44)
 end function
 
 function cyCoveCabin(x as float, speed as float) as float
@@ -695,4 +696,48 @@ function cyArtFor(devinfo as dynamic) as string
     res = devinfo.GetUIResolution()
     if res = invalid or res.name = invalid then return "fhd"
     return cyArtScale(res.name)
+end function
+
+function cySeason(month as integer, day as integer, weekday as integer) as string
+    if month = 12 and day >= 18 and day <= 26 then return "christmas"
+    if month = 10 and day >= 29 then return "halloween"
+    if month = 11 and day >= 22 and day <= 28 and weekday = 4 then return "thanksgiving"
+    if (month = 12 and day = 31) or (month = 1 and day = 1) or (month = 7 and day = 4) then return "fireworks"
+    return "normal"
+end function
+
+function cyWaterTile(i as integer, tiles as integer) as integer
+    if tiles = 42 and i >= 24
+        if i < 30 then return -1
+        return i - 6
+    end if
+    return i
+end function
+
+function cyDrift(v as float) as float
+    e = Exp(2 * cyClamp(v, -10, 10))
+    return (e - 1) / (e + 1)
+end function
+
+function cyLocalCar(plan as object, slot as integer, seed as integer, li as integer, season as string) as string
+    lane = plan.lanes[li]
+    dir = 1
+    if lane.speed < 0 then dir = -1
+    batch = Int(slot / 3)
+    if cyMod(slot, 3) <> 1 + Int(cyHash(seed + dir * 103 + batch) * 2) then return ""
+    crossing = 960 + (960 - (slot + 0.5) * lane.spacing) * plan.speed / lane.speed
+    district = Int(crossing / plan.spacing)
+    mix = cyEase((cyMod(crossing, plan.spacing) - plan.block) / plan.buffer)
+    if cyHash(slot * 17 + seed + dir * 83) < mix then district = district + 1
+    zone = cyDistrict(plan, district)
+    rows = {downtown:0, neighborhood:1, beacon:2, valley:3, highway:4, cruise:5}
+    sheet = "locals"
+    if zone = "holiday"
+        rows = {christmas:0, halloween:1, thanksgiving:2, fireworks:3}
+        sheet = "parade"
+        zone = season
+    end if
+    if rows[zone] = invalid then return ""
+    idx = Int(2 * rows[zone] + cyMod(batch + seed + li, 2))
+    return "car-" + li.ToStr() + "-" + sheet + "-" + idx.ToStr()
 end function
