@@ -166,14 +166,10 @@ sub scStart()
     if m.global <> invalid and m.global.hasField("rkBase") then base = m.global.rkBase
     if base = invalid then base = ""
     m.packBase = base + "/static/screensaver/roku/"
+    m.packRetryAt = -1.0
     if m.pack = invalid and base <> ""
         m.top.state = "loading"
-        task = createObject("roSGNode", "ApiTask")
-        task.operation = "get"
-        task.path = "/static/screensaver/roku/city.json"
-        task.observeField("outcome", "onPack")
-        m.packTask = task
-        task.control = "run"
+        scFetchPack()
     else if m.pack = invalid
         scOffline("Pair SoulSync with your server to visit Soul City.")
     else
@@ -182,6 +178,15 @@ sub scStart()
     scRekeyPlanes(scNow())
     m.tick.control = "start"
     onTick()
+end sub
+
+sub scFetchPack()
+    task = createObject("roSGNode", "ApiTask")
+    task.operation = "get"
+    task.path = "/static/screensaver/roku/city.json"
+    task.observeField("outcome", "onPack")
+    m.packTask = task
+    task.control = "run"
 end sub
 
 sub onPack()
@@ -193,12 +198,19 @@ sub onPack()
         ' a server that answers without the pack is older than the city
         if task.httpCode = 404
             scOffline("Update SoulSync on your server to visit Soul City.")
+        else if task.httpCode = 503
+            ' a server installed from source fetches the city the first time
+            ' a tv asks (core/screensaver/roku_pack.py): look again shortly
+            scOffline("Soul City is on its way to your SoulSync server. It will be here in a minute or two.")
+            m.packRetryAt = scNow() + 30
         else
             scOffline("Soul City couldn't reach your SoulSync server.")
         end if
         return
     end if
     m.pack = data
+    m.note.text = ""
+    m.ground.visible = false
     m.plan = cyPlan(data.plan)
     if data.seed <> invalid then m.seed = Int(data.seed)
     m.tileIdx = {}
@@ -308,6 +320,10 @@ sub onTick()
     if t - m.lastSky >= 5 then scSkyUpdate(t)
     scClock()
     scHills(t)
+    if m.pack = invalid and m.packRetryAt > 0 and t >= m.packRetryAt and m.packTask = invalid
+        m.packRetryAt = -1.0
+        scFetchPack()
+    end if
     if m.pack <> invalid
         scCirrus(t)
         scRidges(t)

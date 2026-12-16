@@ -80,6 +80,11 @@ How it's built:
   already open to a paired device and behind the launch PIN and login.
   The channel ships only the 0.2 MB of effects, so the offline scene
   (no server paired, or unreachable) still has its sky and hills.
+  The server builds the pack itself (`scripts/screensaver_pack` in
+  SoulSync, the canonical copy of these two tools): CI bakes it, the
+  Docker image ships it, and a source install downloads it once from a
+  release, checked against its sha256s. While it's on its way the
+  server answers 503 and the channel says so and asks again every 30 s.
 - **SceneGraph does the moving.** Each depth is a Group sliding at its
   own speed under one Animation (re-keyed from the clock every 120 s):
   cirrus 4/8 px/s, hills 3/7/11, ridges 4/8, towers at 0.56 of the
