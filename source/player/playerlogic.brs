@@ -1140,6 +1140,41 @@ function pbEndReturn(item as object, ctx as dynamic) as dynamic
     return req
 end function
 
+' The name the wait says: a movie's title, an episode's
+' show (its subtitle before " • "), a youtube channel.
+function pbEndReturnName(item as object) as string
+    if item = invalid then return ""
+    t = item.itemType
+    if t = "movie" then return item.title
+    sub1 = ""
+    if item.subtitle <> invalid then sub1 = item.subtitle
+    if t = "youtube" then return sub1
+    if t = "episode"
+        i = Instr(1, sub1, " • ")
+        if i > 1 then return Left(sub1, i - 1)
+    end if
+    return ""
+end function
+
+' What the wait says after waitedMs: "Back to Lost in 7",
+' or "Closing in 7" when there is no page to go to.
+function pbEndReturnText(waitedMs as dynamic, name as string, hasPage as boolean) as string
+    leftMs = pbEndReturnAfterMs() - waitedMs
+    secs = Int((leftMs + 999) / 1000)
+    if secs < 0 then secs = 0
+    n = secs.ToStr()
+    if not hasPage then return "Closing in " + n
+    if name = "" then name = "its page"
+    return "Back to " + name + " in " + n
+end function
+
+' A key during the wait: any press keeps the video here
+' (the wait and its countdown go); a release changes nothing.
+function pbEndReturnAfterKey(endRet as dynamic, press as boolean) as dynamic
+    if press then return invalid
+    return endRet
+end function
+
 ' Is the screen under the player already the page an
 ' ended video goes back to? Then the shell swaps it for
 ' the one on the episode, so Back doesn't show it twice.

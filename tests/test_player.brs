@@ -734,6 +734,25 @@ sub tpTestEndReturn()
     tpCheck("home pushes", not pbSameEndPage("home", "", "", show))
     tpCheck("same channel", pbSameEndPage("listeningdetail", "ytchannel", "UC1", { destination: "YouTubeChannel", id: "UC1" }))
     tpCheck("same movie", pbSameEndPage("detail", "movie", "7", { destination: "MovieDetail", id: "7" }))
+
+    ' the countdown over the ended frame, and a key keeps it here
+    tpEq("end text start", pbEndReturnText(0&, "Lost", true), "Back to Lost in 10")
+    tpEq("end text 3s in", pbEndReturnText(3000&, "Lost", true), "Back to Lost in 7")
+    tpEq("end text no name", pbEndReturnText(9500&, "", true), "Back to its page in 1")
+    tpEq("end text past", pbEndReturnText(12000&, "Lost", true), "Back to Lost in 0")
+    tpEq("end text no page", pbEndReturnText(0&, "", false), "Closing in 10")
+    ep2 = tpItem("episode", "41")
+    ep2.subtitle = "Lost • S1E2"
+    tpEq("end name show", pbEndReturnName(ep2), "Lost")
+    ep2.subtitle = "S1 E2"
+    tpEq("end name no show", pbEndReturnName(ep2), "")
+    tpEq("end name movie", pbEndReturnName(tpItem("movie", "7")), "T7")
+    yt2 = tpItem("youtube", "abc")
+    yt2.subtitle = "Chan"
+    tpEq("end name channel", pbEndReturnName(yt2), "Chan")
+    wait = { atMs: 1& }
+    tpCheck("a key press keeps it here", pbEndReturnAfterKey(wait, true) = invalid)
+    tpCheck("a key release changes nothing", pbEndReturnAfterKey(wait, false) <> invalid)
 end sub
 
 sub tpTestUpNext()

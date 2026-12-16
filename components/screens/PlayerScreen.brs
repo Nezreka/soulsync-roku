@@ -162,6 +162,8 @@ sub init()
     m.choiceNote = m.top.findNode("choiceNote")
     m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
+    m.endRetGroup = m.top.findNode("endRetGroup")
+    m.endRetText = m.top.findNode("endRetText")
     m.stillContent = m.top.findNode("stillContent")
     m.pipGroup = m.top.findNode("pipGroup")
     m.tickTimer = m.top.findNode("tickTimer")
@@ -705,6 +707,7 @@ sub startItem(item as object, via as string)
     m.choiceGroup.visible = false
     m.ended = false
     m.endRet = invalid
+    if m.endRetGroup <> invalid then m.endRetGroup.visible = false
     m.retried = false
     m.watchedMarked = false
     mode2 = pbStartMode(item)
@@ -3980,6 +3983,7 @@ end sub
 ' episode asks the server its season and number first.
 sub startEndReturn(item as object)
     m.endRet = { item: item, atMs: psNowMs(), ctx: invalid, ctxDone: (item.itemType <> "episode") }
+    paintEndReturn(m.endRet.atMs)
     if item.itemType = "episode"
         epId = item.itemId
         if val(epId) = 0 and epId <> "0"
@@ -3995,15 +3999,32 @@ sub endReturnTick(now as longinteger)
     if er = invalid then return
     if not m.ended or m.parked or m.closing or m.cur = invalid or m.cur.itemId <> er.item.itemId
         m.endRet = invalid
+        paintEndReturn(now)
         return
     end if
+    paintEndReturn(now)
     waited = now - er.atMs
     if waited < pbEndReturnAfterMs() then return
     ' the episode's context, a few seconds more at most
     if not er.ctxDone and waited < pbEndReturnAfterMs() + 5000 then return
     m.endRet = invalid
+    paintEndReturn(now)
     m.endReturnReq = pbEndReturn(er.item, er.ctx)
     closePlayer()
+end sub
+
+' The wait's countdown over the ended frame: shown only
+' while a wait is on, put away by a key (onKeyEvent).
+sub paintEndReturn(now as longinteger)
+    if m.endRetGroup = invalid then return
+    er = m.endRet
+    if er = invalid
+        m.endRetGroup.visible = false
+        return
+    end if
+    hasPage = pbEndReturn(er.item, invalid) <> invalid
+    m.endRetText.text = pbEndReturnText(now - er.atMs, pbEndReturnName(er.item), hasPage)
+    m.endRetGroup.visible = true
 end sub
 
 ' stopPlayback (a server order, More's Stop): the overlay
@@ -10161,7 +10182,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.closing then return true
     ' someone's there: an ended video stays (the stars, the card)
-    m.endRet = invalid
+    if m.endRet <> invalid
+        m.endRet = pbEndReturnAfterKey(m.endRet, press)
+        paintEndReturn(0&)
+    end if
     ' parked: only the PiP's own keys live here (the sheets that
     ' may be pending run their timers invisibly and auto-answer;
     ' their key routes would paint and focus invisible chrome)
