@@ -170,7 +170,7 @@ end sub
 
 sub tpTestModelDefault()
     model = sbBuildModel(tpSbInput())
-    want = "Ada|Search|Home|Live Guide|Calendar|Watchlist|Your ratings|Watching now|WATCH|Movies|TV Shows|YouTube|Video playlists|LISTEN|Music|Playlists|Podcasts|Audiobooks||Downloads|Notifications|Player Settings|Hide Sidebar"
+    want = "Ada|Search|Home|Live Guide|Calendar|Watchlist|Watching now|WATCH|Movies|TV Shows|YouTube|Video playlists|LISTEN|Music|Playlists|Podcasts|Audiobooks||Your ratings|Downloads|Notifications|Player Settings|Hide Sidebar"
     tpCheck("model: default row sequence + labels", tpLabels(model) = want)
     tpCheck("model: focus lands on Home", model.focusIndex = 2)
     homeRow = tpRowById(model, "/player")
@@ -268,7 +268,7 @@ sub tpTestModelBadgesFocus()
     onWatching = tpSbInput()
     onWatching.current = { dest: "WatchingNow", id: "", mediaType: "" }
     mw = sbBuildModel(onWatching)
-    tpCheck("focus: WatchingNow current -> focus on its row", mw.focusIndex = 7 and mw.rows[7].selected)
+    tpCheck("focus: WatchingNow current -> focus on its row", mw.focusIndex = 6 and mw.rows[6].selected)
 
     onLib = tpSbInput()
     onLib.libraries = [tpLib(7, "movie", "Films", true)]

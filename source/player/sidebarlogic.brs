@@ -392,9 +392,6 @@ function sbBuildModel(input as object) as object
     if sbNavShown("/player/watchlist", hiddenSet) and not isGuest and sdPlaceShown(sidesOff, "/player/watchlist")
         rows.Push(sbItemRow(sbFixedPlace("/player/watchlist", "Watchlist", "Watchlist"), current, isAdmin, 0))
     end if
-    if sbNavShown("/player/ratings", hiddenSet) and not isGuest
-        rows.Push(sbItemRow(sbFixedPlace("/player/ratings", "Your ratings", "YourRatings"), current, isAdmin, 0))
-    end if
     if sbNavShown("/player/watching", hiddenSet)
         rows.Push(sbItemRow(sbFixedPlace("/player/watching", "Watching now", "WatchingNow"), current, isAdmin, watchingCount))
     end if
@@ -425,6 +422,10 @@ function sbBuildModel(input as object) as object
     end for
 
     rows.Push({ kind: "divider", id: "", label: "", glyph: "", badge: 0, selected: false, focusable: false, dest: "", destId: "", mediaType: "" })
+    ' your ratings sits down here with Users & Downloads (Boulder, Dec 16)
+    if sbNavShown("/player/ratings", hiddenSet) and not isGuest
+        rows.Push(sbItemRow(sbFixedPlace("/player/ratings", "Your ratings", "YourRatings"), current, isAdmin, 0))
+    end if
     if isAdmin
         rows.Push(sbItemRow(sbFixedPlace("admin", "Users & Downloads", "AdminUsers"), current, isAdmin, 0))
     else
