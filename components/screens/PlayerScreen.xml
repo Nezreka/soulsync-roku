@@ -44,6 +44,8 @@
     <field id="miniAction" type="string" value="" alwaysNotify="true" />
     <field id="pipFocus" type="boolean" value="false" alwaysNotify="true" />
     <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- an ended video's page (pbEndReturn), set just before playerClosed -->
+    <field id="endReturn" type="assocarray" />
     <function name="startPlayer" />
     <!-- shell-called session verbs (the parked player) -->
     <function name="parkSession" />
@@ -92,6 +94,13 @@
       <Group id="errGroup" visible="false" />
       <!-- center feedback (server orders, misc messages) -->
       <Label id="centerLabel" translation="[460,470]" width="1000" height="60" horizAlign="center" color="0xFFFFFFFF" font="font:LargeBoldSystemFont" text="" visible="false" />
+      <!-- an ended video's way back to its page (pbEndReturn):
+           the countdown and how to stay, painted by the tick -->
+      <Group id="endRetGroup" translation="[610,56]" visible="false">
+        <Rectangle width="700" height="104" color="0x000000B8" />
+        <Label id="endRetText" translation="[20,14]" width="660" height="44" horizAlign="center" color="0xFFFFFFFF" font="font:MediumBoldSystemFont" text="" />
+        <Label id="endRetHint" translation="[20,60]" width="660" height="32" horizAlign="center" color="0xFFFFFFB3" font="font:SmallSystemFont" text="Press any button to stay" />
+      </Group>
       <!-- side panels: tracks / more / eq — Android's right-docked
            sheets over a scrim (the scrim colour and the sheet are
            painted by the .brs per panel kind) -->

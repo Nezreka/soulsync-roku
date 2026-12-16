@@ -3874,8 +3874,46 @@ sub onPlayerClosed(event as object)
         destroyParkedPlayer()
         return
     end if
+    ' an ended video's page (pbEndReturn), read before the
+    ' pop and cleared so a later close doesn't reuse it
+    ret = node.endReturn
+    if ret <> invalid and rkType(ret) = "roAssociativeArray" and ret.Count() > 0 then node.endReturn = {} else ret = invalid
     if m.screenStack.Count() > 0 and rkSameNode(m.screenStack[m.screenStack.Count() - 1].node, node)
         popScreen()
+    end if
+    if ret <> invalid then endReturnTo(ret)
+end sub
+
+' The player closed at the end of a video with nothing
+' next: its page goes over the screen it was played from,
+' so Back lands there (the player is gone, nothing to
+' bounce into). Played from that same page, the page is
+' swapped for one on the episode instead.
+sub endReturnTo(req as object)
+    n = m.screenStack.Count()
+    if n > 0
+        top = m.screenStack[n - 1]
+        pageId = ""
+        pageKind = ""
+        if top.kind = "detail" or top.kind = "listeningdetail"
+            pageKind = top.node.kind
+            pageId = top.node.itemId
+            if pageKind = "ytchannel" then pageId = top.node.channelId
+        end if
+        if pbSameEndPage(top.kind, pageKind, pageId, req) then popScreen()
+    end if
+    dest = req.destination
+    idStr = req.id
+    if dest = "MovieDetail"
+        pushDetail("movie", idStr, -1, 0, 0)
+    else if dest = "ShowDetail"
+        season = -1
+        episode = 0
+        if req.DoesExist("season") then season = req.season
+        if req.DoesExist("episode") then episode = req.episode
+        pushDetail("show", idStr, season, 0, episode)
+    else if dest = "YouTubeChannel"
+        pushListeningDetail("ytchannel", req)
     end if
 end sub
 

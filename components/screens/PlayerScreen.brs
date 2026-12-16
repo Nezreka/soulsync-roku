@@ -162,6 +162,8 @@ sub init()
     m.choiceNote = m.top.findNode("choiceNote")
     m.choiceButtons = m.top.findNode("choiceButtons")
     m.stillGroup = m.top.findNode("stillGroup")
+    m.endRetGroup = m.top.findNode("endRetGroup")
+    m.endRetText = m.top.findNode("endRetText")
     m.stillContent = m.top.findNode("stillContent")
     m.pipGroup = m.top.findNode("pipGroup")
     m.tickTimer = m.top.findNode("tickTimer")
@@ -221,6 +223,11 @@ sub init()
     m.watchedMarked = false
     m.retried = false
     m.ended = false
+    ' an ended video's way back to its page (pbEndReturn):
+    ' the wait, and the request handed to the shell on close
+    m.endRet = invalid
+    m.endReturnReq = invalid
+    m.endRetLast = ""
     m.loading = false
     m.pendingSeekMs = 0&
     m.startedAtMs = 0&
@@ -700,6 +707,8 @@ sub startItem(item as object, via as string)
     m.askGroup.visible = false
     m.choiceGroup.visible = false
     m.ended = false
+    m.endRet = invalid
+    if m.endRetGroup <> invalid then m.endRetGroup.visible = false
     m.retried = false
     m.watchedMarked = false
     mode2 = pbStartMode(item)
@@ -2795,6 +2804,12 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onEpisodeContext(outcome, data)
         return
     end if
+    if tag = "endCtx"
+        if seq <> m.attempt or m.endRet = invalid then return
+        if outcome = "success" then m.endRet.ctx = data
+        m.endRet.ctxDone = true
+        return
+    end if
     if tag = "showDetail"
         onPrevShowDetail(outcome, data)
         return
@@ -3329,6 +3344,7 @@ sub onTick()
     ' 600 ms are up (DelaySaveDebouncer on the tick)
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
     if item.isVideo then rateTick(now)
+    if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
@@ -3502,6 +3518,9 @@ sub onItemEnded()
         paintUpNextCard()
         return
     end if
+    ' nothing next: back to its page after a wait
+    ' (pbEndReturn); a key in the wait holds it here
+    if pbEndReturns(hasNext, item.isLiveGuide, item.itemType, m.parked) then startEndReturn(item)
     ' playedToEnd: the guide and the queue's end play on
     ' plainly (Android calls playNextVideo() there — auto
     ' false, so the still-watching count resets); a run
@@ -3952,7 +3971,66 @@ sub finishClose()
     m.vizTimer.control = "stop"
     dropVmDecodeTask()
     m.cur = invalid
+    ' an ended video's page rides to the shell with the close
+    if m.endReturnReq <> invalid
+        m.top.endReturn = m.endReturnReq
+        m.endReturnReq = invalid
+    end if
     m.top.playerClosed = true
+end sub
+
+' The video ended with nothing next: wait, then close and
+' hand the shell its page (onPlayerClosed navigates). An
+' episode asks the server its season and number first.
+sub startEndReturn(item as object)
+    m.endRet = { item: item, atMs: psNowMs(), ctx: invalid, ctxDone: (item.itemType <> "episode") }
+    paintEndReturn(m.endRet.atMs)
+    if item.itemType = "episode"
+        epId = item.itemId
+        if val(epId) = 0 and epId <> "0"
+            m.endRet.ctxDone = true
+        else
+            fireApi("endCtx", "get", "/api/player/episode/" + epId + "/context", "", m.attempt)
+        end if
+    end if
+end sub
+
+sub endReturnTick(now as longinteger)
+    er = m.endRet
+    if er = invalid then return
+    if not m.ended or m.parked or m.closing or m.cur = invalid or m.cur.itemId <> er.item.itemId
+        m.endRet = invalid
+        paintEndReturn(now)
+        return
+    end if
+    paintEndReturn(now)
+    waited = now - er.atMs
+    if waited < pbEndReturnAfterMs() then return
+    ' the episode's context, a few seconds more at most
+    if not er.ctxDone and waited < pbEndReturnAfterMs() + 5000 then return
+    m.endRet = invalid
+    paintEndReturn(now)
+    m.endReturnReq = pbEndReturn(er.item, er.ctx)
+    closePlayer()
+end sub
+
+' The wait's countdown over the ended frame: shown only
+' while a wait is on, put away by a key (onKeyEvent).
+sub paintEndReturn(now as longinteger)
+    if m.endRetGroup = invalid then return
+    er = m.endRet
+    if er = invalid
+        if m.endRetGroup.visible then m.endRetGroup.visible = false
+        m.endRetLast = ""
+        return
+    end if
+    hasPage = pbEndReturn(er.item, invalid) <> invalid
+    text = pbEndReturnText(now - er.atMs, pbEndReturnName(er.item), hasPage)
+    if pbEndReturnRepaint(m.endRetLast, text)
+        m.endRetText.text = text
+        m.endRetLast = text
+    end if
+    if not m.endRetGroup.visible then m.endRetGroup.visible = true
 end sub
 
 ' stopPlayback (a server order, More's Stop): the overlay
@@ -10109,6 +10187,11 @@ end sub
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.closing then return true
+    ' someone's there: an ended video stays (the stars, the card)
+    if m.endRet <> invalid
+        m.endRet = pbEndReturnAfterKey(m.endRet, press)
+        paintEndReturn(0&)
+    end if
     ' parked: only the PiP's own keys live here (the sheets that
     ' may be pending run their timers invisibly and auto-answer;
     ' their key routes would paint and focus invisible chrome)
