@@ -190,7 +190,12 @@ sub onPack()
     if task = invalid then return
     data = task.data
     if task.outcome <> "success" or data = invalid or data.layers = invalid
-        scOffline("Soul City couldn't reach your SoulSync server.")
+        ' a server that answers without the pack is older than the city
+        if task.httpCode = 404
+            scOffline("Update SoulSync on your server to visit Soul City.")
+        else
+            scOffline("Soul City couldn't reach your SoulSync server.")
+        end if
         return
     end if
     m.pack = data
@@ -367,12 +372,13 @@ end sub
 sub scHills(t as float)
     for j = 0 to 2
         name = "hill" + j.ToStr()
-        fx = m.fx[name]
+        art = "hill-" + j.ToStr()
+        fx = m.fx[art]
         if fx = invalid then return
         off = m.planes[name].v * t
         want = {}
         for n = Int(off / 1596) to Int((off + m.w) / 1596)
-            want[n.ToStr()] = { uri: "pkg:/images/city/" + name + ".png", x: n * 1596, y: fx.top, w: 1597, h: fx.h, opacity: 1.0 }
+            want[n.ToStr()] = { uri: "pkg:/images/city/" + art + ".png", x: n * 1596, y: fx.top, w: 1597, h: fx.h, opacity: 1.0 }
         end for
         scSyncPlane(name, want)
     end for
