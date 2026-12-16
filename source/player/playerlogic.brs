@@ -325,7 +325,7 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid, quality: invalid }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
@@ -341,6 +341,70 @@ function pbParsePlayable(data as dynamic) as object
     durS = hmFloatOrInvalid(data.duration)
     if durS <> invalid then out.durationMs = pbLongOf(durS * 1000.0)
     out.fileId = hmPrimStr(data.file_id)
+    out.quality = pbParseQuality(data)
+    return out
+end function
+
+' The playable answer's quality block (the server's
+' core/player/quality_badges.py; QualityBadges.kt on
+' Android): { resolution, hdr, audioCodec, audioChannels,
+' atmos, delivery, convertedTo }. A fact the server left
+' out stays "" (false for atmos) and gets no badge;
+' invalid when there's no block (an older server, a song).
+function pbParseQuality(data as dynamic) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    q = data.quality
+    if q = invalid or rkType(q) <> "roAssociativeArray" then return invalid
+    out = { resolution: pbQualText(q.resolution), hdr: pbQualText(q.hdr), audioCodec: "", audioChannels: "", atmos: false, delivery: "direct", convertedTo: pbQualText(q.converted_to) }
+    a = q.audio
+    if a <> invalid and rkType(a) = "roAssociativeArray"
+        out.audioCodec = pbQualText(a.codec)
+        out.audioChannels = pbQualText(a.channels)
+        out.atmos = (rkType(a.atmos) = "Boolean" and a.atmos = true)
+    end if
+    if pbQualText(q.delivery) = "converted" then out.delivery = "converted"
+    return out
+end function
+
+function pbQualText(v as dynamic) as string
+    t = hmPrimStr(v).Trim()
+    if t = "null" then return ""
+    return t
+end function
+
+' The badges in reading order: picture, hdr, atmos,
+' sound, then how it plays — each { text, tone } with
+' tone plain | hdr | atmos | direct | converted.
+' converting is what the screen really does (a quality
+' session, a fallback); rung the session's quality
+' ("1080p"), anything else meaning the file's own size.
+function pbQualityBadges(q as dynamic, converting as boolean, rung as string) as object
+    out = []
+    if q <> invalid
+        if q.resolution <> "" then out.Push({ text: q.resolution, tone: "plain" })
+        if q.hdr <> "" then out.Push({ text: q.hdr, tone: "hdr" })
+        if q.atmos then out.Push({ text: "Atmos", tone: "atmos" })
+        sound = q.audioCodec
+        if q.audioChannels <> ""
+            if sound <> "" then sound = sound + " "
+            sound = sound + q.audioChannels
+        end if
+        if sound <> "" then out.Push({ text: sound, tone: "plain" })
+    end if
+    if q = invalid and not converting then return out
+    if converting
+        convTo = ""
+        if rung = "1080p" or rung = "720p" or rung = "480p"
+            convTo = rung
+        else if q <> invalid and q.delivery = "converted"
+            convTo = q.convertedTo
+        end if
+        label = "Converted"
+        if convTo <> "" then label = "Converted · " + convTo
+        out.Push({ text: label, tone: "converted" })
+    else
+        out.Push({ text: "Direct", tone: "direct" })
+    end if
     return out
 end function
 

@@ -1488,6 +1488,8 @@ sub main()
     tpTestMusicMore()
     print "== subtitles =="
     tpTestSubs()
+    print "== quality badges =="
+    tpTestQualityBadges()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub
@@ -1727,4 +1729,34 @@ sub tpTestRateAtEnd()
     tpCheck("prompt body: at the end", pr.at_end = true and pr.item_type = "movie" and pr.item_id = "42")
     tpCheck("prompt asks", pbRatePromptAsks(ParseJSON("{""ask"":true,""item_type"":""movie"",""item_id"":""42""}")))
     tpCheck("prompt: a yes without a title is a no", not pbRatePromptAsks(ParseJSON("{""ask"":true}")))
+end sub
+
+' The quality badges (pbParseQuality + pbQualityBadges):
+' the server's block read as it is, a fact it left out
+' has no badge, and the converted badge follows what the
+' screen really plays.
+function tpBadgeTexts(badges as object) as string
+    out = ""
+    for i = 0 to badges.Count() - 1
+        if i > 0 then out = out + "|"
+        out = out + badges[i].text
+    end for
+    return out
+end function
+
+sub tpTestQualityBadges()
+    full = pbParsePlayable(ParseJSON("{""url"":""/x"",""quality"":{""resolution"":""4K"",""hdr"":""Dolby Vision"",""audio"":{""codec"":""TrueHD"",""channels"":""7.1"",""atmos"":true},""delivery"":""direct""}}"))
+    tpEq("badges: the whole block", tpBadgeTexts(pbQualityBadges(full.quality, false, "")), "4K|Dolby Vision|Atmos|TrueHD 7.1|Direct")
+    tpEq("badges: hdr tone", pbQualityBadges(full.quality, false, "")[1].tone, "hdr")
+    bare = pbParseQuality(ParseJSON("{""quality"":{""delivery"":""direct""}}"))
+    tpEq("badges: only what is known", tpBadgeTexts(pbQualityBadges(bare, false, "")), "Direct")
+    some = pbParseQuality(ParseJSON("{""quality"":{""resolution"":null,""hdr"":"""",""audio"":{""codec"":""AAC""},""delivery"":""direct""}}"))
+    tpEq("badges: nulls and blanks have none", tpBadgeTexts(pbQualityBadges(some, false, "")), "AAC|Direct")
+    tpCheck("badges: no block is invalid", pbParseQuality(ParseJSON("{""url"":""/x""}")) = invalid)
+    tpEq("badges: older server, direct says nothing", tpBadgeTexts(pbQualityBadges(invalid, false, "")), "")
+    tpEq("badges: older server, converting", tpBadgeTexts(pbQualityBadges(invalid, true, "")), "Converted")
+    conv = pbParseQuality(ParseJSON("{""quality"":{""resolution"":""4K"",""delivery"":""converted"",""converted_to"":""H.264 · SDR""}}"))
+    tpEq("badges: converted to what", tpBadgeTexts(pbQualityBadges(conv, true, "")), "4K|Converted · H.264 · SDR")
+    tpEq("badges: a quality session's rung wins", tpBadgeTexts(pbQualityBadges(conv, true, "720p")), "4K|Converted · 720p")
+    tpEq("badges: said direct, converting anyway", tpBadgeTexts(pbQualityBadges(bare, true, "")), "Converted")
 end sub

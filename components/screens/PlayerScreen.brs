@@ -242,6 +242,7 @@ sub init()
     m.streamBaseUrl = "" ' the loaded token address, no &t=
     m.transStartSec = 0.0 ' a conversion's clock offset
     m.transcodeUrl = "" ' stream_transcode_url, resolved
+    m.playQuality = invalid ' the playable answer's quality badges (pbParseQuality)
     m.serverHls = false ' playable said token_transcode_hls
     m.convHls = false ' the loaded address is the converter's HLS
     m.fallbackUrl = "" ' stream_fallback_url, resolved
@@ -835,6 +836,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.streamBaseUrl = ""
     m.transStartSec = 0.0
     m.transcodeUrl = ""
+    m.playQuality = invalid
     m.serverHls = false
     m.fallbackUrl = ""
     m.fallbackUsed = false
@@ -1072,6 +1074,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
         end if
         m.playableFetchedMs = psNowMs()
         m.streamMime = decision.mime
+        m.playQuality = decision.quality
         ' a fresh answer re-arms the fallback: its twins are
         ' newly minted, so a fallback spent against the old
         ' answer's addresses is on offer again
@@ -4425,7 +4428,7 @@ sub paintHudBase()
     if gateItem <> invalid and gateItem.isVideo
         key = gateItem.itemType + ":" + gateItem.itemId
         if gateItem.isLiveGuide or gateItem.itemType = "live_tv" then key = key + "|live" + iplIntStr(gateItem.channelNumber)
-        if onConversion() or m.playKind = "hls" then key = key + "|tc"
+        key = key + "|q:" + qualityBadgeKey()
         gnxt = nextVideoItem()
         if gnxt <> invalid and not gateItem.isLiveGuide then key = key + "|next:" + gnxt.title
         if m.durMs > 0& and not gateItem.isLiveGuide then key = key + "|" + endsAtText()
@@ -4452,12 +4455,7 @@ sub paintHudBase()
         group.appendChild(uiLabel(liveText, bx + 42, 660, bw - 42, 40, 12, "bold", "0xFFFFFFFF", "left"))
         bx = bx + bw + 16
     end if
-    if onConversion() or m.playKind = "hls"
-        bw = uiTextWidth("TRANSCODED", 12, "bold") + 36
-        group.appendChild(uiRound(bx, 660, bw, 40, 20, thAlpha(m.theme.accent, "2E")))
-        group.appendChild(uiLabel("TRANSCODED", bx, 660, bw, 40, 12, "bold", m.theme.accent_light, "center"))
-        bx = bx + bw + 16
-    end if
+    paintQualityBadges(group)
     ' the Up Next pill, right end of the badges line
     nxt = nextVideoItem()
     if nxt <> invalid and not item.isLiveGuide
@@ -4476,6 +4474,67 @@ sub paintHudBase()
     if m.durMs > 0& and not item.isLiveGuide
         group.appendChild(uiLabel(endsAtText(), 1290, 762, 550, 36, 13, "medium", "0xFFFFFFBF", "right"))
     end if
+end sub
+
+' The quality badges, top right in the deck's vignette
+' (QualityBadgeRow.kt): picture, hdr, atmos, sound, and
+' direct or converted. They live in the hud, so they
+' fade and slide with it.
+function currentQualityBadges() as object
+    rung = ""
+    if m.playKind = "hls" and m.hls <> invalid then rung = hmPrimStr(m.hls.quality)
+    return pbQualityBadges(m.playQuality, onConversion() or m.playKind = "hls", rung)
+end function
+
+function qualityBadgeKey() as string
+    key = ""
+    for each b in currentQualityBadges()
+        key = key + b.text + "|"
+    end for
+    return key
+end function
+
+sub paintQualityBadges(group as object)
+    badges = currentQualityBadges()
+    if badges.Count() = 0 then return
+    gold = "0xF5B942FF"
+    widths = []
+    total = 0
+    for each b in badges
+        weight = "bold"
+        if b.tone = "direct" then weight = "semibold"
+        w = uiTextWidth(b.text, 12, weight) + 36
+        widths.Push(w)
+        total = total + w
+    end for
+    total = total + 12 * (badges.Count() - 1)
+    x = 1840 - total
+    for i = 0 to badges.Count() - 1
+        b = badges[i]
+        w = widths[i]
+        fill = "0x00000073"
+        ring = "0xFFFFFF2E"
+        ink = "0xFFFFFFEB"
+        weight = "bold"
+        if b.tone = "hdr"
+            ring = thAlpha(gold, "8C")
+            ink = gold
+        else if b.tone = "atmos"
+            ring = thAlpha(m.theme.accent_light, "8C")
+            ink = m.theme.accent_light
+        else if b.tone = "direct"
+            ring = "0xFFFFFF29"
+            ink = "0xFFFFFFAD"
+            weight = "semibold"
+        else if b.tone = "converted"
+            fill = thAlpha(m.theme.accent, "4D")
+            ring = thAlpha(m.theme.accent_light, "73")
+        end if
+        group.appendChild(uiRound(x, 44, w, 40, 12, fill))
+        group.appendChild(uiRing(x, 44, w, 40, 12, 2, ring))
+        group.appendChild(uiLabel(b.text, x, 44, w, 40, 12, weight, ink, "center"))
+        x = x + w + 12
+    end for
 end sub
 
 ' "Ends at 9:41 PM": the wall clock when the item ends
