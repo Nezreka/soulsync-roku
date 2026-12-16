@@ -753,6 +753,8 @@ sub tpTestEndReturn()
     wait = { atMs: 1& }
     tpCheck("a key press keeps it here", pbEndReturnAfterKey(wait, true) = invalid)
     tpCheck("a key release changes nothing", pbEndReturnAfterKey(wait, false) <> invalid)
+    tpCheck("same second, no repaint", not pbEndReturnRepaint("Back to Lost in 7", "Back to Lost in 7"))
+    tpCheck("next second repaints", pbEndReturnRepaint("Back to Lost in 7", "Back to Lost in 6"))
 end sub
 
 sub tpTestUpNext()

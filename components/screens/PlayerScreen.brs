@@ -227,6 +227,7 @@ sub init()
     ' the wait, and the request handed to the shell on close
     m.endRet = invalid
     m.endReturnReq = invalid
+    m.endRetLast = ""
     m.loading = false
     m.pendingSeekMs = 0&
     m.startedAtMs = 0&
@@ -4019,12 +4020,17 @@ sub paintEndReturn(now as longinteger)
     if m.endRetGroup = invalid then return
     er = m.endRet
     if er = invalid
-        m.endRetGroup.visible = false
+        if m.endRetGroup.visible then m.endRetGroup.visible = false
+        m.endRetLast = ""
         return
     end if
     hasPage = pbEndReturn(er.item, invalid) <> invalid
-    m.endRetText.text = pbEndReturnText(now - er.atMs, pbEndReturnName(er.item), hasPage)
-    m.endRetGroup.visible = true
+    text = pbEndReturnText(now - er.atMs, pbEndReturnName(er.item), hasPage)
+    if pbEndReturnRepaint(m.endRetLast, text)
+        m.endRetText.text = text
+        m.endRetLast = text
+    end if
+    if not m.endRetGroup.visible then m.endRetGroup.visible = true
 end sub
 
 ' stopPlayback (a server order, More's Stop): the overlay

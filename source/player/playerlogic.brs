@@ -1168,6 +1168,12 @@ function pbEndReturnText(waitedMs as dynamic, name as string, hasPage as boolean
     return "Back to " + name + " in " + n
 end function
 
+' The tick runs every 0.4 s and the text moves once a
+' second: only a changed text is written to the label.
+function pbEndReturnRepaint(lastText as string, text as string) as boolean
+    return text <> lastText
+end function
+
 ' A key during the wait: any press keeps the video here
 ' (the wait and its countdown go); a release changes nothing.
 function pbEndReturnAfterKey(endRet as dynamic, press as boolean) as dynamic
