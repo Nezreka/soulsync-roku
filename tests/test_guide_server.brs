@@ -77,6 +77,76 @@ sub main()
     tgEq("page path", path, "/api/player/guide/schedule?from=1797197400000&to=1797211800000&offset=60&limit=60")
     path = utServerSchedulePath(1797197400&, 1797211800&, 0, 60, ["kids", "made-c-yt", "bad id"])
     tgEq("ids path", path, "/api/player/guide/schedule?from=1797197400000&to=1797211800000&ids=kids,made-c-yt")
+    tgFavorites()
     st = tgState()
     print "GUIDE-SERVER: "; st.pass; " passed, "; st.fail; " failed"
+end sub
+
+' GET /api/player/guide/favorites/now: the same channel shape plus `now`,
+' the index of the programme on air (-1 = nothing). Home's Favorite
+' Channels row reads it (homelogic) and tunes it (utilitylogic).
+function tgFavAnswer() as object
+    a = tgSample()
+    a.channels[0].now = 0
+    a.channels[1].now = 0
+    a.channels[2].now = 0
+    a.channels.Push({ id: "off-air", number: 120, name: "Off Air", kind: "server", music: false, art: [], programs: [], now: -1 })
+    ad = ParseJSON(FormatJSON(a.channels[0]))
+    ad.id = "in-a-break"
+    ad.number = 121
+    ad.now = 1
+    a.channels.Push(ad)
+    return a
+end function
+
+sub tgFavorites()
+    a = tgFavAnswer()
+    baseSec = 1797197400&
+    nowSec = baseSec + 100&
+    srv = "http://srv:8008"
+    favs = hmParseFavChannelsNow(a, srv, nowSec)
+    tgEq("fav: off-air channel skipped", favs.Count(), 4)
+    tgEq("fav: favourite order kept", favs[0].id + "," + favs[1].id + "," + favs[2].id + "," + favs[3].id, "made-c-yt,type-movies,music-vibe-chill,in-a-break")
+    tgEq("fav: title is what's on", favs[1].title, "Film 118")
+    tgEq("fav: number", favs[1].number, 117)
+    tgEq("fav: programme art", favs[1].art, srv + "/api/video/poster/movie/118?w=342")
+    tgEq("fav: no programme art falls back to the channel's", left(favs[3].art, len(srv + "/api/video/img")), srv + "/api/video/img")
+    tgEq("fav: progress", int(favs[0].progress * 1000), int(120 / 1959.0 * 1000))
+    tgEq("fav: bad answer, no entries", hmParseFavChannelsNow({ building: true }, srv, nowSec).Count(), 0)
+    tgEq("fav: now past the list skipped", hmParseFavChannelsNow({ base_s: "1", channels: [{ id: "x", now: 3, programs: [] }] }, srv, nowSec).Count(), 0)
+
+    layout = { version: 1, billboard: true, rows: [{ id: "live-guide", style: "wide", on: true }, { id: "favorite-channels", style: "wide", on: true }] }
+    empty = hmDecodeCatalog(invalid)
+    ctx = { base: srv, catalog: empty, copies: hmBuildCopies(empty), continueItems: [], watchlist: [], albums: [], podcasts: [], books: [], collections: [], discover: [], favChannels: favs, month0: 0, dayOfMonth: 1 }
+    shelves = hmBuildShelves(layout, ctx)
+    tgEq("fav row drawn", shelves.Count(), 1)
+    tgEq("fav row id", shelves[0].id, "favorite-channels")
+    tgEq("fav row is wide", shelves[0].form, "wide")
+    tgEq("fav row cards", shelves[0].cards.Count(), 4)
+    tgEq("fav card tunes the channel", shelves[0].cards[1].action.kind + ":" + shelves[0].cards[1].action.channelId, "tune:type-movies")
+    tgEq("fav card subtitle", shelves[0].cards[1].subtitle, "CH 117 · Movies")
+    ctx.favChannels = []
+    tgEq("fav row skipped when empty", hmBuildShelves(layout, ctx).Count(), 0)
+    ctx.Delete("favChannels")
+    tgEq("fav row skipped without data", hmBuildShelves(layout, ctx).Count(), 0)
+
+    req = utFavTuneRequest(srv, a.channels[1], baseSec, nowSec)
+    tgEq("tune video: programme on now", req.itemType + ":" + req.itemId, "movie:118")
+    tgEq("tune video: at its offset", req.resumeMs, 4960000&)
+    tgEq("tune video: later programmes queue", req.queue.Count(), 4)
+    tgEq("tune video: guide playback", req.isLiveGuide, true)
+    tgEq("tune video: channel id", req.channelId, "type-movies")
+    req = utFavTuneRequest(srv, a.channels[2], baseSec, baseSec + 250&)
+    tgEq("tune music: the track on now first", req.itemId, "6005")
+    tgEq("tune music: the rest queue", req.queue.Count(), 5)
+    tgEq("tune: nothing on, nothing", utFavTuneRequest(srv, a.channels[2], baseSec, baseSec + 5000&) = invalid, true)
+
+    surf = { base_s: "1797197400", channels: a.channels }
+    hop = utFavSurf(srv, surf, "made-c-yt", 1, nowSec)
+    tgEq("CH+ goes to the next", hop.raw.id, "type-movies")
+    hop = utFavSurf(srv, surf, "made-c-yt", -1, nowSec)
+    tgEq("CH- wraps, skipping off-air", hop.raw.id, "in-a-break")
+    hop = utFavSurf(srv, surf, "type-movies", 1, baseSec + 1500&)
+    tgEq("CH+ skips a channel with nothing on now", hop.raw.id, "in-a-break")
+    tgEq("one channel: no surf", utFavSurf(srv, { base_s: "1", channels: [a.channels[0]] }, "made-c-yt", 1, nowSec) = invalid, true)
 end sub

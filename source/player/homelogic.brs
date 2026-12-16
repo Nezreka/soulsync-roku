@@ -1415,6 +1415,7 @@ function hmLabelForRowId(id as string) as string
     if id = "youtube" then return "YouTube"
     if id = "podcasts" then return "Podcasts"
     if id = "audiobooks" then return "Audiobooks"
+    if id = "favorite-channels" then return "Favorite Channels"
     if left(id, 12) = "genre:movie:" then return mid(id, 13) + " Movies"
     if left(id, 11) = "genre:show:" then return mid(id, 12) + " Shows"
     return hmCapitalizeFirst(replaceDashes(id))
@@ -2838,6 +2839,16 @@ function hmBuildShelves(layout as object, ctx as object) as object
                 cards.Push(hmNewEpisodeCard(base, copies, watched, g))
             end for
             if cards.Count() > 0 then out.Push(hmShelf("new-episodes", "Recently Added Episodes", "poster", cards))
+        else if rowId = "favorite-channels"
+            cards = []
+            favs = invalid
+            if ctx.DoesExist("favChannels") then favs = ctx.favChannels
+            if favs <> invalid and type(favs) = "roArray"
+                for each f in favs
+                    cards.Push(hmFavChannelCard(f))
+                end for
+            end if
+            if cards.Count() > 0 then out.Push(hmShelf("favorite-channels", "Favorite Channels", "wide", cards))
         else if rowId = "live-guide"
             ' TODO(unknown): On Live TV Right Now — guide highlights
             ' subsystem not built yet (see note above)
@@ -3313,4 +3324,88 @@ function hmSnapFamilyBackdrop(path as string) as string
         end if
     end for
     return ""
+end function
+
+' ------------------------------------------------------------ favorite channels
+' GET /api/player/guide/favorites/now?hours=3: the profile's favourite
+' guide channels in its order, each with the window's programmes (the
+' /guide/schedule row shape, start/end in seconds after base_s) and
+' `now`, the index of the one on air. Home's row shows what's on each.
+
+function hmFavNowPath() as string
+    return "/api/player/guide/favorites/now?hours=3"
+end function
+
+' base_s: whole seconds, sent as text (a Roku parses JSON numbers as
+' 32-bit floats). 0 when missing or not all digits.
+function hmBaseSec(v as dynamic) as longinteger
+    t = hmPrimStr(v)
+    if t = "" then return 0&
+    out = 0&
+    for i = 1 to len(t)
+        c = mid(t, i, 1)
+        if c < "0" or c > "9" then return 0&
+        out = out * 10& + (asc(c) - 48)
+    end for
+    return out
+end function
+
+' the row's entries, one per channel that has something on now:
+' {id, number, name, title, subtitle, art, progress}. A channel with
+' now = -1 (nothing on air), no programmes or a bad now is skipped.
+function hmParseFavChannelsNow(data as dynamic, base as string, nowSec as longinteger) as object
+    out = []
+    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data.channels = invalid or type(data.channels) <> "roArray" then return out
+    baseSec = hmBaseSec(data.base_s)
+    for each c in data.channels
+        if type(c) = "roAssociativeArray"
+            id = hmPrimStr(c.id)
+            idx = hmIntOrDef(c.now, -1)
+            progs = c.programs
+            if id <> "" and idx >= 0 and type(progs) = "roArray" and idx < progs.Count() and type(progs[idx]) = "roArray" and progs[idx].Count() >= 7
+                p = progs[idx]
+                startSec = baseSec + hmIntOrDef(p[0], 0)
+                endSec = baseSec + hmIntOrDef(p[1], 0)
+                art = ""
+                if p.Count() > 7 then art = hmResolveArtwork(base, hmPrimStr(p[7]))
+                if art = "" and type(c.art) = "roArray" and c.art.Count() > 0 then art = hmResolveArtwork(base, hmPrimStr(c.art[0]))
+                progress = -1.0
+                if endSec > startSec
+                    progress = (nowSec - startSec) / ((endSec - startSec) * 1.0)
+                    if progress < 0 then progress = 0.0
+                    if progress > 1 then progress = 1.0
+                end if
+                name = hmPrimStr(c.name)
+                title = hmPrimStr(p[5])
+                if title = "" then title = name
+                out.Push({
+                    id: id, number: hmIntOrDef(c.number, 0), name: name,
+                    title: title, subtitle: hmPrimStr(p[6]), art: art, progress: progress
+                })
+            end if
+        end if
+    end for
+    return out
+end function
+
+' a channel's card: what's on, its art, how far in; OK tunes the
+' channel (HomeScreen.activateCard, the guide's tune)
+function hmFavChannelCard(f as object) as object
+    card = hmSpotCard()
+    card.key = "fav-" + f.id
+    card.title = f.title
+    chLine = "CH " + iplIntStr(f.number) + " · " + f.name
+    card.subtitle = chLine
+    card.captionShow = chLine
+    card.captionTitle = f.title
+    chips = ["LIVE"]
+    if f.subtitle <> "" then chips.Push(f.subtitle)
+    card.chips = chips
+    card.posterUrl = f.art
+    card.backdropUrl = f.art
+    card.progress = f.progress
+    card.form = "wide"
+    card.action = { kind: "tune", channelId: f.id }
+    return card
 end function

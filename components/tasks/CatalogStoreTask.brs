@@ -117,7 +117,7 @@ sub storeHome(req as object, got as object)
         base: req.base, catalog: catalog, copies: copies,
         continueItems: req.continueItems, watchlist: req.watchlist,
         albums: req.albums, podcasts: req.podcasts, books: req.books,
-        collections: req.collections, discover: req.discover,
+        collections: req.collections, discover: req.discover, favChannels: req.favChannels,
         month0: req.month0, dayOfMonth: req.dayOfMonth
     }
     if m.catalog <> invalid then ctx.rowCache = m.rowCache
