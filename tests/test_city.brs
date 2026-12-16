@@ -43,10 +43,21 @@ sub main()
     ctTraffic(plan)
     ctLandmarks(plan)
     ctHerdAndFind(plan)
+    ctFormat()
     st = ctState()
     print ""
     print "city: "; st.passed; " passed, "; st.failed; " failed"
     if st.failed > 0 then print "CITY TESTS FAILED" else print "CITY TESTS: ALL PASSED"
+end sub
+
+sub ctFormat()
+    ctCheck("the pack's own format is drawn", cyFormatNote({ format: cyPackFormat() }) = "")
+    ctCheck("a pack read from json (a float) is drawn", cyFormatNote({ format: 1.0 }) = "")
+    ctCheck("a pack without a format asks for a server update", Instr(1, cyFormatNote({ version: "x" }), "your server") > 0)
+    ctCheck("an older format asks for a server update", Instr(1, cyFormatNote({ format: cyPackFormat() - 1 }), "your server") > 0)
+    ctCheck("a newer format asks for an app update", Instr(1, cyFormatNote({ format: cyPackFormat() + 1 }), "app on this Roku") > 0)
+    ctCheck("a format that isn't a number asks for a server update", Instr(1, cyFormatNote({ format: "1" }), "your server") > 0)
+    ctCheck("no pack asks for a server update", cyFormatNote(invalid) <> "")
 end sub
 
 sub ctTiles(plan as object)

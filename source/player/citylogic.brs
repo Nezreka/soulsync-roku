@@ -632,6 +632,24 @@ function cyTrackInput(st as object, now as float, sinceKey as float) as object
     return st
 end function
 
+' the pack's layout this channel reads (city.json format, the server's
+' core/screensaver/roku_pack.PACK_FORMAT). another one isn't drawn: the
+' note says which side to update. "" when it's ours
+function cyPackFormat() as integer
+    return 1
+end function
+
+function cyFormatNote(pack as dynamic) as string
+    fmt = invalid
+    if pack <> invalid then fmt = pack.format
+    if fmt = invalid or not (getInterface(fmt, "ifInt") <> invalid or getInterface(fmt, "ifFloat") <> invalid or getInterface(fmt, "ifDouble") <> invalid)
+        return "Update SoulSync on your server to visit Soul City."
+    end if
+    if Int(fmt) < cyPackFormat() then return "Update SoulSync on your server to visit Soul City."
+    if Int(fmt) > cyPackFormat() then return "Update the SoulSync app on this Roku to visit Soul City."
+    return ""
+end function
+
 ' while the saver is up every key wakes it and does nothing else (the
 ' shield's consumeKey); the release of the waking press is swallowed too
 function cyWakes(open as boolean, press as boolean) as boolean

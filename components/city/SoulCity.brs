@@ -208,6 +208,12 @@ sub onPack()
         end if
         return
     end if
+    ' a pack in a layout this channel doesn't read: say which side to update
+    why = cyFormatNote(data)
+    if why <> ""
+        scOffline(why)
+        return
+    end if
     m.pack = data
     m.note.text = ""
     m.ground.visible = false
