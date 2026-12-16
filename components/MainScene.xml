@@ -14,6 +14,10 @@
          channel run by the player, kept here so it
          outlives any one PlayerScreen instance -->
     <field id="presenceSessionId" type="string" value="" />
+    <!-- the screensaver holds the roku's own screensaver off while ours
+         is due: roAppManager lives on the main thread only, so main.brs
+         answers each poke with UpdateLastKeyPressTime() -->
+    <field id="saverPoke" type="boolean" value="false" alwaysNotify="true" />
   </interface>
   <children>
     <Rectangle id="background" width="1920" height="1080" color="0x07070AFF" />
@@ -78,6 +82,10 @@
       <Group id="credBody" />
       <MiniKeyboard id="credKeyboard" translation="[690,320]" showTextEditBox="true" />
     </Group>
+    <!-- the screensaver (Soul City, components/city/SoulCity.xml): over
+         everything after a quiet while, never over a video; any key
+         closes it and the page underneath is exactly as it was -->
+    <SoulCity id="soulCity" visible="false" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
@@ -96,6 +104,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/citylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/profilelogic.brs" />

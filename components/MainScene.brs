@@ -244,6 +244,7 @@ sub init()
     m.sidebar.observeField("selectedDestination", "onDestinationSelected")
     m.sidebar.observeField("railToggled", "onRailToggled")
     m.pairingScreen.observeField("paired", "onPairingCompleted")
+    saverInit()
 
     if isPaired()
         showShell()
@@ -3633,6 +3634,11 @@ sub onNavigateEvent(event as object)
     if req = invalid or rkType(req) <> "roAssociativeArray" then return
     dest = ""
     if req.DoesExist("destination") then dest = req.destination
+    ' Settings' "Start screensaver" (android's Screensaver.open = true)
+    if dest = "Screensaver"
+        openSaver()
+        return
+    end if
     idStr = ""
     if req.DoesExist("id") then idStr = req.id
     if req.DoesExist("replaceCurrent") and req.replaceCurrent = true
@@ -4697,5 +4703,116 @@ sub msPlaceScreen(node as object)
         node.translation = [0, 0]
     else
         node.translation = [300, 0]
+    end if
+end sub
+
+' ------------------------------------------------------------ the screensaver
+'
+' android's ScreensaverHost: soul city starts itself after the quiet
+' while this roku's Settings ask for (5 min unless changed; Off never),
+' never over a video, and a video that starts takes the screen back. any
+' key wakes it and does nothing else; focus goes back exactly where it
+' was. while ours is due the roku's own screensaver is held off (android
+' keeps the screen on the same way), and let go after ours has shown two
+' hours, so the tv still sleeps by its own settings. the rules are
+' citylogic.brs's (cyShouldStart, cyKeepAwake, cyTrackInput, cyBlocked).
+
+sub saverInit()
+    m.saver = m.top.findNode("soulCity")
+    m.saverOpen = false
+    m.saverOpenedAt = 0.0
+    m.saverFocus = invalid
+    m.saverClock = CreateObject("roTimespan")
+    m.saverDev = CreateObject("roDeviceInfo")
+    m.saverInput = { lastInput: 0.0, lastPoke: -99.0 }
+    ' the app's own pages stay loaded underneath (62 MB of textures on the
+    ' kids' home, measured with r2d2_bitmaps on a streaming stick 4k whose
+    ' ceiling is 100 MB), so over the app the city takes the 2/3 art: 15 MB
+    ' instead of 31 (RunScreenSaver, with nothing underneath, keeps 1:1)
+    m.saver.art = "hd"
+    m.saver.observeField("wake", "onSaverWake")
+    m.saverTimer = CreateObject("roSGNode", "Timer")
+    m.saverTimer.duration = 10
+    m.saverTimer.repeat = true
+    m.saverTimer.observeField("fire", "onSaverTimer")
+    m.top.appendChild(m.saverTimer)
+    m.saverTimer.control = "start"
+end sub
+
+function saverNow() as float
+    return m.saverClock.TotalMilliseconds() / 1000.0
+end function
+
+' a pairing screen, the who's-watching gate or a video keeps it off
+function saverBlocked() as boolean
+    if m.focusTarget = "pairing" or m.gateOpen then return true
+    return cyBlocked(m.miniInfo, false)
+end function
+
+sub onSaverTimer()
+    now = saverNow()
+    m.saverInput = cyTrackInput(m.saverInput, now, m.saverDev.TimeSinceLastKeypress())
+    idle = now - m.saverInput.lastInput
+    prefs = dpLoad()
+    minutes = prefs.saver_idle
+    blocked = saverBlocked()
+    if m.saverOpen
+        if blocked
+            closeSaver()
+        else
+            m.saver.marquee = cyMarquee(m.miniInfo)
+            m.saver.ambient = cyAmbient(prefs.saver_audio, m.miniInfo)
+        end if
+    else if cyShouldStart(idle, minutes, m.saverOpen, blocked)
+        openSaver()
+    end if
+    if cyKeepAwake(minutes, m.saverOpen, now - m.saverOpenedAt, idle)
+        m.top.saverPoke = true
+        m.saverInput.lastPoke = now
+    end if
+end sub
+
+' the node that holds focus now, deepest first
+function saverFocusLeaf() as dynamic
+    node = m.top
+    while node <> invalid
+        nxt = node.focusedChild
+        if nxt = invalid or rkSameNode(nxt, node) then exit while
+        node = nxt
+    end while
+    return node
+end function
+
+sub openSaver()
+    if m.saverOpen or saverBlocked() then return
+    m.saverFocus = saverFocusLeaf()
+    m.saverOpen = true
+    m.saverOpenedAt = saverNow()
+    prefs = dpLoad()
+    m.saver.marquee = cyMarquee(m.miniInfo)
+    m.saver.visible = true
+    m.saver.running = true
+    m.saver.ambient = cyAmbient(prefs.saver_audio, m.miniInfo)
+end sub
+
+sub onSaverWake()
+    if m.saverOpen then closeSaver()
+end sub
+
+sub closeSaver()
+    if not m.saverOpen then return
+    m.saverOpen = false
+    m.saver.ambient = false
+    m.saver.running = false
+    m.saver.visible = false
+    m.saverInput.lastInput = saverNow()
+    back = m.saverFocus
+    m.saverFocus = invalid
+    ' the page it covered, exactly where it was (a node that left the
+    ' tree meanwhile gives way to the content column)
+    if back <> invalid and not rkSameNode(back, m.top) and back.getParent() <> invalid
+        back.setFocus(true)
+    else
+        focusContent()
     end if
 end sub

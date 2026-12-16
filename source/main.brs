@@ -12,6 +12,10 @@ sub Main(args as dynamic)
     ' Activity.finish()): the scene raises exitApp and the
     ' channel ends.
     scene.observeField("exitApp", m.port)
+    ' the screensaver's poke (MainScene saverPoke): roAppManager is a
+    ' main-thread object, so the roku's own screensaver is held off here
+    appMgr = CreateObject("roAppManager")
+    scene.observeField("saverPoke", m.port)
 
     ' Deep-link delivery: the standard contentId slot, or a
     ' "pair" launch parameter carrying a soulsync://pair link
@@ -28,6 +32,7 @@ sub Main(args as dynamic)
             if msg.isScreenClosed() then return
         else if msgType = "roSGNodeEvent"
             if msg.getField() = "exitApp" and msg.getData() = true then return
+            if msg.getField() = "saverPoke" and appMgr <> invalid then appMgr.UpdateLastKeyPressTime()
         end if
     end while
 end sub

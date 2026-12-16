@@ -1359,6 +1359,28 @@ sub buildDisplay()
     ssStopPart(ic1, m.theme.accent_light, ssInk(), "tint")
     ssStopPart(clbl, m.theme.accent_light, ssInk(), "color")
     ssStopPart(ic2, m.theme.accent_light, ssInk(), "tint")
+    ' the screensaver (android's Settings: Screensaver): how long before
+    ' soul city starts itself, its sound, and a way to start it now
+    ssDivider()
+    ssLine(28)
+    ssSectionHead("Screensaver", "Soul City starts after a quiet while, never over a video. Any button wakes it. To see it with the app closed, pick SoulSync in Roku Settings, Theme, Screensavers.")
+    ssLine(20)
+    entries = []
+    for each n in cyIdleChoices()
+        lbl = "Off"
+        if n > 0 then lbl = iplIntStr(n) + " min"
+        entries.Push({ label: lbl, action: "saveridle", data: n, active: m.devicePrefs.saver_idle = n })
+    end for
+    ssChipsRound(entries, false)
+    ssLine(28)
+    ssDivider()
+    ssToggleRow("Screensaver sound", "Soul City's own quiet music, only while nothing else is playing.", m.devicePrefs.saver_audio, "devicetoggle", "saver_audio", true)
+    ssDivider()
+    ssLine(20)
+    ssLine(76)
+    by = m.lines[m.lines.count() - 1].y + 2
+    ssButtonAt(32, by, "Start screensaver", "saverstart", invalid, m.theme.text_primary, true)
+    ssLine(20)
     ssCardEnd()
 end sub
 
@@ -1985,6 +2007,10 @@ sub activateStop(stp as object)
         saveDevicePref("brightness", stp.data)
     else if a = "crossfade"
         saveDevicePref("crossfade_seconds", stp.data)
+    else if a = "saveridle"
+        saveDevicePref("saver_idle", stp.data)
+    else if a = "saverstart"
+        m.top.navigateRequest = { destination: "Screensaver" }
     else if a = "prefetch"
         saveDevicePref("prefetch_count", stp.data)
     else if a = "visual"
