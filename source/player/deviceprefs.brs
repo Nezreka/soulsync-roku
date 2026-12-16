@@ -49,7 +49,9 @@ function dpDefaults() as object
         hide_lyric_translation: false,
         eq_enabled: false,
         eq_preset: "flat",
-        eq_custom: "0,0,0,0,0"
+        eq_custom: "0,0,0,0,0",
+        saver_idle: 5,
+        saver_audio: false
     }
 end function
 
@@ -117,6 +119,12 @@ function dpLoad() as object
     out.eq_enabled = dpStoredBool(sec, "eq_enabled", out.eq_enabled)
     out.eq_preset = dpStoredStr(sec, "eq_preset", out.eq_preset)
     out.eq_custom = dpStoredStr(sec, "eq_custom", out.eq_custom)
+    ' the screensaver (android's Screensaver prefs): minutes of quiet
+    ' before soul city starts itself, one of 0 (never) 2 5 10 15, a tv's
+    ' 5 by default; and its sound, off unless asked for
+    idle = dpStoredInt(sec, "saver_idle", out.saver_idle)
+    if idle = 0 or idle = 2 or idle = 5 or idle = 10 or idle = 15 then out.saver_idle = idle
+    out.saver_audio = dpStoredBool(sec, "saver_audio", out.saver_audio)
     return out
 end function
 
@@ -145,6 +153,12 @@ function dpSave(prefs as object) as boolean
     if not sec.Write("eq_enabled", dpBoolText(prefs.eq_enabled)) then ok = false
     if not sec.Write("eq_preset", prefs.eq_preset) then ok = false
     if not sec.Write("eq_custom", prefs.eq_custom) then ok = false
+    if prefs.saver_idle <> invalid
+        if not sec.Write("saver_idle", iplIntStr(prefs.saver_idle)) then ok = false
+    end if
+    if prefs.saver_audio <> invalid
+        if not sec.Write("saver_audio", dpBoolText(prefs.saver_audio)) then ok = false
+    end if
     if not sec.Flush() then ok = false
     return ok
 end function
