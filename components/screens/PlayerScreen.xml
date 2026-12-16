@@ -44,6 +44,8 @@
     <field id="miniAction" type="string" value="" alwaysNotify="true" />
     <field id="pipFocus" type="boolean" value="false" alwaysNotify="true" />
     <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <!-- an ended video's page (pbEndReturn), set just before playerClosed -->
+    <field id="endReturn" type="assocarray" />
     <function name="startPlayer" />
     <!-- shell-called session verbs (the parked player) -->
     <function name="parkSession" />

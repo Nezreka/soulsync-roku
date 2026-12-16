@@ -1083,6 +1083,77 @@ function pbFollowsUpNext(item as object, upcomingCount as integer) as boolean
     return item.itemType = "episode" or item.itemType = "movie" or item.itemType = "youtube"
 end function
 
+' VideoEndReturn (android) / end-return.ts (web): a video
+' that ends with nothing after it goes back to its page
+' instead of sitting on the last frame. It waits this
+' long first; a key in that time holds it there.
+function pbEndReturnAfterMs() as integer
+    return 10000
+end function
+
+' Does an ended video go back at all: nothing next, not
+' the guide, not a trailer, not parked in the PiP.
+function pbEndReturns(hasNext as boolean, isLiveGuide as boolean, itemType as string, parked as boolean) as boolean
+    if hasNext or isLiveGuide or parked then return false
+    return itemType <> "trailer" and itemType <> "commercial"
+end function
+
+' Its page as a navigateRequest, or invalid to just close
+' (which leaves the screen it was played from):
+' an episode -> its show on that season and episode
+' (ctx: /api/player/episode/<id>/context, may be invalid),
+' a movie -> its page, a youtube video -> its channel on
+' that video (there is no page for a video alone).
+function pbEndReturn(item as object, ctx as dynamic) as dynamic
+    if item = invalid then return invalid
+    if item.isLiveGuide = true then return invalid
+    t = item.itemType
+    if t = "movie"
+        if item.itemId = "" then return invalid
+        return { destination: "MovieDetail", id: item.itemId }
+    end if
+    if t = "youtube"
+        ch = ""
+        if item.parentId <> invalid then ch = item.parentId
+        if ch = "" then return invalid
+        ttl = ""
+        if item.subtitle <> invalid then ttl = item.subtitle
+        return { destination: "YouTubeChannel", id: ch, title: ttl, focusVideoId: item.itemId }
+    end if
+    if t <> "episode" then return invalid
+    show = ""
+    season = invalid
+    num = invalid
+    if ctx <> invalid and rkType(ctx) = "roAssociativeArray"
+        sid = hmIntOrInvalid(ctx.show_id)
+        if sid <> invalid and sid > 0 then show = iplIntStr(sid)
+        season = hmIntOrInvalid(ctx.season_number)
+        num = hmIntOrInvalid(ctx.episode_number)
+    end if
+    if show = "" and item.parentId <> invalid then show = item.parentId
+    if show = "" then return invalid
+    req = { destination: "ShowDetail", id: show }
+    if season <> invalid
+        req.season = season
+        if num <> invalid then req.episode = num
+    end if
+    return req
+end function
+
+' Is the screen under the player already the page an
+' ended video goes back to? Then the shell swaps it for
+' the one on the episode, so Back doesn't show it twice.
+' stackKind: the stack entry's kind; pageKind / pageId:
+' the screen's kind and its itemId (channelId for a channel).
+function pbSameEndPage(stackKind as string, pageKind as string, pageId as string, req as dynamic) as boolean
+    if req = invalid or pageId = "" then return false
+    d = req.destination
+    if d = "ShowDetail" then return stackKind = "detail" and pageKind = "show" and pageId = req.id
+    if d = "MovieDetail" then return stackKind = "detail" and pageKind = "movie" and pageId = req.id
+    if d = "YouTubeChannel" then return stackKind = "listeningdetail" and pageKind = "ytchannel" and pageId = req.id
+    return false
+end function
+
 ' fetchUpNext's path (limit 20, the coordinator's call).
 function pbUpNextPath(item as object) as string
     return "/api/player/up-next/" + item.itemType + "/" + item.itemId + "?limit=20"

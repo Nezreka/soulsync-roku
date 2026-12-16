@@ -682,6 +682,60 @@ sub tpTestContract()
     tpEq("scrub empty value", pbScrubCt("http://h/x?ct=&a=1"), "http://h/x?ct=***&a=1")
 end sub
 
+' VideoEndReturn: a video that ends with nothing next
+' goes back to its page; something queued, the guide, a
+' trailer or the PiP stay; no page just closes.
+sub tpTestEndReturn()
+    tpEq("end return waits 10s", pbEndReturnAfterMs(), 10000)
+    tpCheck("end return when nothing next", pbEndReturns(false, false, "episode", false))
+    tpCheck("end return not with a next", not pbEndReturns(true, false, "episode", false))
+    tpCheck("end return not the guide", not pbEndReturns(false, true, "movie", false))
+    tpCheck("end return not a trailer", not pbEndReturns(false, false, "trailer", false))
+    tpCheck("end return not parked", not pbEndReturns(false, false, "movie", true))
+
+    mv = tpItem("movie", "7")
+    r = pbEndReturn(mv, invalid)
+    tpEq("end movie dest", r.destination, "MovieDetail")
+    tpEq("end movie id", r.id, "7")
+    live = tpItem("movie", "7")
+    live.isLiveGuide = true
+    tpCheck("end guide closes", pbEndReturn(live, invalid) = invalid)
+
+    ep = tpItem("episode", "41")
+    ep.parentId = "3"
+    ' ParseJSON on a device gives Floats
+    r = pbEndReturn(ep, { success: true, show_id: 3.0, season_number: 2.0, episode_number: 5.0 })
+    tpEq("end episode dest", r.destination, "ShowDetail")
+    tpEq("end episode show", r.id, "3")
+    tpEq("end episode season", r.season, 2)
+    tpEq("end episode number", r.episode, 5)
+    r = pbEndReturn(ep, invalid)
+    tpEq("end episode no ctx show", r.id, "3")
+    tpCheck("end episode no ctx no season", not r.DoesExist("season") and not r.DoesExist("episode"))
+    ep.parentId = ""
+    tpCheck("end episode no show closes", pbEndReturn(ep, invalid) = invalid)
+
+    yt = tpItem("youtube", "abc")
+    yt.parentId = "UC1"
+    yt.subtitle = "Chan"
+    r = pbEndReturn(yt, invalid)
+    tpEq("end youtube dest", r.destination, "YouTubeChannel")
+    tpEq("end youtube channel", r.id, "UC1")
+    tpEq("end youtube focus", r.focusVideoId, "abc")
+    tpEq("end youtube title", r.title, "Chan")
+    yt.parentId = ""
+    tpCheck("end youtube no channel closes", pbEndReturn(yt, invalid) = invalid)
+    tpCheck("end home video closes", pbEndReturn(tpItem("home", "9"), invalid) = invalid)
+
+    show = { destination: "ShowDetail", id: "3" }
+    tpCheck("same page show", pbSameEndPage("detail", "show", "3", show))
+    tpCheck("other show pushes", not pbSameEndPage("detail", "show", "4", show))
+    tpCheck("movie page not a show", not pbSameEndPage("detail", "movie", "3", show))
+    tpCheck("home pushes", not pbSameEndPage("home", "", "", show))
+    tpCheck("same channel", pbSameEndPage("listeningdetail", "ytchannel", "UC1", { destination: "YouTubeChannel", id: "UC1" }))
+    tpCheck("same movie", pbSameEndPage("detail", "movie", "7", { destination: "MovieDetail", id: "7" }))
+end sub
+
 sub tpTestUpNext()
     entries = pbParseUpNext({
         items: [
@@ -1392,6 +1446,7 @@ sub main()
     tpTestContract()
     print "== up next =="
     tpTestUpNext()
+    tpTestEndReturn()
     print "== previous =="
     tpTestPrevious()
     print "== equalizer =="
