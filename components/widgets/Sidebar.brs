@@ -79,6 +79,7 @@
 '                landing on its own
 '   railHidden:  the shell's tvSidebarHidden
 '   current:     {dest, id, mediaType} — where the shell is
+'   sidesOff:    the sides off for the server (soulsync #2783)
 ' The derivation (effective order/hidden, the model) runs
 ' here, through sidebarlogic, so a new modelData re-derives
 ' the whole sidebar — a profile switch is a new modelData.
@@ -201,6 +202,8 @@ sub onModelData()
     watchingCount = 0
     notifyCount = 0
     current = { dest: "", id: "", mediaType: "" }
+    sidesOff = {}
+    if input.DoesExist("sidesOff") and rkType(input.sidesOff) = "roAssociativeArray" then sidesOff = input.sidesOff
     if input.DoesExist("settings") and rkType(input.settings) = "roAssociativeArray" then settings = input.settings
     if input.DoesExist("theme") and rkType(input.theme) = "roAssociativeArray" then m.theme = input.theme
     if input.DoesExist("serverPrefs") and rkType(input.serverPrefs) = "roAssociativeArray" then serverPrefs = input.serverPrefs
@@ -235,7 +238,8 @@ sub onModelData()
         isAdmin: isAdmin, isGuest: isGuest,
         watchingCount: watchingCount, notifyCount: notifyCount,
         hasProfile: m.hasProfile, profileName: m.profileName,
-        railHidden: m.railHidden, current: current
+        railHidden: m.railHidden, current: current,
+        sidesOff: sidesOff
     }
     m.model = sbBuildModel(modelInput)
     rebuildAll()

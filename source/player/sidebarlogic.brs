@@ -338,6 +338,8 @@ end function
 '   profileName:  the pairing record's profile name
 '   railHidden:   the rail is hidden (the toggle's label)
 '   current:      {dest, id, mediaType} — where the shell is
+'   sidesOff:     the sides off for the server (sdOffAfter's set):
+'                 their places are left out (soulsync #2783)
 '
 ' A row: {kind: "profile" | "item" | "section" | "divider" |
 ' "toggle", id, label, glyph, badge, selected, focusable,
@@ -355,7 +357,9 @@ function sbBuildModel(input as object) as object
     profileName = ""
     railHidden = false
     current = { dest: "", id: "", mediaType: "" }
+    sidesOff = {}
     if input <> invalid
+        if input.DoesExist("sidesOff") and rkType(input.sidesOff) = "roAssociativeArray" then sidesOff = input.sidesOff
         if input.DoesExist("order") and rkType(input.order) = "roArray" then order = input.order
         if input.DoesExist("hiddenSet") and rkType(input.hiddenSet) = "roAssociativeArray" then hiddenSet = input.hiddenSet
         if input.DoesExist("libraries") and rkType(input.libraries) = "roArray" then libraries = input.libraries
@@ -382,10 +386,10 @@ function sbBuildModel(input as object) as object
     if sbNavShown("/player/guide", hiddenSet)
         rows.Push(sbItemRow(sbFixedPlace("/player/guide", "Live Guide", "Guide"), current, isAdmin, 0))
     end if
-    if sbNavShown("/player/calendar", hiddenSet)
+    if sbNavShown("/player/calendar", hiddenSet) and sdPlaceShown(sidesOff, "/player/calendar")
         rows.Push(sbItemRow(sbFixedPlace("/player/calendar", "Calendar", "Calendar"), current, isAdmin, 0))
     end if
-    if sbNavShown("/player/watchlist", hiddenSet) and not isGuest
+    if sbNavShown("/player/watchlist", hiddenSet) and not isGuest and sdPlaceShown(sidesOff, "/player/watchlist")
         rows.Push(sbItemRow(sbFixedPlace("/player/watchlist", "Watchlist", "Watchlist"), current, isAdmin, 0))
     end if
     if sbNavShown("/player/ratings", hiddenSet) and not isGuest
@@ -406,8 +410,10 @@ function sbBuildModel(input as object) as object
         byId = {}
         ids = []
         for each place in section.places
-            byId[place.id] = place
-            ids.Push(place.id)
+            if sdPlaceShown(sidesOff, place.id)
+                byId[place.id] = place
+                ids.Push(place.id)
+            end if
         end for
         shownIds = sbNavArrange(ids, order, hiddenSet)
         if shownIds.Count() > 0
@@ -464,6 +470,107 @@ function sbItemRow(place as object, current as object, isAdmin as boolean, badge
         focusable: true,
         dest: place.dest, destId: place.destId, mediaType: place.mediaType
     }
+end function
+
+' ------------------------------------------------------------ sides
+
+' a whole side the admin turned off for the server (soulsync #2783,
+' GET /api/sides): its places leave the sidebar and its background
+' calls stop. an old server without the route, a refusal or a body
+' that doesn't read hides nothing.
+
+' the sides an admin can turn off. music is always on
+function sdSides() as object
+    return ["video", "audiobooks", "podcasts", "games"]
+end function
+
+' GET /api/sides -> the off set ({video: true}), or invalid when the
+' body isn't the sides answer. only an explicit on: false is off
+function sdParseSides(data as dynamic) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    if rkType(data.success) = "Boolean" and data.success = false then return invalid
+    sides = data.sides
+    if sides = invalid or rkType(sides) <> "roAssociativeArray" then return invalid
+    off = {}
+    for each side in sdSides()
+        entry = sides[side]
+        if entry <> invalid and rkType(entry) = "roAssociativeArray"
+            if rkType(entry.on) = "Boolean" and entry.on = false then off[side] = true
+        end if
+    end for
+    return off
+end function
+
+' the off set after a /api/sides call. a body that reads wins; an old
+' server (404) or a refusal (4xx) hides nothing; a busy server, a
+' timeout or no network keeps what the last answer said
+function sdOffAfter(prev as dynamic, outcome as string, httpCode as integer, data as dynamic) as object
+    keep = {}
+    if prev <> invalid and rkType(prev) = "roAssociativeArray" then keep = prev
+    if outcome = "success"
+        parsed = sdParseSides(data)
+        if parsed = invalid then return {}
+        return parsed
+    end if
+    if outcome = "http_error" and httpCode >= 400 and httpCode < 500 then return {}
+    if outcome = "unauthorized" then return {}
+    return keep
+end function
+
+' two off sets name the same sides (an unchanged answer redraws nothing)
+function sdSameOff(a as dynamic, b as dynamic) as boolean
+    for each side in sdSides()
+        if sdIsOff(a, side) <> sdIsOff(b, side) then return false
+    end for
+    return true
+end function
+
+function sdIsOff(off as dynamic, side as string) as boolean
+    if off = invalid or rkType(off) <> "roAssociativeArray" then return false
+    return off.DoesExist(side) and off[side] = true
+end function
+
+' the side a sidebar place belongs to ("" for the ones every side
+' shares). as the web player's nav: the guide stays (music channels),
+' so do ratings and watching now
+function sdPlaceSide(placeId as string) as string
+    if left(placeId, 4) = "lib:" then return "video"
+    video = ["/player/movies", "/player/tv", "/player/youtube", "/player/video-playlists", "/player/calendar", "/player/watchlist"]
+    for each id in video
+        if placeId = id then return "video"
+    end for
+    if placeId = "/player/podcasts" then return "podcasts"
+    if placeId = "/player/audiobooks" then return "audiobooks"
+    return ""
+end function
+
+function sdPlaceShown(off as dynamic, placeId as string) as boolean
+    side = sdPlaceSide(placeId)
+    if side = "" then return true
+    return not sdIsOff(off, side)
+end function
+
+' what watching now fetches on open and every poll. the games
+' sessions call goes while games is off
+function sdWatchingCalls(off as dynamic) as object
+    calls = [
+        { tag: "ppresence", path: "/api/player/presence" },
+        { tag: "pparties", path: "/api/player/parties" },
+        { tag: "ptogether", path: "/api/player/presence/together" }
+    ]
+    if not sdIsOff(off, "games") then calls.Push({ tag: "pgames", path: "/api/games/sessions" })
+    return calls
+end function
+
+' the shell's off set, shared through m.global (MainScene sets it).
+' none when there is no global or the field isn't there yet
+function sdGlobalOff() as object
+    g = m.global
+    if g = invalid or rkType(g) <> "roSGNode" then return {}
+    if not g.hasField("sidesOff") then return {}
+    off = g.sidesOff
+    if off = invalid or rkType(off) <> "roAssociativeArray" then return {}
+    return off
 end function
 
 ' ------------------------------------------------------------ wire parses

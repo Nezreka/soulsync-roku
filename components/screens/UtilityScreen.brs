@@ -877,10 +877,7 @@ sub startLoads()
     else if m.mode = "watchlist"
         fireApi("wlist", "get", "/api/player/watchlist", "")
     else if m.mode = "watching"
-        fireApi("ppresence", "get", "/api/player/presence", "")
-        fireApi("pparties", "get", "/api/player/parties", "")
-        fireApi("ptogether", "get", "/api/player/presence/together", "")
-        fireApi("pgames", "get", "/api/games/sessions", "")
+        fireWatchingCalls()
         m.pollTimer.control = "start"
     else if m.mode = "notifications"
         fireApi("nfeed", "get", "/api/player/notifications?limit=100", "")
@@ -893,11 +890,18 @@ sub onPollTimer()
     ' hidden under another page the mode stays "watching": three calls
     ' every 8 s for a page nobody was looking at
     if m.mode = "watching" and m.loaded and not m.revoked and m.top.visible
-        fireApi("ppresence", "get", "/api/player/presence", "")
-        fireApi("pparties", "get", "/api/player/parties", "")
-        fireApi("ptogether", "get", "/api/player/presence/together", "")
-        fireApi("pgames", "get", "/api/games/sessions", "")
+        fireWatchingCalls()
     end if
+end sub
+
+' watching now's calls. games off for the server (soulsync #2783):
+' no games sessions call, and the games shelf empties
+sub fireWatchingCalls()
+    off = sdGlobalOff()
+    if sdIsOff(off, "games") then m.watchGames = []
+    for each c in sdWatchingCalls(off)
+        fireApi(c.tag, "get", c.path, "")
+    end for
 end sub
 
 sub fireApi(tag as string, operation as string, path as string, body as string)

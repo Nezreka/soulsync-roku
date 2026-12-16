@@ -79,6 +79,9 @@ sub init()
     ' a video is playing or filling its buffer: the guide's
     ' background build waits for it (UtilityBuildTask)
     if not m.global.hasField("videoBusy") then m.global.addFields({ videoBusy: false })
+    ' the sides off for the server (soulsync #2783): screens read it to
+    ' skip calls into a side that's off (sdGlobalOff)
+    if not m.global.hasField("sidesOff") then m.global.addFields({ sidesOff: {} })
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
     m.sessionHost = m.top.findNode("sessionHost")
@@ -284,6 +287,14 @@ sub resetShellState()
     m.weatherLabel = ""
     m.settingsAttempt = 0
     m.profilesTried = false
+    publishSidesOff({})
+end sub
+
+' the shell's off sides, for the sidebar (modelData) and the screens
+' (m.global.sidesOff)
+sub publishSidesOff(off as object)
+    m.sidesOff = off
+    if m.global.hasField("sidesOff") then m.global.sidesOff = off
 end sub
 
 sub showPairing()
@@ -361,7 +372,9 @@ function refreshShell() as boolean
     keepWatching = m.watchingCount
     keepNotify = m.notifyCount
     keepServerName = m.serverName
+    keepSidesOff = m.sidesOff
     resetShellState()
+    publishSidesOff(keepSidesOff)
     m.shellSettings = keepSettings
     m.serverPrefs = keepPrefs
     m.watchingCount = keepWatching
@@ -461,6 +474,7 @@ sub refreshShellState()
     fireShellApi("sbDownloads", "/api/player/downloads")
     fireShellApi("sbMe", "/api/devices/me")
     fireShellApi("sbWeather", "/api/weather")
+    fireShellApi("sbSides", "/api/sides")
 end sub
 
 sub fireShellApi(tag as string, path as string)
@@ -487,8 +501,23 @@ sub onShellApiOutcomeField(event as object)
     outcome = task.outcome
     data = task.data
     epoch = task.epoch
+    code = task.httpCode
     m.top.removeChild(task)
+    if tag = "sbSides"
+        onSidesResult(outcome, code, data, epoch)
+        return
+    end if
     onShellApiResult(tag, outcome, data, epoch)
+end sub
+
+' GET /api/sides landed: a side off for the server leaves the sidebar.
+' an old server or a failed call never hides anything (sdOffAfter)
+sub onSidesResult(outcome as string, code as integer, data as dynamic, epoch as integer)
+    if epoch <> m.shellEpoch then return
+    off = sdOffAfter(m.sidesOff, outcome, code, data)
+    if sdSameOff(off, m.sidesOff) then return
+    publishSidesOff(off)
+    applySidebarModel()
 end sub
 
 sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as integer)
@@ -622,6 +651,8 @@ sub onWeatherTimer()
         applySidebarModel()
     end if
     fireShellApi("sbWeather", "/api/weather")
+    ' an admin may turn a side off or on while the channel is open
+    fireShellApi("sbSides", "/api/sides")
 end sub
 
 ' ------------------------------------------------------------ sidebar model
@@ -642,7 +673,8 @@ sub applySidebarModel()
         weatherLabel: m.weatherLabel,
         weather: m.weather,
         railHidden: m.railHidden,
-        current: m.currentDest
+        current: m.currentDest,
+        sidesOff: m.sidesOff
     }
     ' the guide reserves the rail's gutter itself
     ' (PlayerShell's content padding): push the same

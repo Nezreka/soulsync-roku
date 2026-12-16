@@ -115,6 +115,8 @@ sub main()
     tpTestWeather()
     print "== scene conditions =="
     tpTestScene()
+    print "== sides off (soulsync #2783) =="
+    tpTestSides()
     st = tpState()
     print "SIDEBAR TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub
@@ -592,4 +594,125 @@ sub tpTestScene()
     tpCheck("moment: decorations off -> invalid", sbHolidayMoment(offW, 1798200000&) = invalid)
     tpCheck("moment: no weather -> invalid", sbHolidayMoment(invalid, 1798200000&) = invalid)
     tpCheck("cond: no weather -> invalid", sbSceneConditions(invalid, 1798200000&) = invalid)
+end sub
+
+' ------------------------------------------------------------ sides off
+
+function tpSidesBody(video as string, books as string, pods as string, games as string) as string
+    return "{""success"": true, ""sides"": {""music"": {""label"": ""Music"", ""on"": true}, ""video"": {""label"": ""Movies & TV"", ""on"": " + video + "}, ""audiobooks"": {""label"": ""Audiobooks"", ""on"": " + books + "}, ""podcasts"": {""label"": ""Podcasts"", ""on"": " + pods + "}, ""games"": {""label"": ""Games"", ""on"": " + games + "}}}"
+end function
+
+function tpOffKeys(off as dynamic) as string
+    if off = invalid then return "invalid"
+    keys = []
+    for each side in sdSides()
+        if sdIsOff(off, side) then keys.Push(side)
+    end for
+    return tpJoin(keys)
+end function
+
+function tpWatchTags(calls as object) as string
+    tags = []
+    for each c in calls
+        tags.Push(c.tag)
+    end for
+    return tpJoin(tags)
+end function
+
+sub tpTestSides()
+    ' parsing
+    allOn = ParseJSON(tpSidesBody("true", "true", "true", "true"))
+    tpCheck("sides: all on -> nothing off", tpOffKeys(sdParseSides(allOn)) = "")
+    videoOff = ParseJSON(tpSidesBody("false", "true", "true", "true"))
+    tpCheck("sides: video off read", tpOffKeys(sdParseSides(videoOff)) = "video")
+    mixed = ParseJSON(tpSidesBody("true", "false", "false", "false"))
+    tpCheck("sides: books + podcasts + games off read", tpOffKeys(sdParseSides(mixed)) = "audiobooks|podcasts|games")
+    musicOff = ParseJSON("{""success"": true, ""sides"": {""music"": {""on"": false}, ""video"": {""on"": true}}}")
+    tpCheck("sides: music is never off", tpOffKeys(sdParseSides(musicOff)) = "")
+    strOn = ParseJSON("{""success"": true, ""sides"": {""video"": {""on"": ""false""}, ""games"": {""on"": 0}, ""podcasts"": {}}}")
+    tpCheck("sides: only a real false is off", tpOffKeys(sdParseSides(strOn)) = "")
+    tpCheck("sides: a missing side is on", tpOffKeys(sdParseSides(ParseJSON("{""sides"": {""games"": {""on"": false}}}"))) = "games")
+    tpCheck("sides: no sides key -> invalid", sdParseSides(ParseJSON("{""success"": true}")) = invalid)
+    tpCheck("sides: sides not an object -> invalid", sdParseSides(ParseJSON("{""sides"": [1, 2]}")) = invalid)
+    tpCheck("sides: success false -> invalid", sdParseSides(ParseJSON("{""success"": false, ""sides"": {""video"": {""on"": false}}}")) = invalid)
+    tpCheck("sides: no body -> invalid", sdParseSides(invalid) = invalid)
+    tpCheck("sides: a string body -> invalid", sdParseSides("nope") = invalid)
+
+    ' old servers and failures never hide anything
+    prevVideo = { video: true }
+    tpCheck("sides: success reads the answer", tpOffKeys(sdOffAfter({}, "success", 200, videoOff)) = "video")
+    tpCheck("sides: success turns a side back on", tpOffKeys(sdOffAfter(prevVideo, "success", 200, allOn)) = "")
+    tpCheck("sides: old server 200 non-json -> nothing off", tpOffKeys(sdOffAfter(prevVideo, "success", 200, invalid)) = "")
+    tpCheck("sides: old server 404 -> nothing off", tpOffKeys(sdOffAfter(prevVideo, "http_error", 404, invalid)) = "")
+    tpCheck("sides: device refusal 403 -> nothing off", tpOffKeys(sdOffAfter(prevVideo, "http_error", 403, invalid)) = "")
+    tpCheck("sides: revoked -> nothing off", tpOffKeys(sdOffAfter(prevVideo, "unauthorized", 401, invalid)) = "")
+    tpCheck("sides: first call unreachable -> nothing off", tpOffKeys(sdOffAfter(invalid, "unreachable", 0, invalid)) = "")
+    tpCheck("sides: first call 500 -> nothing off", tpOffKeys(sdOffAfter({}, "http_error", 500, invalid)) = "")
+    tpCheck("sides: unreachable keeps the last answer", tpOffKeys(sdOffAfter(prevVideo, "unreachable", 0, invalid)) = "video")
+    tpCheck("sides: busy 503 keeps the last answer", tpOffKeys(sdOffAfter(prevVideo, "http_error", 503, invalid)) = "video")
+    tpCheck("sides: same off sets match", sdSameOff({ video: true }, { video: true }) and sdSameOff({}, invalid))
+    tpCheck("sides: different off sets differ", not sdSameOff({ video: true }, {}) and not sdSameOff({ games: true }, { podcasts: true }))
+
+    ' which places belong to a side
+    tpCheck("sides: movies/tv/youtube/playlists/calendar/watchlist are video", sdPlaceSide("/player/movies") = "video" and sdPlaceSide("/player/tv") = "video" and sdPlaceSide("/player/youtube") = "video" and sdPlaceSide("/player/video-playlists") = "video" and sdPlaceSide("/player/calendar") = "video" and sdPlaceSide("/player/watchlist") = "video")
+    tpCheck("sides: library places are video", sdPlaceSide("lib:7") = "video")
+    tpCheck("sides: podcasts + audiobooks", sdPlaceSide("/player/podcasts") = "podcasts" and sdPlaceSide("/player/audiobooks") = "audiobooks")
+    tpCheck("sides: shared places have no side", sdPlaceSide("/player") = "" and sdPlaceSide("/player/guide") = "" and sdPlaceSide("/player/ratings") = "" and sdPlaceSide("/player/watching") = "" and sdPlaceSide("/player/music") = "" and sdPlaceSide("/player/music/playlists") = "")
+
+    ' which tabs hide
+    base = tpSbInput()
+    base.libraries = [tpLib(1, "movie", "Kids Movies", true), tpLib(2, "show", "Anime", true), tpLib(3, "home", "", true)]
+    plain = tpLabels(sbBuildModel(base))
+    tpCheck("sides: no sidesOff -> same sidebar as before", plain.Instr("Calendar") >= 0 and plain.Instr("Kids Movies") >= 0 and plain.Instr("Home videos") >= 0)
+    noneOff = tpSbInput()
+    noneOff.libraries = base.libraries
+    noneOff.sidesOff = {}
+    tpCheck("sides: nothing off -> identical rows", tpLabels(sbBuildModel(noneOff)) = plain)
+    badOff = tpSbInput()
+    badOff.libraries = base.libraries
+    badOff.sidesOff = "video"
+    tpCheck("sides: a sidesOff that isn't a set is ignored", tpLabels(sbBuildModel(badOff)) = plain)
+    gamesOff = tpSbInput()
+    gamesOff.libraries = base.libraries
+    gamesOff.sidesOff = { games: true }
+    tpCheck("sides: games off changes no tab", tpLabels(sbBuildModel(gamesOff)) = plain)
+
+    vIn = tpSbInput()
+    vIn.libraries = base.libraries
+    vIn.sidesOff = { video: true }
+    vm = sbBuildModel(vIn)
+    tpCheck("sides: video off hides Movies + TV Shows", not tpHasLabel(vm, "Movies") and not tpHasLabel(vm, "TV Shows"))
+    tpCheck("sides: video off hides YouTube + Video playlists", not tpHasLabel(vm, "YouTube") and not tpHasLabel(vm, "Video playlists"))
+    tpCheck("sides: video off hides Calendar + Watchlist", not tpHasLabel(vm, "Calendar") and not tpHasLabel(vm, "Watchlist"))
+    tpCheck("sides: video off hides library + home videos places", not tpHasLabel(vm, "Kids Movies") and not tpHasLabel(vm, "Anime") and not tpHasLabel(vm, "Home videos"))
+    tpCheck("sides: video off drops the WATCH heading", not tpHasLabel(vm, "WATCH"))
+    tpCheck("sides: video off keeps Home, guide, ratings, watching", tpHasLabel(vm, "Home") and tpHasLabel(vm, "Live Guide") and tpHasLabel(vm, "Your ratings") and tpHasLabel(vm, "Watching now"))
+    tpCheck("sides: video off keeps every LISTEN place", tpLabels(vm).Instr("LISTEN|Music|Playlists|Podcasts|Audiobooks") >= 0)
+
+    pIn = tpSbInput()
+    pIn.sidesOff = { podcasts: true }
+    pm = sbBuildModel(pIn)
+    tpCheck("sides: podcasts off hides Podcasts only", not tpHasLabel(pm, "Podcasts") and tpHasLabel(pm, "Audiobooks") and tpHasLabel(pm, "Movies"))
+    aIn = tpSbInput()
+    aIn.sidesOff = { audiobooks: true }
+    am = sbBuildModel(aIn)
+    tpCheck("sides: audiobooks off hides Audiobooks only", not tpHasLabel(am, "Audiobooks") and tpHasLabel(am, "Podcasts"))
+
+    onMovies = tpSbInput()
+    onMovies.sidesOff = { video: true }
+    onMovies.current = { dest: "Movies", id: "", mediaType: "" }
+    om = sbBuildModel(onMovies)
+    tpCheck("sides: on an off page, focus falls to Home", om.focusIndex >= 0 and om.rows[om.focusIndex].id = "/player")
+
+    ' watching now's poll
+    tpCheck("sides: watching polls games when on", tpWatchTags(sdWatchingCalls({})) = "ppresence|pparties|ptogether|pgames")
+    tpCheck("sides: watching polls games with no set", tpWatchTags(sdWatchingCalls(invalid)) = "ppresence|pparties|ptogether|pgames")
+    tpCheck("sides: games off stops the games poll", tpWatchTags(sdWatchingCalls({ games: true })) = "ppresence|pparties|ptogether")
+    tpCheck("sides: video off still polls games", tpWatchTags(sdWatchingCalls({ video: true })) = "ppresence|pparties|ptogether|pgames")
+    gp = sdWatchingCalls({})
+    tpCheck("sides: games poll path unchanged", gp[3].path = "/api/games/sessions")
+
+    ' screens read the shell's set; none without one
+    tpCheck("sides: no global -> nothing off", tpOffKeys(sdGlobalOff()) = "")
+    tpCheck("sides: home enrich gate reads video", sdIsOff({ video: true }, "video") and not sdIsOff({ games: true }, "video") and not sdIsOff(invalid, "video"))
 end sub

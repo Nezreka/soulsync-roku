@@ -1442,7 +1442,8 @@ sub updateSpotlight()
             entry = m.enrichCache[eKey]
             if overview = "" then overview = entry.overview
             castLine = entry.castLine
-        else if m.enrichPending = ""
+        else if m.enrichPending = "" and not sdIsOff(sdGlobalOff(), "video")
+            ' video off for the server (soulsync #2783): its detail reads 404
             m.enrichPending = eKey
             fireApi("enrich", "get", "/api/video/detail/" + card.detailKind + "/" + iplIntStr(card.detailId), "")
         end if
