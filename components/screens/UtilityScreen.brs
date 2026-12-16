@@ -215,6 +215,13 @@ sub init()
     m.pollTimer.repeat = true
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
+    ' the server's guide starts once favourites + live tv answer, or
+    ' after this long without them (a busy server answers slowly)
+    m.guideKickTimer = CreateObject("roSGNode", "Timer")
+    m.guideKickTimer.duration = 3
+    m.guideKickTimer.repeat = false
+    m.guideKickTimer.observeField("fire", "onGuideKickTimer")
+    m.top.appendChild(m.guideKickTimer)
     ' the motion engine (animlogic.brs, docs/motion-study.md)
     anInit()
     m.anTimer.observeField("fire", "anTimerFired")
@@ -387,6 +394,9 @@ sub ensureGuideState()
     if m.guideBuildDirty = invalid then m.guideBuildDirty = false
     if m.guideWinStart = invalid then m.guideWinStart = 0&
     if m.guideWinEnd = invalid then m.guideWinEnd = 0&
+    if m.guideServerCycle = invalid then m.guideServerCycle = false
+    if m.guideKicked = invalid then m.guideKicked = false
+    if m.guideServerOff = invalid then m.guideServerOff = false
 end sub
 
 sub teardownGuide()
@@ -418,6 +428,10 @@ sub teardownGuide()
     m.guideExpectedTotal = 0
     m.guideDeltaSeq = 0
     m.guideDeltaTainted = false
+    m.guideServerCycle = false
+    m.guideKicked = false
+    m.guideServerOff = false
+    m.guidePickersAsked = false
 end sub
 
 sub resetUtilityState()
@@ -433,6 +447,7 @@ sub resetUtilityState()
     adoptGuide = m.guideLoadCycle and m.top.mode = "guide"
     if m.guideLoadCycle and not adoptGuide
         m.guideLoadCycle = false
+        m.guideServerCycle = false
         m.warmCycle = false
         m.guideQuickDone = false
         m.guideNeedsSecondBuild = false
@@ -763,7 +778,16 @@ function guideAdoptCache() as boolean
         ' it's an open cycle now, not a background warm
         m.warmCycle = false
         guideRestampTasks()
-        if m.guideLoadCycle and m.guideQuickDone and not m.guideCycleBuilt
+        if m.guideServerCycle or (m.buildTask <> invalid and not m.guideServerOff)
+            ' the server's guide (asking or paging): show the
+            ' surface now, the lineup fills in as pages land
+            m.loaded = true
+            m.loading = false
+            m.loadingGroup.visible = false
+            m.rowsClip.visible = true
+            if m.guideServerCycle and not m.guideKicked then guideServerKick()
+            rebuildLines()
+        else if m.guideLoadCycle and m.guideQuickDone and not m.guideCycleBuilt
             ' the quick wave already answered during the
             ' warm: paint build #1 from the store now and
             ' let the slow wave follow as build #2
@@ -836,10 +860,36 @@ sub warmGuide()
 end sub
 
 sub startLoads()
-    if m.mode = "guide"
+    if m.mode = "guide" and not m.guideServerOff
+        ' the server schedules the guide (core/player/guide): the
+        ' screen needs only favourites (their page comes first) and
+        ' live tv before asking it. The old cycle waited for the 3 MB
+        ' catalog, premieres, songs, playlists... before the first
+        ' request, a minute or more on a busy server (Boulder gave
+        ' up on it, Dec 15 2026); those only feed the on-device
+        ' build, which runs only if the server can't (serverFailed)
+        m.guideLoadCycle = true
+        m.guideServerCycle = true
+        m.guideKicked = false
+        m.guideQuickDone = false
+        m.guideNeedsSecondBuild = false
+        m.guideCycleBuilt = false
+        m.guideCacheBase = m.baseUrl
+        if m.global.hasField("catalogStore") and m.global.catalogStore <> invalid
+            m.global.catalogStore.request = { id: "guide", op: "release" }
+        end if
+        fireApi("gfav", "get", "/api/player/guide/favorites", "")
+        ns = nowSec()
+        winStart = utGuideWindowStartSec(ns, 0)
+        fireApi("glive", "get", "/api/live/channels", "")
+        fireApi("gliveepg", "get", "/api/live/programs?start=" + vxLongToStr(winStart) + "&end=" + vxLongToStr(utGuideWindowEndSec(winStart)), "")
+        m.guideKickTimer.control = "stop"
+        m.guideKickTimer.control = "start"
+    else if m.mode = "guide"
         ' one load cycle (an open visit or the warm):
         ' guideCycleSettle drives the quick/slow waves
         ' off the tags' settles
+        m.guideServerCycle = false
         m.guideLoadCycle = true
         m.guideQuickDone = false
         m.guideNeedsSecondBuild = false
@@ -1003,6 +1053,10 @@ end sub
 ' whole cycle lands as ONE build at the end, the way
 ' Android's warm builds.
 sub guideCycleSettle(tag as string)
+    if m.guideServerCycle
+        guideServerSettle(tag)
+        return
+    end if
     if utGuideIsLoadTag(tag) and not m.guideQuickDone and utGuideWaveSettled(m.pending, 1)
         m.guideQuickDone = true
         if not m.warmCycle and not m.loaded
@@ -1029,6 +1083,67 @@ sub guideCycleSettle(tag as string)
             buildGuideChannels()
         end if
     end if
+end sub
+
+' ------------------------------------------------------------ the server's guide cycle
+
+sub guideServerSettle(tag as string)
+    if not m.guideKicked
+        waiting = false
+        for each t in ["gfav", "glive", "gliveepg"]
+            if m.pending <> invalid and m.pending.DoesExist(t) then waiting = true
+        end for
+        if not waiting then guideServerKick()
+    end if
+    if m.guideKicked and (m.pending = invalid or m.pending.Count() = 0)
+        m.guideLoadCycle = false
+        m.warmCycle = false
+    end if
+end sub
+
+sub onGuideKickTimer()
+    if m.guideServerCycle and not m.guideKicked and m.mode = "guide" then guideServerKick()
+end sub
+
+sub guideServerKick()
+    if m.guideKicked then return
+    m.guideKicked = true
+    m.guideKickTimer.control = "stop"
+    print "[guide] asking the server"
+    m.guideSourcesAtSec = nowSec()
+    if not m.warmCycle and not m.loaded
+        m.loaded = true
+        m.loading = false
+        m.loadingGroup.visible = false
+        m.rowsClip.visible = true
+    end if
+    m.guideCycleBuilt = true
+    buildGuideChannels()
+    if m.loaded then rebuildLines()
+    if m.pending = invalid or m.pending.Count() = 0
+        m.guideLoadCycle = false
+        m.warmCycle = false
+    end if
+end sub
+
+' the server's lineup is up: the channel builder's pickers come from
+' the catalog, asked now (never ahead of the lineup) and decoded on
+' the build task's thread without a rebuild
+sub guideFetchPickers()
+    if m.guideServerOff then return
+    g = guideStore()
+    if g.catalog <> invalid or m.guidePickersAsked = true then return
+    m.guidePickersAsked = true
+    fireApi("gcatpick", "get", "/api/player/video-catalog?guide=1", "")
+end sub
+
+sub onGuideSummaryDone(event as object)
+    task = invalid
+    if event <> invalid then task = event.getRoSGNode()
+    if task = invalid then return
+    g = guideStore()
+    sum = task.catalogSummary
+    if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
 end sub
 
 sub finishLoad()
@@ -1746,6 +1861,17 @@ sub onGuideResult(tag as string, outcome as string, data as dynamic)
             g.clock = utParseGuideClock(data)
             g.homeItems = utParseGuideHome(data)
         end if
+    else if tag = "gcatpick"
+        if ok
+            if not g.clock.has then g.clock = utParseGuideClock(data)
+            if m.guideTask <> invalid
+                m.guideTask.catalogData = data
+                m.guideTask.summaryRequest = true
+            else
+                m.pendingGuideCatalogData = data
+            end if
+        end if
+        data = invalid
     else if tag = "gprem"
         if ok
             parsed = utParsePremieres(data)
@@ -2143,7 +2269,8 @@ sub refetchGuideWindow()
     m.guideShiftPending = true
     ns = nowSec()
     winStart = utGuideWindowStartSec(ns, m.guideOffsetHours)
-    fireApi("gprem", "get", "/api/player/guide/premieres", "")
+    ' (the server's schedule carries its own premieres)
+    if m.guideServerOff then fireApi("gprem", "get", "/api/player/guide/premieres", "")
     fireApi("glive", "get", "/api/live/channels", "")
     fireApi("gliveepg", "get", "/api/live/programs?start=" + vxLongToStr(winStart) + "&end=" + vxLongToStr(utGuideWindowEndSec(winStart)), "")
 end sub
@@ -2164,7 +2291,7 @@ end sub
 
 sub startGuideBuild()
     g = guideStore()
-    if g.catalog = invalid and m.pendingGuideCatalogData = invalid
+    if g.catalog = invalid and m.pendingGuideCatalogData = invalid and m.guideServerOff
         m.guideChannels = []
         return
     end if
@@ -2191,6 +2318,7 @@ sub startGuideBuild()
         task.observeField("done", "onGuideBuildDone")
         task.observeField("guideDelta", "onGuideDelta")
         task.observeField("tuneResult", "onGuideTuneResult")
+        task.observeField("summaryDone", "onGuideSummaryDone")
         task.mode = "guide"
         ' the server schedules the guide when it can (the
         ' task falls back to building here when it can't)
@@ -2207,6 +2335,8 @@ sub startGuideBuild()
     m.guideDeltaTainted = false
     m.guideExpectedTotal = 0
     m.guideBuildWasFull = not utGuideWaveOutstanding(m.pending, 2)
+    ' the server's schedule is whole whatever the screen has fetched
+    if m.guideServerCycle or (not m.guideServerOff and g.catalog = invalid) then m.guideBuildWasFull = true
     task.base = m.baseUrl
     ' the raw catalog crosses only when it changed; the task
     ' keeps the decoded one between builds
@@ -2265,6 +2395,10 @@ sub applyGuideDelta(task as object)
     if d.seq > m.guideDeltaSeq + 1 then m.guideDeltaTainted = true
     m.guideDeltaSeq = d.seq
     g = guideStore()
+    if not g.clock.has
+        sc = task.serverClock
+        if sc <> invalid and sc.DoesExist("has") and sc.has then g.clock = sc
+    end if
     sum = task.catalogSummary
     if sum <> invalid and sum.DoesExist("genreOptions") then g.catalog = sum
     if task.guideTotal > 0 then m.guideExpectedTotal = task.guideTotal
@@ -2291,6 +2425,16 @@ sub onGuideBuildDone(event as object)
     end if
     m.buildTask = invalid
     if m.revoked then return
+    if task.serverFailed
+        ' the server couldn't schedule (an older server, an error):
+        ' fetch the sources and build here, as before
+        print "[guide] no schedule from the server: loading the sources"
+        m.guideServerOff = true
+        m.guideServerCycle = false
+        m.guideBuildDirty = false
+        startLoads()
+        return
+    end if
     ' a delta set in the same breath as done may not
     ' have had its event handled yet: drain it first
     if task.guideDelta <> invalid and task.guideDelta.DoesExist("seq") then applyGuideDelta(task)
@@ -2330,7 +2474,11 @@ sub onGuideBuildDone(event as object)
     m.metaLabel.text = utFormatDayLabel(utGuideDayKey(task.guideDayStartMs, g.clock.offsetMin)) + " · " + fmtClockSec(m.guideWinStart) + " - " + fmtClockSec(m.guideWinEnd)
     if m.guideBuildWasFull then m.guideBuiltAtSec = nowSec()
     if m.loaded then rebuildLines()
-    if m.guideBuildDirty then buildGuideChannels()
+    if m.guideBuildDirty
+        buildGuideChannels()
+    else
+        guideFetchPickers()
+    end if
 end sub
 
 ' The pre-task build, kept as the no-task fallback.
@@ -2391,7 +2539,7 @@ sub renderGuide()
     chips.Push({ label: "Make a Channel", selected: false, action: "gmake", data: "" })
     usAddChips(chips)
     g = guideStore()
-    if g.catalog = invalid
+    if g.catalog = invalid and m.guideChannels.Count() = 0
         if m.buildTask <> invalid or m.pendingGuideCatalogData <> invalid
             usAddText("Loading the guide.", true)
         else
@@ -3081,7 +3229,7 @@ sub gdBuildView()
     if m.gdBg <> invalid then m.gdBg.color = m.theme.bg
     gdClearGroup(m.gdMsgGroup)
     g = guideStore()
-    if g.catalog = invalid
+    if g.catalog = invalid and m.guideChannels.Count() = 0
         gdClearGroup(m.gdHeadGroup)
         gdClearGroup(m.gdPanelGroup)
         gdClearGroup(m.gdBrowseGroup)

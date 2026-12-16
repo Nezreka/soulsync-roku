@@ -22,6 +22,7 @@ sub runTask()
     port = CreateObject("roMessagePort")
     m.top.observeField("request", port)
     m.top.observeField("tuneRequest", port)
+    m.top.observeField("summaryRequest", port)
     m.catalog = invalid
     m.musicPools = {}
     guideBitsSelfCheck()
@@ -31,6 +32,7 @@ sub runTask()
         if type(msg) = "roSGNodeEvent"
             if msg.getField() = "request" then runGuideBuild()
             if msg.getField() = "tuneRequest" then runGuideTune()
+            if msg.getField() = "summaryRequest" then runGuideSummary()
         end if
     end while
 end sub
@@ -60,9 +62,39 @@ sub runGuideTune()
     m.top.tuneResult = { seq: req.seq, playables: out }
 end sub
 
+' the channel builder's pickers (genres, youtube channels) from the
+' catalog, when the guide came from the server: the screen asks for
+' the catalog only after the lineup is up, and this decodes it
+' without scheduling anything
+sub runGuideSummary()
+    gclk = CreateObject("roTimespan")
+    data = m.top.catalogData
+    if data <> invalid and data.Count() > 0
+        m.catalog = invalid
+        m.catalog = hmDecodeCatalog(data)
+        data = invalid
+        m.top.catalogData = {}
+        m.top.catalogSummary = {
+            genreOptions: utMakeChannelGenres(m.catalog),
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+        }
+        print "[guide] pickers from the catalog "; gclk.TotalMilliseconds(); "ms"
+    end if
+    m.top.summaryDone = true
+end sub
+
 sub runGuideBuild()
+    m.top.serverFailed = false
     if m.top.serverFirst and not m.serverOff = true
         if runServerGuideBuild() then return
+        data = m.top.catalogData
+        if m.catalog = invalid and (data = invalid or data.Count() = 0)
+            ' the screen asked the server first and fetched nothing
+            ' else: it loads the sources and asks again
+            m.top.serverFailed = true
+            m.top.done = true
+            return
+        end if
     end if
     gclk = CreateObject("roTimespan")
     data = m.top.catalogData
@@ -287,13 +319,16 @@ function runServerGuideBuild() as boolean
     published = 0
     deltaSeq = 0
     sent = {}
-    pageSize = 60
     offset = 0
     total = -1
     first = true
     while true
         ids = invalid
         if first and favorites.Count() > 0 then ids = favorites
+        ' a small first page paints a screenful soonest; bigger pages
+        ' after it (each page is a round trip and a parse here)
+        pageSize = 80
+        if offset = 0 then pageSize = 24
         answer = guideServerGet(origin, token, utServerSchedulePath(winStart, winEnd, offset, pageSize, ids))
         if answer = invalid
             if published = 0
@@ -304,6 +339,12 @@ function runServerGuideBuild() as boolean
             exit while
         end if
         baseSec = utServerBaseSec(answer)
+        if published = 0
+            ' the server's clock: the screen's day label without
+            ' waiting for the catalog (which used to carry it)
+            clk = utParseGuideClock(answer)
+            if clk.has then m.top.serverClock = clk
+        end if
         if ids = invalid and total < 0
             total = hmIntOrDef(answer.total, 0)
             m.top.guideTotal = live.Count() + total

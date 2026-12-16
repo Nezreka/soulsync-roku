@@ -77,6 +77,8 @@ sub main()
     tpTestShelfBranches(fixture)
     print "== motion engine =="
     tpTestAnim()
+    print "== speed pass (fast rows, row cache, seasonal) =="
+    tpTestSpeedPass(fixture)
     st = tpState()
     print ""
     print "HOME TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -703,4 +705,94 @@ sub tpTestAnim()
     tpCheck("pair-from scalar-to evaluates to to", mm = 42.0)
     mm = anValueAt(7.0, [10.0, 20.0], 0.5)
     tpCheck("scalar-from pair-to evaluates to to", mm[0] = 10.0 and mm[1] = 20.0)
+end sub
+
+' the Dec 16 speed pass: positional rows decode through the index
+' path exactly as through hmCell; the row cache hands back the same
+' rows; the seasonal row's top 50 equal the old build-every-card way
+sub tpTestSpeedPass(cat as object)
+    genreMap = { "1": "Drama", "2": "Action" }
+    mf = hmFieldIndexMap(["id", "title", "year", "content_rating", "rating", "genre_ids", "added_at", "has_poster", "has_backdrop", "tmdb_id", "library_id", "runtime_seconds", "studio", "collection"])
+    rows = [
+        [11, "Alpha", 2001, "PG-13", 7.5, [1, 2, "Noir", 9], "2026-12-01", true, true, 101, 1, 5400, "Studio A", "Saga"],
+        ["12", "Beta", "1999", invalid, "8.5", invalid, invalid, invalid, 1, invalid, invalid, invalid],
+        [13, "", 2001],
+        [invalid, "No id"],
+        [14, "Short"]
+    ]
+    mcols = hmMovieCols(mf)
+    for i = 0 to rows.Count() - 1
+        a = hmDecodeMovie(rows[i], mf, genreMap)
+        b = hmDecodeMovieRow(rows[i], mcols, genreMap)
+        same = false
+        if a = invalid and b = invalid then same = true
+        if a <> invalid and b <> invalid then same = FormatJSON(a) = FormatJSON(b)
+        tpCheck("fast movie row " + i.toStr() + " decodes the same", same)
+    end for
+    sf = hmFieldIndexMap(["id", "title", "year", "content_rating", "rating", "genres", "added_at", "has_poster", "has_backdrop", "tmdb_id", "episode_count", "episodes", "network", "library_id"])
+    srows = [
+        [21, "Show One", 2010, "TV-MA", 9.0, ["1", "Drama"], "2026-12-03", true, true, 201, 12, [[311, 1, 1, 60], "junk"], "HBO", 1],
+        [22, "Show Two", 2011, "", invalid, invalid, "", invalid, invalid, invalid, invalid, invalid, invalid, invalid]
+    ]
+    scols = hmMovieCols(sf)
+    for i = 0 to srows.Count() - 1
+        a = hmDecodeShow(srows[i], sf, genreMap)
+        b = hmDecodeShowRow(srows[i], scols, genreMap)
+        tpCheck("fast show row " + i.toStr() + " decodes the same", FormatJSON(a) = FormatJSON(b))
+    end for
+
+    copies = hmBuildCopies(cat)
+    layout = { version: 1, billboard: true, rows: [
+        { id: "recent-movies", style: "standard", on: true },
+        { id: "new-episodes", style: "wide", on: true },
+        { id: "youtube", style: "wide", on: true },
+        { id: "seasonal", style: "standard", on: true },
+        { id: "recent-shows", style: "standard", on: true }
+    ] }
+    ctx = {
+        base: "http://server:8008", catalog: cat, copies: copies,
+        continueItems: [], watchlist: [], albums: [],
+        podcasts: [], books: [], collections: [], discover: [],
+        month0: 11, dayOfMonth: 16
+    }
+    plain = FormatJSON(hmBuildShelves(layout, ctx))
+    ctx.rowCache = {}
+    first = FormatJSON(hmBuildShelves(layout, ctx))
+    tpCheck("row cache filled", ctx.rowCache.Count() = 5)
+    second = FormatJSON(hmBuildShelves(layout, ctx))
+    tpCheck("first cached build = uncached build", first = plain)
+    tpCheck("cache hit build = uncached build", second = plain)
+    ctx.dayOfMonth = 17
+    hmBuildShelves(layout, ctx)
+    tpCheck("seasonal keyed by day", ctx.rowCache.Count() = 6)
+
+    ' seasonal: build every matching card, sort, take 50 (the old way)
+    movies = []
+    for i = 1 to 70
+        movies.Push([1000 + i, "Film " + i.toStr(), 2000, "PG", (i mod 9) * 1.0, [1], "2026-01-01", true, false, 0, 1, 3000, ""])
+    end for
+    movies.Push([2000, "A Christmas Story", 1983, "PG", 7.0, [2], "2026-01-01", true, false, 0, 1, 3000, ""])
+    big = hmDecodeCatalog({
+        fields: { movie: ["id", "title", "year", "content_rating", "rating", "genre_ids", "added_at", "has_poster", "has_backdrop", "tmdb_id", "library_id", "runtime_seconds", "studio"], show: [] },
+        genres: { "1": "Family", "2": "Comedy" }, movies: movies, shows: []
+    })
+    bigCopies = hmBuildCopies(big)
+    shelf = hmSeasonalShelf("http://s", big, bigCopies, 11, 16)
+    spec = hmSeasonalSpec(11, 16)
+    scored = []
+    for each mv in hmCopiesMovies(bigCopies, big.movies)
+        kw = hmKwMatch(mv.title, mv.collection, spec.keywords)
+        gm = hmGenreHit(mv.genres, spec.genres)
+        if kw or gm
+            score = hmRatingOrZero(mv.rating) * 2.0
+            if kw then score = score + 100.0
+            scored.Push({ score: score, card: hmMovieSpotCard("http://s", bigCopies, big.watched, "season-m", mv, mv.progress, "") })
+        end if
+    end for
+    want = []
+    for each e in hmTake(hmSortScoredDesc(scored), 50)
+        want.Push(e.card)
+    end for
+    tpCheck("seasonal top 50 as before", shelf <> invalid and FormatJSON(shelf.cards) = FormatJSON(want))
+    tpCheck("seasonal keyword title leads", shelf <> invalid and shelf.cards[0].title = "A Christmas Story")
 end sub

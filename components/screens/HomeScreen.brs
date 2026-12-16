@@ -120,10 +120,29 @@ sub init()
     ' the longest Home waits on the secondary batch before its one
     ' redraw over the saved rows
     m.waitTimer = CreateObject("roSGNode", "Timer")
-    m.waitTimer.duration = 5
+    m.waitTimer.duration = 2.5
     m.waitTimer.repeat = false
     m.waitTimer.observeField("fire", "endWaitSecondary")
     m.top.appendChild(m.waitTimer)
+
+    ' with nothing saved to draw, Home paints what it has as answers
+    ' land (Continue Watching, music, playlists...) while the catalog
+    ' is fetched and decoded: one redraw per burst of answers
+    m.earlyTimer = CreateObject("roSGNode", "Timer")
+    m.earlyTimer.duration = 0.25
+    m.earlyTimer.repeat = false
+    m.earlyTimer.observeField("fire", "onEarlyTimer")
+    m.top.appendChild(m.earlyTimer)
+
+    ' with nothing saved on screen, a slow Continue Watching or layout
+    ' (12 s each on a busy server, Dec 16 2026) no longer holds the
+    ' catalog's rows back: past this the build goes ahead without them
+    ' and they rebuild Home when they land
+    m.trioTimer = CreateObject("roSGNode", "Timer")
+    m.trioTimer.duration = 3
+    m.trioTimer.repeat = false
+    m.trioTimer.observeField("fire", "onTrioTimer")
+    m.top.appendChild(m.trioTimer)
 
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
@@ -222,6 +241,8 @@ sub resetState()
     m.storeReqId = ""
     m.snapPath = ""
     m.snapDrawn = false
+    m.earlyDrawn = false
+    m.lateTrio = {}
     m.waitSecondary = false
     m.secondaryPending = 0
     m.logoQueue = []
@@ -301,7 +322,9 @@ sub beginLoad()
     ' cheap call and the editor's scope state stays current).
     tags = ["continue", "layout"]
     if m.store <> invalid
-        ' the store fetches it (or has it) when the build asks
+        ' the store fetches + decodes it now, alongside the trio (the
+        ' build that asks later finds it ready, or nearly)
+        m.store.request = { id: "prefetch", op: "prefetch", maxAge: 120 }
     else if catalogCacheFresh()
         m.results["catalog"] = { outcome: "success", data: invalid, cached: true }
     else
@@ -312,7 +335,59 @@ sub beginLoad()
         fireLoadCall(tag)
     end for
     fireApi("settings", "get", "/api/player/settings", "")
+    ' the secondary rows (music, playlists, collections...) don't wait
+    ' for the trio: they ask now and paint as they land
+    if secondaryStale() then fireSecondary()
+    if not m.snapDrawn
+        m.trioTimer.control = "stop"
+        m.trioTimer.control = "start"
+    end if
     if m.pendingCount = 0 then finishLoad()
+end sub
+
+sub onTrioTimer()
+    if not m.loading or m.snapDrawn or m.revoked then return
+    for each tag in ["continue", "layout"]
+        if not m.results.DoesExist(tag) then m.lateTrio[tag] = true
+    end for
+    if m.lateTrio.Count() = 0 then return
+    homeMark("going ahead without " + FormatJSON(m.lateTrio))
+    m.pendingCount = 0
+    finishLoad()
+end sub
+
+' ------------------------------------------------------------ early paint
+' No saved rows (a first launch, a new profile, a device whose cache
+' was cleared): Home used to show its skeleton until the whole catalog
+' was fetched, decoded and every row built, 20 s on a big library with
+' a busy server. Now each answer that lands paints the rows that don't
+' need the catalog (Continue Watching, music, playlists, audiobooks,
+' podcasts) on the spot; the catalog's rows join them when its build
+' lands. Never over the saved rows or a real build.
+sub queueEarlyPaint()
+    if m.snapDrawn or m.firstDrawDone or m.revoked then return
+    m.earlyTimer.control = "stop"
+    m.earlyTimer.control = "start"
+end sub
+
+sub onEarlyTimer()
+    if m.snapDrawn or m.firstDrawDone or m.revoked then return
+    if not m.top.visible then return
+    dt = CreateObject("roDateTime")
+    empty = hmDecodeCatalog(invalid)
+    ctx = {
+        base: m.baseUrl, catalog: empty, copies: hmBuildCopies(empty),
+        continueItems: m.continueItems, watchlist: m.watchlist,
+        albums: m.albums, podcasts: m.podcasts, books: m.books,
+        collections: [], discover: m.discover,
+        month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth()
+    }
+    shelves = hmBuildShelves(m.layout, ctx)
+    if shelves.Count() = 0 then return
+    m.shelves = shelves
+    drawContent(m.earlyDrawn)
+    m.earlyDrawn = true
+    homeMark("early rows drawn (" + shelves.Count().toStr() + ")")
 end sub
 
 ' The last Home this profile saw, saved by the build task
@@ -552,11 +627,20 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             return
         end if
         m.secondaryPending = m.secondaryPending - 1
+        if outcome = "success" then queueEarlyPaint()
         if m.waitSecondary
             if m.secondaryPending <= 0 then endWaitSecondary()
         else if outcome = "success" and m.loaded
             scheduleRebuild()
         end if
+        return
+    end if
+
+    ' a trio answer that came after the build went ahead without it
+    if m.lateTrio.DoesExist(tag) and (tag = "continue" or tag = "layout")
+        m.lateTrio.Delete(tag)
+        applyTrioResult(tag, outcome, data)
+        if m.loaded and not m.revoked then scheduleRebuild()
         return
     end if
 
@@ -593,6 +677,16 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         m.catalogHash = hmCatalogBodyHash(m.pendingBody)
     end if
     m.results[tag] = { outcome: outcome, data: data, body: m.pendingBody, cached: false }
+    if outcome = "success" and not m.snapDrawn and not m.firstDrawDone
+        ' the early paint reads them as they land (finishLoad parses
+        ' them again, the same way, once the trio is in)
+        if tag = "continue" then m.continueItems = hmParseContinueItems(data)
+        if tag = "layout"
+            parsed = hmParseHomeLayoutResponse(data)
+            if parsed.ok and parsed.layout.rows.Count() > 0 then m.layout = parsed.layout
+        end if
+        queueEarlyPaint()
+    end if
     m.pendingCount = m.pendingCount - 1
     if m.pendingCount <= 0 and m.loading then finishLoad()
 end sub
@@ -698,9 +792,12 @@ sub finishLoad()
     ' swap in a shorter Home and then grow it back as the secondary
     ' calls land (rows vanishing and returning): wait for the batch,
     ' a few seconds at most, and redraw once.
-    stale = secondaryStale()
-    if stale then fireSecondary()
-    if m.snapDrawn and stale
+    ' (fired at load start now) one build for the whole batch: a build
+    ' of the trio alone swapped a shorter Home in over the saved rows
+    ' and grew it back as the rest landed, and on a big library each
+    ' build is seconds of the store's thread
+    if secondaryStale() then fireSecondary()
+    if m.secondaryPending > 0
         m.waitSecondary = true
         m.waitTimer.control = "start"
     else
@@ -879,6 +976,9 @@ end sub
 ' coalesce into one follow-up build.
 sub buildContent(preserveFocus as boolean)
     if not m.loaded then return
+    ' waiting on the secondary batch: its end builds (a settings
+    ' answer's rebuild used to jump the wait, Dec 16 2026)
+    if m.waitSecondary then return
     ' released (hidden): only a build that brings the catalog back
     if m.homeReleased and m.pendingCatalogData = invalid then return
     if m.buildBusy
@@ -1011,10 +1111,11 @@ sub onStoreHome(event as object)
     else
         m.shelves = out.shelves
         m.drawnSig = out.shelvesSig
-        drawContent(m.buildPreserve or m.snapDrawn)
+        drawContent(m.buildPreserve or m.snapDrawn or m.earlyDrawn)
         homeMark("drawn")
     end if
     m.snapDrawn = false
+    m.earlyDrawn = false
     if firstDraw then afterFirstDraw()
     if m.buildDirty then buildContent(m.buildPreserve)
 end sub
@@ -1053,10 +1154,11 @@ sub onBuildDone(event as object)
         m.shelves = task.shelves
         m.drawnSig = task.shelvesSig
         ' the saved rows were on screen: keep the place in them
-        drawContent(m.buildPreserve or m.snapDrawn)
+        drawContent(m.buildPreserve or m.snapDrawn or m.earlyDrawn)
         homeMark("drawn")
     end if
     m.snapDrawn = false
+    m.earlyDrawn = false
     if firstDraw then afterFirstDraw()
     if m.buildDirty then buildContent(m.buildPreserve)
 end sub

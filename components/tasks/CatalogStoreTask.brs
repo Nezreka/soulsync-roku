@@ -25,6 +25,7 @@ sub storeDrop()
     m.hash = ""
     m.fetchedAt = -100000
     m.key = ""
+    m.rowCache = {}
 end sub
 
 sub storeHandle(req as object)
@@ -37,6 +38,9 @@ sub storeHandle(req as object)
     maxAge = 120
     if req.DoesExist("maxAge") and req.maxAge <> invalid then maxAge = int(req.maxAge)
     got = storeEnsure(maxAge)
+    ' prefetch: Home asks for the catalog the moment it starts loading,
+    ' so the fetch + decode run while Continue Watching and the layout
+    ' are still on their way (the build used to start only after them)
     if op = "home"
         storeHome(req, got)
     else if op = "library"
@@ -79,15 +83,19 @@ function storeEnsure(maxAge as integer) as object
     clock.Mark()
     parsed = ParseJSON(res.body)
     res = invalid
+    parseMs = clock.TotalMilliseconds()
     m.catalog = invalid
     m.copies = invalid
+    m.rowCache = {}
     m.catalog = hmDecodeCatalog(parsed)
     parsed = invalid
+    decodeMs = clock.TotalMilliseconds()
     m.copies = hmBuildCopies(m.catalog)
+    copiesMs = clock.TotalMilliseconds()
     m.summary = hmCatalogSummary(m.catalog)
     m.summarySig = FormatJSON(m.summary)
     m.hash = h
-    print "[store] decoded "; clock.TotalMilliseconds(); "ms  movies "; m.catalog.movies.Count(); " shows "; m.catalog.shows.Count()
+    print "[store] decoded "; clock.TotalMilliseconds(); "ms (parse "; parseMs; " decode "; decodeMs - parseMs; " copies "; copiesMs - decodeMs; ")  movies "; m.catalog.movies.Count(); " shows "; m.catalog.shows.Count()
     return { outcome: "success", changed: true }
 end function
 
@@ -112,6 +120,7 @@ sub storeHome(req as object, got as object)
         collections: req.collections, discover: req.discover,
         month0: req.month0, dayOfMonth: req.dayOfMonth
     }
+    if m.catalog <> invalid then ctx.rowCache = m.rowCache
     shelves = hmBuildShelves(req.layout, ctx)
     ctx = invalid
     catalog = invalid

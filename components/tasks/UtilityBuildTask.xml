@@ -57,6 +57,8 @@
     <!-- ask the server for the schedule first (GET /api/player/guide/schedule);
          an older server, or one that can't, gets the build below -->
     <field id="serverFirst" type="boolean" value="false" />
+    <!-- decode catalogData into catalogSummary only (the pickers), no build -->
+    <field id="summaryRequest" type="boolean" value="false" alwaysNotify="true" />
     <!-- outputs -->
     <field id="catalogSummary" type="assocarray" />
     <field id="guideRaw" type="array" />
@@ -71,6 +73,11 @@
     <field id="guideDelta" type="assocarray" alwaysNotify="true" />
     <field id="guideTotal" type="integer" value="0" />
     <field id="done" type="boolean" value="false" alwaysNotify="true" />
+    <field id="summaryDone" type="boolean" value="false" alwaysNotify="true" />
+    <!-- the server couldn't schedule and there was no catalog to build from -->
+    <field id="serverFailed" type="boolean" value="false" />
+    <!-- the server schedule's clock {has, offsetMin} -->
+    <field id="serverClock" type="assocarray" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/tasks/UtilityBuildTask.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />

@@ -609,6 +609,147 @@ function hmDecodeShow(row as object, fields as object, genreMap as object) as ob
     }
 end function
 
+' ------------------------------------------------- fast row decode
+' The catalog's movies and shows arrive as positional rows (the
+' fields block names the columns). Decoding them through hmCell and
+' the generic coercions cost ~4 calls per field, ~0.75 ms a title on
+' a Streaming Stick: 9+ s for a 12k-title library before Home could
+' draw (Dec 16 2026). These read each column by its index once and
+' take the common wire types inline; anything unusual goes through
+' the same coercions as before, so the result is identical.
+
+function hmColIndex(fields as object, name as string) as integer
+    if fields <> invalid and fields.DoesExist(name) then return fields[name]
+    return -1
+end function
+
+function hmMovieCols(fields as object) as object
+    return {
+        id: hmColIndex(fields, "id"), title: hmColIndex(fields, "title"),
+        rating: hmColIndex(fields, "rating"), year: hmColIndex(fields, "year"),
+        contentRating: hmColIndex(fields, "content_rating"),
+        genreIds: hmColIndex(fields, "genre_ids"), genres: hmColIndex(fields, "genres"),
+        addedAt: hmColIndex(fields, "added_at"), hasPoster: hmColIndex(fields, "has_poster"),
+        hasBackdrop: hmColIndex(fields, "has_backdrop"), tmdbId: hmColIndex(fields, "tmdb_id"),
+        runtime: hmColIndex(fields, "runtime_seconds"), studio: hmColIndex(fields, "studio"),
+        collection: hmColIndex(fields, "collection"), libraryId: hmColIndex(fields, "library_id"),
+        episodes: hmColIndex(fields, "episodes"), episodeCount: hmColIndex(fields, "episode_count"),
+        network: hmColIndex(fields, "network")
+    }
+end function
+
+function hmColAt(row as object, n as integer, i as integer) as dynamic
+    if i < 0 or i >= n then return invalid
+    return row[i]
+end function
+
+function hmFastStr(v as dynamic) as string
+    t = type(v)
+    if t = "roString" or t = "String" then return v
+    return hmPrimStr(v)
+end function
+
+function hmFastInt(v as dynamic, def as integer) as integer
+    t = type(v)
+    if t = "roInt" or t = "roInteger" or t = "Integer" then return v
+    return hmIntOrDef(v, def)
+end function
+
+function hmFastGenres(row as object, n as integer, cols as object, genreMap as object) as object
+    cell = hmColAt(row, n, cols.genreIds)
+    if cell = invalid then cell = hmColAt(row, n, cols.genres)
+    out = []
+    if type(cell) <> "roArray" then return out
+    for each g in cell
+        t = type(g)
+        key = ""
+        if t = "roString" or t = "String" then key = g else key = hmPrimStr(g)
+        if key <> ""
+            name = genreMap[key]
+            if name <> invalid
+                out.Push(name)
+            else if hmIntOrInvalid(key) = invalid
+                out.Push(key)
+            end if
+        end if
+    end for
+    return out
+end function
+
+function hmDecodeMovieRow(row as object, cols as object, genreMap as object) as object
+    n = row.Count()
+    id = hmIntOrInvalid(hmColAt(row, n, cols.id))
+    if id = invalid then return invalid
+    title = hmFastStr(hmColAt(row, n, cols.title))
+    if title = "" then return invalid
+    rating = hmFloatOrInvalid(hmColAt(row, n, cols.rating))
+    ratingVal = -1.0
+    if rating <> invalid then ratingVal = rating
+    return {
+        id: id,
+        idStr: hmIdStr(id),
+        title: title,
+        year: hmFastInt(hmColAt(row, n, cols.year), 0),
+        contentRating: hmFastStr(hmColAt(row, n, cols.contentRating)),
+        rating: ratingVal,
+        genres: hmFastGenres(row, n, cols, genreMap),
+        addedAt: hmFastStr(hmColAt(row, n, cols.addedAt)),
+        hasPoster: hmBoolOrDef(hmColAt(row, n, cols.hasPoster), true),
+        hasBackdrop: hmBoolOrDef(hmColAt(row, n, cols.hasBackdrop), false),
+        tmdbId: hmFastInt(hmColAt(row, n, cols.tmdbId), 0),
+        runtimeSeconds: hmFastInt(hmColAt(row, n, cols.runtime), -1),
+        studio: hmFastStr(hmColAt(row, n, cols.studio)),
+        collection: hmFastStr(hmColAt(row, n, cols.collection)),
+        libraryId: hmFastInt(hmColAt(row, n, cols.libraryId), 0),
+        positionSeconds: 0.0,
+        durationSeconds: -1,
+        placeWatched: false,
+        progress: -1.0
+    }
+end function
+
+function hmDecodeShowRow(row as object, cols as object, genreMap as object) as object
+    n = row.Count()
+    id = hmIntOrInvalid(hmColAt(row, n, cols.id))
+    if id = invalid then return invalid
+    title = hmFastStr(hmColAt(row, n, cols.title))
+    if title = "" then return invalid
+    rating = hmFloatOrInvalid(hmColAt(row, n, cols.rating))
+    ratingVal = -1.0
+    if rating <> invalid then ratingVal = rating
+    rawEps = []
+    epsCell = hmColAt(row, n, cols.episodes)
+    if type(epsCell) = "roArray"
+        for each e in epsCell
+            if type(e) = "roArray" then rawEps.Push(e)
+        end for
+    end if
+    epCount = hmIntOrInvalid(hmColAt(row, n, cols.episodeCount))
+    if epCount = invalid then epCount = rawEps.Count()
+    firstEpId = ""
+    if rawEps.Count() > 0 and rawEps[0].Count() > 0
+        firstEpId = hmPrimStr(rawEps[0][0])
+    end if
+    return {
+        id: id,
+        idStr: hmIdStr(id),
+        title: title,
+        year: hmFastInt(hmColAt(row, n, cols.year), 0),
+        contentRating: hmFastStr(hmColAt(row, n, cols.contentRating)),
+        rating: ratingVal,
+        genres: hmFastGenres(row, n, cols, genreMap),
+        addedAt: hmFastStr(hmColAt(row, n, cols.addedAt)),
+        hasPoster: hmBoolOrDef(hmColAt(row, n, cols.hasPoster), true),
+        hasBackdrop: hmBoolOrDef(hmColAt(row, n, cols.hasBackdrop), false),
+        tmdbId: hmFastInt(hmColAt(row, n, cols.tmdbId), 0),
+        episodeCount: epCount,
+        firstEpisodeId: firstEpId,
+        episodes: rawEps,
+        network: hmFastStr(hmColAt(row, n, cols.network)),
+        libraryId: hmFastInt(hmColAt(row, n, cols.libraryId), 0)
+    }
+end function
+
 ' The catalog's change fingerprint for revalidation. Android's
 ' is CatalogPrint (core/player/CatalogPrint.kt): a SHA-256 over
 ' the raw body, compared by PlayerApiClient so an unchanged
@@ -649,15 +790,25 @@ function hmDecodeCatalog(root as dynamic) as object
 
     movies = []
     if root.DoesExist("movies") and rkType(root.movies) = "roArray"
+        mcols = hmMovieCols(movieFields)
         for each row in root.movies
-            mv = hmDecodeMovie(row, movieFields, genreMap)
+            if type(row) = "roArray"
+                mv = hmDecodeMovieRow(row, mcols, genreMap)
+            else
+                mv = hmDecodeMovie(row, movieFields, genreMap)
+            end if
             if mv <> invalid then movies.Push(mv)
         end for
     end if
     shows = []
     if root.DoesExist("shows") and rkType(root.shows) = "roArray"
+        scols = hmMovieCols(showFields)
         for each row in root.shows
-            s = hmDecodeShow(row, showFields, genreMap)
+            if type(row) = "roArray"
+                s = hmDecodeShowRow(row, scols, genreMap)
+            else
+                s = hmDecodeShow(row, showFields, genreMap)
+            end if
             if s <> invalid then shows.Push(s)
         end for
     end if
@@ -2368,9 +2519,7 @@ function hmSeasonalShelf(base as string, catalog as object, copies as object, mo
         if kw or gm
             score = hmRatingOrZero(mv.rating) * 2.0
             if kw then score = score + 100.0
-            badge = ""
-            if hmMovieHas4k(copies, mv.id, mv.idStr) then badge = "4K"
-            scored.Push({ score: score, card: hmMovieSpotCard(base, copies, catalog.watched, "season-m", mv, mv.progress, badge) })
+            scored.Push({ score: score, mv: mv })
         end if
     end for
     for each s in hmCopiesShows(copies, catalog.shows)
@@ -2379,16 +2528,27 @@ function hmSeasonalShelf(base as string, catalog as object, copies as object, mo
         if kw or gm
             score = hmRatingOrZero(s.rating) * 2.0
             if kw then score = score + 100.0
-            badge = ""
-            if hmShowHas4k(copies, s.id, s.idStr) then badge = "4K"
-            scored.Push({ score: score, card: hmShowSpotCard(base, "season-s", s, "", -1.0, badge) })
+            scored.Push({ score: score, s: s })
         end if
     end for
     if scored.Count() < 4 then return invalid
     scored = hmSortScoredDesc(scored)
+    ' cards for the 50 that show only: building one for every match
+    ' (most of a family library in the holiday season) was most of
+    ' this row's 0.75 s on a stick
     cards = []
     for each entry in hmTake(scored, 50)
-        cards.Push(entry.card)
+        if entry.mv <> invalid
+            mv = entry.mv
+            badge = ""
+            if hmMovieHas4k(copies, mv.id, mv.idStr) then badge = "4K"
+            cards.Push(hmMovieSpotCard(base, copies, catalog.watched, "season-m", mv, mv.progress, badge))
+        else
+            s = entry.s
+            badge = ""
+            if hmShowHas4k(copies, s.id, s.idStr) then badge = "4K"
+            cards.Push(hmShowSpotCard(base, "season-s", s, "", -1.0, badge))
+        end if
     end for
     return { id: "seasonal", title: spec.title, subtitle: "", form: "poster", cards: cards }
 end function
@@ -2562,6 +2722,20 @@ function hmShelf(id as string, title as string, form as string, cards as object)
     return { id: id, title: title, subtitle: "", form: form, cards: cards }
 end function
 
+' the row cache key for a row built from the catalog alone (its
+' cards, watched checks and bars all come from the catalog), ""
+' for a row that reads anything else (continue, watchlist, music,
+' collections...). seasonal turns with the day; youtube's style
+' picks its card shape.
+function hmRowCacheKey(row as object, parsed as dynamic, ctx as object) as string
+    id = row.id
+    tail = "|" + hmPrimStr(row.style) + "|" + hmPrimStr(ctx.base)
+    if id = "recent-movies" or id = "recent-shows" or id = "new-episodes" or id = "youtube" then return id + tail
+    if id = "seasonal" then return id + tail + "|" + hmPrimStr(ctx.month0) + "/" + hmPrimStr(ctx.dayOfMonth)
+    if parsed <> invalid and parsed.kind = "recent" then return id + tail
+    return ""
+end function
+
 function hmBuildShelves(layout as object, ctx as object) as object
     base = ctx.base
     catalog = ctx.catalog
@@ -2579,6 +2753,12 @@ function hmBuildShelves(layout as object, ctx as object) as object
         showIds[s.idStr] = true
     end for
 
+    ' rows built from the catalog alone, kept by the catalog store
+    ' between builds (it empties this when the catalog changes): the
+    ' 60 s refresh and every secondary landing rebuilt them all
+    rowCache = invalid
+    if ctx.DoesExist("rowCache") and type(ctx.rowCache) = "roAssociativeArray" then rowCache = ctx.rowCache
+
     ' TIMING PROBE (Dec 11 2026): per-row cost on the debug console
     rowClock = CreateObject("roTimespan")
     print "[home] catalog movies "; catalog.movies.Count(); " shows "; catalog.shows.Count(); " recentEps "; catalog.recentEpisodes.Count()
@@ -2589,7 +2769,14 @@ function hmBuildShelves(layout as object, ctx as object) as object
         parsed = hmLibParse(rowId)
         colId = hmCollectionRowParse(rowId)
 
-        if not hmLibVisible(rowId, libraries)
+        cacheKey = ""
+        if rowCache <> invalid then cacheKey = hmRowCacheKey(row, parsed, ctx)
+        shelvesBefore = out.Count()
+        if cacheKey <> "" and rowCache.DoesExist(cacheKey)
+            ' built from the catalog alone, and the catalog hasn't changed
+            hit = rowCache[cacheKey]
+            if type(hit) = "roAssociativeArray" then out.Push(hit)
+        else if not hmLibVisible(rowId, libraries)
             ' a library row for a library this profile can't see
         else if parsed <> invalid and parsed.kind = "memories"
             ' TODO(unknown): On this day — HomeVideosApiClient not
@@ -2894,6 +3081,9 @@ function hmBuildShelves(layout as object, ctx as object) as object
             ' rediscover / top-movies / top-shows / top-rated /
             ' premieres have no TV branch either — the shelves
             ' below replace "because" on TV.
+        end if
+        if cacheKey <> "" and not rowCache.DoesExist(cacheKey)
+            if out.Count() > shelvesBefore then rowCache[cacheKey] = out[out.Count() - 1] else rowCache[cacheKey] = false
         end if
         end if
         if rowClock <> invalid and row.on then print "[home] row "; row.id; " "; rowClock.TotalMilliseconds(); "ms"

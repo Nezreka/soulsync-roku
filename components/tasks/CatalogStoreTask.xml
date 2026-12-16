@@ -22,6 +22,7 @@
     op "home":    Home's build inputs (HomeBuildTask's fields)
     op "library": base, kind, libraryId, collections, year
     op "release": drop the catalog (the guide needs the memory)
+    op "prefetch": fetch + decode only (Home's load start), no answer
   homeOut / libraryOut: { id, outcome, ... } per op
 -->
 <component name="CatalogStoreTask" extends="Task">
