@@ -124,7 +124,9 @@ await page.evaluate(async ({ base, files, seed }) => {
   })));
   const c = document.getElementById('c').getContext('2d');
   window.J = new S.journey.Journey(c, map, seed);
-}, { base: pathToFileURL(art).href + '/', files: plan.art, seed: SEED });
+  // road() also stamps the city scene's sidewalk props (manifest art, not
+  // journey.json's): load them too or downtown's sidewalks come out bare
+}, { base: pathToFileURL(art).href + '/', files: [...plan.art, 'sp-hotdog.png', 'sp-hydrant.png', 'sp-mailbox.png', 'sp-newsstand.png'], seed: SEED });
 
 const made = [];
 for (let k = 0; k < tiles; k++) {
