@@ -329,6 +329,31 @@ rejected — it resets the whole profile. Full mechanism in
       as Android routes it (see Music above)
 - [ ] Search
 
+## Screensaver (Soul City)
+
+- [x] In-app screensaver after a quiet while, the Shield's rules — Dec 15,
+      2026: MainScene saver* + components/city/SoulCity. Settings: Off,
+      2, 5 (default), 10, 15 min; never over a video (or the pairing
+      screen and the who's-watching gate), a video that starts takes the
+      screen back; any key wakes it and does nothing else, focus returns
+      to the node it left; the roku's own screensaver is held off while
+      ours is due and let go after 2 h shown (android's keepScreenOn).
+      "Start screensaver" in Settings. Sound: Settings toggle, off by
+      default, never over a song.
+- [x] The roku's own screensaver: RunScreenSaver (source/screensaver.brs)
+      + manifest screensaver_title. Pick "SoulSync Soul City" in Roku
+      Settings, Theme, Screensavers; it reads the paired server from the
+      vault and shows an offline sky with a line when there is none.
+- [x] Soul City drawn natively, not in a web view (android embeds the web
+      page; a roku has no browser): the street baked from the web's own
+      renderer into tiles served by the server, the cast as nodes with
+      the web's timing. What's simplified: README "Soul City".
+- [ ] Scene picker: the server's other scenes (Sea, Voyage) are web-only;
+      the roku draws the city. The Shield's scene setting has no roku row.
+- [x] Now playing on the cinema marquee (the web's renderer.marquee),
+      from this roku's own session. [ ] The Continue Watching billboards
+      (the web fills downtown's billboard with backdrops) are not drawn.
+
 ## Known platform questions (investigate, do not cut)
 
 - [ ] Offline downloads — Android TV app has them; Roku registry/storage
