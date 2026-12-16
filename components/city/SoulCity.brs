@@ -67,6 +67,8 @@ sub scBuild()
     m.ground.visible = false
 
     ' the hud: the find's line, the clock, the offline note
+    m.weather = createObject("roSGNode","Group")
+    m.top.appendChild(m.weather)
     m.hud = createObject("roSGNode", "Group")
     m.top.appendChild(m.hud)
     m.findLabel = scLabel(m.hud, "", 48, 44, 1400, 44, "Regular", 31, "0xFFF7EDFF", "left")
@@ -155,6 +157,7 @@ end sub
 
 sub scStart()
     scBuild()
+    if m.pack <> invalid then scSelectSeason(m.pack)
     m.top.setFocus(true)
     m.clockSpan = createObject("roTimespan")
     m.t0 = 0.0
@@ -217,12 +220,7 @@ sub onPack()
     m.pack = data
     m.note.text = ""
     m.ground.visible = false
-    m.plan = cyPlan(data.plan)
-    if data.seed <> invalid then m.seed = Int(data.seed)
-    m.tileIdx = {}
-    for each e in data.layers
-        m.tileIdx[e.layer + "-" + e.variant + "-" + Int(e.i).ToStr()] = e
-    end for
+    scSelectSeason(data)
     if m.top.running
         m.top.state = "ready"
         onTick()
@@ -343,6 +341,8 @@ sub onTick()
         scSkyPass(t)
         scFlock(t)
         scBanner(t)
+        scSnow(scroll)
+        scStreetLife(scroll)
         scTraffic(t)
     end if
 end sub
@@ -462,15 +462,16 @@ end sub
 ' the street: one tile on and off screen at a time, one tile ahead loading
 sub scTiles(scroll as float)
     tile = Int(m.pack.tile)
-    tiles = Int(m.pack.tiles)
+    tiles = m.tileCount
     win = cyTileWindow(scroll, m.w, tile, tile)
     world = {}
     water = {}
     for k = win.first to win.last
         a = cyTileAsset(k, tiles).ToStr()
-        e = m.tileIdx["world-night-" + a]
+        e = m.tileIdx["world-" + m.worldVariant + "-" + a]
         if e <> invalid then world[k.ToStr()] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
-        e = m.tileIdx["water-" + m.variant + "-" + a]
+        wa = cyWaterTile(a.ToInt(), tiles)
+        e = m.tileIdx["water-" + m.variant + "-" + wa.ToStr()]
         if e <> invalid then water[k.ToStr() + m.variant] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
     end for
     scSyncPlane("world", world)
@@ -868,8 +869,10 @@ sub scMarquee(scroll as float)
             xw = i * m.plan.spacing
             g = createObject("roSGNode", "Group")
             m.planes["front"].node.appendChild(g)
-            scRect(g, xw + 777, 770, 360, 30, "0xFFF0C8FF")
-            scLabel(g, title, xw + 782, 768, 350, 32, "Bold", 23, "0x100D29FF", "center")
+            bounds = {normal:[951,768], christmas:[954,771], halloween:[965,779], thanksgiving:[959,776], fireworks:[959,781]}
+            panel = bounds[m.season]
+            scRect(g, xw + panel[0] - 112, panel[1], 224, 28, "0xFFF0C8FF")
+            scLabel(g, title, xw + panel[0] - 108, panel[1], 216, 28, "Bold", 19, "0x100D29FF", "center")
             m.items[key] = { node: g, anim: invalid, marquee: true }
         end if
     end for
@@ -1000,6 +1003,11 @@ end sub
 ' each lane is a plane sliding at the lane's speed; cars are dealt to
 ' its slots exactly as the web deals them
 sub scTraffic(t as float)
+    taken = {}
+    drivers = {}
+    for each id in m.drivers
+        taken[Mid(m.drivers[id],7)] = true
+    end for
     for li = 0 to m.plan.lanes.Count() - 1
         lane = m.plan.lanes[li]
         dir = 1
@@ -1015,13 +1023,14 @@ sub scTraffic(t as float)
                 sx = x + travel
                 if sx > -340 and sx < m.w + 340
                     slot = gi * 4 + s
-                    sp = scSprite(cyVehicle(slot, dir, m.seed, li))
+                    sp = scDriver(slot, li, dir, taken, drivers)
                     if sp <> invalid then want[slot.ToStr()] = { uri: scUrl(sp.file), x: x - sp.ax, y: groundY - sp.ay, w: sp.w, h: sp.h, opacity: 1.0 }
                 end if
             end for
         end for
         scSyncPlane("lane" + li.ToStr(), want)
     end for
+    m.drivers = drivers
 end sub
 
 ' ------------------------------------------------------------ sound and keys
@@ -1051,3 +1060,194 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if cyWakes(true, press) then m.top.wake = true
     return true
 end function
+
+sub scSelectSeason(data as object)
+    m.plan = cyPlan(data.plan)
+    if data.seed <> invalid then m.seed = Int(data.seed)
+    m.tileIdx = {}
+    for each e in data.layers
+        m.tileIdx[e.layer + "-" + e.variant + "-" + Int(e.i).ToStr()] = e
+    end for
+    m.drivers = {}
+    m.season = "normal"
+    m.worldVariant = "night"
+    m.tileCount = Int(data.tiles)
+    dt = createObject("roDateTime")
+    dt.ToLocalTime()
+    weekday = (Int(dt.AsSeconds() / 86400) + 4) mod 7
+    name = cySeason(dt.GetMonth(), dt.GetDayOfMonth(), weekday)
+    if data.seasons <> invalid and name <> "normal" and m.tileCount = 36
+        complete = data.seasons[name] = 42
+        for i = 0 to 41
+            if m.tileIdx["world-" + name + "-" + i.ToStr()] = invalid then complete = false
+        end for
+        if complete
+            m.season = name
+            m.worldVariant = name
+            m.tileCount = 42
+            m.plan.route = ["downtown","neighborhood","beacon","valley","holiday","highway","cruise"]
+            m.plan = cyPlanDerived(m.plan)
+        end if
+    end if
+    m.vents = []
+    if data.chimneys <> invalid
+        if data.chimneys[m.season] <> invalid then m.vents = data.chimneys[m.season]
+    end if
+end sub
+
+function scDriver(slot as integer, li as integer, dir as integer, taken as object, drivers as object) as dynamic
+    id = li.ToStr() + "_" + slot.ToStr()
+    key = m.drivers[id]
+    if key = invalid
+        base = cyVehicle(slot, dir, m.seed, li)
+        localKey = cyLocalCar(m.plan, slot, m.seed, li, m.season)
+        if Instr(1, base, "visitors") > 0 then localKey = ""
+        key = localKey
+        if key = "" or scSprite(key) = invalid or taken[Mid(key,7)] = true then key = base
+        for offset = 1 to 32
+            if taken[Mid(key,7)] <> true then exit for
+            key = cyVehicle(slot + offset, dir, m.seed, li)
+        end for
+        if taken[Mid(key,7)] = true then return invalid
+    end if
+    drivers[id] = key
+    taken[Mid(key,7)] = true
+    if m.season = "christmas"
+        winter = scSprite("winter-" + key)
+        if winter <> invalid then return winter
+    end if
+    return scSprite(key)
+end function
+
+' Only keep actors near the viewport. The front plane handles camera motion.
+sub scStreetLife(scroll as float)
+    live = {}
+    for lap = Int((scroll - 300) / m.plan.lap) to Int((scroll + m.w + 300) / m.plan.lap)
+        n = 0
+        for each vent in m.vents
+            n = n + 1
+            x = lap * m.plan.lap + vent[0]
+            if x > scroll - 200 and x < scroll + m.w + 200
+                key = "vent" + lap.ToStr() + "_" + n.ToStr()
+                live[key] = true
+                if m.items[key] = invalid then scSmoke(key, x, vent[1], vent[2])
+            end if
+        end for
+    end for
+    if scSprite("walk-0-0") <> invalid
+        for k = Int((scroll - 500) / 720) to Int((scroll + m.w + 100) / 720)
+            if cyDistrict(m.plan, Int(k * 720 / m.plan.spacing)) = "downtown" and cyMod(k * 720, m.plan.spacing) < m.plan.block
+                key = "walk" + k.ToStr()
+                live[key] = true
+                if m.items[key] = invalid then scWalk(key, k * 720 + 60, Int(cyMod(k + m.seed, 6)))
+            end if
+        end for
+    end if
+    gone = []
+    for each key in m.items
+        if m.items[key].street = true and live[key] = invalid then gone.Push(key)
+    end for
+    for each key in gone
+        scDropItem(key)
+    end for
+end sub
+
+sub scSmoke(key as string, x as float, y as float, size as float)
+    g = createObject("roSGNode","Group")
+    m.planes["front"].node.appendChild(g)
+    g.translation = [x,y]
+    g.scale = [size,size]
+    anim = scAnim(6.2, true)
+    for i = 0 to 5
+        p = scPoster(g,"pkg:/images/city/glow.png",-30,-30,60,60,0)
+        p.id = key + "_" + i.ToStr()
+        p.scaleRotateCenter = [30,30]
+        times = []
+        points = []
+        sizes = []
+        opacity = []
+        for j = 0 to 12
+            a = cyMod(j + i * 2, 12) / 12
+            times.Push(j / 12)
+            points.Push([a * 43 - 30, -30 - a * 117])
+            sizes.Push([0.3 + a, 0.3 + a])
+            opacity.Push(0.54 * (1-a) * (1-a) * cyMin(1, a * 12))
+        end for
+        scInterp(anim,"Vector2D",p.id + ".translation",times,points)
+        scInterp(anim,"Vector2D",p.id + ".scale",times,sizes)
+        scInterp(anim,"Float",p.id + ".opacity",times,opacity)
+    end for
+    g.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g, anim:anim, street:true}
+end sub
+
+sub scWalk(key as string, x as float, style as integer)
+    g = createObject("roSGNode","Group")
+    g.id = key
+    frames = scAnim(1.52,true)
+    for i = 0 to 7
+        sp = scSprite("walk-" + style.ToStr() + "-" + i.ToStr())
+        if sp = invalid then return
+        p = scPoster(g,scUrl(sp.file),-sp.ax,-sp.ay,sp.w,sp.h,0)
+        p.id = key + "_" + i.ToStr()
+        times = []
+        opacity = []
+        for j = 0 to 8
+            if j > 0
+                times.Push(j / 8 - 0.001)
+                opacity.Push(value)
+            end if
+            value = 0.0
+            if (j mod 8) = i then value = 1.0
+            times.Push(j / 8)
+            opacity.Push(value)
+        end for
+        scInterp(frames,"Float",p.id + ".opacity",times,opacity)
+    end for
+    m.planes["front"].node.appendChild(g)
+    g.appendChild(frames)
+    frames.control = "start"
+    anim = scAnim(16 + style,true)
+    scInterp(anim,"Vector2D",key + ".translation",[0.0,0.5,1.0],[[x,962],[x+220,962],[x,962]])
+    scInterp(anim,"Vector2D",key + ".scale",[0.0,0.499,0.5,1.0],[[1,1],[1,1],[-1,1],[-1,1]])
+    m.planes["front"].node.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g, anim:anim, street:true}
+end sub
+
+' Two repeating bands per depth keep the flake count and animation cost bounded.
+sub scSnow(scroll as float)
+    if m.season <> "christmas" then return
+    center = 4 * m.plan.spacing + m.plan.block / 2
+    distance = Abs(cyMod(scroll + m.w / 2 - center + m.plan.lap / 2, m.plan.lap) - m.plan.lap / 2)
+    fade = cyEase((4130 + m.w / 2 - distance) / 1950)
+    if fade <= 0
+        if m.items.snow <> invalid then scDropItem("snow")
+        return
+    end if
+    if m.items.snow = invalid
+        g = createObject("roSGNode","Group")
+        m.weather.appendChild(g)
+        for depth = 0 to 1
+            band = createObject("roSGNode","Group")
+            band.id = "snowBand" + depth.ToStr()
+            g.appendChild(band)
+            for i = 0 to 32
+                x = cyHash(i + depth * 43) * 2140
+                y = cyHash(i + depth * 73 + 94) * 1080
+                size = 2 + depth * 2
+                for row = -1 to 0
+                    flake = scRect(band,x - 200 * row,y + row * 1080,size,size,"0xFAF8FFFF")
+                    flake.opacity = 0.34 + depth * 0.32
+                end for
+            end for
+            anim = scAnim(23 - 10 * depth,true)
+            scInterp(anim,"Vector2D",band.id + ".translation",[0.0,0.5,1.0],[[0,0],[-100,540],[-200,1080]])
+            g.appendChild(anim)
+            anim.control = "start"
+        end for
+        m.items.snow = {node:g,anim:invalid}
+    end if
+    m.items.snow.node.opacity = fade
+end sub
