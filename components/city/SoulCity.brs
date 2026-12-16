@@ -1,0 +1,1025 @@
+' SoulCity.brs: see SoulCity.xml. the rules (what goes where, when) are
+' citylogic.brs's; this file only makes and moves nodes.
+
+sub init()
+    m.w = 1920.0
+    m.D = 120.0 ' the planes' animation runs this long, then is re-keyed from the clock
+    m.plan = cyPlan(invalid)
+    m.pack = invalid
+    m.fx = invalid
+    m.seed = 7
+    m.items = {} ' dynamic things that aren't plane posters: key -> {node, anim, ...}
+    m.built = false
+end sub
+
+' ------------------------------------------------------------ build
+
+sub scBuild()
+    if m.built then return
+    m.built = true
+    m.fx = ParseJSON(ReadAsciiFile("pkg:/images/city/effects.json"))
+    if m.fx = invalid then m.fx = {}
+
+    ' the sky: the engine's two-colour gradient (a rectangle of the bottom
+    ' colour under a white fade tinted with the top one), the stars, then
+    ' city()'s three washes and the sun or the moon
+    m.skyBottom = scRect(m.top, 0, 0, 1920, 1080, "0x43257EFF")
+    m.skyTop = scPoster(m.top, "pkg:/images/city/fade.png", 0, 0, 1920, 1080, 1)
+    m.stars = createObject("roSGNode", "Group")
+    m.top.appendChild(m.stars)
+    ' one small field of stars, repeated (one texture: 0.2 MB, not 2)
+    for sx = 0 to 3
+        for sy = 0 to 1
+            scPoster(m.stars, "pkg:/images/city/stars.png", sx * 480, sy * 336, 480, 336, 1)
+        end for
+    end for
+    scPoster(m.top, "pkg:/images/city/wash-base.png", 0, 0, 1920, 965, 1)
+    m.washDay = scPoster(m.top, "pkg:/images/city/wash-day.png", 0, 0, 1920, 965, 0)
+    m.washCloud = scPoster(m.top, "pkg:/images/city/wash-cloud.png", 0, 0, 1920, 965, 0.16)
+    m.sun = scPoster(m.top, "", 0, 0, 388, 388, 0)
+    m.moon = scPoster(m.top, "", 0, 0, 388, 388, 0)
+
+    ' the planes, far to near, in the web's draw order
+    m.planes = {}
+    m.planeOrder = []
+    scPlane("cirrus0", cyCirrusSpeed(0))
+    scPlane("cirrus1", cyCirrusSpeed(1))
+    scPlane("hill0", 3)
+    scPlane("hill1", 7)
+    scPlane("hill2", 11)
+    scPlane("ridge0", cyRidgeSpeed(0))
+    scPlane("ridge1", cyRidgeSpeed(1))
+    m.skyActors = createObject("roSGNode", "Group")
+    m.top.appendChild(m.skyActors)
+    scPlane("towers", 36 * 0.56)
+    scPlane("water", 36)
+    scPlane("mid", 36)
+    scPlane("world", 36)
+    ' city()'s road in daylight, a grey wash over the street plane
+    m.roadTint = scRect(m.top, 0, 947, 1920, 133, "0xB0B6BFFF")
+    m.roadTint.opacity = 0
+    scPlane("lamps", 36)
+    scPlane("front", 36)
+    scPlane("lane0", 130)
+    scPlane("lane1", -164)
+    ' a ground under the hills for the offline scene (the road covers it)
+    m.ground = scRect(m.top, 0, 975, 1920, 105, "0x1D1833FF")
+    m.ground.visible = false
+
+    ' the hud: the find's line, the clock, the offline note
+    m.hud = createObject("roSGNode", "Group")
+    m.top.appendChild(m.hud)
+    m.findLabel = scLabel(m.hud, "", 48, 44, 1400, 44, "Regular", 31, "0xFFF7EDFF", "left")
+    m.findLabel.opacity = 0
+    m.clock = scLabel(m.hud, "", 1920 - 48 - 500, 36, 500, 56, "Regular", 44, "0xFFFFFFFF", "right")
+    m.clock.opacity = 0.55
+    m.note = scLabel(m.hud, "", 0, 470, 1920, 60, "Medium", 30, "0xFFF7EDFF", "center")
+    m.note.opacity = 0.8
+
+    m.planeAnim = createObject("roSGNode", "Animation")
+    m.planeAnim.repeat = false
+    m.planeAnim.easeFunction = "linear"
+    m.planeAnim.duration = m.D
+    for each name in m.planeOrder
+        it = createObject("roSGNode", "Vector2DFieldInterpolator")
+        it.fieldToInterp = "pl_" + name + ".translation"
+        it.key = [0.0, 1.0]
+        m.planeAnim.appendChild(it)
+        m.planes[name].interp = it
+    end for
+    m.top.appendChild(m.planeAnim)
+    m.planeAnim.observeField("state", "onPlaneAnim")
+
+    m.tick = createObject("roSGNode", "Timer")
+    m.tick.duration = 0.5
+    m.tick.repeat = true
+    m.tick.observeField("fire", "onTick")
+    m.top.appendChild(m.tick)
+end sub
+
+sub scPlane(name as string, v as float)
+    g = createObject("roSGNode", "Group")
+    g.id = "pl_" + name
+    m.top.appendChild(g)
+    m.planes[name] = { node: g, v: v, items: {}, interp: invalid }
+    m.planeOrder.Push(name)
+end sub
+
+function scPoster(parent as object, uri as string, x as float, y as float, w as float, h as float, opacity as float) as object
+    p = createObject("roSGNode", "Poster")
+    p.translation = [x, y]
+    p.width = w
+    p.height = h
+    p.opacity = opacity
+    if Left(uri, 4) = "http" then rkArt(p, uri) else p.uri = uri
+    parent.appendChild(p)
+    return p
+end function
+
+function scRect(parent as object, x as float, y as float, w as float, h as float, color as string) as object
+    r = createObject("roSGNode", "Rectangle")
+    r.translation = [x, y]
+    r.width = w
+    r.height = h
+    r.color = color
+    parent.appendChild(r)
+    return r
+end function
+
+function scFont(weight as string, px as integer) as object
+    f = createObject("roSGNode", "Font")
+    f.uri = "pkg:/fonts/Roboto-" + weight + ".ttf"
+    f.size = px
+    return f
+end function
+
+function scLabel(parent as object, text as string, x as float, y as float, w as float, h as float, weight as string, px as integer, color as string, align as string) as object
+    l = createObject("roSGNode", "Label")
+    l.translation = [x, y]
+    l.width = w
+    l.height = h
+    l.horizAlign = align
+    l.vertAlign = "center"
+    l.font = scFont(weight, px)
+    l.color = color
+    l.text = text
+    parent.appendChild(l)
+    return l
+end function
+
+' ------------------------------------------------------------ start, stop
+
+sub onRunning()
+    if m.top.running then scStart() else scStop()
+end sub
+
+sub scStart()
+    scBuild()
+    m.top.setFocus(true)
+    m.clockSpan = createObject("roTimespan")
+    m.t0 = 0.0
+    m.lastSky = -99.0
+    m.variant = ""
+    m.note.text = ""
+    m.ground.visible = false
+    base = ""
+    if m.global <> invalid and m.global.hasField("rkBase") then base = m.global.rkBase
+    if base = invalid then base = ""
+    m.packBase = base + "/static/screensaver/roku/"
+    if m.pack = invalid and base <> ""
+        m.top.state = "loading"
+        task = createObject("roSGNode", "ApiTask")
+        task.operation = "get"
+        task.path = "/static/screensaver/roku/city.json"
+        task.observeField("outcome", "onPack")
+        m.packTask = task
+        task.control = "run"
+    else if m.pack = invalid
+        scOffline("Pair SoulSync with your server to visit Soul City.")
+    else
+        m.top.state = "ready"
+    end if
+    scRekeyPlanes(scNow())
+    m.tick.control = "start"
+    onTick()
+end sub
+
+sub onPack()
+    task = m.packTask
+    m.packTask = invalid
+    if task = invalid then return
+    data = task.data
+    if task.outcome <> "success" or data = invalid or data.layers = invalid
+        scOffline("Soul City couldn't reach your SoulSync server.")
+        return
+    end if
+    m.pack = data
+    m.plan = cyPlan(data.plan)
+    if data.seed <> invalid then m.seed = Int(data.seed)
+    m.tileIdx = {}
+    for each e in data.layers
+        m.tileIdx[e.layer + "-" + e.variant + "-" + Int(e.i).ToStr()] = e
+    end for
+    if m.top.running
+        m.top.state = "ready"
+        onTick()
+    end if
+end sub
+
+sub scOffline(why as string)
+    m.top.state = "offline"
+    m.note.text = why
+    m.ground.visible = true
+end sub
+
+sub scStop()
+    if not m.built then return
+    m.tick.control = "stop"
+    m.planeAnim.control = "stop"
+    ' let go of every loaded texture: a roku's graphics memory is small and
+    ' the app underneath needs it back
+    for each name in m.planes
+        pl = m.planes[name]
+        for each key in pl.items
+            pl.node.removeChild(pl.items[key])
+        end for
+        pl.items = {}
+    end for
+    gone = []
+    for each key in m.items
+        gone.Push(key)
+    end for
+    for each key in gone
+        scDropItem(key)
+    end for
+    m.items = {}
+    m.findLabel.opacity = 0
+    if m.audio <> invalid
+        m.audio.control = "stop"
+        m.top.removeChild(m.audio)
+        m.audio = invalid
+    end if
+end sub
+
+' the journey clock in seconds (the web's renderer.time)
+function scNow() as float
+    if m.clockSpan = invalid then return 0.0
+    return m.t0 + m.clockSpan.TotalMilliseconds() / 1000.0
+end function
+
+' ------------------------------------------------------------ the planes
+
+sub scRekeyPlanes(t as float)
+    for each name in m.planeOrder
+        pl = m.planes[name]
+        a = -pl.v * t
+        b = -pl.v * (t + m.D)
+        pl.node.translation = [a, 0]
+        pl.interp.keyValue = [[a, 0.0], [b, 0.0]]
+    end for
+    m.planeAnim.control = "start"
+end sub
+
+sub onPlaneAnim()
+    if m.planeAnim.state = "stopped" and m.top.running then scRekeyPlanes(scNow())
+end sub
+
+' make the plane hold exactly `want` (key -> {uri, x, y, w, h, opacity})
+sub scSyncPlane(name as string, want as object)
+    pl = m.planes[name]
+    gone = []
+    for each key in pl.items
+        if not want.DoesExist(key) then gone.Push(key)
+    end for
+    for each key in gone
+        pl.node.removeChild(pl.items[key])
+        pl.items.Delete(key)
+    end for
+    for each key in want
+        if not pl.items.DoesExist(key)
+            s = want[key]
+            p = scPoster(pl.node, s.uri, s.x, s.y, s.w, s.h, s.opacity)
+            if s.id <> invalid then p.id = s.id
+            pl.items[key] = p
+        end if
+    end for
+end sub
+
+function scUrl(file as string) as string
+    return m.packBase + m.top.art + "/" + file
+end function
+
+function scSprite(key as string) as dynamic
+    if m.pack = invalid then return invalid
+    return m.pack.sprites[key]
+end function
+
+' ------------------------------------------------------------ the tick
+
+sub onTick()
+    if not m.top.running then return
+    t = scNow()
+    scroll = t * m.plan.speed
+    if t - m.lastSky >= 5 then scSkyUpdate(t)
+    scClock()
+    scHills(t)
+    if m.pack <> invalid
+        scCirrus(t)
+        scRidges(t)
+        scTowers(scroll)
+        scTiles(scroll)
+        scLamps(t, scroll)
+        scLandmarks(t, scroll)
+        scHerd(t, scroll)
+        scFindTick(t)
+        scMarquee(scroll)
+        scSkyPass(t)
+        scFlock(t)
+        scBanner(t)
+        scTraffic(t)
+    end if
+end sub
+
+sub scSkyUpdate(t as float)
+    m.lastSky = t
+    dt = createObject("roDateTime")
+    dt.ToLocalTime()
+    sky = cySky(cyHourOf(dt), m.w)
+    m.sky = sky
+    m.skyBottom.color = cyColor(sky.skyTo)
+    m.skyTop.blendColor = cyColor(sky.skyFrom)
+    m.washDay.opacity = sky.dayWash
+    m.washCloud.opacity = sky.cloudWash
+    body = m.moon
+    other = m.sun
+    if sky.day
+        body = m.sun
+        other = m.moon
+    end if
+    ' only the one in the sky holds a texture
+    other.opacity = 0
+    other.uri = ""
+    if sky.day then body.uri = "pkg:/images/city/sun.png" else body.uri = "pkg:/images/city/moon.png"
+    body.translation = [sky.sunX - 194, sky.sunY - 194]
+    body.opacity = sky.sunAlpha
+    m.planes["lamps"].node.opacity = 1 - sky.daylight
+    m.roadTint.opacity = sky.daylight * 0.27
+    variant = "night"
+    if sky.daylight > 0.4 then variant = "day"
+    m.variant = variant
+end sub
+
+sub scClock()
+    dt = createObject("roDateTime")
+    dt.ToLocalTime()
+    h = dt.GetHours()
+    ap = " AM"
+    if h >= 12 then ap = " PM"
+    h = h mod 12
+    if h = 0 then h = 12
+    mm = dt.GetMinutes()
+    pad = ""
+    if mm < 10 then pad = "0"
+    m.clock.text = h.ToStr() + ":" + pad + mm.ToStr() + ap
+end sub
+
+' the three hills: one 1596 px period each, tiled
+sub scHills(t as float)
+    for j = 0 to 2
+        name = "hill" + j.ToStr()
+        fx = m.fx[name]
+        if fx = invalid then return
+        off = m.planes[name].v * t
+        want = {}
+        for n = Int(off / 1596) to Int((off + m.w) / 1596)
+            want[n.ToStr()] = { uri: "pkg:/images/city/" + name + ".png", x: n * 1596, y: fx.top, w: 1597, h: fx.h, opacity: 1.0 }
+        end for
+        scSyncPlane(name, want)
+    end for
+end sub
+
+sub scCirrus(t as float)
+    for j = 0 to 1
+        name = "cirrus" + j.ToStr()
+        gap = 690
+        if j = 1 then gap = 970
+        off = m.planes[name].v * t
+        want = {}
+        for i = Int(off / gap) - 1 to Int((off + m.w) / gap)
+            c = cyCirrus(i, j)
+            key = "cirrus"
+            if c.flip then key = "cirrus-m"
+            sp = scSprite(key)
+            if sp <> invalid then want[i.ToStr()] = { uri: scUrl(sp.file), x: c.x, y: c.y, w: c.w, h: c.h, opacity: c.alpha }
+        end for
+        scSyncPlane(name, want)
+    end for
+end sub
+
+sub scRidges(t as float)
+    for j = 0 to 1
+        name = "ridge" + j.ToStr()
+        r0 = cyRidge(0, j)
+        span = r0.w - 1
+        off = m.planes[name].v * t
+        want = {}
+        for n = Int(off / span) to Int((off + m.w) / span)
+            r = cyRidge(n, j)
+            key = "ridge"
+            if r.flip then key = "ridge-m"
+            sp = scSprite(key)
+            if sp <> invalid then want[n.ToStr()] = { uri: scUrl(sp.file), x: r.x, y: r.y, w: r.w, h: r.h, opacity: r.alpha }
+        end for
+        scSyncPlane(name, want)
+    end for
+end sub
+
+sub scTowers(scroll as float)
+    sp = scSprite("towers")
+    if sp = invalid then return
+    off = scroll * 0.56
+    want = {}
+    di = Int(scroll / m.plan.spacing)
+    for i = di - 1 to di + 2
+        for each s in cyTowers(m.plan, i)
+            h = s.w * sp.h / sp.w
+            if s.x < off + m.w + 100 and s.x + s.w > off - 100
+                want[s.key] = { uri: scUrl(sp.file), x: s.x, y: s.bottom - h, w: s.w, h: h, opacity: s.alpha }
+            end if
+        end for
+    end for
+    scSyncPlane("towers", want)
+end sub
+
+' the street: one tile on and off screen at a time, one tile ahead loading
+sub scTiles(scroll as float)
+    tile = Int(m.pack.tile)
+    tiles = Int(m.pack.tiles)
+    win = cyTileWindow(scroll, m.w, tile, tile)
+    world = {}
+    water = {}
+    for k = win.first to win.last
+        a = cyTileAsset(k, tiles).ToStr()
+        e = m.tileIdx["world-night-" + a]
+        if e <> invalid then world[k.ToStr()] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
+        e = m.tileIdx["water-" + m.variant + "-" + a]
+        if e <> invalid then water[k.ToStr() + m.variant] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
+    end for
+    scSyncPlane("world", world)
+    scSyncPlane("water", water)
+end sub
+
+' street lamps' light (road()): the roku lights the baked poles itself.
+' one in five flickers on its own 47 s loop
+sub scLamps(t as float, scroll as float)
+    want = {}
+    for k = Int((scroll - 300) / 360) to Int((scroll + m.w + 300) / 360)
+        lamp = cyStreetLamp(m.plan, k)
+        if lamp <> invalid
+            fx = m.fx["lamp-" + lamp.kind.ToStr()]
+            if fx <> invalid then want[k.ToStr()] = { uri: "pkg:/images/city/lamp-" + lamp.kind.ToStr() + ".png", x: lamp.bulb - fx.w / 2, y: fx.top, w: fx.w, h: fx.h, opacity: 1.0, id: "lamp_" + k.ToStr(), k: k }
+        end if
+    end for
+    pl = m.planes["lamps"]
+    for each key in pl.items
+        if not want.DoesExist(key) then scDropItem("flicker" + key)
+    end for
+    scSyncPlane("lamps", want)
+    for each key in want
+        k = want[key].k
+        if cyLampFlickers(k, m.seed) and not m.items.DoesExist("flicker" + key)
+            lp = cyLampLoop(t, k, m.seed)
+            anim = scAnim(47, true)
+            scInterp(anim, "Float", "lamp_" + key + ".opacity", lp.key, lp.keyValue)
+            pl.node.appendChild(anim)
+            anim.control = "start"
+            m.items["flicker" + key] = { node: invalid, anim: anim, parent: pl.node }
+        end if
+    end for
+end sub
+
+function scAnim(duration as float, rep as boolean) as object
+    a = createObject("roSGNode", "Animation")
+    a.duration = duration
+    a.repeat = rep
+    a.easeFunction = "linear"
+    return a
+end function
+
+function scInterp(anim as object, kind as string, field as string, key as object, values as object) as object
+    it = createObject("roSGNode", kind + "FieldInterpolator")
+    it.fieldToInterp = field
+    it.key = key
+    it.keyValue = values
+    anim.appendChild(it)
+    return it
+end function
+
+' drop every item carrying `flag`, except `keep` while it's live
+sub scDropFlagged(flag as string, keep as string, live as boolean)
+    gone = []
+    for each k in m.items
+        if m.items[k][flag] = true and (k <> keep or not live) then gone.Push(k)
+    end for
+    for each k in gone
+        scDropItem(k)
+    end for
+end sub
+
+sub scDropItem(key as string)
+    it = m.items[key]
+    if it = invalid then return
+    if it.anim <> invalid
+        it.anim.control = "stop"
+        p = it.anim.getParent()
+        if p <> invalid then p.removeChild(it.anim)
+    end if
+    if it.node <> invalid
+        p = it.node.getParent()
+        if p <> invalid then p.removeChild(it.node)
+    end if
+    if it.extra <> invalid
+        for each n in it.extra
+            p = n.getParent()
+            if p <> invalid then p.removeChild(n)
+        end for
+    end if
+    m.items.Delete(key)
+end sub
+
+' ------------------------------------------------------------ landmarks that hold their place
+
+' the lighthouse with its beam, the liner, the castle hill and the cove
+' cabin: on the street plane, sliding against it while their bay or the
+' highway passes
+sub scLandmarks(t as float, scroll as float)
+    di = Int(scroll / m.plan.spacing)
+    alive = {}
+    for i = di - 1 to di + 1
+        d = cyDistrict(m.plan, i)
+        xw = i * m.plan.spacing
+        win = cyOnScreen(xw, m.plan.block, 0, m.plan, m.w)
+        if t >= win.t0 - 1 and t < win.t1
+            if d = "beacon" or d = "cruise"
+                alive["bay" + i.ToStr()] = true
+                if not m.items.DoesExist("bay" + i.ToStr()) then scBay(i, xw, d = "beacon", t, win.t1)
+            else if d = "highway"
+                alive["castle" + i.ToStr()] = true
+                alive["cove" + i.ToStr()] = true
+                alive["train" + i.ToStr()] = true
+                if not m.items.DoesExist("castle" + i.ToStr()) then scCastle(i, xw, t, win.t1)
+                if not m.items.DoesExist("train" + i.ToStr()) then scTrain(i, xw, t)
+            end if
+        end if
+    end for
+    gone = []
+    for each key in m.items
+        it = m.items[key]
+        if it.landmark = true and not alive.DoesExist(key) then gone.Push(key)
+    end for
+    for each key in gone
+        scDropItem(key)
+    end for
+    ' the express rolls on: a new train each 71 s
+    for each key in m.items
+        it = m.items[key]
+        if it.train = true and t >= it.cycleEnd then scTrainCycle(it, t)
+    end for
+end sub
+
+sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
+    key = "bay" + i.ToStr()
+    g = createObject("roSGNode", "Group")
+    g.id = "lm_" + key
+    m.planes["mid"].node.appendChild(g)
+    extra = []
+    if beacon
+        sp = scSprite("light")
+        ' the beam sweeps from the lamp at 545; the tower stands over it
+        beam = scPoster(g, "pkg:/images/city/beam.png", 0, 545 - 80, 512, 160, 0.85)
+        beam.id = "beam_" + key
+        beam.scaleRotateCenter = [0, 80]
+        if sp <> invalid then scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
+        glow = scPoster(g, "pkg:/images/city/glow.png", -56, 545 - 56, 112, 112, 0.8)
+        glow.blendColor = "0xFFEAB6FF"
+        lp = cyBeamLoop(m.plan, 48)
+        sweep = scAnim(m.plan.beaconPeriod, true)
+        scInterp(sweep, "Float", "beam_" + key + ".rotation", lp.key, lp.rotation)
+        scInterp(sweep, "Vector2D", "beam_" + key + ".scale", lp.key, lp.scale)
+        scInterp(sweep, "Float", "beam_" + key + ".opacity", lp.key, lp.opacity)
+        g.appendChild(sweep)
+        sweep.control = "start"
+        extra.Push(sweep)
+    else
+        sp = scSprite("harbor")
+        if sp <> invalid then scPoster(g, scUrl(sp.file), -398, 738 - sp.h, sp.w, sp.h, 1)
+    end if
+    fr = cyAnchorFrames("bay", xw, t, t1, m.plan, m.w, 2)
+    anim = scSlide(g, "lm_" + key, fr, t1 - t)
+    m.items[key] = { node: g, anim: anim, landmark: true, extra: extra }
+end sub
+
+' a landmark group slides along its key frames (x on the street plane)
+function scSlide(g as object, id as string, fr as object, duration as float) as object
+    pts = []
+    for each x in fr.keyValue
+        pts.Push([x, 0.0])
+    end for
+    g.translation = pts[0]
+    if duration < 0.1 then return invalid
+    anim = scAnim(duration, false)
+    scInterp(anim, "Vector2D", id + ".translation", fr.key, pts)
+    m.planes["mid"].node.appendChild(anim)
+    anim.control = "start"
+    return anim
+end function
+
+sub scCastle(i as integer, xw as float, t as float, t1 as float)
+    track = m.plan.rail.track
+    for each kind in ["castle", "cove"]
+        key = kind + i.ToStr()
+        g = createObject("roSGNode", "Group")
+        g.id = "lm_" + key
+        m.planes["mid"].node.appendChild(g)
+        sp = scSprite(kind)
+        if kind = "castle"
+            if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, sp.top, sp.w, sp.h, 1)
+        else
+            if sp <> invalid then scPoster(g, scUrl(sp.file), -192, track + 6 - sp.h, sp.w, sp.h, 1)
+            glow = scPoster(g, "pkg:/images/city/glow.png", -31, track - 194 - 31, 62, 62, 0.33)
+            glow.blendColor = "0xFFB661FF"
+        end if
+        fr = cyAnchorFrames(kind, xw, t, t1, m.plan, m.w, 2)
+        anim = scSlide(g, "lm_" + key, fr, t1 - t)
+        m.items[key] = { node: g, anim: anim, landmark: true }
+    end for
+end sub
+
+' the express on the arches, clipped to its district like the web's
+sub scTrain(i as integer, xw as float, t as float)
+    key = "train" + i.ToStr()
+    track = m.plan.rail.track
+    clip = createObject("roSGNode", "Group")
+    clip.translation = [xw, 0]
+    ' the web draws the tunnel portals at both ends (x + 494, x + block -
+    ' 494) over the train; they're in the baked street here, under it, so
+    ' the train is cut at the bores instead and runs into the hill
+    clip.clippingRect = [464, 0, m.plan.block - 928, 949]
+    m.planes["front"].node.appendChild(clip)
+    g = createObject("roSGNode", "Group")
+    g.id = "tr_" + key
+    clip.appendChild(g)
+    coaches = []
+    bar = scRect(g, 320, track - 14, 5 * 384, 5, "0x100D29FF")
+    cs = scSprite("coach")
+    for c = 0 to 4
+        if cs <> invalid then coaches.Push(scPoster(g, scUrl(cs.file), 361 + c * 384, track - cs.h, cs.w, cs.h, 1))
+    end for
+    es = scSprite("engine")
+    if es <> invalid then scPoster(g, scUrl(es.file), 0, track - es.h, es.w, es.h, 1)
+    lampGlow = scPoster(g, "pkg:/images/city/glow.png", 34 - 44, track - 59 - 44, 88, 88, 0.6)
+    lampGlow.blendColor = "0xFFCE70FF"
+    it = { node: clip, anim: invalid, landmark: true, train: true, xw: xw, g: g, coaches: coaches, bar: bar, cycleEnd: 0.0 }
+    m.items[key] = it
+    scTrainCycle(it, t)
+end sub
+
+sub scTrainCycle(it as object, t as float)
+    ex = cyExpress(t, it.xw, m.plan)
+    for c = 0 to it.coaches.Count() - 1
+        it.coaches[c].visible = c < ex.coaches
+    end for
+    it.bar.width = ex.coaches * 384
+    if it.anim <> invalid
+        it.anim.control = "stop"
+        it.node.removeChild(it.anim)
+    end if
+    ' g sits inside the clip group, which already stands at the district
+    a = ex.head - it.xw
+    b = a - ex.left * m.plan.rail.speed
+    it.g.translation = [a, 0]
+    anim = scAnim(ex.left, false)
+    scInterp(anim, "Vector2D", it.g.id + ".translation", [0.0, 1.0], [[a, 0.0], [b, 0.0]])
+    it.node.appendChild(anim)
+    anim.control = "start"
+    it.anim = anim
+    it.cycleEnd = t + ex.left
+end sub
+
+' ------------------------------------------------------------ the saucer and its cow (city-life herd)
+
+sub scHerd(t as float, scroll as float)
+    ev = invalid
+    if m.pack.events <> invalid then ev = m.pack.events.herd
+    if ev = invalid then return
+    n = m.plan.route.Count()
+    di = Int(scroll / m.plan.spacing)
+    for i = di - 1 to di + 1
+        key = "herd" + i.ToStr()
+        if Int(cyMod(i, n)) = Int(ev.district)
+            xw = i * m.plan.spacing
+            u = xw + (ev.x - ev.district * m.plan.spacing)
+            sx = u - scroll
+            near = sx > -260 and sx < m.w + 260
+            if near and not m.items.DoesExist(key) then scHerdMake(key, u, ev, xw)
+            if not near and m.items.DoesExist(key) then scDropItem(key)
+            it = m.items[key]
+            if it <> invalid and it.anim = invalid
+                age = cyHerdAge(t, xw, m.plan, m.w)
+                if age >= -14.5 and age < 13.5 then scHerdVisit(it, t, age)
+            end if
+        end if
+    end for
+end sub
+
+sub scHerdMake(key as string, u as float, ev as object, xw as float)
+    flip = ""
+    if ev.flip = true then flip = "-m"
+    sp = scSprite("cow-" + Int(ev.id).ToStr() + flip)
+    g = createObject("roSGNode", "Group")
+    m.planes["front"].node.appendChild(g)
+    it = { node: g, anim: invalid, u: u, y: ev.y, xw: xw, key: key }
+    if sp <> invalid
+        cow = scPoster(g, scUrl(sp.file), u - sp.w / 2, ev.y - sp.h, sp.w, sp.h, 1)
+        cow.id = "cow_" + key
+        cow.scaleRotateCenter = [sp.w / 2, sp.h / 2]
+        it.cowW = sp.w
+        it.cowH = sp.h
+    end if
+    tractor = scPoster(g, "pkg:/images/city/tractor.png", u - 84, ev.y - 320, 168, 320, 0)
+    tractor.id = "tractor_" + key
+    us = scSprite("ufo")
+    if us <> invalid
+        ufo = scPoster(g, scUrl(us.file), u - us.w / 2, -400, us.w, us.h, 1)
+        ufo.id = "ufo_" + key
+        it.ufoW = us.w
+        it.ufoH = us.h
+    end if
+    glow = scPoster(g, "pkg:/images/city/glow.png", u - 45, -400, 90, 90, 0.65)
+    glow.id = "uglow_" + key
+    glow.blendColor = "0x77FFF0FF"
+    m.items[key] = it
+end sub
+
+' the visit, as key frames every quarter second of its age from now to +14
+sub scHerdVisit(it as object, t as float, age as float)
+    if it.cowW = invalid or it.ufoW = invalid then return
+    a0 = age
+    if a0 < -14 then a0 = -14
+    span = 14 - a0
+    if span < 0.5 then return
+    keys = []
+    cowT = []
+    cowR = []
+    ufoT = []
+    glowT = []
+    beamT = []
+    beamS = []
+    beamA = []
+    steps = Int(span / 0.25)
+    if steps < 2 then steps = 2
+    aspect = it.cowH / it.cowW
+    for s = 0 to steps
+        f = s / steps
+        a = a0 + f * span
+        tt = t + (a - age)
+        p = cyHerdPose(a, tt, it.cowW, aspect)
+        keys.Push(f)
+        cowT.Push([it.u - it.cowW / 2, it.y - it.cowH + p.cowDy])
+        cowR.Push(p.cowRot)
+        b = it.u + p.ufoDx
+        v = it.y + p.ufoDy
+        ufoT.Push([b - it.ufoW / 2, v + 8 - it.ufoH])
+        glowT.Push([b - 45, v - 45])
+        beamT.Push([b - 84, v])
+        sc = (it.y - v) / 320
+        if sc < 0.01 then sc = 0.01
+        beamS.Push([1.0, sc])
+        beamA.Push(p.beam * 0.9)
+    end for
+    anim = scAnim(span, false)
+    k = it.key
+    scInterp(anim, "Vector2D", "cow_" + k + ".translation", keys, cowT)
+    scInterp(anim, "Float", "cow_" + k + ".rotation", keys, cowR)
+    scInterp(anim, "Vector2D", "ufo_" + k + ".translation", keys, ufoT)
+    scInterp(anim, "Vector2D", "uglow_" + k + ".translation", keys, glowT)
+    scInterp(anim, "Vector2D", "tractor_" + k + ".translation", keys, beamT)
+    scInterp(anim, "Vector2D", "tractor_" + k + ".scale", keys, beamS)
+    scInterp(anim, "Float", "tractor_" + k + ".opacity", keys, beamA)
+    it.node.appendChild(anim)
+    anim.control = "start"
+    it.anim = anim
+end sub
+
+' ------------------------------------------------------------ the street find
+
+sub scFindTick(t as float)
+    f = cyFind(t, m.seed, m.plan, m.w)
+    if f = invalid then return
+    key = "find" + f.turn.ToStr()
+    live = t >= f.born and t < f.born + f.duration
+    scDropFlagged("find", key, live)
+    if not live or m.items.DoesExist(key) then return
+    sp = scSprite("find-" + f.id.ToStr())
+    if sp = invalid then return
+    p = scPoster(m.planes["front"].node, scUrl(sp.file), f.xw - sp.w / 2, f.y - sp.h, sp.w, sp.h, 0)
+    p.id = "fd_" + key
+    m.findLabel.text = "Find: " + f.name
+    phase = t - f.born
+    keys = []
+    vals = []
+    for s = 0 to 10
+        ph = phase + (f.duration - phase) * s / 10
+        keys.Push(s / 10.0)
+        vals.Push(cyFindAlpha(ph, f.duration))
+    end for
+    anim = scAnim(f.duration - phase, false)
+    scInterp(anim, "Float", "fd_" + key + ".opacity", keys, vals)
+    m.findLabel.id = "findLabel"
+    scInterp(anim, "Float", "findLabel.opacity", keys, vals)
+    m.top.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = { node: p, anim: anim, find: true }
+end sub
+
+' ------------------------------------------------------------ the marquee
+
+sub onMarquee()
+    if not m.built then return
+    scDropFlagged("marquee", "", false)
+end sub
+
+' what's playing, on the cinema's marquee (journey.ts city(): title)
+sub scMarquee(scroll as float)
+    title = m.top.marquee
+    if title = invalid or title = "" then return
+    di = Int(scroll / m.plan.spacing)
+    for i = di - 1 to di + 1
+        key = "mq" + i.ToStr()
+        if cyDistrict(m.plan, i) = "downtown" and not m.items.DoesExist(key)
+            xw = i * m.plan.spacing
+            g = createObject("roSGNode", "Group")
+            m.planes["front"].node.appendChild(g)
+            scRect(g, xw + 777, 770, 360, 30, "0xFFF0C8FF")
+            scLabel(g, title, xw + 782, 768, 350, 32, "Bold", 23, "0x100D29FF", "center")
+            m.items[key] = { node: g, anim: invalid, marquee: true }
+        end if
+    end for
+end sub
+
+' ------------------------------------------------------------ things that pass overhead
+
+sub scSkyPass(t as float)
+    sp = cySkyPass(t, m.plan)
+    key = "sky" + sp.turn.ToStr()
+    live = sp.progress >= 0 and sp.progress <= 1
+    scDropFlagged("sky", key, live)
+    if not live or m.items.DoesExist(key) then return
+    s = scSprite("sky-" + sp.id.ToStr())
+    if s = invalid then return
+    p = scPoster(m.skyActors, scUrl(s.file), 0, 0, s.w, s.h, 0.74)
+    p.id = "sk_" + key
+    p.scaleRotateCenter = [s.w / 2, s.h / 2]
+    if sp.id = 0 then p.rotation = 0.035
+    keys = []
+    path = []
+    rot = []
+    left = sp.duration * (1 - sp.progress)
+    for i = 0 to 12
+        f = i / 12.0
+        pr = sp.progress + (1 - sp.progress) * f
+        tt = t + left * f
+        at = cySkyAt2(sp.id, pr, tt, m.w)
+        keys.Push(f)
+        path.Push([at.x - s.w / 2, at.y - s.h / 2])
+        rot.Push(-tt * 0.08)
+    end for
+    p.translation = path[0]
+    anim = scAnim(left, false)
+    scInterp(anim, "Vector2D", "sk_" + key + ".translation", keys, path)
+    if sp.id = 1 then scInterp(anim, "Float", "sk_" + key + ".rotation", keys, rot)
+    m.skyActors.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = { node: p, anim: anim, sky: true }
+end sub
+
+' the geese (migration())
+sub scFlock(t as float)
+    f = cyFlock(t, m.seed)
+    key = "flock" + f.turn.ToStr()
+    live = t >= f.start and t <= f.start + f.duration
+    scDropFlagged("flock", key, live)
+    if not live or m.items.DoesExist(key) then return
+    g = createObject("roSGNode", "Group")
+    g.id = "fl_" + key
+    g.opacity = 0.69
+    m.skyActors.appendChild(g)
+    for j = 0 to f.count - 1
+        rank = Int((j + 1) / 2)
+        dy = -18
+        if j mod 2 = 1 then dy = 18
+        u = -rank * 38 * f.dir
+        scPoster(g, "pkg:/images/city/bird.png", u - 11, f.y + rank * dy - 4, 22, 8, 1)
+    end for
+    p0 = (t - f.start) / f.duration
+    a = -320 + p0 * (m.w + 640)
+    b = m.w + 320
+    if f.dir < 0
+        a = m.w - a
+        b = -320
+    end if
+    g.translation = [a, 0]
+    anim = scAnim(f.start + f.duration - t, false)
+    scInterp(anim, "Vector2D", "fl_" + key + ".translation", [0.0, 1.0], [[a, 0.0], [b, 0.0]])
+    m.skyActors.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = { node: g, anim: anim, flock: true }
+end sub
+
+' the banner pass (city-life banner()): the biplane towing SOUL CITY, or
+' a flying car, or a balloon
+sub scBanner(t as float)
+    b = cyBannerPass(t, m.seed, m.plan)
+    key = "banner" + b.n.ToStr()
+    live = t >= b.start and t <= b.start + b.duration
+    scDropFlagged("banner", key, live)
+    if not live or m.items.DoesExist(key) then return
+    g = createObject("roSGNode", "Group")
+    g.id = "bn_" + key
+    m.skyActors.appendChild(g)
+    if b.kind = "plane"
+        sp = scSprite("biplane")
+        if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, 48 - sp.h, sp.w, sp.h, 1)
+        scRect(g, 122, -23, 243, 46, "0xB53331FF")
+        scRect(g, 122, -19, 243, 38, "0xFFEDBFFF")
+        word = "SOUL CITY"
+        for k = 0 to Len(word) - 1
+            ch = Mid(word, k + 1, 1)
+            if ch <> " " then scLabel(g, ch, 122 + 19 + 25 * k - 12, -21, 24, 40, "Bold", 30, "0x782434FF", "center")
+        end for
+    else
+        name = "cameo-balloon"
+        if b.kind = "car" then name = "cameo-car"
+        sp = scSprite(name)
+        if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, -sp.h, sp.w, sp.h, 1)
+        if b.kind = "car" then g.rotation = -0.09
+    end if
+    keys = []
+    path = []
+    for i = 0 to 12
+        f = i / 12.0
+        tt = t + (b.start + b.duration - t) * f
+        a = (tt - b.start) / b.duration
+        if b.kind = "plane"
+            path.Push([m.w + 110 - (m.w + 640) * a, 151 + 19 * Sin(tt * 0.38)])
+        else if b.kind = "car"
+            path.Push([m.w + 140 - (m.w + 280) * a, 324 - a * 177])
+        else
+            path.Push([m.w + 140 - (m.w + 280) * a, 238 + 17 * Sin(tt * 0.41)])
+        end if
+        keys.Push(f)
+    end for
+    g.translation = path[0]
+    anim = scAnim(b.start + b.duration - t, false)
+    scInterp(anim, "Vector2D", "bn_" + key + ".translation", keys, path)
+    m.skyActors.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = { node: g, anim: anim, banner: true }
+end sub
+
+' ------------------------------------------------------------ traffic
+
+' each lane is a plane sliding at the lane's speed; cars are dealt to
+' its slots exactly as the web deals them
+sub scTraffic(t as float)
+    for li = 0 to m.plan.lanes.Count() - 1
+        lane = m.plan.lanes[li]
+        dir = 1
+        if lane.speed < 0 then dir = -1
+        travel = t * lane.speed
+        groundY = 1080 - lane.groundOffset
+        want = {}
+        g = cyTrafficGroups(lane, t, m.w)
+        for gi = g.first to g.last
+            xs = cyTrafficGroup(gi, lane, m.seed)
+            for s = 0 to 3
+                x = xs[s]
+                sx = x + travel
+                if sx > -340 and sx < m.w + 340
+                    slot = gi * 4 + s
+                    sp = scSprite(cyVehicle(slot, dir, m.seed, li))
+                    if sp <> invalid then want[slot.ToStr()] = { uri: scUrl(sp.file), x: x - sp.ax, y: groundY - sp.ay, w: sp.w, h: sp.h, opacity: 1.0 }
+                end if
+            end for
+        end for
+        scSyncPlane("lane" + li.ToStr(), want)
+    end for
+end sub
+
+' ------------------------------------------------------------ sound and keys
+
+sub onAmbient()
+    if not m.built then return
+    if m.top.ambient and m.top.running and m.pack <> invalid and m.pack.audio <> invalid
+        if m.audio = invalid
+            m.audio = createObject("roSGNode", "Audio")
+            m.top.appendChild(m.audio)
+            c = createObject("roSGNode", "ContentNode")
+            c.url = m.packBase + m.pack.audio
+            m.audio.content = c
+            m.audio.loop = true
+            m.audio.control = "play"
+        end if
+    else if m.audio <> invalid
+        m.audio.control = "stop"
+        m.top.removeChild(m.audio)
+        m.audio = invalid
+    end if
+end sub
+
+' any key wakes it: the host closes it and the key does nothing else
+function onKeyEvent(key as string, press as boolean) as boolean
+    if not m.top.running then return false
+    if cyWakes(true, press) then m.top.wake = true
+    return true
+end function

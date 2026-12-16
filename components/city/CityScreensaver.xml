@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  CityScreensaver: the scene RunScreenSaver (source/screensaver.brs) shows.
+  just soul city, full screen, with this roku's saver sound pref; there is
+  no app underneath, so nothing plays and the marquee stays dark.
+-->
+<component name="CityScreensaver" extends="Scene">
+  <children>
+    <Rectangle width="1920" height="1080" color="0x150A33FF" />
+    <SoulCity id="city" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/city/CityScreensaver.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/citylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+</component>

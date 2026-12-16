@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  SoulCity: the web player's Soul City screensaver, drawn natively.
+
+  the same route, districts, cast and timing as the web's journey.ts:
+  the still street is baked once from the web's own renderer
+  (tools/city/bake_world.mjs) into tiles the server serves from
+  /static/screensaver/roku/, and slides past as planes, each its own
+  parallax; the things that move on their own (traffic, the express, the
+  saucer and its cow, the lighthouse beam, sky traffic, the geese, the
+  banner plane, the street find, lamp light) are nodes with their own
+  animations. a tick every half second loads the tile ahead, drops the
+  tile behind and starts whatever is about to happen. the canvas effects
+  the roku can't draw (gradients, glows, the sun and moon) are baked pngs
+  in pkg:/images/city (tools/city/pack_city.py).
+
+  used twice: over the shell when the app has been quiet a while
+  (MainScene), and as the roku's own screensaver (CityScreensaver, from
+  RunScreenSaver). with no server or no pack it shows the sky and the
+  hills only, with a line saying why.
+-->
+<component name="SoulCity" extends="Group">
+  <interface>
+    <!-- true draws and runs it; false stops every animation and lets go of
+         every texture it loaded -->
+    <field id="running" type="boolean" value="false" onChange="onRunning" />
+    <!-- the title playing on this roku, lit on the cinema marquee -->
+    <field id="marquee" type="string" value="" onChange="onMarquee" />
+    <!-- "fhd" (1:1) or "hd" (2/3: 720p rokus and low-memory sticks) -->
+    <field id="art" type="string" value="fhd" />
+    <!-- the saver's own sound (only asked for when nothing else plays) -->
+    <field id="ambient" type="boolean" value="false" onChange="onAmbient" />
+    <!-- out: "loading", "ready", "offline" -->
+    <field id="state" type="string" value="" />
+    <!-- out: a key was pressed (the host closes it) -->
+    <field id="wake" type="boolean" value="false" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/city/SoulCity.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/citylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+</component>
