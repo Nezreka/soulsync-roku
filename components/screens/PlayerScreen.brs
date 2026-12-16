@@ -275,6 +275,7 @@ sub init()
     m.rateGroup = invalid
     ' the live lineup CH - / CH + step through (read once)
     m.surfList = invalid
+    m.guideSurf = invalid
     m.surfPending = invalid
     ' the song's lyrics and real levels (the audio face)
     m.lyrics = []
@@ -558,7 +559,10 @@ sub startPlayer()
     end if
     if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
     req = m.top.playRequest
-    if req <> invalid then beginRequest(req)
+    if req <> invalid
+        takeGuideSurf(req)
+        beginRequest(req)
+    end if
     m.top.observeField("playRequest", "onPlayRequestField")
     m.tickTimer.control = "start"
     updateVizTimer()
@@ -656,7 +660,19 @@ sub onPlayRequestField()
     if m.baseUrl = "" then return
     m.tickTimer.control = "start"
     updateVizTimer()
+    takeGuideSurf(req)
     beginRequest(req)
+end sub
+
+' Home's Favorite Channels row hands its channels along with the tune
+' (GET /guide/favorites/now): CH - / CH + cycle them. Any other pick
+' drops them.
+sub takeGuideSurf(req as object)
+    m.guideSurf = invalid
+    if req.DoesExist("guideSurf") and rkType(req.guideSurf) = "roAssociativeArray"
+        gs = req.guideSurf
+        if gs.channels <> invalid and rkType(gs.channels) = "roArray" and gs.channels.Count() > 1 then m.guideSurf = gs
+    end if
 end sub
 
 ' ------------------------------------------------------------ starts
@@ -4807,7 +4823,7 @@ function currentButtons() as object
             out.Push({ id: "next", kind: "circle", icon: "skip_next" })
         end if
         ' CH - / CH + on a live channel (Android's onSurfChannel)
-        if item.itemType = "live_tv" and m.surfList <> invalid and m.surfList.Count() > 1
+        if (item.itemType = "live_tv" and m.surfList <> invalid and m.surfList.Count() > 1) or (item.isLiveGuide and item.itemType <> "live_tv" and m.guideSurf <> invalid)
             out.Push({ id: "chdown", kind: "pill", label: "CH −" })
             out.Push({ id: "chup", kind: "pill", label: "CH +" })
         end if
@@ -10843,6 +10859,17 @@ end sub
 ' channel go when this viewer joins the new one.
 sub surfChannel(delta as integer)
     item = m.cur
+    if item <> invalid and item.isLiveGuide and item.itemType <> "live_tv" and m.guideSurf <> invalid
+        ' a favourite channel: the next one with something on now
+        hop = utFavSurf(m.baseUrl, m.guideSurf, pbStrOf(item.channelId), delta, CreateObject("roDateTime").AsSeconds() * 1&)
+        if hop = invalid
+            showCenter("Nothing else on now")
+            return
+        end if
+        showCenterTimed("CH " + iplIntStr(hmIntOrDef(hop.raw.number, 0)) + "  " + hmPrimStr(hop.raw.name), 4000&)
+        beginRequest(hop.request)
+        return
+    end if
     if item = invalid or item.itemType <> "live_tv" or m.surfList = invalid then return
     if m.surfPending <> invalid then return
     i = pbSurfIndex(m.surfList, item.itemId, delta)

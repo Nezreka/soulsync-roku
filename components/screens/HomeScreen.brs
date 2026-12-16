@@ -144,6 +144,14 @@ sub init()
     m.trioTimer.observeField("fire", "onTrioTimer")
     m.top.appendChild(m.trioTimer)
 
+    ' Favorite Channels: what's on moves on, so the row asks again
+    ' every 90 s while Home is up (and 2 s after a 202 / 503)
+    m.favTimer = CreateObject("roSGNode", "Timer")
+    m.favTimer.duration = 90
+    m.favTimer.repeat = false
+    m.favTimer.observeField("fire", "onFavTimer")
+    m.top.appendChild(m.favTimer)
+
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -220,6 +228,11 @@ sub resetState()
     m.books = []
     m.collections = []
     m.discover = []
+    m.favChannels = []
+    m.favRaw = invalid
+    m.favSig = ""
+    m.favRetries = 0
+    if m.favTimer <> invalid then m.favTimer.control = "stop"
     m.logos = {}
     m.logoRequested = {}
     m.enrichCache = {}
@@ -379,7 +392,7 @@ sub onEarlyTimer()
         base: m.baseUrl, catalog: empty, copies: hmBuildCopies(empty),
         continueItems: m.continueItems, watchlist: m.watchlist,
         albums: m.albums, podcasts: m.podcasts, books: m.books,
-        collections: [], discover: m.discover,
+        collections: [], discover: m.discover, favChannels: m.favChannels,
         month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth()
     }
     shelves = hmBuildShelves(m.layout, ctx)
@@ -469,13 +482,15 @@ sub fireLoadCall(tag as string)
         fireApi(tag, "get", "/api/audiobooks/library", "")
     else if tag = "discover"
         fireApi(tag, "get", "/api/player/discover-playlists", "")
+    else if tag = "favnow" or tag = "favnow2"
+        fireApi(tag, "get", hmFavNowPath(), "")
     end if
 end sub
 
 sub fireSecondary()
     m.secondaryAt = CreateObject("roDateTime").AsSeconds()
-    m.secondaryPending = 6
-    for each tag in ["watchlist", "albumsRecent", "collections", "podcasts", "audiobooks", "discover"]
+    m.secondaryPending = 7
+    for each tag in ["watchlist", "albumsRecent", "collections", "podcasts", "audiobooks", "discover", "favnow"]
         fireLoadCall(tag)
     end for
 end sub
@@ -508,6 +523,7 @@ sub onApiOutcomeField(event as object)
     ' (hmCatalogBodyHash); onApiResult reads it as m.pendingBody,
     ' set here, synchronously, before the call.
     m.pendingBody = task.response
+    m.pendingCode = task.httpCode
     homeMark("copied " + tag)
     m.top.removeChild(task)
     onApiResult(tag, outcome, data)
@@ -611,6 +627,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         return
     end if
 
+    if tag = "favnow" or tag = "favnow2"
+        onFavResult(tag, outcome, data)
+        return
+    end if
+
     ' Secondary batch: each applies the moment it lands.
     if tag = "watchlist" or tag = "albumsRecent" or tag = "albums" or tag = "collections" or tag = "podcasts" or tag = "audiobooks" or tag = "discover"
         if outcome = "success"
@@ -689,6 +710,83 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     end if
     m.pendingCount = m.pendingCount - 1
     if m.pendingCount <= 0 and m.loading then finishLoad()
+end sub
+
+' ------------------------------------------------------------ favorite channels
+' 202 {building} and 503 ask again in 2 s (a few times); 404 (an older
+' server) and 500 drop the row; a success replaces it. "favnow" is
+' the load's (it counts in the secondary batch), "favnow2" a refresh.
+sub onFavResult(tag as string, outcome as string, data as dynamic)
+    code = 0
+    if m.pendingCode <> invalid then code = m.pendingCode
+    building = outcome = "success" and data <> invalid and type(data) = "roAssociativeArray" and hmBoolOrDef(data.building, false)
+    again = building or (outcome = "http_error" and code = 503)
+    if again and m.favRetries < 5
+        m.favRetries = m.favRetries + 1
+        m.favTimer.control = "stop"
+        m.favTimer.duration = 2
+        m.favTimer.control = "start"
+    else
+        m.favRetries = 0
+        if outcome = "success" and not building
+            m.favRaw = { base_s: hmPrimStr(data.base_s), channels: data.channels }
+            m.favChannels = hmParseFavChannelsNow(data, m.baseUrl, CreateObject("roDateTime").AsSeconds() * 1&)
+        else if outcome <> "unreachable"
+            ' 404 (a server without the row), 500, or giving up
+            m.favRaw = invalid
+            m.favChannels = []
+        end if
+        ' (unreachable: the last answer stays)
+        armFavTimer(90)
+    end if
+    sig = FormatJSON(m.favChannels)
+    changed = sig <> m.favSig
+    m.favSig = sig
+    if tag = "favnow"
+        m.secondaryPending = m.secondaryPending - 1
+        if outcome = "success" then queueEarlyPaint()
+        if m.waitSecondary
+            if m.secondaryPending <= 0 then endWaitSecondary()
+            return
+        end if
+    end if
+    if changed and m.loaded and not m.revoked then scheduleRebuild()
+end sub
+
+sub armFavTimer(secs as integer)
+    m.favTimer.control = "stop"
+    m.favTimer.duration = secs
+    m.favTimer.control = "start"
+end sub
+
+sub onFavTimer()
+    if m.revoked or not m.started then return
+    if not m.top.visible
+        ' asked again when Home is back (onHomeVisible's refresh)
+        armFavTimer(90)
+        return
+    end if
+    fireLoadCall("favnow2")
+end sub
+
+' OK on a favourite channel: tune it as the guide does, with the row's
+' channels riding along for CH - / CH + in the player
+sub tuneFavChannel(channelId as string)
+    surf = m.favRaw
+    if surf = invalid or surf.channels = invalid then return
+    raw = invalid
+    for each c in surf.channels
+        if type(c) = "roAssociativeArray" and hmPrimStr(c.id) = channelId then raw = c
+    end for
+    if raw = invalid then return
+    req = utFavTuneRequest(m.baseUrl, raw, hmBaseSec(surf.base_s), CreateObject("roDateTime").AsSeconds() * 1&)
+    if req = invalid
+        ' the window ran out under us: ask again, the next answer has it
+        fireLoadCall("favnow2")
+        return
+    end if
+    req.guideSurf = { base_s: surf.base_s, channels: surf.channels }
+    m.top.playRequest = req
 end sub
 
 sub applyTrioResult(tag as string, outcome as string, data as dynamic)
@@ -820,6 +918,8 @@ sub onHomeVisible()
         if m.top.visible and m.loaded and not m.revoked
             m.refreshPending = 0
             onRefreshTimer()
+            ' back from a channel or a page: what's on now
+            fireLoadCall("favnow2")
         end if
         return
     end if
@@ -1023,7 +1123,7 @@ sub startBuild(preserveFocus as boolean)
             base: m.baseUrl, catalog: m.inlineCatalog, copies: m.inlineCopies,
             continueItems: m.continueItems, watchlist: m.watchlist,
             albums: m.albums, podcasts: m.podcasts, books: m.books,
-            collections: m.collections, discover: m.discover,
+            collections: m.collections, discover: m.discover, favChannels: m.favChannels,
             month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth()
         }
         m.shelves = hmBuildShelves(m.layout, ctx)
@@ -1045,6 +1145,7 @@ sub startBuild(preserveFocus as boolean)
     task.books = m.books
     task.collections = m.collections
     task.discover = m.discover
+    task.favChannels = m.favChannels
     task.month0 = dt.GetMonth() - 1
     task.dayOfMonth = dt.GetDayOfMonth()
     task.lastSig = m.drawnSig
@@ -1080,6 +1181,7 @@ sub storeBuild(preserveFocus as boolean)
         base: m.baseUrl, layout: m.layout, continueItems: m.continueItems,
         watchlist: m.watchlist, albums: m.albums, podcasts: m.podcasts,
         books: m.books, collections: m.collections, discover: m.discover,
+        favChannels: m.favChannels,
         month0: dt.GetMonth() - 1, dayOfMonth: dt.GetDayOfMonth(),
         lastSig: m.drawnSig, snapPath: m.snapPath
     }
@@ -1841,6 +1943,8 @@ sub activateCard(card as object)
     else if act.kind = "play"
         out = { itemType: act.itemType, itemId: act.itemId, title: act.title, subtitle: act.subtitle, artwork: act.artwork, streamUrl: act.streamUrl, resumeMs: act.resumeMs, durationMs: act.durationMs, parentId: act.parentId }
         m.top.playRequest = out
+    else if act.kind = "tune"
+        tuneFavChannel(act.channelId)
     end if
 end sub
 

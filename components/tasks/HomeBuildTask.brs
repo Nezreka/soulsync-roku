@@ -57,7 +57,7 @@ sub buildOnce()
         base: m.top.base, catalog: m.catalog, copies: m.copies,
         continueItems: m.top.continueItems, watchlist: m.top.watchlist,
         albums: m.top.albums, podcasts: m.top.podcasts, books: m.top.books,
-        collections: m.top.collections, discover: m.top.discover,
+        collections: m.top.collections, discover: m.top.discover, favChannels: m.top.favChannels,
         month0: m.top.month0, dayOfMonth: m.top.dayOfMonth
     }
     clock.Mark()

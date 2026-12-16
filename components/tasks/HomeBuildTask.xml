@@ -38,6 +38,7 @@
     <field id="books" type="array" />
     <field id="collections" type="array" />
     <field id="discover" type="array" />
+    <field id="favChannels" type="array" />
     <field id="month0" type="integer" value="0" />
     <field id="dayOfMonth" type="integer" value="1" />
     <!-- the shelves json the screen has on screen now: a build that

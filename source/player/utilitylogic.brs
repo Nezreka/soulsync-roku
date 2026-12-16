@@ -5458,3 +5458,70 @@ function utGameWatchPlayable(base as string, g as object) as object
         startIntent: "watch"
     }
 end function
+
+' ------------------------------------------------------------ favorite channels: tune
+' One channel of GET /guide/favorites/now (the /guide/schedule row
+' shape), tuned the way the guide tunes a channel (gdTuneChannel):
+' video plays the programme on now at its offset with the ones after
+' it as the queue; music plays the window's tracks from the one on
+' now. invalid when nothing is on at nowSec (the window ran out).
+' Home's Favorite Channels row and the player's CH - / CH + use it.
+function utFavTuneRequest(base as string, raw as dynamic, baseSec as longinteger, nowSec as longinteger) as dynamic
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    ch = utServerChannel(raw, baseSec, base)
+    if ch.id = "" then return invalid
+    if ch.isMusic
+        curId = ""
+        if raw.programs <> invalid and rkType(raw.programs) = "roArray"
+            for each row in raw.programs
+                if row <> invalid and rkType(row) = "roArray" and row.Count() >= 7
+                    pr = utServerProgram(row, baseSec, base)
+                    if nowSec >= pr.startSec and nowSec < pr.endSec
+                        curId = pr.itemId
+                        exit for
+                    end if
+                end if
+            end for
+        end if
+        if curId = "" then return invalid
+        playables = utGuideMusicPlayables(base, ch, curId)
+        if playables.Count() = 0 then return invalid
+        rest = []
+        for i = 1 to playables.Count() - 1
+            rest.Push(playables[i])
+        end for
+        return muPlayRequest(playables[0], rest, "watch")
+    end if
+    cur = utGuideCurrentProgram(ch, nowSec)
+    if cur = invalid then return invalid
+    hand = utGuideVideoHandOff(base, ch, cur, nowSec)
+    return muPlayRequest(hand.primary, hand.queue, "watch")
+end function
+
+' the channel next to currentId in the answer's order (wrapping), as
+' {raw, request}; skips channels with nothing on now. invalid when
+' there is no other channel to go to.
+function utFavSurf(base as string, surf as dynamic, currentId as string, delta as integer, nowSec as longinteger) as dynamic
+    if surf = invalid or rkType(surf) <> "roAssociativeArray" then return invalid
+    chans = surf.channels
+    if chans = invalid or rkType(chans) <> "roArray" then return invalid
+    n = chans.Count()
+    if n < 2 then return invalid
+    at = -1
+    for i = 0 to n - 1
+        if rkType(chans[i]) = "roAssociativeArray" and hmPrimStr(chans[i].id) = currentId
+            at = i
+            exit for
+        end if
+    end for
+    baseSec = hmBaseSec(surf.base_s)
+    i = at
+    if i < 0 and delta < 0 then i = 0
+    for k = 1 to n
+        i = ((i + delta) mod n + n) mod n
+        if i = at then return invalid
+        req = utFavTuneRequest(base, chans[i], baseSec, nowSec)
+        if req <> invalid then return { raw: chans[i], request: req }
+    end for
+    return invalid
+end function
