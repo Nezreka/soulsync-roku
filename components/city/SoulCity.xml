@@ -25,6 +25,8 @@
          every texture it loaded -->
     <field id="running" type="boolean" value="false" onChange="onRunning" />
     <!-- the title playing on this roku, lit on the cinema marquee -->
+    <field id="boards" type="array" onChange="scDataChanged" />
+    <field id="forecast" type="assocarray" onChange="scDataChanged" />
     <field id="marquee" type="string" value="" onChange="onMarquee" />
     <!-- "fhd" (1:1) or "hd" (2/3: 720p rokus and low-memory sticks) -->
     <field id="art" type="string" value="fhd" />
