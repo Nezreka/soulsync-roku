@@ -638,6 +638,19 @@ sub postWatched(itemType as string, itemId as string, watchedFlag as boolean, it
     fireApi("watched", "post", "/api/player/watched", vdMarkWatchedBody(itemType, itemId, watchedFlag, itemIds))
 end sub
 
+' A watched mark, either way, starts the items over (the
+' server finished or dropped their rows): the page forgets
+' the old places so Play reads 0 and no bar is drawn.
+sub ytForgetPlaces(ids as object)
+    lnForgetResume(m.resumeCache, m.progressTagKey, "youtube", ids)
+    lnResetVideoPlaces(m.videos, ids)
+end sub
+
+sub podForgetPlaces(keys as object)
+    m.progressRows = lnDropProgressRows(m.progressRows, keys)
+    m.progressMap = lnProgressMap(m.progressRows)
+end sub
+
 ' ------------------------------------------------------------ shared node builders
 
 function buildDetailPill(label as string, primary as boolean) as object
@@ -2497,6 +2510,7 @@ sub onYtAction(id as string)
         end for
         m.watchedOverrides[v.id] = not w
         postWatched("youtube", v.id, not w, invalid)
+        ytForgetPlaces([v.id])
         refreshYtSeasons("redraw")
     else if id = "markyear"
         s = currentSeason()
@@ -3016,6 +3030,7 @@ sub onPodcastAction(id as string)
             end for
         end if
         postWatched("podcast_episode", m.sub.idStr, nxt, keys)
+        podForgetPlaces(keys)
         refreshPodAgg("herorows")
         return
     end if
@@ -3041,6 +3056,7 @@ sub onEpisodeRowOK(row as object)
             m.playedSet.Delete(k)
         end if
         postWatched("podcast_episode", k, nxt, invalid)
+        podForgetPlaces([k])
         refreshPodAgg("herorows")
         return
     end if
@@ -3272,6 +3288,9 @@ sub onBookAction(id as string)
         nxt = not m.finished
         m.finished = nxt
         postWatched("audiobook", m.book.asin, nxt, invalid)
+        ' either way the book starts over: no Resume, no bar
+        lnForgetResume(m.resumeCache, m.progressTagKey, "audiobook", [m.book.asin])
+        m.bookResumeMs = 0&
         buildHero()
     else if id = "about"
         if m.about <> invalid
@@ -3465,10 +3484,13 @@ sub onAskConfirm()
     if a.context = "channel"
         ' the whole channel goes by the server's own list
         ' (past the page's 400-video page size): no item_ids
+        chIds = []
         for each v in m.videos
             m.watchedOverrides[v.id] = nxt
+            chIds.Push(v.id)
         end for
         postWatched("youtube_channel", m.top.channelId, nxt, invalid)
+        ytForgetPlaces(chIds)
     else
         ' one year: the type stays "youtube", the CHANNEL
         ' id is the item id, the year's ids ride item_ids
@@ -3481,6 +3503,7 @@ sub onAskConfirm()
             end if
         end for
         postWatched("youtube", m.top.channelId, nxt, ids)
+        ytForgetPlaces(ids)
     end if
     m.ask = invalid
     closeOverlay()

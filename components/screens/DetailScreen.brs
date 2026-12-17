@@ -194,6 +194,9 @@ sub resetDetailState()
     m.overrides = {}
     m.progressCache = {}
     m.progressInFlight = ""
+    ' progress keys a watched mark reset while their fetch
+    ' was in flight (dtForgetPlaces)
+    m.placeReset = {}
     m.heroResumeMs = 0&
     m.view = "show"
     m.seasonTab = -1
@@ -627,6 +630,12 @@ sub dtOnProgress(outcome as string, data as dynamic)
     m.progressInFlight = ""
     if key = "" then return
     fetched = (outcome = "success" and data <> invalid)
+    ' marked watched or unwatched since this fetch left: its
+    ' answer is the old place, the title starts over
+    if m.placeReset.DoesExist(key)
+        m.placeReset.Delete(key)
+        fetched = false
+    end if
     prog = { has: false, positionSeconds: 0.0, finished: false }
     if fetched then prog = vdParseProgress(data)
     parts = key.Split(":")
@@ -2941,6 +2950,7 @@ sub toggleWatched()
         next_ = not vdIsEpWatched(ep, m.overrides)
         m.overrides[ep.idStr] = next_
         fireApi("markWatched", "post", "/api/player/watched", vdMarkWatchedBody("episode", ep.idStr, next_, []))
+        dtForgetPlaces(vdApplyWatchedMark(d, vdMarkScopeIds(d, "episode", ep.idStr), next_))
         dtBuildPage()
         return
     end if
@@ -2948,6 +2958,7 @@ sub toggleWatched()
         next_ = not m.movieWatched
         m.movieWatched = next_
         fireApi("markWatched", "post", "/api/player/watched", vdMarkWatchedBody("movie", d.idStr, next_, []))
+        dtForgetPlaces(["movie:" + d.idStr])
         dtBuildPage()
         return
     end if
@@ -2957,6 +2968,7 @@ sub toggleWatched()
             m.overrides[ep.idStr] = next_
         end for
     end for
+    dtForgetPlaces(vdApplyWatchedMark(d, vdMarkScopeIds(d, "show", d.idStr), next_))
     ' the show toggle sends no item_ids: Android's detail
     ' screens call markWatched("show", id, watched) and let
     ' the server fold the episodes (TvCinemaDetailScreens'
@@ -2976,7 +2988,29 @@ sub toggleSeasonWatched()
         m.overrides[ep.idStr] = next_
     end for
     fireApi("markWatched", "post", "/api/player/watched", vdMarkWatchedBody("season", iplIntStr(s.id), next_, []))
+    dtForgetPlaces(vdApplyWatchedMark(m.detail, vdMarkScopeIds(m.detail, "season", iplIntStr(s.id)), next_))
     dtBuildPage()
+end sub
+
+' A watched mark, either way, starts the titles over (the
+' server finished or dropped their rows): their places read
+' 0 here, a fetch still in flight for one is ignored when it
+' lands, and the show's hero re-picks its episode (the mark
+' may have moved next up) and asks its place again. Play,
+' Resume and Start over then read the fresh place.
+sub dtForgetPlaces(keys as object)
+    for each k in keys
+        m.progressCache[k] = 0&
+        if m.progressInFlight = k then m.placeReset[k] = true
+    end for
+    m.heroResumeMs = 0&
+    ep = focusedEpisode()
+    if ep <> invalid
+        for each k in keys
+            if k = "episode:" + ep.idStr then m.epResumeMs = 0&
+        end for
+    end if
+    if m.top.kind = "show" then startHeroProgress()
 end sub
 
 ' ------------------------------------------------------------ keys

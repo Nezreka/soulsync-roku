@@ -748,6 +748,59 @@ function vdShowWatched(detail as object, overrides as object) as boolean
     return any
 end function
 
+' A watched mark, either way, starts the titles over: the
+' server finished or dropped their rows, so no old place
+' may come back. Every episode named in idSet (idStr ->
+' true) takes the mark and loses its saved place, and a
+' next-up pick naming one of them goes (its offset and the
+' pick were the old place; the hero falls to the first
+' owned unwatched). Returns the progress keys
+' ("episode:<id>") the screen forgets.
+function vdApplyWatchedMark(detail as object, idSet as object, watchedFlag as boolean) as object
+    keys = []
+    if detail = invalid or idSet = invalid then return keys
+    if not detail.DoesExist("seasons") or detail.seasons = invalid then return keys
+    dropNext = false
+    nu = invalid
+    if detail.DoesExist("nextUp") then nu = detail.nextUp
+    for each s in detail.seasons
+        for each ep in s.episodes
+            if idSet.DoesExist(ep.idStr)
+                ep.watched = watchedFlag
+                ep.positionSeconds = 0.0
+                ep.bar = -1.0
+                keys.Push("episode:" + ep.idStr)
+                if nu <> invalid
+                    if nu.episodeId <> 0 and nu.episodeId = ep.id then dropNext = true
+                    if nu.seasonNumber = s.seasonNumber and nu.episodeNumber = ep.episodeNumber then dropNext = true
+                end if
+            end if
+        end for
+    end for
+    if dropNext then detail.nextUp = invalid
+    return keys
+end function
+
+' The episode ids a mark covers, as an idStr -> true set:
+' "episode" the one, "season" every episode of the season
+' with that id, "show" every episode.
+function vdMarkScopeIds(detail as object, scope as string, idStr as string) as object
+    out = {}
+    if scope = "episode"
+        out[idStr] = true
+        return out
+    end if
+    if detail = invalid or not detail.DoesExist("seasons") or detail.seasons = invalid then return out
+    for each s in detail.seasons
+        if scope = "show" or (scope = "season" and iplIntStr(s.id) = idStr)
+            for each ep in s.episodes
+                out[ep.idStr] = true
+            end for
+        end if
+    end for
+    return out
+end function
+
 ' ------------------------------------------------------------ up next (TvCinemaShowDetail.firstPlayable)
 
 ' The nextUp match: an OWNED episode the server's pick names,

@@ -86,6 +86,8 @@ sub main()
     tlTestPlayables()
     print "== progress helpers =="
     tlTestProgressHelpers()
+    print "== watched marks reset the place =="
+    tlTestMarkResets()
     st = tlState()
     print ""
     print "LISTENING TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -888,4 +890,30 @@ sub tlTestProgressHelpers()
     tlCheck("progress finished one is not finished", not vdParseProgress(ParseJSON("{""progress"":{""finished"":1}}")).finished)
     tlCheck("progress finished text true", vdParseProgress(ParseJSON("{""progress"":{""finished"":""true""}}")).finished)
     tlCheck("progress finished absent", not vdParseProgress(ParseJSON("{""progress"":{}}")).finished)
+end sub
+
+sub tlTestMarkResets()
+    rows = hmParseContinueItems(ParseJSON("{""items"":[{""item_type"":""podcast_episode"",""item_id"":""s:k1"",""position_seconds"":50,""duration_seconds"":500},{""item_type"":""podcast_episode"",""item_id"":""s:k2"",""position_seconds"":80,""duration_seconds"":500}]}"))
+    kept = lnDropProgressRows(rows, ["s:k1"])
+    tlEq("dropped row gone", kept.Count(), 1)
+    tlEq("other row kept", kept[0].itemId, "s:k2")
+    tlCheck("dropped key not in progress", not lnInProgressKeys(kept).DoesExist("s:k1"))
+    tlEq("drop nothing keeps all", lnDropProgressRows(rows, []).Count(), 2)
+
+    cache = { "youtube:a": 90000&, "youtube:b": 30000&, "audiobook:x": 600000& }
+    tags = { "progress:youtube:a": "youtube:a", "progress:youtube:b": "youtube:b" }
+    lnForgetResume(cache, tags, "youtube", ["a"])
+    tlEq("forgotten resume reads 0", cache["youtube:a"], 0&)
+    tlEq("other resume kept", cache["youtube:b"], 30000&)
+    tlCheck("in flight fetch dropped", not tags.DoesExist("progress:youtube:a"))
+    tlCheck("other fetch kept", tags.DoesExist("progress:youtube:b"))
+    lnForgetResume(cache, invalid, "audiobook", ["x"])
+    tlEq("book resume reads 0", cache["audiobook:x"], 0&)
+    lnForgetResume(cache, tags, "youtube", ["new"])
+    tlEq("unseen id reads 0", cache["youtube:new"], 0&)
+
+    vids = [{ id: "a", positionSeconds: 90.0 }, { id: "b", positionSeconds: 30.0 }]
+    lnResetVideoPlaces(vids, ["a"])
+    tlEq("video place reset", vids[0].positionSeconds, 0.0)
+    tlEq("other video place kept", vids[1].positionSeconds, 30.0)
 end sub

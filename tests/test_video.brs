@@ -83,6 +83,8 @@ sub main()
     tvTestDiscovery()
     print "== more flows =="
     tvTestMoreFlows()
+    print "== watched marks =="
+    tvTestWatchedMark()
     st = tvState()
     print ""
     print "VIDEO TESTS: "; st.passed; " passed, "; st.failed; " failed"
@@ -395,6 +397,63 @@ sub tvTestUpNext()
     tvEq("focus up next in season", vdSeasonFocusEpisodeId(det, s1, 0), 13)
     tvEq("focus first unwatched", vdSeasonFocusEpisodeId(detNoNu, s1, 0), 12)
     tvEq("focus falls to first", vdSeasonFocusEpisodeId({ seasons: [s1c], nextUp: invalid }, s1c, 0), 11)
+end sub
+
+' ------------------------------------------------------------ watched marks
+
+sub tvTestWatchedMark()
+    ' episode: the mark lands, the place goes, next up naming it goes
+    e1 = tvEp(11, 1, { watched: true })
+    e2 = tvEp(12, 2, { positionSeconds: 600.0, bar: 0.2 })
+    e3 = tvEp(13, 3, {})
+    det = { seasons: [tvSeason(1, 1, [e1, e2, e3], {})], nextUp: { episodeId: 12, seasonNumber: 1, episodeNumber: 2, resume: true, viewOffsetMs: 600000& } }
+    keys = vdApplyWatchedMark(det, vdMarkScopeIds(det, "episode", "12"), true)
+    tvEq("episode mark one key", keys.Count(), 1)
+    tvEq("episode mark key", keys[0], "episode:12")
+    tvCheck("episode now watched", e2.watched)
+    tvEq("episode place gone", e2.positionSeconds, 0.0)
+    tvEq("episode bar gone", e2.bar, -1.0)
+    tvCheck("next up naming it dropped", det.nextUp = invalid)
+    tvEq("no old offset after mark", vdNextUpOffsetMs(det, 1, e2), 0&)
+    tvEq("hero moves on to first unwatched", vdFirstPlayable(det).episode.id, 13)
+
+    ' unwatched: same reset, the flag goes back
+    det.nextUp = { episodeId: 0, seasonNumber: 1, episodeNumber: 2, resume: true, viewOffsetMs: 5000& }
+    vdApplyWatchedMark(det, vdMarkScopeIds(det, "episode", "12"), false)
+    tvCheck("unwatched flag", not e2.watched)
+    tvCheck("next up by numbers dropped", det.nextUp = invalid)
+
+    ' a mark elsewhere keeps next up
+    det.nextUp = { episodeId: 13, seasonNumber: 1, episodeNumber: 3, resume: true, viewOffsetMs: 5000& }
+    vdApplyWatchedMark(det, vdMarkScopeIds(det, "episode", "11"), false)
+    tvCheck("unrelated next up kept", det.nextUp <> invalid)
+    tvEq("unrelated offset kept", vdNextUpOffsetMs(det, 1, e3), 5000&)
+
+    ' season and show scopes
+    f1 = tvEp(21, 1, { positionSeconds: 100.0 })
+    f2 = tvEp(22, 2, {})
+    g1 = tvEp(31, 1, { positionSeconds: 200.0 })
+    show = { seasons: [tvSeason(7, 1, [f1, f2], {}), tvSeason(8, 2, [g1], {})], nextUp: { episodeId: 31, seasonNumber: 2, episodeNumber: 1, resume: true, viewOffsetMs: 200000& } }
+    sIds = vdMarkScopeIds(show, "season", "7")
+    tvEq("season scope count", sIds.Count(), 2)
+    tvCheck("season scope skips other season", not sIds.DoesExist("31"))
+    sk = vdApplyWatchedMark(show, sIds, true)
+    tvEq("season keys", sk.Count(), 2)
+    tvCheck("season eps watched", f1.watched and f2.watched)
+    tvEq("season place gone", f1.positionSeconds, 0.0)
+    tvCheck("other season next up kept", show.nextUp <> invalid)
+    tvEq("other season place kept", g1.positionSeconds, 200.0)
+    all = vdMarkScopeIds(show, "show", "1")
+    tvEq("show scope every episode", all.Count(), 3)
+    vdApplyWatchedMark(show, all, false)
+    tvCheck("show unwatched", not f1.watched and not g1.watched)
+    tvEq("show place gone", g1.positionSeconds, 0.0)
+    tvCheck("show next up dropped", show.nextUp = invalid)
+    tvEq("show unwatched starts at the first", vdFirstPlayable(show).episode.id, 21)
+
+    ' nothing to mark
+    tvEq("no detail no keys", vdApplyWatchedMark(invalid, {}, true).Count(), 0)
+    tvEq("empty scope no keys", vdApplyWatchedMark(show, {}, true).Count(), 0)
 end sub
 
 ' ------------------------------------------------------------ credits
