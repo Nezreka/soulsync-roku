@@ -19,6 +19,8 @@
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
     <!-- shell chrome signals (top bar state) -->
     <field id="hasHero" type="boolean" value="false" />
+    <!-- the screensaver is up: the hero preview stops (it played on under the city and held roku's one player) -->
+    <field id="saverUp" type="boolean" value="false" onChange="onSaverUp" />
     <field id="scrolled" type="boolean" value="false" />
     <!-- the catalog's own-page libraries (HomeWarmCache
          .ownPageLibraries): the shell's sidebar lists them;

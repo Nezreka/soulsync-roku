@@ -1281,19 +1281,47 @@ end sub
 
 ' ------------------------------------------------------------ sound and keys
 
+' the pack's music is PCM in a WAV container. roku's players disagree on the
+' streamFormat that takes it, so try each in turn until one plays
+sub scPlayAmbient()
+    if m.audio = invalid or m.audioFormats = invalid or m.audioFormats.Count() = 0 then return
+    fmt = m.audioFormats.Shift()
+    c = createObject("roSGNode", "ContentNode")
+    file = m.pack.audio
+    if fmt = "mp3" and LCase(Right(file, 4)) = ".wav" then file = Left(file, Len(file) - 4) + ".mp3"
+    c.url = cyPackUrl(m.packBase, file, m.pack.version)
+    c.streamFormat = fmt
+    ' the remote address refuses a request without the device token
+    ' (remote_browser_needs_login): the music carries it, like the art
+    if rkIsOwnServer(c.url)
+        agent = rkArtAgent()
+        if agent <> invalid then m.audio.setHttpAgent(agent)
+    end if
+    m.audio.content = c
+    m.audio.loop = true
+    m.audio.control = "play"
+end sub
+
+sub onAudioState()
+    if m.audio = invalid then return
+    st = m.audio.state
+    if st = "error"
+        print "soul city music: "; m.audio.errorMsg
+        scPlayAmbient()
+    end if
+end sub
+
 sub onAmbient()
     if not m.built then return
     if m.top.ambient and m.top.running and m.pack <> invalid and m.pack.audio <> invalid
         if m.audio = invalid
             m.audio = createObject("roSGNode", "Audio")
             m.top.appendChild(m.audio)
-            c = createObject("roSGNode", "ContentNode")
-            c.url = cyPackUrl(m.packBase, m.pack.audio, m.pack.version)
-            ' The pack carries PCM in a WAV container. Roku expects the codec here.
-            c.streamFormat = "pcm"
-            m.audio.content = c
-            m.audio.loop = true
-            m.audio.control = "play"
+            m.audio.observeField("state", "onAudioState")
+            ' the server makes an mp3 of the pack's wav (rokus played no sound from
+            ' the wav); an older server answers 404 for it and the wav is tried
+            m.audioFormats = ["mp3", "pcm", "wav"]
+            scPlayAmbient()
         end if
     else if m.audio <> invalid
         m.audio.control = "stop"

@@ -129,6 +129,14 @@ sub heroLeave()
     heroStop(true)
 end sub
 
+' the screensaver opened over Home: stop the preview (its sound played on
+' under the city, and roku plays one thing at a time, so the city's music
+' was refused). the next move on Home rests a card again: re-arming here
+' could start a preview under another screen
+sub onSaverUp()
+    if m.top.saverUp then heroLeave()
+end sub
+
 sub heroArm()
     m.heroTimer.control = "stop"
     if not heroEnabled() then return

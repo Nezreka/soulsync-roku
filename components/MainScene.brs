@@ -4908,6 +4908,7 @@ sub openSaver()
     ' left on the page underneath they moved focus there unseen and the saver
     ' never heard them (closeSaver puts focus back where it was)
     m.saver.setFocus(true)
+    if m.homeScreen <> invalid then m.homeScreen.saverUp = true
     m.saver.ambient = cyAmbient(prefs.saver_audio, m.miniInfo)
 end sub
 
@@ -4924,6 +4925,7 @@ sub closeSaver()
     m.saver.forecast = invalid
     m.saver.visible = false
     m.saverInput.lastInput = saverNow()
+    if m.homeScreen <> invalid then m.homeScreen.saverUp = false
     back = m.saverFocus
     m.saverFocus = invalid
     ' the page it covered, exactly where it was (a node that left the
