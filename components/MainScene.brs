@@ -4706,6 +4706,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.credOpen then return credKey(key)
     if m.gateOpen then return gateKey(key)
     if m.sheetOpen then return sheetKey(key)
+    ' a key that still reaches the scene while the saver is up wakes it too
+    if m.saverOpen
+        closeSaver()
+        return true
+    end if
     ' The parked session's surfaces: the mini bar's keys are
     ' its own while it holds focus; the PiP releases focus
     ' back to the page on Down/Left/Right (its OK is the
@@ -4899,6 +4904,10 @@ sub openSaver()
     m.saver.marquee = cyMarquee(m.miniInfo)
     m.saver.visible = true
     m.saver.running = true
+    ' the remote's keys go to the saver, so any key (back included) wakes it;
+    ' left on the page underneath they moved focus there unseen and the saver
+    ' never heard them (closeSaver puts focus back where it was)
+    m.saver.setFocus(true)
     m.saver.ambient = cyAmbient(prefs.saver_audio, m.miniInfo)
 end sub
 
