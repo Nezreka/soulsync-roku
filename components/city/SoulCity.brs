@@ -12,6 +12,7 @@ sub init()
     m.built = false
     m.pendingArt = []
     m.emitSerial = 0
+    m.packCheckAt = -1.0
 end sub
 
 ' ------------------------------------------------------------ build
@@ -187,6 +188,8 @@ sub scStart()
         scOffline("Pair SoulSync with your server to visit Soul City.")
     else
         m.top.state = "ready"
+        ' the pack held from the last show: the server may have a new one
+        scCheckPack(-1.0, false)
     end if
     scRekeyPlanes(scNow())
     onAmbient()
@@ -206,11 +209,27 @@ sub scFetchPack()
     task.control = "run"
 end sub
 
+' read city.json again while a pack is drawn (a pack file failed, or came
+' in another shape than its box): another version replaces it
+sub scCheckPack(t as float, shapeOnly as boolean)
+    if m.packTask <> invalid or m.pack = invalid then return
+    if t >= 0
+        if not cyPackRecheckDue(t, m.packCheckAt, shapeOnly) then return
+        m.packCheckAt = t
+    end if
+    scFetchPack()
+end sub
+
 sub onPack()
     task = m.packTask
     m.packTask = invalid
     if task = invalid then return
     data = task.data
+    if m.pack <> invalid
+        ' a check: whatever it answers, the pack drawn stays until another version is in
+        if task.outcome = "success" and cyPackOutcome(m.pack, data) = "swap" then scSwapPack(data)
+        return
+    end if
     if task.outcome <> "success" or data = invalid or data.layers = invalid
         ' a server that answers without the pack is older than the city
         if task.httpCode = 404
@@ -251,10 +270,24 @@ end sub
 sub scStop()
     if not m.built then return
     m.tick.control = "stop"
-    m.pendingArt = []
     m.planeAnim.control = "stop"
     ' let go of every loaded texture: a roku's graphics memory is small and
     ' the app underneath needs it back
+    scDropArt()
+end sub
+
+' the server's pack changed: every poster was placed by the old index, so
+' all of them go and the next tick lays the street out again from the new one
+sub scSwapPack(data as object)
+    scDropArt()
+    m.pack = data
+    m.sceneryStart = invalid
+    scSelectSeason(data)
+    onAmbient()
+end sub
+
+sub scDropArt()
+    m.pendingArt = []
     for each name in m.planes
         pl = m.planes[name]
         for each key in pl.items
@@ -381,9 +414,9 @@ sub scSyncPlane(name as string, want as object)
 end sub
 
 function scUrl(file as string) as string
-    url = m.packBase + m.top.art + "/" + file
-    if m.pack <> invalid and m.pack.version <> invalid then url = url + "?v=" + m.pack.version
-    return url
+    version = invalid
+    if m.pack <> invalid then version = m.pack.version
+    return cyPackUrl(m.packBase + m.top.art + "/", file, version)
 end function
 
 function scSprite(key as string) as dynamic
@@ -401,6 +434,13 @@ sub scRetryArt(t as float)
     for each entry in m.pendingArt
         poster = entry.poster
         status = poster.loadStatus
+        ' an image of another pack (an older server ignores ?v=) doesn't fit
+        ' its box: city.json is read again (a new version lays everything out
+        ' again; the same one leaves it be, a sprite may be drawn stretched)
+        if status = "ready" and not cyShapeAgrees(poster.bitmapWidth, poster.bitmapHeight, poster.width, poster.height)
+            scCheckPack(t, true)
+        end if
+        if status = "failed" then scCheckPack(t, false)
         if status <> "ready"
             parent = poster.getParent()
             while parent <> invalid
@@ -1241,7 +1281,7 @@ sub onAmbient()
             m.audio = createObject("roSGNode", "Audio")
             m.top.appendChild(m.audio)
             c = createObject("roSGNode", "ContentNode")
-            c.url = m.packBase + m.pack.audio
+            c.url = cyPackUrl(m.packBase, m.pack.audio, m.pack.version)
             ' The pack carries PCM in a WAV container. Roku expects the codec here.
             c.streamFormat = "pcm"
             m.audio.content = c

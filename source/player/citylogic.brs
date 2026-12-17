@@ -657,6 +657,53 @@ function cyFormatNote(pack as dynamic) as string
     return ""
 end function
 
+' every pack file is asked for with ?v=<the version city.json said>. when the
+' server's pack has changed it answers 409 and the Poster fails; an older
+' server sends the new image, which comes in the wrong shape for its box.
+' either way city.json is read again (art failing: at most every 30 s; a
+' shape alone: every 5 minutes) and a pack of another version replaces the
+' one drawn, so the old index never places the new art
+function cyPackRecheckDue(t as float, lastAt as float, shapeOnly as boolean) as boolean
+    if lastAt < 0 then return true
+    gap = 30
+    if shapeOnly then gap = 300
+    return t - lastAt >= gap
+end function
+
+' what a city.json read while [have] is drawn means: "keep" drawing it (no
+' answer, a pack this channel can't draw, the same version) or "swap" to it
+function cyPackOutcome(have as dynamic, data as dynamic) as string
+    if data = invalid or getInterface(data, "ifAssociativeArray") = invalid then return "keep"
+    if data.layers = invalid or cyFormatNote(data) <> "" then return "keep"
+    if have = invalid then return "swap"
+    a = ""
+    b = ""
+    if have.version <> invalid then a = have.version.ToStr()
+    if data.version <> invalid then b = data.version.ToStr()
+    if a = b then return "keep"
+    return "swap"
+end function
+
+' a [bw] x [bh] image fits its [w] x [h] box: the shapes agree within 1%, plus
+' the half pixel each side rounds to in the 2/3 ("hd") cut
+function cyShapeAgrees(bw as float, bh as float, w as float, h as float) as boolean
+    if bw <= 0 or bh <= 0 or w <= 0 or h <= 0 then return true
+    want = w / h
+    d = bw / bh - want
+    if d < 0 then d = -d
+    return d <= want * (0.01 + 0.6 / bw + 0.6 / bh)
+end function
+
+' a pack file's url, with the pack's version along
+function cyPackUrl(base as string, file as string, version as dynamic) as string
+    url = base + file
+    if version <> invalid
+        v = version.ToStr()
+        if v <> "" then url = url + "?v=" + v
+    end if
+    return url
+end function
+
 ' while the saver is up every key wakes it and does nothing else (the
 ' shield's consumeKey); the release of the waking press is swallowed too
 function cyWakes(open as boolean, press as boolean) as boolean

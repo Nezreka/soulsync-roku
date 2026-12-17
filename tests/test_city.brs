@@ -58,6 +58,7 @@ sub ctFormat()
     ctCheck("a newer format asks for an app update", Instr(1, cyFormatNote({ format: cyPackFormat() + 1 }), "app on this Roku") > 0)
     ctCheck("a format that isn't a number asks for a server update", Instr(1, cyFormatNote({ format: "1" }), "your server") > 0)
     ctCheck("no pack asks for a server update", cyFormatNote(invalid) <> "")
+    ctPackFreshness()
 end sub
 
 sub ctTiles(plan as object)
@@ -284,4 +285,28 @@ sub ctHerdAndFind(plan as object)
     ctCheck("no finds without a list", cyFind(100, 7, plan, 1920) = invalid)
     ctCheck("1080p rokus get 1:1 art", cyArtScale("FHD") = "fhd")
     ctCheck("720p rokus get 2/3 art", cyArtScale("HD") = "hd" and cyArtScale("SD") = "hd")
+end sub
+
+' dec 16: the shield kept an old city.json while the server's pack changed
+' and drew the new world-night-29 (h 552) into the old box (h 630). the roku
+' asks for every file with ?v= and starts over on the new pack instead
+sub ctPackFreshness()
+    v1 = { format: cyPackFormat(), version: "df62f4a8160c8db7", layers: [] }
+    v2 = { format: cyPackFormat(), version: "2db8feed8519fb4f", layers: [] }
+    ctCheck("another version replaces the pack drawn", cyPackOutcome(v1, v2) = "swap")
+    ctCheck("the same version keeps drawing", cyPackOutcome(v1, { format: cyPackFormat(), version: "df62f4a8160c8db7", layers: [] }) = "keep")
+    ctCheck("no answer keeps the pack drawn", cyPackOutcome(v1, invalid) = "keep")
+    ctCheck("an error body keeps the pack drawn", cyPackOutcome(v1, { status: "stale", version: "2db8feed8519fb4f" }) = "keep")
+    ctCheck("a format this channel can't draw keeps the pack drawn", cyPackOutcome(v1, { format: cyPackFormat() + 1, version: "x", layers: [] }) = "keep")
+    ctCheck("the first pack is taken", cyPackOutcome(invalid, v2) = "swap")
+    ctCheck("a pack without a version still swaps for one with", cyPackOutcome({ format: 1, layers: [] }, v2) = "swap")
+    ctCheck("a failing file reads city.json again at once", cyPackRecheckDue(5, -1, false))
+    ctCheck("never more than every 30 s", not cyPackRecheckDue(29, 0, false) and cyPackRecheckDue(30, 0, false))
+    ctCheck("a shape alone every 5 minutes", not cyPackRecheckDue(299, 0, true) and cyPackRecheckDue(300, 0, true))
+    ctCheck("the old box refuses the new tile", not cyShapeAgrees(1080, 552, 1080, 630) and not cyShapeAgrees(720, 368, 1080, 630))
+    ctCheck("the new box takes it", cyShapeAgrees(1080, 552, 1080, 552) and cyShapeAgrees(720, 368, 1080, 552))
+    ctCheck("the 2/3 cut's rounding is never an alarm", cyShapeAgrees(23, 21, 34, 32) and cyShapeAgrees(31, 17, 46, 26) and cyShapeAgrees(19, 37, 28, 56))
+    ctCheck("a 2% shape change is another image", not cyShapeAgrees(1080, 541, 1080, 552))
+    ctCheck("pack urls carry the version", cyPackUrl("http://s/static/screensaver/roku/", "audio/city-pad.wav", "abc") = "http://s/static/screensaver/roku/audio/city-pad.wav?v=abc")
+    ctCheck("no version, no query", cyPackUrl("http://s/p/", "fhd/a.png", invalid) = "http://s/p/fhd/a.png")
 end sub
