@@ -34,6 +34,17 @@ function ctNear(a as float, b as float, eps as float) as boolean
 end function
 
 sub main()
+    walker = {node:{opacity:0}, remaining:8}
+    rooms = {node:{opacity:0}, remaining:2}
+    for i = 1 to 7
+        cyFrameReady(walker)
+        ctCheck("no incomplete walk cycle", walker.node.opacity = 0)
+    end for
+    cyFrameReady(rooms)
+    cyFrameReady(walker)
+    ctCheck("walker ready independently", walker.node.opacity = 1 and rooms.node.opacity = 0)
+    cyFrameReady(rooms)
+    ctCheck("all glass frames loaded", rooms.node.opacity = 1)
     plan = cyPlan(invalid)
     for each extent in [112,210,415]
         for each pace in [44,54]
