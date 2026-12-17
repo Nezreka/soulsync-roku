@@ -485,6 +485,7 @@ sub scLamps(t as float, scroll as float)
     for k = Int((scroll - 300) / 360) to Int((scroll + m.w + 300) / 360)
         lamp = cyStreetLamp(m.plan, k)
         if lamp <> invalid
+            if m.season = "normal" and scSprite("jet") <> invalid and cyMod(k*360,m.plan.lap) = 1080 then lamp.bulb = lamp.bulb + 100
             fx = m.fx["lamp-" + lamp.kind.ToStr()]
             if fx <> invalid then want[k.ToStr()] = { uri: "pkg:/images/city/lamp-" + lamp.kind.ToStr() + ".png", x: lamp.bulb - fx.w / 2, y: fx.top, w: fx.w, h: fx.h, opacity: 1.0, id: "lamp_" + k.ToStr(), k: k }
         end if
@@ -604,18 +605,45 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
     extra = []
     if beacon
         sp = scSprite("light")
-        ' the beam sweeps from the lamp at 545; the tower stands over it
-        beam = scPoster(g, "pkg:/images/city/beam.png", 0, 545 - 80, 512, 160, 0.85)
-        beam.id = "beam_" + key
-        beam.scaleRotateCenter = [0, 80]
         if sp <> invalid then scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
-        glow = scPoster(g, "pkg:/images/city/glow.png", -56, 545 - 56, 112, 112, 0.8)
+        beam = scPoster(g, "pkg:/images/city/beam.png", 0, 465, 512, 160, 0.85)
+        beam.id = "beam_" + key
+        beam.scaleRotateCenter = [0,80]
+        lp = cyBeamLoop(m.plan, 64)
+        sweep = scAnim(m.plan.beaconPeriod,true)
+        scInterp(sweep,"Float",beam.id + ".rotation",lp.key,lp.rotation)
+        scInterp(sweep,"Vector2D",beam.id + ".scale",lp.key,lp.scale)
+        scInterp(sweep,"Float",beam.id + ".opacity",lp.key,lp.opacity)
+        ' Mask the beam with the tower only on the far half of its rotation.
+        if sp <> invalid
+            mask = scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
+            mask.id = "tower_" + key
+            scInterp(sweep,"Float",mask.id + ".opacity",[0,0.24,0.26,0.74,0.76,1],[1,1,0,0,1,1])
+        end if
+        pool = scPoster(g,"pkg:/images/city/glow.png",0,0,268,48,0)
+        pool.id = "pool_" + key
+        pool.blendColor = "0xFFE9AEFF"
+        points = []
+        for each f in lp.key
+            b = cyBeacon(240 + f * m.plan.beaconPeriod,m.seed,m.plan)
+            points.Push([b.dx-134,b.y-24])
+        end for
+        scInterp(sweep,"Vector2D",pool.id + ".translation",lp.key,points)
+        scInterp(sweep,"Float",pool.id + ".opacity",[0,0.25,0.31,0.69,0.75,1],[0,0,0.8,0.8,0,0])
+        sea = scSprite("serpent")
+        if sea <> invalid
+            bearing = (cyHash(i + m.seed + 91)-0.5)*1.3
+            target = scPoster(g,scUrl(sea.file),540*Sin(bearing)-83,659+199*Cos(bearing)-sea.h,sea.w,sea.h,0)
+            target.id = "serpent_" + key
+            reveal = scAnim(m.plan.beaconPeriod * 3,true)
+            peak = (1.5 + bearing / 6.2831853) / 3
+            scInterp(reveal,"Float",target.id + ".opacity",[0,peak-0.016,peak,peak+0.016,1],[0,0,1,0,0])
+            g.appendChild(reveal)
+            reveal.control = "start"
+            extra.Push(reveal)
+        end if
+        glow = scPoster(g, "pkg:/images/city/glow.png", -56, 489, 112, 112, 0.8)
         glow.blendColor = "0xFFEAB6FF"
-        lp = cyBeamLoop(m.plan, 48)
-        sweep = scAnim(m.plan.beaconPeriod, true)
-        scInterp(sweep, "Float", "beam_" + key + ".rotation", lp.key, lp.rotation)
-        scInterp(sweep, "Vector2D", "beam_" + key + ".scale", lp.key, lp.scale)
-        scInterp(sweep, "Float", "beam_" + key + ".opacity", lp.key, lp.opacity)
         g.appendChild(sweep)
         sweep.control = "start"
         extra.Push(sweep)
@@ -871,7 +899,13 @@ sub scMarquee(scroll as float)
             m.planes["front"].node.appendChild(g)
             bounds = {normal:[951,768], christmas:[954,771], halloween:[965,779], thanksgiving:[959,776], fireworks:[959,781]}
             panel = bounds[m.season]
-            scRect(g, xw + panel[0] - 112, panel[1], 224, 28, "0xFFF0C8FF")
+            board = scSprite("letterboard")
+            if m.season = "normal" and board <> invalid
+                panel = [949,776]
+                scPoster(g,scUrl(board.file),xw+841,777,217,26,1)
+            else
+                scRect(g, xw + panel[0] - 112, panel[1], 224, 28, "0xFFF0C8FF")
+            end if
             scLabel(g, title, xw + panel[0] - 108, panel[1], 216, 28, "Bold", 19, "0x100D29FF", "center")
             m.items[key] = { node: g, anim: invalid, marquee: true }
         end if
@@ -888,9 +922,16 @@ sub scSkyPass(t as float)
     if not live or m.items.DoesExist(key) then return
     s = scSprite("sky-" + sp.id.ToStr())
     if s = invalid then return
+    ax = s.w / 2
+    ay = s.h / 2
+    if sp.id = 0 and scSprite("jet") <> invalid
+        s = scSprite("jet")
+        ax = s.ax
+        ay = s.ay - 34
+    end if
     p = scPoster(m.skyActors, scUrl(s.file), 0, 0, s.w, s.h, 0.74)
     p.id = "sk_" + key
-    p.scaleRotateCenter = [s.w / 2, s.h / 2]
+    p.scaleRotateCenter = [ax,ay]
     if sp.id = 0 then p.rotation = 0.035
     keys = []
     path = []
@@ -902,7 +943,7 @@ sub scSkyPass(t as float)
         tt = t + left * f
         at = cySkyAt2(sp.id, pr, tt, m.w)
         keys.Push(f)
-        path.Push([at.x - s.w / 2, at.y - s.h / 2])
+        path.Push([at.x - ax, at.y - ay])
         rot.Push(-tt * 0.08)
     end for
     p.translation = path[0]
@@ -930,7 +971,14 @@ sub scFlock(t as float)
         dy = -18
         if j mod 2 = 1 then dy = 18
         u = -rank * 38 * f.dir
-        scPoster(g, "pkg:/images/city/bird.png", u - 11, f.y + rank * dy - 4, 22, 8, 1)
+        if scSprite("goose-0") <> invalid
+            wing = createObject("roSGNode","Group")
+            wing.translation = [u,f.y + rank * dy + 34]
+            g.appendChild(wing)
+            scFrames(wing,key + "_" + j.ToStr(),"goose-",1 + 0.04*j)
+        else
+            scPoster(g, "pkg:/images/city/bird.png", u - 11, f.y + rank * dy - 4, 22, 8, 1)
+        end if
     end for
     p0 = (t - f.start) / f.duration
     a = -320 + p0 * (m.w + 640)
@@ -959,8 +1007,13 @@ sub scBanner(t as float)
     g.id = "bn_" + key
     m.skyActors.appendChild(g)
     if b.kind = "plane"
-        sp = scSprite("biplane")
-        if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, 48 - sp.h, sp.w, sp.h, 1)
+        sp = scSprite("aviator")
+        if sp <> invalid
+            scPoster(g,scUrl(sp.file),-sp.ax,48-sp.ay,sp.w,sp.h,1)
+        else
+            sp = scSprite("biplane")
+            if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, 48 - sp.h, sp.w, sp.h, 1)
+        end if
         scRect(g, 122, -23, 243, 46, "0xB53331FF")
         scRect(g, 122, -19, 243, 38, "0xFFEDBFFF")
         word = "SOUL CITY"
@@ -1122,6 +1175,45 @@ end function
 ' Only keep actors near the viewport. The front plane handles camera motion.
 sub scStreetLife(scroll as float)
     live = {}
+    if scSprite("bike-0") <> invalid
+        live.cyclist = true
+        if m.items.cyclist = invalid
+            bike = createObject("roSGNode","Group")
+            bike.id = "cyclist"
+            m.weather.appendChild(bike)
+            scFrames(bike,"cycle","bike-",1.46)
+            ride = scAnim(65,true)
+            scInterp(ride,"Vector2D","cyclist.translation",[0,1],[[-100,969],[5300,969]])
+            m.weather.appendChild(ride)
+            ride.control = "start"
+            m.items.cyclist = {node:bike,anim:ride,street:true}
+        end if
+    end if
+    for section = Int(scroll / m.plan.spacing)-1 to Int((scroll + m.w) / m.plan.spacing)
+        zone = cyDistrict(m.plan,section)
+        origin = section * m.plan.spacing
+        if zone = "neighborhood" and m.season = "normal" and origin + 650 > scroll and scSprite("door-0") <> invalid
+            key = "porch" + section.ToStr()
+            live[key] = true
+            if m.items[key] = invalid then scPorch(key,origin)
+        else if zone = "downtown" and m.season = "normal" and origin + 1800 > scroll
+            key = "neon" + section.ToStr()
+            live[key] = true
+            if m.items[key] = invalid then scNeon(key,origin)
+        end if
+        if (zone = "beacon" or zone = "cruise") and origin+m.plan.block > scroll
+            key = "ripples" + section.ToStr()
+            live[key] = true
+            if m.items[key] = invalid then scRipples(key,origin)
+        else if zone = "highway" and scSprite("gull-0") <> invalid
+            x = origin + m.plan.block + 1190
+            if x > scroll-550 and x < scroll+m.w+550
+                key = "gulls" + section.ToStr()
+                live[key] = true
+                if m.items[key] = invalid then scGulls(key,x)
+            end if
+        end if
+    end for
     for lap = Int((scroll - 300) / m.plan.lap) to Int((scroll + m.w + 300) / m.plan.lap)
         n = 0
         for each vent in m.vents
@@ -1135,11 +1227,14 @@ sub scStreetLife(scroll as float)
         end for
     end for
     if scSprite("walk-0-0") <> invalid
-        for k = Int((scroll - 500) / 720) to Int((scroll + m.w + 100) / 720)
-            if cyDistrict(m.plan, Int(k * 720 / m.plan.spacing)) = "downtown" and cyMod(k * 720, m.plan.spacing) < m.plan.block
+        styles = 6
+        if scSprite("walk-15-0") <> invalid then styles = 16
+        for k = Int((scroll - 300) / 360) to Int((scroll + m.w + 100) / 360)
+            zone = cyDistrict(m.plan, Int(k * 360 / m.plan.spacing))
+            if (zone = "downtown" or zone = "neighborhood") and cyMod(k * 360, m.plan.spacing) < m.plan.block
                 key = "walk" + k.ToStr()
                 live[key] = true
-                if m.items[key] = invalid then scWalk(key, k * 720 + 60, Int(cyMod(k + m.seed, 6)))
+                if m.items[key] = invalid then scWalk(key, k * 360 + 60, Int(cyMod(k + m.seed, styles)))
             end if
         end for
     end if
@@ -1185,9 +1280,15 @@ end sub
 sub scWalk(key as string, x as float, style as integer)
     g = createObject("roSGNode","Group")
     g.id = key
-    frames = scAnim(1.52,true)
+    scFrames(g,key,"walk-" + style.ToStr() + "-",1.52)
+    m.planes["front"].node.appendChild(g)
+    scStride(g,key,x,style)
+end sub
+
+sub scFrames(g as object, key as string, prefix as string, period as float)
+    frames = scAnim(period,true)
     for i = 0 to 7
-        sp = scSprite("walk-" + style.ToStr() + "-" + i.ToStr())
+        sp = scSprite(prefix + i.ToStr())
         if sp = invalid then return
         p = scPoster(g,scUrl(sp.file),-sp.ax,-sp.ay,sp.w,sp.h,0)
         p.id = key + "_" + i.ToStr()
@@ -1205,10 +1306,12 @@ sub scWalk(key as string, x as float, style as integer)
         end for
         scInterp(frames,"Float",p.id + ".opacity",times,opacity)
     end for
-    m.planes["front"].node.appendChild(g)
     g.appendChild(frames)
     frames.control = "start"
-    anim = scAnim(16 + style,true)
+end sub
+
+sub scStride(g as object, key as string, x as float, style as integer)
+    anim = scAnim(16 + style * 0.4,true)
     scInterp(anim,"Vector2D",key + ".translation",[0.0,0.5,1.0],[[x,962],[x+220,962],[x,962]])
     scInterp(anim,"Vector2D",key + ".scale",[0.0,0.499,0.5,1.0],[[1,1],[1,1],[-1,1],[-1,1]])
     m.planes["front"].node.appendChild(anim)
@@ -1250,4 +1353,104 @@ sub scSnow(scroll as float)
         m.items.snow = {node:g,anim:invalid}
     end if
     m.items.snow.node.opacity = fade
+end sub
+
+sub scGulls(key as string, x as float)
+    g = createObject("roSGNode","Group")
+    m.planes["front"].node.appendChild(g)
+    anim = scAnim(44,true)
+    for n = 0 to 2
+        gull = createObject("roSGNode","Group")
+        gull.id = key + "_" + n.ToStr()
+        g.appendChild(gull)
+        scFrames(gull,gull.id,"gull-",0.88+n*0.04)
+        times = []
+        points = []
+        for i = 0 to 44
+            a = i * 6.2831853 / 44 + n * 0.43
+            times.Push(i/44)
+            points.Push([x + 490*Sin(a),516 + 48*Cos(2*a) + n*24])
+        end for
+        scInterp(anim,"Vector2D",gull.id + ".translation",times,points)
+    end for
+    g.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g,anim:anim,street:true}
+end sub
+
+sub scRipples(key as string, x as float)
+    g = createObject("roSGNode","Group")
+    m.planes["mid"].node.appendChild(g)
+    anim = scAnim(7,true)
+    for j = 0 to 5
+        band = createObject("roSGNode","Group")
+        g.appendChild(band)
+        band.id = key + "_" + j.ToStr()
+        for i = 0 to 13
+            u = x + 135 + i*286 + cyHash(j*17+i)*220
+            depth = cyHash(i*41+j)
+            scRect(band,u,649+depth*275,12+depth*37,1+depth,"0xFFECC7FF")
+        end for
+        values = []
+        for i = 0 to 4
+            values.Push(0.13 + 0.12 * Sin(i*1.5707963+j))
+        end for
+        scInterp(anim,"Float",band.id + ".opacity",[0,0.25,0.5,0.75,1],values)
+        scInterp(anim,"Vector2D",band.id + ".translation",[0,0.5,1],[[0,0],[-18-j*4,2],[0,0]])
+    end for
+    g.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g,anim:anim,street:true}
+end sub
+
+sub scPorch(key as string, x as float)
+    g = createObject("roSGNode","Group")
+    m.planes["front"].node.appendChild(g)
+    for each kind in ["door","garage"]
+        duration = 37
+        leftEdge = x + 227
+        if kind = "door"
+            duration = 23
+            leftEdge = x + 530
+        end if
+        anim = scAnim(duration,true)
+        for i = 0 to 7
+            sp = scSprite(kind + "-" + i.ToStr())
+            if sp <> invalid
+                p = scPoster(g,scUrl(sp.file),leftEdge,951-sp.h,sp.w,sp.h,0)
+                p.id = key + kind + i.ToStr()
+                times = []
+                values = []
+                for j = 0 to 20
+                    times.Push(j/20)
+                    frame = cyClamp(9 - Abs(j-10), 0, 7)
+                    values.Push(cyClamp(1 - Abs(i-frame), 0, 1))
+                end for
+                scInterp(anim,"Float",p.id + ".opacity",times,values)
+            end if
+        end for
+        g.appendChild(anim)
+        anim.control = "start"
+    end for
+    m.items[key] = {node:g,anim:invalid,street:true}
+end sub
+
+sub scNeon(key as string, x as float)
+    g = createObject("roSGNode","Group")
+    m.planes["front"].node.appendChild(g)
+    anim = scAnim(3.8,true)
+    for i = 0 to 2
+        p = scPoster(g,"pkg:/images/city/glow.png",x+729+66*i,799,170,32,0)
+        p.id = key + i.ToStr()
+        p.blendColor = "0xFFBC53FF"
+        a = 0.13 + i * 0.27
+        scInterp(anim,"Float",p.id + ".opacity",[0,a-0.1,a,a+0.1,1],[0.12,0.12,0.55,0.12,0.12])
+    end for
+    p = scPoster(g,"pkg:/images/city/glow.png",x+1460,730,240,92,0)
+    p.id = key + "arcade"
+    p.blendColor = "0xFF4AF6FF"
+    scInterp(anim,"Float",p.id + ".opacity",[0,0.41,0.43,0.45,0.7,1],[0.28,0.38,0.11,0.38,0.25,0.28])
+    g.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g,anim:anim,street:true}
 end sub
