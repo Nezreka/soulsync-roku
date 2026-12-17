@@ -858,60 +858,24 @@ sub onMarquee()
     scDropFlagged("marquee", "", false)
 end sub
 
-' what's playing, on the cinema's marquee (festive.ts marquee()). the baked
-' tiles carry the board with the web's fallback title; with something
-' playing this covers that board exactly: the warm wash, a small "NOW
-' PLAYING", the title in capitals. built once when the theater comes into
-' view (or the title changes: onMarquee drops them), dropped once it's gone
+' what's playing, on the cinema's marquee (journey.ts city(): title)
 sub scMarquee(scroll as float)
-    di = Int(scroll / m.plan.spacing)
-    gone = []
-    for each k in m.items
-        if m.items[k].marquee = true
-            i = m.items[k].district
-            if i < di - 1 or i > di + 1 then gone.Push(k)
-        end if
-    end for
-    for each k in gone
-        scDropItem(k)
-    end for
     title = m.top.marquee
     if title = invalid or title = "" then return
+    di = Int(scroll / m.plan.spacing)
     for i = di - 1 to di + 1
         key = "mq" + i.ToStr()
         if cyDistrict(m.plan, i) = "downtown" and not m.items.DoesExist(key)
-            board = cyMarqueeBoard(m.season)
+            xw = i * m.plan.spacing
             g = createObject("roSGNode", "Group")
-            g.translation = [i * m.plan.spacing + board.x, board.y]
             m.planes["front"].node.appendChild(g)
-            scPoster(g, "pkg:/images/city/marquee.png", 0, 0, board.w, board.h, 1)
-            lines = cyMarqueeLines(board)
-            scMarqueeLine(g, board, lines.top, "NOW PLAYING", "0x643821FF")
-            scMarqueeLine(g, board, lines.title, cyMarqueeText(title), "0x35151EFF")
-            m.items[key] = { node: g, anim: invalid, marquee: true, district: i }
+            bounds = {normal:[951,768], christmas:[954,771], halloween:[965,779], thanksgiving:[959,776], fireworks:[959,781]}
+            panel = bounds[m.season]
+            scRect(g, xw + panel[0] - 112, panel[1], 224, 28, "0xFFF0C8FF")
+            scLabel(g, title, xw + panel[0] - 108, panel[1], 216, 28, "Bold", 19, "0x100D29FF", "center")
+            m.items[key] = { node: g, anim: invalid, marquee: true }
         end if
     end for
-end sub
-
-' one line of the board, centred, its caps sitting on the web's baseline,
-' shrunk to the width it's given (an ellipsis only past 60%)
-sub scMarqueeLine(g as object, board as object, line as object, text as string, color as string)
-    l = createObject("roSGNode", "Label")
-    g.appendChild(l)
-    l.font = scFont("Bold", Int(line.px + 0.5))
-    l.text = text
-    measured = l.localBoundingRect()[2]
-    px = cyMarqueeFit(line.px, measured, line.w)
-    if px <> Int(line.px + 0.5) then l.font = scFont("Bold", px)
-    ' a label centres its line box; roboto's caps sit 0.342 em over that
-    ' middle's baseline
-    lh = px * 2
-    l.translation = [(board.w - line.w) / 2, line.base - 0.342 * px - lh / 2]
-    l.width = line.w
-    l.height = lh
-    l.horizAlign = "center"
-    l.vertAlign = "center"
-    l.color = color
 end sub
 
 ' ------------------------------------------------------------ things that pass overhead
