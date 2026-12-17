@@ -247,6 +247,9 @@ sub tpTestShelves(cat as object)
     tpCheck("genre: rows skipped on TV", not tpHas(ids, "genre:movie:Drama"))
     tpCheck("top-movies has no TV branch", not tpHas(ids, "top-movies"))
     tpCheck("off rows skipped", not tpHas(ids, "watchlist"))
+    ' the hero previews a youtube card by its video id (herologic heroTarget)
+    tpCheck("youtube row card carries its preview id", shelves[3].cards[0].previewYoutubeId = "yt1")
+    tpCheck("a movie card has no youtube preview id", shelves[1].cards[0].previewYoutubeId = "")
 
     cw = shelves[0]
     tpCheck("continue shelf drops the track item (TV renders 4 types)", cw.cards.Count() = 2)
@@ -578,6 +581,7 @@ sub tpTestPlayDurations(cat as object)
     tpCheck("youtube continue fallback plays", ytCard.action.kind = "play")
     tpCheck("youtube durationMs falls back to the catalog video", ytCard.action.durationMs = 245000&)
     tpCheck("youtube resumeMs rides along", ytCard.action.resumeMs = 30000&)
+    tpCheck("youtube continue card carries its preview id", ytCard.previewYoutubeId = "yt9")
 
     ' (built as a literal, not ParseJSON: the brs lexer rejects
     ' a bullet inside a string that also carries "" escapes)

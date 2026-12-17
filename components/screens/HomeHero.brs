@@ -171,7 +171,7 @@ end sub
 
 sub heroWithPlan(plan as object)
     m.heroPlan = plan
-    if plan.mode = "resume" or plan.mode = "previously"
+    if heroIsClip(plan.mode)
         caps = ""
         if m.global.hasField("rkCapsQuery") then caps = m.global.rkCapsQuery
         fireApi("heroPlayable:" + m.heroSeq.ToStr(), "get", heroPlayablePath(plan.clip, caps), "")

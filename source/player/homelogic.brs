@@ -2018,7 +2018,7 @@ function hmSpotCard() as object
         posterUrl: "", backdropUrl: "", progress: -1.0,
         badge: "", watched: false, form: "poster", rank: 0,
         detailKind: "", detailId: 0, tmdbId: 0,
-        previewEpisodeId: 0,
+        previewEpisodeId: 0, previewYoutubeId: "",
         captionShow: "", captionTitle: "",
         action: { kind: "none" }
     }
@@ -2309,6 +2309,7 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
         card.posterUrl = channelCover
         card.backdropUrl = videoThumb
         card.progress = frac
+        card.previewYoutubeId = item.itemId
         channel = ytChannelId
         if channel = "" then channel = metaParentId
         if channel <> ""
@@ -2995,6 +2996,7 @@ function hmBuildShelves(layout as object, ctx as object) as object
                 if ytWide then card.posterUrl = thumb else card.posterUrl = channelCover
                 card.backdropUrl = thumb
                 card.progress = v.progress
+                card.previewYoutubeId = v.id
                 card.watched = (v.progress < 0) and (v.watchedFlag or watched.youtube.DoesExist(v.id))
                 if v.channelId <> ""
                     act = hmNavAction("YouTubeChannel", v.channelId)

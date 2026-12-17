@@ -2,14 +2,17 @@
 ' of the android app's HeroPreview.kt (net.ssync.player). pure: the
 ' harness runs it (tests/test_hero.brs).
 '
-' once focus rests on a movie, show or episode for a second and a
-' half, a muted clip plays in the spotlight's art. which clip is the
+' once focus rests on a movie, show, episode or youtube video for a
+' second and a half, a muted clip plays in the spotlight's art. which clip is the
 ' server's call (GET /api/player/preview/<kind>/<id>, SoulSync
 ' core/player/hero_preview.py), so roku and the android tv app show
 ' the same: the 30 s before the resume point (Play carries on from
 ' the moment on screen), the end of the episode before labelled
 ' "Previously" (Play starts the next one from the top), the trailer,
-' or nothing (the art stays).
+' or nothing (the art stays). a downloaded youtube video has no
+' trailer: part way in it resumes like a film, otherwise it plays its
+' own first 30 s ("start"; Play from the top). one that isn't
+' downloaded is "none".
 '
 ' a clip of the library plays only as the file is: when playable
 ' would convert it the preview is skipped, never converted (a 30 s
@@ -25,27 +28,36 @@ function heroFadeMs() as integer
     return 320
 end function
 
-' the movie, show or episode a home card previews: { kind, id } or
-' invalid (youtube, music, live). a continue watching episode
-' previews the episode, not its show.
+' the movie, show, episode or youtube video a home card previews:
+' { kind, id } (id a string) or invalid (music, live, home videos). a
+' continue watching episode previews the episode, not its show.
 function heroTarget(card as dynamic) as dynamic
     if card = invalid or rkType(card) <> "roAssociativeArray" then return invalid
     ep = 0
     if card.DoesExist("previewEpisodeId") then ep = hmIntOrDef(card.previewEpisodeId, 0)
-    if ep > 0 then return { kind: "episode", id: ep }
+    if ep > 0 then return { kind: "episode", id: ep.ToStr() }
+    yt = ""
+    if card.DoesExist("previewYoutubeId") then yt = heroText(card.previewYoutubeId)
+    if yt <> "" then return { kind: "youtube", id: yt }
     k = hmPrimStr(card.detailKind)
     id = hmIntOrDef(card.detailId, 0)
-    if id > 0 and (k = "movie" or k = "show") then return { kind: k, id: id }
+    if id > 0 and (k = "movie" or k = "show") then return { kind: k, id: id.ToStr() }
     return invalid
 end function
 
 function heroKey(t as dynamic) as string
     if t = invalid then return ""
-    return t.kind + ":" + t.id.ToStr()
+    return t.kind + ":" + t.id
 end function
 
 function heroPreviewPath(t as object) as string
-    return "/api/player/preview/" + t.kind + "/" + t.id.ToStr()
+    return "/api/player/preview/" + t.kind + "/" + t.id
+end function
+
+' the modes that play a clip of a file (asked with playable first:
+' direct play only)
+function heroIsClip(mode as string) as boolean
+    return mode = "resume" or mode = "previously" or mode = "start"
 end function
 
 ' the clip's own file, asked as it is (q=original): the answer says
@@ -93,7 +105,7 @@ function heroParsePlan(data as dynamic) as object
         if t <> "" and i <> "" then out.play = { itemType: t, itemId: i, startMs: s }
     end if
     mode = heroText(p.mode)
-    if (mode = "resume" or mode = "previously") and out.clip <> invalid
+    if heroIsClip(mode) and out.clip <> invalid
         out.mode = mode
     else if mode = "trailer" and out.trailer <> invalid
         out.mode = mode
@@ -119,7 +131,7 @@ end function
 ' invalid (the art stays). playable: the clip's playable answer (the
 ' raw AA), invalid for a trailer.
 function heroSource(plan as object, base as string, playable as dynamic) as dynamic
-    if plan.mode = "resume" or plan.mode = "previously"
+    if heroIsClip(plan.mode)
         c = plan.clip
         if c = invalid or c.endMs <= c.startMs then return invalid
         if playable = invalid or rkType(playable) <> "roAssociativeArray" then return invalid
