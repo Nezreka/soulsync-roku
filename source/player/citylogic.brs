@@ -673,6 +673,63 @@ function cyMarquee(info as dynamic) as string
     return info.title
 end function
 
+' the theater's marquee board in district px: the web's festive.ts
+' marquee() fits it to the printed insert of the art (festive.json
+' marquee, at the art's scale), and the baked tiles carry that board with
+' the web's fallback title painted on it. cover exactly that board.
+' normal: palace.png (2172 x 724) is the downtown strip at left 0, bottom
+' 1032, 2160 wide (journey.json strips). a holiday: the town painting
+' (fest-townN frame [0, 0, 1254, h]) at painting(): centre 1080, bottom
+' 951, 2160 wide
+function cyMarqueeBoard(season as string) as object
+    towns = {
+        christmas: { rect: [489, 238, 130, 26], h: 351 },
+        halloween: { rect: [495, 225, 130, 25], h: 333 },
+        thanksgiving: { rect: [490, 235, 133, 24], h: 345 },
+        fireworks: { rect: [490, 234, 134, 25], h: 341 }
+    }
+    art = towns[season]
+    if art = invalid
+        art = { rect: [841, 444, 230, 44], h: 724 }
+        artW = 2172.0
+        bottom = 1032.0
+    else
+        artW = 1254.0
+        bottom = 951.0
+    end if
+    s = 2160.0 / artW
+    r = art.rect
+    return { x: r[0] * s, y: bottom - art.h * s + r[1] * s, w: r[2] * s, h: r[3] * s }
+end function
+
+' the two lines on the board, as the web sets them: "NOW PLAYING" at
+' 0.264 h on a 0.285 h baseline in 0.68 w, the title at 0.56 h on a
+' 0.88 h baseline in 0.96 w. y is the caps' middle (a label centred on it)
+function cyMarqueeLines(board as object) as object
+    return {
+        top: { px: board.h * 0.264, base: board.h * 0.285, w: board.w * 0.68 },
+        title: { px: board.h * 0.56, base: board.h * 0.88, w: board.w * 0.96 }
+    }
+end function
+
+' the title's font size: the line's own size while it fits, shrunk to fit
+' the width down to 60% of it; past that the label ellipsizes
+function cyMarqueeFit(px as float, measured as float, maxW as float) as integer
+    size = Int(px + 0.5)
+    if measured <= maxW or measured <= 0 then return size
+    fit = Int(px * maxW / measured)
+    least = Int(px * 0.6 + 0.5)
+    if fit < least then fit = least
+    return fit
+end function
+
+' the web's fallback when nothing is playing (festive.ts marquee())
+function cyMarqueeText(title as string) as string
+    t = title.Trim()
+    if t = "" then t = "Midnight Vinyl"
+    return UCase(t)
+end function
+
 ' the saver's own sound plays only when asked for and nothing else is
 ' playing (android: no saver sound over a song)
 function cyAmbient(audioPref as boolean, info as dynamic) as boolean

@@ -358,6 +358,11 @@ def effects(dest: Path) -> dict:
         c = Canvas(4, 965)
         c.over(c.vwash(0, 825, *colors))
         put(name, c.pil())
+    # festive.ts marquee(): the theater board's warm wash, top to bottom;
+    # stretched over the board (SoulCity.brs scMarquee)
+    c = Canvas(4, 64)
+    c.over(c.vwash(0, 64, '#ffe6b4', '#fff9e4', '#ffedc9'))
+    put('marquee', c.pil())
     # the engine's two-colour sky (skyAt): a white fade the roku tints with
     # the hour's top colour over a rectangle of its bottom colour
     c = Canvas(4, 1080)
