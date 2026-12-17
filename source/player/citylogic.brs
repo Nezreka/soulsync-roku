@@ -569,16 +569,23 @@ end function
 
 ' ------------------------------------------------------------ the street find (streetFind)
 
-function cyFind(t as float, seed as integer, plan as object, w as float) as object
+function cyFind(t as float, seed as integer, plan as object, w as float, second = false as boolean) as object
     turn = Int(t / plan.findPeriod)
     count = plan.find.Count()
     if count = 0 then return invalid
-    id = Int(cyMod(turn + seed, count))
-    travel = cyMin(plan.findDuration * plan.speed, w - 120)
+    if second and count < 2 then return invalid
+    middle = Int(count / 2)
+    if middle < 1 then middle = 1
+    slot = cyMod(turn, middle)
+    if second then slot = middle + cyMod(turn + Int(turn / middle), middle)
+    id = Int(cyMod(slot + seed, count))
+    travel = cyMin(plan.findDuration * plan.speed, (w - 120) * 0.68)
     if travel < 0 then travel = 0
     room = w - 120 - travel
     if room < 0 then room = 0
-    start = 60 + travel + cyHash(turn + seed) * room
+    fraction = 0.36 * cyHash(turn + seed)
+    if second then fraction = 0.64 + 0.36 * cyHash(turn + seed + 71)
+    start = 60 + travel + fraction * room
     born = turn * plan.findPeriod + plan.findStart
     duration = travel / plan.speed
     xw = start + born * plan.speed

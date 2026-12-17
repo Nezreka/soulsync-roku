@@ -881,9 +881,20 @@ sub scFindTick(t as float)
     if not live or m.items.DoesExist(key) then return
     sp = scSprite("find-" + f.id.ToStr())
     if sp = invalid then return
-    p = scPoster(m.planes["front"].node, scUrl(sp.file), f.xw - sp.w / 2, f.y - sp.h, sp.w, sp.h, 0)
+    p = createObject("roSGNode","Group")
+    p.opacity = 0
+    m.planes["front"].node.appendChild(p)
+    firstPoster = scPoster(p, scUrl(sp.file), f.xw - sp.w / 2, f.y - sp.h, sp.w, sp.h, 1)
     p.id = "fd_" + key
     m.findLabel.text = "Find: " + f.name
+    other = cyFind(t,m.seed,m.plan,m.w,true)
+    if other <> invalid
+        piece = scSprite("find-" + other.id.ToStr())
+        if piece <> invalid
+            secondPoster = scPoster(p,scUrl(piece.file),other.xw-piece.w/2,other.y-piece.h,piece.w,piece.h,1)
+            m.findLabel.text = "Find: " + f.name + "  &  " + other.name
+        end if
+    end if
     phase = t - f.born
     keys = []
     vals = []
@@ -1255,12 +1266,13 @@ sub scStreetLife(scroll as float)
     if scSprite("walk-0-0") <> invalid
         styles = 6
         if scSprite("walk-15-0") <> invalid then styles = 16
+        if scSprite("walk-47-0") <> invalid then styles = 48
         for k = Int((scroll - 300) / 360) to Int((scroll + m.w + 100) / 360)
             zone = cyDistrict(m.plan, Int(k * 360 / m.plan.spacing))
             if (zone = "downtown" or zone = "neighborhood") and cyMod(k * 360, m.plan.spacing) < m.plan.block
                 key = "walk" + k.ToStr()
                 live[key] = true
-                if m.items[key] = invalid then scWalk(key, k * 360 + 60, Int(cyMod(k + m.seed, styles)))
+                if m.items[key] = invalid then scWalk(key, k * 360 + 60, Int(cyMod(k + m.seed, styles)), styles = 48 and cyMod(k,3) <> 0)
             end if
         end for
     end if
@@ -1303,12 +1315,18 @@ sub scSmoke(key as string, x as float, y as float, size as float)
     m.items[key] = {node:g, anim:anim, street:true}
 end sub
 
-sub scWalk(key as string, x as float, style as integer)
+sub scWalk(key as string, x as float, style as integer, companion as boolean)
     g = createObject("roSGNode","Group")
     g.id = key
     scFrames(g,key,"walk-" + style.ToStr() + "-",1.52)
     m.planes["front"].node.appendChild(g)
-    scStride(g,key,x,style)
+    if companion
+        guest = createObject("roSGNode","Group")
+        guest.translation = [26,3]
+        g.appendChild(guest)
+        scFrames(guest,key+"b","walk-"+Int(cyMod(style+23,48)).ToStr()+"-",1.58)
+    end if
+    scStride(g,key,x,Int(cyMod(style,9)))
 end sub
 
 sub scFrames(g as object, key as string, prefix as string, period as float)
