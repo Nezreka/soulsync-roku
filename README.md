@@ -1,29 +1,82 @@
 # SoulSync for Roku (`soulsync-roku`)
 
-Native Roku channel for **SoulSync** — a full **1:1 port of the TV version of the
+Native Roku channel for **SoulSync**: a full **1:1 port of the TV version of the
 SoulSync player app** (`soulsync-mobile-app`, itself a 1:1 port of SoulSync
 `/player`), paired securely to your home server via **SoulSync Connect**.
 
 Stream **Movies, TV Shows, YouTube, Music, Podcasts, Audiobooks, and Live
 Guide** straight from your home SoulSync server with zero cloud media relay.
+Current version: **0.3.2**.
+
+## Install
+
+The channel isn't in the Roku Channel Store. It's sideloaded:
+
+1. Turn on developer mode on the Roku: on the remote press **Home** three
+   times, **Up** twice, then **Right, Left, Right, Left, Right**. Accept the
+   agreement, set a web server password of your own and let the Roku
+   restart. It shows its address on screen.
+2. Download `SoulSync-roku-<version>.zip` from
+   [Releases](https://github.com/Nezreka/soulsync-roku/releases/latest).
+   Don't unzip it.
+3. Open the Roku's address in a browser on the same network, sign in as
+   `rokudev` with the password you set, upload the zip and press
+   **Install**. To update, upload the new zip the same way.
+4. In SoulSync, open **Settings → Devices → Add a device** and type the
+   pairing code into the channel.
+
+Needs a SoulSync server on 3.7.0 or newer (3.7.4 for the server-built
+guide, hero previews, card art and the native Soul City pack). A Roku holds
+one sideloaded channel at a time.
+
+## What's in it
+
+- **Pairing** with the one-time code, the server found on your home
+  network first and through the relay otherwise, the fingerprint confirmed
+  once, then a profile picked.
+- **Home** with your rows from the server's per-profile layout (arranged on
+  the Roku, in a browser or in the Android app), each library's own rows
+  and a Home editor. Cards show the picture made for their shape: the
+  episode's own still on a wide row, never the season poster.
+- **Hero previews**: rest on a title and a muted clip plays: the 30 seconds
+  before where you stopped, **Previously** (the end of the last episode),
+  or the trailer. YouTube videos too, and a Continue Watching title the
+  Roku can't play as it is gets a small converted clip from the server.
+- **Movies, TV, per-library pages, YouTube, Podcasts, Audiobooks and
+  Music**, detail pages, people pages, collections, video playlists, and
+  pages for titles you don't have yet, with a request button.
+- **Live Guide**, Calendar, Watchlist, Watching Now, Notifications and
+  Your Ratings. The guide comes ready scheduled from a 3.7.4 server, the
+  same as the web guide to the minute, instead of being built on the Roku.
+- **Watch parties**, send to, reactions, and watching someone's live game
+  from Watching Now (a Roku watches games, it doesn't play them).
+- **Downloads**: manage your other devices' downloads and send things to a
+  phone.
+- **Watched or unwatched** at every level, and either way it starts from
+  the beginning next time.
+- **Playback** plays a file directly when the Roku can, and otherwise
+  through the server's converter as HLS. A server from before the
+  converter's HLS mode gets the Chromecast HLS route instead.
+- **Soul City**, natively, in the app and as the Roku's own screensaver
+  (below).
 
 ## What 1:1 means here
 
 Same screens, same features, same pairing flow, same server APIs as the TV
 experience of the Android app: left sidebar navigation, focusable hero and
 rails, D-pad everything. The implementation is Roku-native
-(BrightScript / SceneGraph) — a rewrite in Roku's language, exactly like the
+(BrightScript / SceneGraph): a rewrite in Roku's language, exactly like the
 Android app was a rewrite of the web player. The parity checklist lives in
 [PARITY.md](PARITY.md); nothing on it gets dropped silently.
 
 ## How SoulSync Connect works
 
-1. Your SoulSync server holds an outbound WebSocket to `connect.ssync.net` —
-   no port forwarding required for pairing.
+1. Your SoulSync server holds an outbound WebSocket to `connect.ssync.net`,
+   so no port forwarding is required for pairing.
 2. In SoulSync, open **Settings → Devices → Add a device** to get a one-time
    16-character pairing code. Only its SHA-256 hash (`code_hash`) is
    registered with the relay.
-3. Enter the code in this channel. The channel sends `code_hash` + an
+3. Enter the code in this channel (it asks your home network first). The channel sends `code_hash` + an
    ephemeral X25519 public key (`POST /v1/lookup`); your server replies with
    an RFC 9180 HPKE-sealed envelope holding its LAN/WAN addresses and TLS
    certificate fingerprint. The relay cannot read inside it.
@@ -35,18 +88,21 @@ Android app was a rewrite of the web player. The parity checklist lives in
    `connect.ssync.net` outage never interrupts playback.
 
 The shared protocol contract and conformance vectors live in
-[`spec/`](spec/), copied from `soulsync-mobile-app` — the Roku Connect
+[`spec/`](spec/), copied from `soulsync-mobile-app`: the Roku Connect
 implementation must pass the same vectors the Android one does.
 
 ## Repository layout
 
-- `manifest` — channel metadata.
-- `source/` — entry point (`main.brs`) and shared BrightScript libraries
+- `manifest`: channel metadata.
+- `source/`: entry point (`main.brs`) and shared BrightScript libraries
   (Connect crypto, API clients, models).
-- `components/` — SceneGraph components: `MainScene`, screens, widgets,
+- `components/`: SceneGraph components: `MainScene`, screens, widgets,
   and background tasks (API fetches run in Task nodes).
-- `spec/` — SoulSync Connect protocol spec + conformance vectors.
-- `PARITY.md` — the 1:1 checklist against the Android TV app.
+- `spec/`: SoulSync Connect protocol spec + conformance vectors.
+- `PARITY.md`: the 1:1 checklist against the Android TV app.
+- `tests/` and `tools/harness/`: BrightScript tests run off the device
+  (`tools/harness/run.sh`).
+- `tools/city/`: the Soul City bake and pack tools.
 
 ## Soul City (the screensaver)
 
@@ -76,8 +132,7 @@ How it's built:
   pngs in `images/city/`, shipped in the channel.
 - **The art is fetched, not packaged.** A Roku package is held to about
   4 MB; the city is 43 MB at 1:1 (22 MB at 2/3). The server serves it
-  from `/static/screensaver/roku/` (SoulSync branch `roku-screensaver`),
-  already open to a paired device and behind the launch PIN and login.
+  from `/static/screensaver/roku/`, already open to a paired device and behind the launch PIN and login.
   The channel ships only the 0.2 MB of effects, so the offline scene
   (no server paired, or unreachable) still has its sky and hills.
   The server builds the pack itself (`scripts/screensaver_pack` in
@@ -102,28 +157,22 @@ How it's built:
   on the kids' home), it takes the 2/3 art: 14 MB. A 720p Roku always
   takes the 2/3 art.
 
-What's simplified against the web:
+What's simplified against the web. Since 0.3.0 the native scene also
+draws your weather (rain, snow, wind), the holiday districts (Halloween, Thanksgiving,
+Christmas, New Year fireworks, two weeks around each day), walkers and
+birds that follow the camera, light masks, water ripples, chimney and
+ship smoke, the sea serpent and the theater marquee with what's playing.
+Still simpler on a Roku:
 
 | Web | Roku |
 |---|---|
-| windows light and dim one by one, silhouettes cross them | frozen at one moment of the bake |
-| water ripples and reflections shimmer | frozen in the bake; boats sit still |
 | the sun's or moon's reflection on the bays | not drawn |
-| lamp light | baked cone + halo per lamp kind; flicker kept |
-| bridge bulbs dim by day | always at night strength |
-| traffic wobbles 14 px in its lane; lamp light spills on passing cars | steady speed; no spill |
-| walkers downtown, the trotting pony, the watermill turning, kites, lanterns, fireworks, the blue streak, fireflies, chimney smoke | not drawn (the watermill and the strollers between districts are frozen in the bake) |
-| the lighthouse beam's pool on the water and the sea serpent | beam sweep only |
-| the liner's bob and hull reflection | still liner |
-| the express's smoke, rods and coach glows; shading as it enters the bore | engine, coaches, headlamp; cut at the bores |
-| sky traffic: the dragon's beating wings, the jet's trail and strobe, the satellite's glint | the sprites, moving and turning on the web's paths |
-| geese flap in a V | a V of still geese |
-| weather (rain, snow, wind), the weather sign, holiday dressing | not drawn |
 | Continue Watching backdrops on the downtown billboard | not drawn (the marquee shows what's playing) |
-| a fresh seed each time it opens (a new skyline roll) | the bake's seed; every lap is lap one |
-| the mood's score motifs | the chord pad only |
+| a fresh seed each time it opens (a new skyline roll) | the pack's seed |
+| the mood's score motifs | the baked mood audio |
 
 ## Status
 
-Scaffold, Dec 10, 2026. Pairing, Home, and playback are the first build
-milestones; see PARITY.md for the full order.
+0.3.2. Pairing, Home, every TV destination, playback, the guide and Soul
+City are in; [PARITY.md](PARITY.md) tracks what's left against the Android
+TV app.
