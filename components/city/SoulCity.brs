@@ -492,7 +492,7 @@ sub onTick()
         scFlock(t)
         scBanner(t)
         scSnow(scroll)
-        scStreetLife(scroll)
+        scStreetLife(scroll,t)
         scTraffic(t)
     end if
 end sub
@@ -1159,6 +1159,7 @@ sub scFlock(t as float)
         u = -rank * 38 * f.dir
         if scSprite("goose-0") <> invalid
             wing = createObject("roSGNode","Group")
+            wing.scale = [f.dir,1]
             wing.translation = [u,f.y + rank * dy + 34]
             g.appendChild(wing)
             scFrames(wing,key + "_" + j.ToStr(),"goose-",1 + 0.04*j)
@@ -1361,7 +1362,7 @@ function scDriver(slot as integer, li as integer, dir as integer, taken as objec
 end function
 
 ' Only keep actors near the viewport. The front plane handles camera motion.
-sub scStreetLife(scroll as float)
+sub scStreetLife(scroll as float,t as float)
     live = {}
     if scSprite("bike-0") <> invalid
         live.cyclist = true
@@ -1398,7 +1399,7 @@ sub scStreetLife(scroll as float)
             if x > scroll-550 and x < scroll+m.w+550
                 key = "gulls" + section.ToStr()
                 live[key] = true
-                if m.items[key] = invalid then scGulls(key,x)
+                if m.items[key] = invalid then scGulls(key,x,t)
             end if
         end if
     end for
@@ -1418,12 +1419,48 @@ sub scStreetLife(scroll as float)
         styles = 6
         if scSprite("walk-15-0") <> invalid then styles = 16
         if scSprite("walk-47-0") <> invalid then styles = 48
-        for k = Int((scroll - 300) / 360) to Int((scroll + m.w + 100) / 360)
+        for section = Int(scroll/m.plan.spacing)-1 to Int((scroll+m.w)/m.plan.spacing)
+            zone = cyDistrict(m.plan,section)
+            origin = section*m.plan.spacing
+            pathX = -1
+            if zone = "downtown" then pathX = 117
+            if zone = "valley" and m.season = "normal" then pathX = 228
+            if zone = "cruise" then pathX = 1490
+            x = origin + m.plan.block + pathX
+            if pathX >= 0 and x > scroll-500 and x < scroll+m.w+100
+                slot = section
+                if m.season <> "normal" then slot = section - Int((section+2)/7)
+                key = "path" + section.ToStr()
+                live[key] = true
+                pace = m.plan.speed + m.plan.motion.pathPace
+                if m.items[key] = invalid then scWalk(key,x,slot,styles,pace,415,t*pace+slot*8,[[-23,-1,4]],958)
+            end if
+            if zone = "holiday" and m.season = "fireworks"
+                for i = 0 to 8
+                    p = cyParade(m.plan,i)
+                    x = origin + p.startX + cyMod(t*p.pace+i*907,6100)*p.facing
+                    if x > scroll-150 and x < scroll+m.w+150
+                        key = "parade" + section.ToStr() + "_" + i.ToStr()
+                        live[key] = true
+                        if m.items[key] = invalid then scParade(key,origin,i,styles,t)
+                    end if
+                end for
+            end if
+        end for
+        for k = Int((scroll - 360) / 360) to Int((scroll + m.w + 100) / 360)
             zone = cyDistrict(m.plan, Int(k * 360 / m.plan.spacing))
             if (zone = "downtown" or zone = "neighborhood") and cyMod(k * 360, m.plan.spacing) < m.plan.block
                 key = "walk" + k.ToStr()
                 live[key] = true
-                if m.items[key] = invalid then scWalk(key, k * 360 + 60, Int(cyMod(k + m.seed, styles)), styles = 48 and cyMod(k,3) <> 0)
+                if m.items[key] = invalid
+                    extent = 210
+                    if cyMod(k,18) = 3 then extent = 112
+                    pace = cyStreetPace(m.plan,k,m.seed)
+                    guests = []
+                    if cyMod(k,3) <> 1 then guests.Push([-27,3,97])
+                    if zone = "downtown" and k mod 2 = 0 then guests.Push([45,-3,173])
+                    scWalk(key,k*360+61,k+m.seed,styles,pace,extent,t*pace+k*75,guests,962)
+                end if
             end if
         end for
     end if
@@ -1474,18 +1511,83 @@ sub scSmoke(key as string, x as float, y as float, size as float, parent = inval
     if parent = invalid then m.items[key] = {node:g, anim:anim, street:true}
 end sub
 
-sub scWalk(key as string, x as float, style as integer, companion as boolean)
+' Move a group along the pavement, mirroring only the people inside it.
+' A new group starts at the live journey time even after a tile reload.
+sub scWalk(key as string, x as float, style as integer, styles as integer, pace as float, extent as float, distance as float, companions as object, y as float)
     g = createObject("roSGNode","Group")
     g.id = key
-    scFrames(g,key,"walk-" + style.ToStr() + "-",1.52)
     m.planes["front"].node.appendChild(g)
-    if companion
-        guest = createObject("roSGNode","Group")
-        guest.translation = [26,3]
-        g.appendChild(guest)
-        scFrames(guest,key+"b","walk-"+Int(cyMod(style+23,48)).ToStr()+"-",1.58)
+    period = 2 * extent
+    anim = scAnim(period / pace,true)
+    d = cyMod(distance,period)
+    initial = cyTravel(d,extent)
+    turn = (extent - cyMod(d,extent)) / period
+    times = [0.0]
+    points = [[x + initial.offset,y]]
+    flips = [0.0]
+    scales = [[initial.facing,1]]
+    dir = initial.facing
+    for j = 0 to 1
+        at = turn + j * 0.5
+        if at < 1
+            turnX = x
+            if dir > 0 then turnX = x + extent
+            times.Push(at)
+            points.Push([turnX,y])
+            if at > 0.0001
+                flips.Push(at - 0.0001)
+                scales.Push([dir,1])
+            end if
+            dir = -dir
+            flips.Push(at)
+            scales.Push([dir,1])
+        end if
+    end for
+    times.Push(1.0)
+    points.Push(points[0])
+    flips.Push(1.0)
+    scales.Push([dir,1])
+    scInterp(anim,"Vector2D",key + ".translation",times,points)
+    people = [[0,0,0]]
+    for each companion in companions
+        people.Push(companion)
+    end for
+    for each person in people
+        id = Int(cyMod(style+person[2],styles))
+        actor = createObject("roSGNode","Group")
+        actor.id = key + "_p" + person[2].ToStr()
+        actor.translation = [person[0],person[1]]
+        g.appendChild(actor)
+        scFrames(actor,actor.id,"walk-" + id.ToStr() + "-",6.2831853*6.6*(0.91+0.25*cyHash(id+74))/pace)
+        scInterp(anim,"Vector2D",actor.id + ".scale",flips,scales)
+    end for
+    m.planes["front"].node.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g,anim:anim,street:true}
+end sub
+
+sub scParade(key as string, origin as float, i as integer, styles as integer, t as float)
+    p = cyParade(m.plan,i)
+    g = createObject("roSGNode","Group")
+    g.id = key
+    g.scale = [p.facing,1]
+    m.planes["front"].node.appendChild(g)
+    id = i mod styles
+    scFrames(g,key,"walk-"+id.ToStr()+"-",6.2831853*6.6*(0.91+0.25*cyHash(id+74))/p.pace)
+    anim = scAnim(6100/p.pace,true)
+    phase = cyMod(t*p.pace+i*907,6100)/6100
+    a = origin + p.startX
+    b = a + 6100*p.facing
+    y = 924 + (i mod 3)*10
+    x = a + (b-a)*phase
+    if phase > 0.0001 and phase < 0.9999
+        scInterp(anim,"Vector2D",key+".translation",[0,1-phase-0.00001,1-phase,1],[[x,y],[b,y],[a,y],[x,y]])
+    else
+        scInterp(anim,"Vector2D",key+".translation",[0,1],[[a,y],[b,y]])
     end if
-    scStride(g,key,x,Int(cyMod(style,9)))
+    m.planes["front"].node.appendChild(anim)
+    anim.control = "start"
+    m.items[key] = {node:g,anim:anim,street:true}
 end sub
 
 sub scFrames(g as object, key as string, prefix as string, period as float)
@@ -1513,14 +1615,6 @@ sub scFrames(g as object, key as string, prefix as string, period as float)
     frames.control = "start"
 end sub
 
-sub scStride(g as object, key as string, x as float, style as integer)
-    anim = scAnim(16 + style * 0.4,true)
-    scInterp(anim,"Vector2D",key + ".translation",[0.0,0.5,1.0],[[x,962],[x+220,962],[x,962]])
-    scInterp(anim,"Vector2D",key + ".scale",[0.0,0.499,0.5,1.0],[[1,1],[1,1],[-1,1],[-1,1]])
-    m.planes["front"].node.appendChild(anim)
-    anim.control = "start"
-    m.items[key] = {node:g, anim:anim, street:true}
-end sub
 
 ' Two repeating bands per depth keep the flake count and animation cost bounded.
 sub scSnow(scroll as float)
@@ -1574,22 +1668,41 @@ sub scSnow(scroll as float)
     m.items.snow.node.opacity = fade
 end sub
 
-sub scGulls(key as string, x as float)
+sub scGulls(key as string, x as float,t as float)
     g = createObject("roSGNode","Group")
     m.planes["front"].node.appendChild(g)
-    anim = scAnim(44,true)
+    anim = scAnim(6.2831853/m.plan.motion.gullRate,true)
     for n = 0 to 2
         gull = createObject("roSGNode","Group")
         gull.id = key + "_" + n.ToStr()
         g.appendChild(gull)
-        scFrames(gull,gull.id,"gull-",0.88+n*0.04)
+        scFrames(gull,gull.id,"gull-",8/9.0)
         times = []
         points = []
-        for i = 0 to 44
-            a = i * 6.2831853 / 44 + n * 0.43
-            times.Push(i/44)
-            points.Push([x + 490*Sin(a),516 + 48*Cos(2*a) + n*24])
+        flips = [0.0]
+        startAngle = t*m.plan.motion.gullRate + n*0.43
+        dir = cyGullFacing(m.plan,startAngle)
+        scales = [[dir,1]]
+        for i = 0 to 95
+            a = startAngle + i*6.2831853/96
+            times.Push(i/96)
+            points.Push([x + m.plan.motion.gullRadius*Sin(a),516 + 48*Cos(2*a) + n*24])
+            facing = cyGullFacing(m.plan,a+3.14159265/96)
+            if i = 0
+                scales[0] = [facing,1]
+            else if facing <> dir
+                flips.Push(i/96-0.0001)
+                scales.Push([dir,1])
+                flips.Push(i/96)
+                scales.Push([facing,1])
+            end if
+            dir = facing
         end for
+        times.Push(1.0)
+        points.Push(points[0])
+        flips.Push(1.0)
+        scales.Push([dir,1])
+        scInterp(anim,"Vector2D",gull.id + ".scale",flips,scales)
         scInterp(anim,"Vector2D",gull.id + ".translation",times,points)
     end for
     g.appendChild(anim)
@@ -1825,11 +1938,13 @@ sub scSignal(key as string, parent as object, x as float, y as float, seed as in
 end sub
 
 sub scPanel(key as string, prefix as string, x as float, t as float, fast as boolean)
-    stepTime = 5.75
-    if fast then stepTime = 0.44
+    stepTime = 0.44
+    rooms = cyRoomClock(m.plan.motion,t)
+    duration = rooms.duration
+    if fast then duration = 8*stepTime
     g = createObject("roSGNode","Group")
     m.planes["front"].node.appendChild(g)
-    anim = scAnim(8*stepTime,true)
+    anim = scAnim(duration,true)
     for n = 0 to 7
         sp = scSprite(prefix+n.ToStr())
         if sp <> invalid
@@ -1837,14 +1952,38 @@ sub scPanel(key as string, prefix as string, x as float, t as float, fast as boo
             p.id = key + "_" + n.ToStr()
             times = []
             values = []
-            for j = 0 to 64
-                phase = cyMod(t/stepTime+j/8-n,8)
-                times.Push(j/64)
-                value = 0.0
-                if phase < 1 then value = cyClamp((1-phase)*4,0,1)
-                if phase > 7.75 then value = (phase-7.75)*4
-                values.Push(value)
-            end for
+            if not fast
+                ' Crossfading two transparent masks relights every dark room.
+                elapsed = -rooms.elapsed
+                for j = 0 to 8
+                    at = cyClamp(elapsed / duration,0,1)
+                    if j > 0
+                        times.Push(at * 0.999999)
+                        values.Push(value)
+                    else
+                        at = 0
+                    end if
+                    value = 0.0
+                    frame = (rooms.frame+j) mod 8
+                    elapsed = elapsed + rooms.holds[frame]
+                    if frame = n then value = 1.0
+                    times.Push(at)
+                    values.Push(value)
+                end for
+                if at < 1
+                    times.Push(1.0)
+                    values.Push(value)
+                end if
+            else
+                for j = 0 to 64
+                    phase = cyMod(t/stepTime+j/8-n,8)
+                    times.Push(j/64)
+                    value = 0.0
+                    if phase < 1 then value = cyClamp((1-phase)*4,0,1)
+                    if phase > 7.75 then value = (phase-7.75)*4
+                    values.Push(value)
+                end for
+            end if
             scInterp(anim,"Float",p.id+".opacity",times,values)
         end if
     end for

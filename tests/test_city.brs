@@ -35,6 +35,26 @@ end function
 
 sub main()
     plan = cyPlan(invalid)
+    for each extent in [112,210,415]
+        for each pace in [44,54]
+            for each phase in [extent*0.5,extent*1.5]
+                a = cyTravel(phase,extent)
+                b = cyTravel(phase+pace*0.1,extent)
+                ctCheck("walk follows screen travel", (b.offset-a.offset-plan.speed*0.1)*a.facing > 0)
+            end for
+        end for
+    end for
+    for i = 0 to 63
+        angle = i*3.14159265/32
+        dx = 490*(Sin(angle+0.0014)-Sin(angle-0.0014))-plan.speed*0.02
+        ctCheck("gull faces travel", dx*cyGullFacing(plan,angle) > 0)
+    end for
+    ctCheck("holiday walkers face both ways", cyParade(plan,0).facing = -1 and cyParade(plan,1).facing = 1)
+    room = cyRoomClock(plan.motion,0)
+    ctCheck("hotel loop wraps", room.duration = 46 and cyRoomClock(plan.motion,46).frame = 0)
+    for each hold in room.holds
+        ctCheck("hotel switch intervals",hold >= 4 and hold <= 10)
+    end for
     ctTiles(plan)
     ctScheduler(plan)
     ctIdle()

@@ -58,6 +58,7 @@ end function
 function cyPlan(p as dynamic) as object
     out = {
         route: ["downtown", "neighborhood", "beacon", "valley", "highway", "cruise"],
+        motion: {walkMin:8, walkSpread:10, pathPace:10, paradeSlow:9, paradeFast:15, gullRadius:490, gullRate:0.14, roomStep:5.75, roomMin:4, roomMax:10},
         spacing: 6480, buffer: 2160, speed: 36,
         lanes: [{ width: 142, groundOffset: 68, speed: -130, spacing: 535 }, { width: 163, groundOffset: 10, speed: 164, spacing: 628 }],
         findPeriod: 53, findStart: 13, findDuration: 25, beaconPeriod: 12,
@@ -65,6 +66,11 @@ function cyPlan(p as dynamic) as object
         rail: { track: 736, speed: 97, interval: 71 }
     }
     if p = invalid or rkType(p) <> "roAssociativeArray" then return cyPlanDerived(out)
+    if p.motion <> invalid and rkType(p.motion) = "roAssociativeArray"
+        for each field in out.motion.Keys()
+            if p.motion[field] <> invalid and Val(p.motion[field].ToStr()) > 0 then out.motion[field] = p.motion[field]
+        end for
+    end if
     if p.route <> invalid then out.route = p.route
     if p.block <> invalid then out.spacing = p.block
     if p.buffer <> invalid then out.buffer = p.buffer
@@ -78,6 +84,45 @@ function cyPlan(p as dynamic) as object
     if p.curioSizes <> invalid then out.curioSizes = p.curioSizes
     if p.railway <> invalid then out.rail = { track: p.railway.track, speed: p.railway.speed, interval: p.railway.interval }
     return cyPlanDerived(out)
+end function
+
+' Motion defaults for older packs. The shared plan comes from journey.json.
+function cyStreetPace(plan as object, k as integer, seed as integer) as float
+    return plan.speed + plan.motion.walkMin + cyHash(k + seed) * plan.motion.walkSpread
+end function
+
+function cyTravel(distance as float, extent as float) as object
+    d = cyMod(distance, 2 * extent)
+    if d < extent then return {offset:d, facing:1}
+    return {offset:2 * extent - d, facing:-1}
+end function
+
+function cyGullFacing(plan as object, angle as float) as integer
+    if plan.motion.gullRadius * plan.motion.gullRate * Cos(angle) > plan.speed then return 1
+    return -1
+end function
+
+function cyParade(plan as object, i as integer) as object
+    pace = plan.speed + plan.motion.paradeFast
+    if i mod 2 = 1 then pace = plan.speed + plan.motion.paradeSlow
+    if i mod 3 = 0 then return {pace:pace, facing:-1, startX:5150}
+    return {pace:pace, facing:1, startX:-950}
+end function
+
+' Keep the baked eight frames in a 46-second loop, with 4-10 seconds between changes.
+function cyRoomClock(motion as object, t as float) as object
+    lo = motion.roomMin
+    hi = motion.roomMax
+    mid = cyClamp((8*motion.roomStep-4*lo-hi)/3,lo,hi)
+    holds = [lo,mid,lo,hi,mid,lo,mid,lo]
+    duration = 4*lo+3*mid+hi
+    elapsed = cyMod(t,duration)
+    frame = 0
+    while frame < 7 and elapsed >= holds[frame]
+        elapsed = elapsed - holds[frame]
+        frame = frame + 1
+    end while
+    return {frame:frame, elapsed:elapsed, holds:holds, duration:duration}
 end function
 
 function cyPlanDerived(p as object) as object
