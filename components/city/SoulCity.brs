@@ -11,6 +11,7 @@ sub init()
     m.items = {} ' dynamic things that aren't plane posters: key -> {node, anim, ...}
     m.built = false
     m.pendingArt = []
+    m.emitSerial = 0
 end sub
 
 ' ------------------------------------------------------------ build
@@ -300,6 +301,38 @@ sub onPlaneAnim()
     if m.planeAnim.state = "stopped" and m.top.running then scRekeyPlanes(scNow())
 end sub
 
+' The two light masks retain the full source bounds. Parent each pair to
+' its landmark, so camera motion, tunnel clipping and coach visibility agree.
+sub scIlluminate(parent as object, name as string, x as float, y as float, w as float, h as float)
+    m.emitSerial = m.emitSerial + 1
+    for i = 0 to 2
+        sp = scSprite("emit-" + name + "-" + i.ToStr())
+        if sp <> invalid
+            p = scPoster(parent, scUrl(sp.file), x, y, w, h, 0)
+            p.id = "paint" + m.emitSerial.ToStr() + "_" + i.ToStr()
+            if i = 2
+                anim = scAnim(5.56,true)
+                scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[x,y],[x+6,y],[x,y],[x-6,y],[x,y]])
+                scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.86,0.16,0.86,0.16,0.86])
+            else
+                period = 31 + i * 6
+                anim = scAnim(period,true)
+                times = []
+                levels = []
+                for j = 0 to 64
+                    ph = cyMod(j/64 * period + i*19 + m.emitSerial*3.13,period)
+                    power = cyClamp(1-(Abs(ph-14)-7)*1.45,0,1)
+                    times.Push(j/64)
+                    levels.Push(0.12 + 0.065*Sin(ph*6.283185*8/period) + 0.68*power)
+                end for
+                scInterp(anim,"Float",p.id+".opacity",times,levels)
+            end if
+            parent.appendChild(anim)
+            anim.control = "start"
+        end if
+    end for
+end sub
+
 ' make the plane hold exactly `want` (key -> {uri, x, y, w, h, opacity})
 sub scSyncPlane(name as string, want as object)
     pl = m.planes[name]
@@ -328,7 +361,18 @@ sub scSyncPlane(name as string, want as object)
                 p.appendChild(pulse)
                 pulse.control = "start"
             else
-                p = scPoster(pl.node, s.uri, s.x, s.y, s.w, s.h, s.opacity)
+                if s.emit <> invalid
+                    p = createObject("roSGNode","Group")
+                    pl.node.appendChild(p)
+                    scPoster(p,s.uri,s.x,s.y,s.w,s.h,s.opacity)
+                    if name = "towers"
+                        scIlluminate(p,s.emit,s.x,s.y,s.w,s.h)
+                    else
+                        scIlluminate(p,s.emit,s.origin,0,m.pack.tile,1080)
+                    end if
+                else
+                    p = scPoster(pl.node, s.uri, s.x, s.y, s.w, s.h, s.opacity)
+                end if
             end if
             if s.id <> invalid then p.id = s.id
             pl.items[key] = p
@@ -520,7 +564,7 @@ sub scTowers(scroll as float)
         for each s in cyTowers(m.plan, i)
             h = s.w * sp.h / sp.w
             if s.x < off + m.w + 100 and s.x + s.w > off - 100
-                want[s.key] = { uri: scUrl(sp.file), x: s.x, y: s.bottom - h, w: s.w, h: h, opacity: s.alpha }
+                want[s.key] = { emit:"towers", uri: scUrl(sp.file), x: s.x, y: s.bottom - h, w: s.w, h: h, opacity: s.alpha }
             end if
         end for
     end for
@@ -537,10 +581,10 @@ sub scTiles(scroll as float)
     for k = win.first to win.last
         a = cyTileAsset(k, tiles).ToStr()
         e = m.tileIdx["world-" + m.worldVariant + "-" + a]
-        if e <> invalid then world[k.ToStr()] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
+        if e <> invalid then world[k.ToStr()] = { origin:k*tile, emit:"world-" + m.worldVariant + "-" + a, uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
         wa = cyWaterTile(a.ToInt(), tiles)
         e = m.tileIdx["water-" + m.variant + "-" + wa.ToStr()]
-        if e <> invalid then water[k.ToStr() + m.variant] = { uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
+        if e <> invalid then water[k.ToStr() + m.variant] = { origin:k*tile, emit:"water-" + m.variant + "-" + wa.ToStr(), uri: scUrl(e.file), x: k * tile + e.x, y: e.y, w: e.w, h: e.h, opacity: 1.0 }
     end for
     scSyncPlane("world", world)
     scSyncPlane("water", water)
@@ -674,6 +718,7 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
     if beacon
         sp = scSprite("light")
         if sp <> invalid then scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
+        if sp <> invalid then scIlluminate(g,"light",-134,712-sp.h,sp.w,sp.h)
         beam = scPoster(g, "pkg:/images/city/beam.png", 0, 465, 512, 160, 0.85)
         beam.id = "beam_" + key
         beam.scaleRotateCenter = [0,80]
@@ -717,7 +762,11 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
         extra.Push(sweep)
     else
         sp = scSprite("harbor")
-        if sp <> invalid then scPoster(g, scUrl(sp.file), -398, 738 - sp.h, sp.w, sp.h, 1)
+        if sp <> invalid
+            scPoster(g, scUrl(sp.file), -398, 738 - sp.h, sp.w, sp.h, 1)
+            scIlluminate(g,"harbor",-398,738-sp.h,sp.w,sp.h)
+            scSmoke("stack"+key,-198,521,0.64,g)
+        end if
     end if
     fr = cyAnchorFrames("bay", xw, t, t1, m.plan, m.w, 2)
     anim = scSlide(g, "lm_" + key, fr, t1 - t)
@@ -748,9 +797,16 @@ sub scCastle(i as integer, xw as float, t as float, t1 as float)
         m.planes["mid"].node.appendChild(g)
         sp = scSprite(kind)
         if kind = "castle"
-            if sp <> invalid then scPoster(g, scUrl(sp.file), -sp.w / 2, sp.top, sp.w, sp.h, 1)
+            if sp <> invalid
+                scPoster(g, scUrl(sp.file), -sp.w / 2, sp.top, sp.w, sp.h, 1)
+                scIlluminate(g,"castle",-695,sp.top,1390,1390*341/1738)
+            end if
         else
-            if sp <> invalid then scPoster(g, scUrl(sp.file), -192, track + 6 - sp.h, sp.w, sp.h, 1)
+            if sp <> invalid
+                scPoster(g, scUrl(sp.file), -192, track + 6 - sp.h, sp.w, sp.h, 1)
+                scIlluminate(g,"cove",-192,track+6-sp.h,sp.w,sp.h)
+                scSmoke("cabin"+key,-39,track-203,0.78,g)
+            end if
             glow = scPoster(g, "pkg:/images/city/glow.png", -31, track - 194 - 31, 62, 62, 0.33)
             glow.blendColor = "0xFFB661FF"
         end if
@@ -779,10 +835,17 @@ sub scTrain(i as integer, xw as float, t as float)
     bar = scRect(g, 320, track - 14, 5 * 384, 5, "0x100D29FF")
     cs = scSprite("coach")
     for c = 0 to 4
-        if cs <> invalid then coaches.Push(scPoster(g, scUrl(cs.file), 361 + c * 384, track - cs.h, cs.w, cs.h, 1))
+        if cs <> invalid
+            coach = createObject("roSGNode","Group")
+            g.appendChild(coach)
+            coaches.Push(coach)
+            scPoster(coach,scUrl(cs.file),361+c*384,track-cs.h,cs.w,cs.h,1)
+            scIlluminate(coach,"coach",361+c*384,track-cs.h,cs.w,cs.h)
+        end if
     end for
     es = scSprite("engine")
     if es <> invalid then scPoster(g, scUrl(es.file), 0, track - es.h, es.w, es.h, 1)
+    if es <> invalid then scIlluminate(g,"engine",0,track-es.h,es.w,es.h)
     lampGlow = scPoster(g, "pkg:/images/city/glow.png", 34 - 44, track - 59 - 44, 88, 88, 0.6)
     lampGlow.blendColor = "0xFFCE70FF"
     it = { node: clip, anim: invalid, landmark: true, train: true, xw: xw, g: g, coaches: coaches, bar: bar, cycleEnd: 0.0 }
@@ -1333,9 +1396,17 @@ sub scStreetLife(scroll as float)
     end for
 end sub
 
-sub scSmoke(key as string, x as float, y as float, size as float)
+sub scSmoke(key as string, x as float, y as float, size as float, parent = invalid as dynamic)
     g = createObject("roSGNode","Group")
-    m.planes["front"].node.appendChild(g)
+    if parent = invalid
+        m.planes["front"].node.appendChild(g)
+    else
+        parent.appendChild(g)
+    end if
+    wind = 39
+    if m.top.forecast <> invalid
+        if m.top.forecast.scene = "wind" then wind = 108
+    end if
     g.translation = [x,y]
     g.scale = [size,size]
     anim = scAnim(6.2, true)
@@ -1350,7 +1421,7 @@ sub scSmoke(key as string, x as float, y as float, size as float)
         for j = 0 to 12
             a = cyMod(j + i * 2, 12) / 12
             times.Push(j / 12)
-            points.Push([a * 43 - 30, -30 - a * 117])
+            points.Push([a * (wind + 13*Sin(a*6+i)) - 30, -30 - a * 117])
             sizes.Push([0.3 + a, 0.3 + a])
             opacity.Push(0.54 * (1-a) * (1-a) * cyMin(1, a * 12))
         end for
@@ -1360,7 +1431,7 @@ sub scSmoke(key as string, x as float, y as float, size as float)
     end for
     g.appendChild(anim)
     anim.control = "start"
-    m.items[key] = {node:g, anim:anim, street:true}
+    if parent = invalid then m.items[key] = {node:g, anim:anim, street:true}
 end sub
 
 sub scWalk(key as string, x as float, style as integer, companion as boolean)
