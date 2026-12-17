@@ -227,6 +227,11 @@ sub ctLandmarks(plan as object)
     ' is far right of the middle (clamped), then drifts
     ctCheck("holiday dates", cySeason(12, 24, 4) = "christmas" and cySeason(11, 26, 4) = "thanksgiving" and cySeason(11, 26, 5) = "normal")
     ctCheck("seasonal water", cyWaterTile(36, 42) = 30 and cyWaterTile(24, 42) = -1 and cyWaterTile(30, 36) = 30)
+    clearSky = cySky(12,1920,0)
+    wetSky = cySky(12,1920,1)
+    ctCheck("live weather dims daylight", wetSky.sunAlpha < clearSky.sunAlpha)
+    ctCheck("ambient yields to playback", not cyAmbient(true,{active:true,playing:true}))
+    ctCheck("ambient can start idle", cyAmbient(true,invalid))
     carPlan = cyPlan(invalid)
     locals = 0
     for v = -90 to 89

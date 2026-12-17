@@ -132,8 +132,7 @@ function cyHourOf(dt as object) as float
 end function
 
 ' the hour's light. clouds is the web's no-weather 0.28
-function cySky(hour as float, w as float) as object
-    clouds = 0.28
+function cySky(hour as float, w as float, clouds = 0.28 as float) as object
     day = hour >= 6 and hour < 18
     progress = cyMod(hour - 6, 12) / 12.0
     arc = cyEase(Sin(progress * 3.14159265) * 3)

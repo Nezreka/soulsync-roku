@@ -526,6 +526,27 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
     ' is dropped whole — Android's effects are cancelled
     ' and restarted on the same events.
     if epoch <> m.shellEpoch then return
+    if tag = "cityBoards"
+        if outcome = "success" and m.saverOpen
+            cards = []
+            seen = {}
+            for each row in hmParseContinueItems(data)
+                if not row.finished and row.meta <> invalid
+                    title = row.meta.parentTitle
+                    if title = "" then title = row.meta.title
+                    url = hmResolveArtwork(m.baseUrl,row.meta.backdrop)
+                    if url = "" then url = hmResolveArtwork(m.baseUrl,row.meta.artwork)
+                    if title <> "" and url <> "" and seen[title] = invalid
+                        cards.Push({title:title,url:url})
+                        seen[title] = true
+                    end if
+                end if
+                if cards.Count() = 6 then exit for
+            end for
+            m.saver.boards = cards
+        end if
+        return
+    end if
     if tag = "sbSettings"
         if outcome = "success"
             m.shellSettings = hmParseSettings(data)
@@ -617,6 +638,7 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
             w = sbParseWeather(data)
             if w <> invalid
                 m.weather = w
+                if m.saverOpen then cityWeather()
                 m.weatherLabel = sbWeatherLabel(w, CreateObject("roDateTime").AsSeconds())
                 applySidebarModel()
             end if
@@ -642,6 +664,7 @@ sub onSettingsRetryTimer()
 end sub
 
 sub onWeatherTimer()
+    if m.saverOpen then fireShellApi("cityBoards","/api/player/continue?limit=30")
     ' SidebarSkyUpdater's loop: the weather (and with it
     ' the holiday on the label) stays fresh while the
     ' player is open; the label is recomputed on each
@@ -4853,10 +4876,24 @@ function saverFocusLeaf() as dynamic
     return node
 end function
 
+sub cityWeather()
+    if m.weather = invalid
+        m.saver.forecast = invalid
+        return
+    end if
+    label = sbWeatherTempLabel(m.weather)
+    if m.weather.condition <> invalid then label = label + "  " + m.weather.condition
+    clouds = 0.28
+    if m.weather.cloudCover <> invalid then clouds = m.weather.cloudCover / 100.0
+    m.saver.forecast = {label:label,scene:m.weather.scene,clouds:clouds}
+end sub
+
 sub openSaver()
     if m.saverOpen or saverBlocked() then return
     m.saverFocus = saverFocusLeaf()
     m.saverOpen = true
+    cityWeather()
+    fireShellApi("cityBoards","/api/player/continue?limit=30")
     m.saverOpenedAt = saverNow()
     prefs = dpLoad()
     m.saver.marquee = cyMarquee(m.miniInfo)
@@ -4874,6 +4911,8 @@ sub closeSaver()
     m.saverOpen = false
     m.saver.ambient = false
     m.saver.running = false
+    m.saver.boards = []
+    m.saver.forecast = invalid
     m.saver.visible = false
     m.saverInput.lastInput = saverNow()
     back = m.saverFocus
