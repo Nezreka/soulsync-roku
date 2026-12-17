@@ -194,6 +194,49 @@ sub testYoutube()
     hpCheck("youtube part way: carries on from the moment shown", heroPlayStartMs(r, 285000&) = 285000&)
 end sub
 
+' Continue Watching converts (Dec 16): a clip whose file the roku
+' can't play as it is (4K AV1) is converted at 720p there, and only
+' there
+function hpYtResume() as object
+    return heroParsePlan(ParseJSON("{""preview"":{""mode"":""resume"",""label"":null,""clip"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":270.0,""end"":300.0},""trailer"":null,""play"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":300.0}}}"))
+end function
+
+sub testConvert()
+    base = "http://h:8008"
+    r = hpYtResume()
+    conv = ParseJSON("{""url"":""/api/player/transcode/youtube/dQw4w9WgXcQ?q=original"",""stream_url"":""/api/player/token-transcode/youtube/dQw4w9WgXcQ?q=original&ct=t"",""transcode"":{""video"":""h264""},""token_transcode_hls"":true}")
+    at720 = ParseJSON("{""url"":""/api/player/transcode/youtube/dQw4w9WgXcQ?q=720p"",""stream_url"":""/api/player/token-transcode/youtube/dQw4w9WgXcQ?q=720p&containers=mkv&ct=t"",""transcode"":{""video"":""h264""},""token_transcode_hls"":true}")
+    ' the first answer converts: the direct rule still says art
+    hpCheck("convert: the direct source is still skipped", heroSource(r, base, conv) = invalid)
+    hpCheck("convert: continue watching may convert", heroMayConvert(r, "continue"))
+    ok = true
+    for each row in ["", "recent", "trailers", "lc3", "youtube", "watchlist"]
+        if heroMayConvert(r, row) then ok = false
+    end for
+    hpCheck("convert: no other row may", ok)
+    hpCheck("convert: a trailer never converts", not heroMayConvert(hpTrailer(), "continue"))
+    hpCheck("convert: the second ask is 720p with caps", heroConvertPlayablePath(r.clip, "&codecs=h264") = "/api/player/playable/youtube/dQw4w9WgXcQ?q=720p&codecs=h264")
+    s = heroConvertedSource(r, base, at720)
+    hpCheck("convert: a 720p converted clip plays", s <> invalid)
+    if s <> invalid
+        hpCheck("convert: the converter's HLS, 720p, a preview that ends with the clip", s.url = "http://h:8008/api/player/token-transcode/youtube/dQw4w9WgXcQ/index.m3u8?containers=mkv&ct=t&q=720p&end=300.000&preview=1")
+        hpCheck("convert: from the clip's start (the node seeks the VOD playlist)", s.startMs = 270000& and s.endMs = 300000&)
+        hpCheck("convert: hls, not a trailer", s.format = "hls" and s.converted and not s.isTrailer)
+    end if
+    ' Play hands off from the moment shown, at the player's own quality
+    hpCheck("convert: play carries on from the moment shown", heroPlayStartMs(r, 285000&) = 285000&)
+    req = heroPlayRequest(r, 285000&, { title: "Video" }, base)
+    hpCheck("convert: play starts the plain stream, not the 720p preview", req.streamUrl = "http://h:8008/api/player/stream/youtube/dQw4w9WgXcQ" and req.resumeMs = 285000&)
+    ' no HLS converter on the server, or no converter address: the art
+    noHls = ParseJSON("{""stream_url"":""/api/player/token-transcode/youtube/dQw4w9WgXcQ?q=720p&ct=t"",""transcode"":{}}")
+    hpCheck("convert: a server without the HLS converter keeps the art", heroConvertedSource(r, base, noHls) = invalid)
+    raw = ParseJSON("{""stream_url"":""/api/player/token-stream/youtube/dQw4w9WgXcQ?ct=t"",""token_transcode_hls"":true}")
+    hpCheck("convert: no converter address keeps the art", heroConvertedSource(r, base, raw) = invalid)
+    hpCheck("convert: no answer keeps the art", heroConvertedSource(r, base, invalid) = invalid)
+    hpCheck("convert: a trailer plan has no converted clip", heroConvertedSource(hpTrailer(), base, at720) = invalid)
+    hpCheck("secs", heroSecs(1200005&) = "1200.005" and heroSecs(0&) = "0.000")
+end sub
+
 sub main()
     testWhichClip()
     testSource()
@@ -201,6 +244,7 @@ sub main()
     testGate()
     testTarget()
     testYoutube()
+    testConvert()
     st = hpState()
     print "HERO TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub
