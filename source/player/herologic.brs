@@ -14,11 +14,16 @@
 ' own first 30 s ("start"; Play from the top). one that isn't
 ' downloaded is "none".
 '
-' a clip of the library plays only as the file is: when playable
-' would convert it the preview is skipped, never converted (a 30 s
-' muted clip isn't worth a converter run, and a 4K one would take it
-' from whoever is watching). the trailer plays through its signed
-' address: the video node can't send the device's headers.
+' a clip of the library plays as the file is: when playable would
+' convert it the preview is skipped (the art stays). the one
+' exception (Dec 16): a card in home's Continue Watching row (a 4K
+' AV1 youtube download the roku can't decode) gets just its clip
+' converted, at 720p, through the converter's HLS (?preview=1 and
+' ?end=: the server stops at the clip's end, refuses while a game
+' streams or the converter is full, and keeps it out of Server
+' Activity). every other row keeps the art. the trailer plays
+' through its signed address: the video node can't send the
+' device's headers.
 
 function heroRestMs() as integer
     return 1500
@@ -66,6 +71,75 @@ end function
 ' browser's rules, which only ever converts more, never less
 function heroPlayablePath(clip as object, capsQuery as string) as string
     return "/api/player/playable/" + clip.itemType + "/" + clip.itemId + "?q=original" + capsQuery
+end function
+
+' the home row whose clips may be converted, and at what quality
+function heroConvertRow() as string
+    return "continue"
+end function
+
+function heroConvertQuality() as string
+    return "720p"
+end function
+
+' may this card's clip be converted when its file doesn't play as
+' it is: only a clip, only from Continue Watching (rowId: the
+' focused shelf's id)
+function heroMayConvert(plan as object, rowId as string) as boolean
+    return heroIsClip(plan.mode) and rowId = heroConvertRow()
+end function
+
+' the second ask for a Continue Watching clip that converts: the
+' same file at 720p, so the answer's stream_url is the 720p
+' converter
+function heroConvertPlayablePath(clip as object, capsQuery as string) as string
+    return "/api/player/playable/" + clip.itemType + "/" + clip.itemId + "?q=" + heroConvertQuality() + capsQuery
+end function
+
+function heroSecs(ms as longinteger) as string
+    whole = ms \ 1000
+    frac = ms - whole * 1000
+    f = frac.ToStr()
+    while len(f) < 3
+        f = "0" + f
+    end while
+    return whole.ToStr() + "." + f
+end function
+
+' the converted clip: the 720p answer's signed converter address as
+' its VOD HLS (/index.m3u8, the node seeks it to the clip's start),
+' asked as a preview that ends with the clip. { url, startMs,
+' endMs, isTrailer, converted, format } or invalid (the art stays):
+' no converter address, or a server whose converter doesn't answer
+' as HLS (the node can't play its fragmented mp4).
+function heroConvertedSource(plan as object, base as string, playable as dynamic) as dynamic
+    if not heroIsClip(plan.mode) then return invalid
+    c = plan.clip
+    if c = invalid or c.endMs <= c.startMs then return invalid
+    if playable = invalid or rkType(playable) <> "roAssociativeArray" then return invalid
+    if not (playable.DoesExist("token_transcode_hls") and rkType(playable.token_transcode_hls) = "Boolean" and playable.token_transcode_hls) then return invalid
+    su = heroText(playable.stream_url)
+    if instr(1, su, "/api/player/token-transcode/") <= 0 then return invalid
+    if left(su, 1) = "/" then su = base + su
+    q = instr(1, su, "?")
+    path = su
+    query = ""
+    if q > 0
+        path = left(su, q - 1)
+        ' what the clip says about these is the clip's to say
+        for each kv in mid(su, q + 1).Split("&")
+            k = kv
+            eq = instr(1, kv, "=")
+            if eq > 0 then k = left(kv, eq - 1)
+            if kv <> "" and k <> "t" and k <> "end" and k <> "q" and k <> "preview"
+                if query = "" then query = "?" + kv else query = query + "&" + kv
+            end if
+        end for
+    end if
+    if right(path, 6) = "/start" then path = left(path, len(path) - 6)
+    if query = "" then query = "?" else query = query + "&"
+    query = query + "q=" + heroConvertQuality() + "&end=" + heroSecs(c.endMs) + "&preview=1"
+    return { url: path + "/index.m3u8" + query, startMs: c.startMs, endMs: c.endMs, isTrailer: false, converted: true, format: "hls" }
 end function
 
 function heroMsOf(v as dynamic) as dynamic

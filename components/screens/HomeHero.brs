@@ -25,6 +25,7 @@ sub heroInit()
     m.heroVideo = invalid
     m.heroLabel = invalid
     m.heroCard = invalid
+    m.heroRowId = ""
     m.heroCapsQuery = ""
     m.heroFading = false
     m.heroOn = heroReadEnabled()
@@ -105,10 +106,20 @@ sub heroOnFocus()
     if card <> invalid and m.heroCard = invalid then m.heroOn = heroReadEnabled()
     if m.bellFocused then card = invalid
     m.heroCard = card
+    m.heroRowId = heroFocusedRowId()
     heroGateFocus(m.heroGate, heroKey(heroTarget(card)), heroNow())
     heroStop(true)
     heroArm()
 end sub
+
+' the focused shelf's id ("continue" for Continue Watching), ""
+' when none
+function heroFocusedRowId() as string
+    if m.focusSection < 0 or m.focusSection >= m.sections.Count() then return ""
+    sec = m.sections[m.focusSection]
+    if sec.DoesExist("id") and sec.id <> invalid then return hmPrimStr(sec.id)
+    return ""
+end function
 
 ' focus left the shelves (the bell, the mini bar, the sidebar), or a
 ' screen covers Home
@@ -165,7 +176,22 @@ sub heroOnApi(tag as string, outcome as string, data as dynamic)
             heroGateEnded(m.heroGate)
             return
         end if
-        heroStart(plan, heroSource(plan, m.baseUrl, data), hmPrimStr(data.mime))
+        src = heroSource(plan, m.baseUrl, data)
+        if src = invalid and heroMayConvert(plan, m.heroRowId)
+            ' Continue Watching only: just the clip, converted at 720p
+            caps = ""
+            if m.global.hasField("rkCapsQuery") then caps = m.global.rkCapsQuery
+            fireApi("heroConvert:" + m.heroSeq.ToStr(), "get", heroConvertPlayablePath(plan.clip, caps), "")
+            return
+        end if
+        heroStart(plan, src, hmPrimStr(data.mime))
+    else if parts[0] = "heroConvert"
+        plan = m.heroPlan
+        if plan = invalid or outcome <> "success"
+            heroGateEnded(m.heroGate)
+            return
+        end if
+        heroStart(plan, heroConvertedSource(plan, m.baseUrl, data), "")
     end if
 end sub
 
@@ -197,6 +223,7 @@ sub heroStart(plan as object, src as dynamic, mime as string)
     content.Url = src.url
     fmt = heroStreamFormat(mime)
     if src.isTrailer then fmt = "mp4"
+    if src.DoesExist("format") then fmt = src.format
     if fmt <> "" then content.StreamFormat = fmt
     if src.startMs > 0 then content.PlayStart = src.startMs / 1000.0
     anCancel(v, "opacity")

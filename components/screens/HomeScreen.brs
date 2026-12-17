@@ -1419,7 +1419,7 @@ function buildShelf(shelf as object, shelfIdx as integer, topY as integer) as ob
     rowGroup = uiGroup(0, 60)
     group.appendChild(rowGroup)
     return {
-        shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
+        id: shelf.id, shelfIdx: shelfIdx, group: group, rowGroup: rowGroup,
         top: topY, height: 60 + tileH,
         tileW: tileW, tileH: tileH, tiles: {},
         cards: shelf.cards, focusIdx: 0, rowTx: 0
