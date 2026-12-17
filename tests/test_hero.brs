@@ -158,9 +158,40 @@ sub testTarget()
     hpCheck("continue episode card previews the episode", heroKey(heroTarget({ detailKind: "show", detailId: 3, previewEpisodeId: 41 })) = "episode:41")
     ' a snapshot read back through ParseJSON on a device: ints come back as floats
     hpCheck("float ids from a snapshot", heroKey(heroTarget({ detailKind: "movie", detailId: 7.0 })) = "movie:7")
-    hpCheck("youtube card has none", heroTarget({ detailKind: "", detailId: 0 }) = invalid)
+    hpCheck("a card with no kind has none", heroTarget({ detailKind: "", detailId: 0, previewYoutubeId: "" }) = invalid)
     hpCheck("invalid card has none", heroTarget(invalid) = invalid)
-    hpCheck("preview path", heroPreviewPath({ kind: "show", id: 3 }) = "/api/player/preview/show/3")
+    hpCheck("preview path", heroPreviewPath(heroTarget({ detailKind: "show", detailId: 3 })) = "/api/player/preview/show/3")
+    ' a youtube card previews its video, by its youtube id
+    yt = heroTarget({ detailKind: "", detailId: 0, previewYoutubeId: "dQw4w9WgXcQ" })
+    hpCheck("youtube card previews its video", heroKey(yt) = "youtube:dQw4w9WgXcQ")
+    hpCheck("youtube preview path", heroPreviewPath(yt) = "/api/player/preview/youtube/dQw4w9WgXcQ")
+end sub
+
+function hpYtStart() as object
+    return heroParsePlan(ParseJSON("{""preview"":{""mode"":""start"",""label"":null,""clip"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":0.0,""end"":30.0},""trailer"":null,""play"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":0.0}}}"))
+end function
+
+sub testYoutube()
+    base = "http://h:8008"
+    s = hpYtStart()
+    hpCheck("youtube start mode", s.mode = "start" and s.clip.startMs = 0& and s.clip.endMs = 30000&)
+    hpCheck("a start mode with no clip is none", heroParsePlan(ParseJSON("{""preview"":{""mode"":""start"",""clip"":null}}")).mode = "none")
+    direct = ParseJSON("{""url"":""/api/player/stream/youtube/dQw4w9WgXcQ"",""stream_url"":""/api/player/token-stream/youtube/dQw4w9WgXcQ?ct=t"",""mime"":""video/webm""}")
+    src = heroSource(s, base, direct)
+    hpCheck("youtube opening plays direct", src <> invalid)
+    if src <> invalid
+        hpCheck("youtube opening is a preview from 0 to 30 s", src.url = "http://h:8008/api/player/token-stream/youtube/dQw4w9WgXcQ?ct=t&preview=1" and src.startMs = 0& and src.endMs = 30000&)
+    end if
+    ' av1 / vp9 on a roku that doesn't decode it: playable converts, the preview skips
+    conv = ParseJSON("{""stream_url"":""/api/player/token-transcode/youtube/dQw4w9WgXcQ?ct=t"",""transcode"":{""video"":""h264""}}")
+    hpCheck("a youtube clip that needs converting keeps the art", heroSource(s, base, conv) = invalid)
+    hpCheck("youtube playable path", heroPlayablePath(s.clip, "") = "/api/player/playable/youtube/dQw4w9WgXcQ?q=original")
+    ' the opening isn't where they are: Play starts at the top
+    hpCheck("youtube start: play from the top", heroPlayStartMs(s, 12000&) = 0&)
+    req = heroPlayRequest(s, 0&, { title: "Clip" }, base)
+    hpCheck("youtube start: play request starts over", req.itemType = "youtube" and req.itemId = "dQw4w9WgXcQ" and req.startIntent = "START_OVER")
+    r = heroParsePlan(ParseJSON("{""preview"":{""mode"":""resume"",""clip"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":270.0,""end"":300.0},""play"":{""item_type"":""youtube"",""item_id"":""dQw4w9WgXcQ"",""start"":300.0}}}"))
+    hpCheck("youtube part way: carries on from the moment shown", heroPlayStartMs(r, 285000&) = 285000&)
 end sub
 
 sub main()
@@ -169,6 +200,7 @@ sub main()
     testHandoff()
     testGate()
     testTarget()
+    testYoutube()
     st = hpState()
     print "HERO TESTS: "; st.passed; " passed, "; st.failed; " failed"
 end sub
