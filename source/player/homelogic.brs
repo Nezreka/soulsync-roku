@@ -948,7 +948,9 @@ function hmDecodeRecentEpisode(item as dynamic) as object
         runtimeSeconds: hmIntOrDef(item.runtime_seconds, -1),
         overview: hmPrimStr(item.overview),
         newInShow: hmIntOrDef(item.new_in_show, 0),
-        progress: hmYtProgress(posVal, durVal, watchedFlag)
+        progress: hmYtProgress(posVal, durVal, watchedFlag),
+        landscapeUrl: hmPrimStr(item.landscape_url),
+        posterPick: hmPrimStr(item.poster_url)
     }
 end function
 
@@ -1051,7 +1053,11 @@ function hmParseContinueItems(data as dynamic) as object
                     durationSeconds: durVal,
                     finished: hmBoolOrDef(raw.finished, false),
                     meta: hmParseMeta(raw.meta),
-                    updatedAt: hmPrimStr(raw.updated_at)
+                    updatedAt: hmPrimStr(raw.updated_at),
+                    ' the server's pick by card shape (#2819): the
+                    ' episode's still / movie's backdrop, else a poster
+                    landscapeUrl: hmPrimStr(raw.landscape_url),
+                    posterPick: hmPrimStr(raw.poster_url)
                 })
             end if
         end if
@@ -2011,6 +2017,21 @@ end function
 ' -1 = no bar. badge "" = none. detailKind/detailId/tmdbId feed
 ' the spotlight stage's enrichment (logos, overview, cast).
 
+' a card on a wide shelf: the tile draws posterUrl, so it takes the
+' landscape picture the server picked (#2819). nothing wide: the
+' poster, shown whole (fitWhole). an older server sent neither:
+' the card's own backdrop stands in
+sub hmWideArt(base as string, card as object, landscape as string, posterPick as string, picks as boolean)
+    if picks and landscape <> ""
+        card.posterUrl = hmResolveArtwork(base, landscape)
+    else if picks and posterPick <> ""
+        card.posterUrl = hmResolveArtwork(base, posterPick)
+        card.fitWhole = true
+    else if card.backdropUrl <> ""
+        card.posterUrl = card.backdropUrl
+    end if
+end sub
+
 function hmSpotCard() as object
     return {
         key: "", title: "", subtitle: "", chips: [],
@@ -2019,7 +2040,7 @@ function hmSpotCard() as object
         badge: "", watched: false, form: "poster", rank: 0,
         detailKind: "", detailId: 0, tmdbId: 0,
         previewEpisodeId: 0, previewYoutubeId: "",
-        captionShow: "", captionTitle: "",
+        captionShow: "", captionTitle: "", fitWhole: false,
         action: { kind: "none" }
     }
 end function
@@ -2814,12 +2835,20 @@ function hmBuildShelves(layout as object, ctx as object) as object
                 if cards.Count() > 0 then out.Push(hmShelf(rowId, hmLibTitle(rowId, libraries), "poster", cards))
             end if
         else if rowId = "continue"
+            ' a wide row (the default) draws each episode's own still
+            ' and each movie's backdrop, as the server picked (#2819)
+            cwWide = (row.style <> "standard")
             cards = []
             for each item in hmTake(ctx.continueItems, 50)
                 card = hmTvContinueCard(base, catalog, copies, item, "cw")
-                if card <> invalid then cards.Push(card)
+                if card <> invalid
+                    if cwWide then hmWideArt(base, card, item.landscapeUrl, item.posterPick, item.itemType = "movie" or item.itemType = "episode")
+                    cards.Push(card)
+                end if
             end for
-            if cards.Count() > 0 then out.Push(hmShelf("continue", "Continue Watching", "poster", cards))
+            cwForm = "poster"
+            if cwWide then cwForm = "wide"
+            if cards.Count() > 0 then out.Push(hmShelf("continue", "Continue Watching", cwForm, cards))
         else if rowId = "recent-movies"
             sorted = hmTopAddedCopies(copies, catalog.movies, 50, true)
             cards = []
@@ -2840,10 +2869,15 @@ function hmBuildShelves(layout as object, ctx as object) as object
             if cards.Count() > 0 then out.Push(hmShelf("recent-shows", "Recently Added in TV Shows", "poster", cards))
         else if rowId = "new-episodes"
             cards = []
+            neWide = (row.style <> "standard")
             for each g in hmGroupRecentEpisodes(catalog.recentEpisodes)
-                cards.Push(hmNewEpisodeCard(base, copies, watched, g))
+                card = hmNewEpisodeCard(base, copies, watched, g)
+                if neWide then hmWideArt(base, card, g.newest.landscapeUrl, g.newest.posterPick, true)
+                cards.Push(card)
             end for
-            if cards.Count() > 0 then out.Push(hmShelf("new-episodes", "Recently Added Episodes", "poster", cards))
+            neForm = "poster"
+            if neWide then neForm = "wide"
+            if cards.Count() > 0 then out.Push(hmShelf("new-episodes", "Recently Added Episodes", neForm, cards))
         else if rowId = "favorite-channels"
             cards = []
             favs = invalid

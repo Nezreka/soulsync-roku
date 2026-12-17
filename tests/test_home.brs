@@ -42,6 +42,8 @@ end sub
 sub main()
     print "== screen id =="
     tpTestScreenId()
+    print "== wide card art (#2819) =="
+    tpTestWideArt()
     print "== boxed json types =="
     tpTestBoxedTypes()
     print "== catalog decoder =="
@@ -142,6 +144,28 @@ sub tpTestBoxedTypes()
     tpCheck("plain int stays Integer", rkType(3) = "Integer")
     tpCheck("an array stays roArray", rkType([]) = "roArray")
     tpCheck("a string stays String", rkType("x") = "String")
+end sub
+
+sub tpTestWideArt()
+    b = "http://srv"
+    c = hmSpotCard()
+    c.posterUrl = b + "/api/video/poster/season/3?w=500"
+    c.backdropUrl = b + "/api/video/backdrop/show/2?w=1280"
+    hmWideArt(b, c, "/api/video/poster/episode/7?w=500", "/api/video/poster/season/3?w=342", true)
+    tpCheck("wide card takes the episode's still", c.posterUrl = b + "/api/video/poster/episode/7?w=500" and not c.fitWhole)
+    c = hmSpotCard()
+    hmWideArt(b, c, "", "/api/video/poster/show/2?w=342", true)
+    tpCheck("nothing wide: the poster, shown whole", c.posterUrl = b + "/api/video/poster/show/2?w=342" and c.fitWhole)
+    c = hmSpotCard()
+    c.posterUrl = "p"
+    c.backdropUrl = "bd"
+    hmWideArt(b, c, "", "", true)
+    tpCheck("older server: the card's backdrop", c.posterUrl = "bd" and not c.fitWhole)
+    c = hmSpotCard()
+    c.posterUrl = "p"
+    c.backdropUrl = "bd"
+    hmWideArt(b, c, "/x.jpg", "", false)
+    tpCheck("youtube keeps its own pick", c.posterUrl = "bd")
 end sub
 
 sub tpTestScreenId()

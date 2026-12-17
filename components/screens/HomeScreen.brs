@@ -1470,6 +1470,8 @@ function buildTile(card as object, tileW as integer, tileH as integer) as object
     shadow.visible = false
     group.appendChild(shadow)
     art = uiArt(card.posterUrl, 0, 0, tileW, tileH, 22, m.theme.panel2)
+    ' a poster on a wide tile: whole, not cut (#2819)
+    if card.DoesExist("fitWhole") and card.fitWhole = true then art.poster.loadDisplayMode = "scaleToFit"
     group.appendChild(art.group)
     if card.posterUrl = ""
         art.group.appendChild(uiLabel(ucase(left(card.title, 1)), 0, 0, tileW, tileH, 30, "extrabold", m.theme.text_secondary, "center"))
