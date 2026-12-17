@@ -2018,6 +2018,7 @@ function hmSpotCard() as object
         posterUrl: "", backdropUrl: "", progress: -1.0,
         badge: "", watched: false, form: "poster", rank: 0,
         detailKind: "", detailId: 0, tmdbId: 0,
+        previewEpisodeId: 0,
         captionShow: "", captionTitle: "",
         action: { kind: "none" }
     }
@@ -2202,6 +2203,8 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
             if epSub = "" then epSub = metaSubtitle
             card = hmShowSpotCard(base, prefix + "-ep-" + item.itemId, show, epSub, frac, "")
             card.posterUrl = poster
+            ' the hero previews this episode, not its show (herologic.brs)
+            card.previewEpisodeId = epId
             if epId <> 0
                 act = hmNavAction("EpisodeDetail", show.idStr)
                 act.episode = epId
@@ -2218,6 +2221,7 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
         card.title = t
         if epLine <> "" then card.subtitle = epLine else card.subtitle = metaSubtitle
         card.posterUrl = poster
+        card.previewEpisodeId = epId
         if showId <> 0
             card.backdropUrl = hmShowBackdropW(base, showId, 1280)
         else

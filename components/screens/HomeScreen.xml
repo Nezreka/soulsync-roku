@@ -72,6 +72,7 @@
     <HomeEditor id="editor" visible="false" />
   </children>
   <script type="text/brightscript" uri="HomeScreen.brs" />
+  <script type="text/brightscript" uri="HomeHero.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
@@ -82,6 +83,7 @@
   <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/herologic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />

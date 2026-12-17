@@ -166,6 +166,8 @@ sub init()
     m.stageOutNode = invalid
     m.stageArt = ""
     m.stageInfoOld = invalid
+    ' the hero's muted clip (HomeHero.brs, herologic.brs)
+    heroInit()
 
     resetState()
     applyTheme()
@@ -531,6 +533,10 @@ sub onApiOutcomeField(event as object)
 end sub
 
 sub onApiResult(tag as string, outcome as string, data as dynamic)
+    if left(tag, 4) = "hero"
+        heroOnApi(tag, outcome, data)
+        return
+    end if
     if tag = "settings"
         if outcome = "success"
             m.settings = hmParseSettings(data)
@@ -910,6 +916,14 @@ end sub
 ' limit (Dec 11 2026). Its drawn rows stay; coming back shows
 ' them at once and a refresh rebuilds them behind.
 sub onHomeVisible()
+    ' a screen over Home (a page, the player) stops the hero's clip;
+    ' back on screen, focus rests again
+    if m.top.visible
+        m.heroOn = heroReadEnabled()
+        if m.loaded or m.snapDrawn then heroOnFocus()
+    else
+        heroLeave()
+    end if
     if m.store <> invalid
         ' the store keeps the catalog; back on screen, Home checks
         ' Continue Watching + layout (what changes after watching
@@ -1323,6 +1337,8 @@ sub drawContent(preserveFocus as boolean)
     applyFocus()
     updateSpotlight()
     prefetchLogos()
+    ' a new stage: the clip on the old one is gone, rest again
+    heroOnFocus()
 end sub
 
 sub buildStage()
@@ -1364,6 +1380,8 @@ sub buildStage()
     m.stageBackdropAlt.loadDisplayMode = "scaleToZoom"
     m.stageBackdropAlt.visible = false
     m.stageGroup.appendChild(m.stageBackdropAlt)
+    ' the hero's clip: over the art, under the feathering
+    heroBuildVideo(m.stageGroup)
     ' feathered into the ambient from the left and the bottom: android's
     ' two brushes, at their own stops, over the whole frame
     m.stageGroup.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))
@@ -1371,6 +1389,7 @@ sub buildStage()
     m.stageGroup.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.ambient))
     m.stageInfo = CreateObject("roSGNode", "Group")
     m.stageGroup.appendChild(m.stageInfo)
+    heroBuildLabel(m.stageGroup)
 end sub
 
 ' TvCinemaPosterTile: poster 131x196, wide 224x126, square 148x148 dp
@@ -1577,6 +1596,8 @@ sub anHandleDone(tag as string)
             m.stageOutNode.opacity = 1.0
             m.stageOutNode = invalid
         end if
+    else if tag = "herooff"
+        heroFadeDone()
     else if tag = "infoout"
         if m.stageInfoOld <> invalid
             if m.stageInfoOld.getParent() <> invalid then m.stageInfoOld.getParent().removeChild(m.stageInfoOld)
@@ -1878,11 +1899,18 @@ function onKeyEvent(key as string, press as boolean) as boolean
             m.bellFocused = false
             drawHud()
             applyFocus()
+            heroOnFocus()
         end if
         return true
     end if
     if m.sections.Count() = 0 then return true
     sec = m.sections[m.focusSection]
+    ' Play while the hero's clip shows: the title, from the moment
+    ' shown (HomeHero.brs). otherwise the key goes on to the shell
+    ' (a parked session's media keys)
+    if key = "play"
+        return heroPlayKey()
+    end if
     if key = "OK"
         card = activeCard()
         if card <> invalid then activateCard(card)
@@ -1892,6 +1920,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             sec.focusIdx = sec.focusIdx + 1
             applyFocus()
             updateSpotlight()
+            heroOnFocus()
         end if
         return true
     else if key = "left"
@@ -1899,16 +1928,19 @@ function onKeyEvent(key as string, press as boolean) as boolean
             sec.focusIdx = sec.focusIdx - 1
             applyFocus()
             updateSpotlight()
+            heroOnFocus()
             return true
         end if
         ' at the start of a row, left opens the sidebar (the
         ' shell's shuttle): let the key bubble
+        heroLeave()
         return false
     else if key = "down"
         if m.focusSection < m.sections.Count() - 1
             m.focusSection = m.focusSection + 1
             applyFocus()
             updateSpotlight()
+            heroOnFocus()
         end if
         return true
     else if key = "up"
@@ -1916,12 +1948,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
             m.focusSection = m.focusSection - 1
             applyFocus()
             updateSpotlight()
+            heroOnFocus()
             return true
         end if
         ' up from the top shelf: with a parked session the
         ' mini bar is the row's first stop (Android's HUD
         ' row leads with it); otherwise the bell (android's
         ' focusProperties up)
+        heroLeave()
         if m.top.miniSession <> invalid
             m.top.miniAction = "focus"
             return true
@@ -1937,6 +1971,7 @@ end function
 sub activateCard(card as object)
     act = card.action
     if act = invalid or act.kind = "none" then return
+    heroLeave()
     if act.kind = "navigate"
         out = { destination: act.destination, id: act.id, season: act.season, episode: act.episode, highlightTrackId: act.highlightTrackId, channelName: act.channelName }
         m.top.navigateRequest = out

@@ -624,6 +624,11 @@ sub buildCaps()
     capsAA = pbCapsFromDevice(raw)
     m.caps = capsAA
     m.capsQuery = pbCapsQuery(capsAA)
+    ' Home's hero preview asks playable with the same declaration
+    ' (HomeHero.brs): without it the server keeps the browser's
+    ' rules and the clip is skipped more than it needs to be
+    if not m.global.hasField("rkCapsQuery") then m.global.addFields({ rkCapsQuery: "" })
+    m.global.rkCapsQuery = m.capsQuery
     m.hdrSupported = hmBoolOrDef(capsAA.hdr, false)
 end sub
 
