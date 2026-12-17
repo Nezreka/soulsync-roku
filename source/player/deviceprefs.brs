@@ -40,6 +40,7 @@ function dpDefaults() as object
         picture_fit: "fit",
         brightness: 1.0,
         background_trailers: true,
+        home_previews: true,
         subtitle_size: "medium",
         subtitle_box: true,
         music_visual: "aurora",
@@ -109,6 +110,7 @@ function dpLoad() as object
     out.picture_fit = dpStoredStr(sec, "picture_fit", out.picture_fit)
     out.brightness = dpClampF(dpStoredFloat(sec, "brightness", out.brightness), 0.15, 1.0)
     out.background_trailers = dpStoredBool(sec, "background_trailers", out.background_trailers)
+    out.home_previews = dpStoredBool(sec, "home_previews", out.home_previews)
     out.subtitle_size = dpStoredStr(sec, "subtitle_size", out.subtitle_size)
     out.subtitle_box = dpStoredBool(sec, "subtitle_box", out.subtitle_box)
     out.music_visual = dpStoredStr(sec, "music_visual", out.music_visual)
@@ -143,6 +145,7 @@ function dpSave(prefs as object) as boolean
     if not sec.Write("picture_fit", prefs.picture_fit) then ok = false
     if not sec.Write("brightness", str(prefs.brightness)) then ok = false
     if not sec.Write("background_trailers", dpBoolText(prefs.background_trailers)) then ok = false
+    if not sec.Write("home_previews", dpBoolText(prefs.home_previews)) then ok = false
     if not sec.Write("subtitle_size", prefs.subtitle_size) then ok = false
     if not sec.Write("subtitle_box", dpBoolText(prefs.subtitle_box)) then ok = false
     if not sec.Write("music_visual", prefs.music_visual) then ok = false

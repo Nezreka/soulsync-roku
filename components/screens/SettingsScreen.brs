@@ -1242,6 +1242,8 @@ sub buildPlayback()
     ssLine(28)
     ssDivider()
     ssToggleRow("Background trailers", "Automatically play muted trailers behind movie and show detail pages.", m.devicePrefs.background_trailers, "devicetoggle", "background_trailers", true)
+    ssDivider()
+    ssToggleRow("Home previews", "Rest on a title on Home and a muted clip plays: where you left off, Previously, or the trailer.", m.devicePrefs.home_previews, "devicetoggle", "home_previews", true)
     ssCardEnd()
 end sub
 
