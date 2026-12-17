@@ -10,6 +10,7 @@ sub init()
     m.seed = 7
     m.items = {} ' dynamic things that aren't plane posters: key -> {node, anim, ...}
     m.built = false
+    m.pendingArt = []
 end sub
 
 ' ------------------------------------------------------------ build
@@ -113,7 +114,14 @@ function scPoster(parent as object, uri as string, x as float, y as float, w as 
     p.width = w
     p.height = h
     p.opacity = opacity
-    if Left(uri, 4) = "http" then rkArt(p, uri) else p.uri = uri
+    if Left(uri, 4) = "http"
+        rkArt(p, uri)
+        if Left(uri, Len(m.packBase)) = m.packBase
+            m.pendingArt.Push({poster:p, url:uri, retryAt:0, delay:1})
+        end if
+    else
+        p.uri = uri
+    end if
     parent.appendChild(p)
     return p
 end function
@@ -161,6 +169,7 @@ sub scStart()
     m.top.setFocus(true)
     m.clockSpan = createObject("roTimespan")
     m.t0 = 0.0
+    m.sceneryStart = invalid
     m.lastSky = -99.0
     m.variant = ""
     m.note.text = ""
@@ -188,6 +197,9 @@ sub scFetchPack()
     task = createObject("roSGNode", "ApiTask")
     task.operation = "get"
     task.path = "/static/screensaver/roku/city.json"
+    ' Use the same paired server for the index and its artwork.
+    if m.global <> invalid and m.global.hasField("rkBase") then task.baseUrl = m.global.rkBase
+    if m.global <> invalid and m.global.hasField("rkToken") then task.token = m.global.rkToken
     task.observeField("outcome", "onPack")
     m.packTask = task
     task.control = "run"
@@ -238,6 +250,7 @@ end sub
 sub scStop()
     if not m.built then return
     m.tick.control = "stop"
+    m.pendingArt = []
     m.planeAnim.control = "stop"
     ' let go of every loaded texture: a roku's graphics memory is small and
     ' the app underneath needs it back
@@ -309,7 +322,7 @@ sub scSyncPlane(name as string, want as object)
                 if s.dir > 0 then nose = s.x+s.w-38
                 glow = scPoster(p,"pkg:/images/city/glow.png",nose-48,s.ground-10,96,17,0.2)
                 glow.blendColor = "0xFFE5B1FF"
-                glow.id = "roadLight" + name + Abs(key.ToInt()).ToStr()
+                glow.id = "roadLight" + name + key
                 pulse = scAnim(1.6+cyMod(key.ToInt(),5)*0.2,true)
                 scInterp(pulse,"Float",glow.id+".opacity",[0,0.35,0.52,0.72,1],[0.19,0.25,0.17,0.26,0.19])
                 p.appendChild(pulse)
@@ -324,7 +337,9 @@ sub scSyncPlane(name as string, want as object)
 end sub
 
 function scUrl(file as string) as string
-    return m.packBase + m.top.art + "/" + file
+    url = m.packBase + m.top.art + "/" + file
+    if m.pack <> invalid and m.pack.version <> invalid then url = url + "?v=" + m.pack.version
+    return url
 end function
 
 function scSprite(key as string) as dynamic
@@ -333,6 +348,35 @@ function scSprite(key as string) as dynamic
 end function
 
 ' ------------------------------------------------------------ the tick
+
+' A Poster can fail after its plane has already reserved its key. Keep only
+' outstanding loads, retry with backoff, and never retain an offscreen parent.
+sub scRetryArt(t as float)
+    pending = []
+    budget = 4
+    for each entry in m.pendingArt
+        poster = entry.poster
+        status = poster.loadStatus
+        if status <> "ready"
+            parent = poster.getParent()
+            while parent <> invalid
+                if parent.isSameNode(m.top) then exit while
+                parent = parent.getParent()
+            end while
+            if parent <> invalid
+                if status = "failed" and t >= entry.retryAt and budget > 0
+                    poster.uri = ""
+                    rkArt(poster, entry.url)
+                    entry.retryAt = t + entry.delay
+                    entry.delay = cyMin(12, entry.delay * 2)
+                    budget = budget - 1
+                end if
+                pending.Push(entry)
+            end if
+        end if
+    end for
+    m.pendingArt = pending
+end sub
 
 sub onTick()
     if not m.top.running then return
@@ -346,10 +390,13 @@ sub onTick()
         scFetchPack()
     end if
     if m.pack <> invalid
+        scTiles(scroll)
+        scRetryArt(t)
+        if m.sceneryStart = invalid then m.sceneryStart = t
+        if t - m.sceneryStart < 0.45 then return
         scCirrus(t)
         scRidges(t)
         scTowers(scroll)
-        scTiles(scroll)
         scLamps(t, scroll)
         scLandmarks(t, scroll)
         scHerd(t, scroll)
@@ -1132,7 +1179,8 @@ sub onAmbient()
             m.top.appendChild(m.audio)
             c = createObject("roSGNode", "ContentNode")
             c.url = m.packBase + m.pack.audio
-            c.streamFormat = "wav"
+            ' The pack carries PCM in a WAV container. Roku expects the codec here.
+            c.streamFormat = "pcm"
             m.audio.content = c
             m.audio.loop = true
             m.audio.control = "play"
@@ -1535,6 +1583,7 @@ sub scSigns(scroll as float)
                 x = origin + [1250,570,2890][slot]
                 y = [365,524,530][slot]
                 here = (zone = "downtown" and slot = 0) or (zone = "highway" and slot > 0)
+                if slot = 2 and cards.Count() = 1 then here = false
                 if here and cards.Count() > 0 and x+190 > scroll and x-190 < scroll+m.w
                     key = "board" + i.ToStr() + "_" + slot.ToStr()
                     keep[key] = true
@@ -1654,7 +1703,7 @@ sub scSignal(key as string, parent as object, x as float, y as float, seed as in
     g = createObject("roSGNode","Group")
     parent.appendChild(g)
     scRect(g,x-2,y-2,4,4,"0x37223AFF")
-    glow = scPoster(g,"pkg:/images/city/glow.png",x-32,y-32,64,64,0)
+    glow = scPoster(g,"pkg:/images/city/glow.png",x-17,y-17,34,34,0)
     glow.id = key
     glow.blendColor = "0xFF2814FF"
     anim = scAnim(4.1 + cyMod(seed,7)*0.14,true)
