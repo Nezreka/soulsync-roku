@@ -851,3 +851,10 @@ function cyLocalCar(plan as object, slot as integer, seed as integer, li as inte
     idx = Int(2 * rows[zone] + cyMod(batch + seed + li, 2))
     return "car-" + li.ToStr() + "-" + sheet + "-" + idx.ToStr()
 end function
+
+' Polling removes ready posters from the pending list, so each decoded
+' texture advances its own group exactly once.
+sub cyFrameReady(gate as object)
+    gate.remaining = gate.remaining - 1
+    if gate.remaining = 0 then gate.node.opacity = 1
+end sub

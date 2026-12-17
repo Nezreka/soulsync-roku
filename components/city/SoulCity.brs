@@ -110,7 +110,7 @@ sub scPlane(name as string, v as float)
     m.planeOrder.Push(name)
 end sub
 
-function scPoster(parent as object, uri as string, x as float, y as float, w as float, h as float, opacity as float) as object
+function scPoster(parent as object, uri as string, x as float, y as float, w as float, h as float, opacity as float, gate = invalid as dynamic) as object
     p = createObject("roSGNode", "Poster")
     p.translation = [x, y]
     p.width = w
@@ -119,7 +119,11 @@ function scPoster(parent as object, uri as string, x as float, y as float, w as 
     if Left(uri, 4) = "http"
         rkArt(p, uri)
         if Left(uri, Len(m.packBase)) = m.packBase
-            m.pendingArt.Push({poster:p, url:uri, retryAt:0, delay:1})
+            if gate <> invalid
+                gate.node.opacity = 0
+                gate.remaining = gate.remaining + 1
+            end if
+            m.pendingArt.Push({poster:p, url:uri, retryAt:0, delay:1, gate:gate})
         end if
     else
         p.uri = uri
@@ -354,9 +358,8 @@ sub scIlluminate(parent as object, name as string, x as float, y as float, w as 
                 levels = []
                 for j = 0 to 64
                     ph = cyMod(j/64 * period + i*19 + m.emitSerial*3.13,period)
-                    power = cyClamp(1-(Abs(ph-14)-7)*1.45,0,1)
                     times.Push(j/64)
-                    levels.Push(0.12 + 0.065*Sin(ph*6.283185*8/period) + 0.68*power)
+                    levels.Push(0.0825 + 0.0175*Sin(ph*6.283185*8/period))
                 end for
                 scInterp(anim,"Float",p.id+".opacity",times,levels)
             end if
@@ -434,6 +437,9 @@ sub scRetryArt(t as float)
     for each entry in m.pendingArt
         poster = entry.poster
         status = poster.loadStatus
+        if status = "ready" and entry.gate <> invalid
+            cyFrameReady(entry.gate)
+        end if
         ' an image of another pack (an older server ignores ?v=) doesn't fit
         ' its box: city.json is read again (a new version lays everything out
         ' again; the same one leaves it be, a sprite may be drawn stretched)
@@ -1591,11 +1597,15 @@ sub scParade(key as string, origin as float, i as integer, styles as integer, t 
 end sub
 
 sub scFrames(g as object, key as string, prefix as string, period as float)
+    ' Let the clock run behind a single gate until every pose is decoded.
+    poses = createObject("roSGNode","Group")
+    g.appendChild(poses)
+    gate = {node:poses, remaining:0}
     frames = scAnim(period,true)
     for i = 0 to 7
         sp = scSprite(prefix + i.ToStr())
         if sp = invalid then return
-        p = scPoster(g,scUrl(sp.file),-sp.ax,-sp.ay,sp.w,sp.h,0)
+        p = scPoster(poses,scUrl(sp.file),-sp.ax,-sp.ay,sp.w,sp.h,0,gate)
         p.id = key + "_" + i.ToStr()
         times = []
         opacity = []
@@ -1944,11 +1954,12 @@ sub scPanel(key as string, prefix as string, x as float, t as float, fast as boo
     if fast then duration = 8*stepTime
     g = createObject("roSGNode","Group")
     m.planes["front"].node.appendChild(g)
+    gate = {node:g, remaining:0}
     anim = scAnim(duration,true)
     for n = 0 to 7
         sp = scSprite(prefix+n.ToStr())
         if sp <> invalid
-            p = scPoster(g,scUrl(sp.file),x-sp.ax*2,-sp.ay*2,sp.w*2,sp.h*2,0)
+            p = scPoster(g,scUrl(sp.file),x-sp.ax*2,-sp.ay*2,sp.w*2,sp.h*2,0,gate)
             p.id = key + "_" + n.ToStr()
             times = []
             values = []
