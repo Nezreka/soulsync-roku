@@ -2221,3 +2221,45 @@ function lnRowsForType(rows as object, itemType as string) as object
     end for
     return out
 end function
+
+' ------------------------------------------------------------ watched marks reset the place
+' A watched mark, either way, starts the items over (the
+' server finished or dropped their rows). These drop what
+' the page still holds of the old place.
+
+' the progress rows minus the ones whose itemId is in ids
+function lnDropProgressRows(rows as object, ids as object) as object
+    drop = {}
+    for each i in ids
+        drop[i] = true
+    end for
+    out = []
+    for each row in rows
+        if not drop.DoesExist(row.itemId) then out.Push(row)
+    end for
+    return out
+end function
+
+' the page's resume cache ("type:id" -> ms): each id reads
+' 0 now, and its tag map loses the fetch that may still be
+' in flight (an answer from before the mark would bring the
+' old place back)
+sub lnForgetResume(cache as object, tagKeys as object, itemType as string, ids as object)
+    for each i in ids
+        key = itemType + ":" + i
+        cache[key] = 0&
+        if tagKeys <> invalid then tagKeys.Delete("progress:" + key)
+    end for
+end sub
+
+' a channel's videos: the ids named lose their saved place
+' (the card's bar)
+sub lnResetVideoPlaces(videos as object, ids as object)
+    want = {}
+    for each i in ids
+        want[i] = true
+    end for
+    for each v in videos
+        if want.DoesExist(v.id) then v.positionSeconds = 0.0
+    end for
+end sub

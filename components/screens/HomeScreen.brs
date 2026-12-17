@@ -920,6 +920,10 @@ sub onHomeVisible()
     ' back on screen, focus rests again
     if m.top.visible
         m.heroOn = heroReadEnabled()
+        ' a page over Home may have marked something watched or
+        ' unwatched (it starts over): the plans kept from before
+        ' carry the old place, so each is asked again
+        m.heroPlans = {}
         if m.loaded or m.snapDrawn then heroOnFocus()
     else
         heroLeave()
