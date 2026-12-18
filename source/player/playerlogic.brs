@@ -61,6 +61,15 @@ end function
 ' A guide's commercial break and a music video are pictures
 ' too (Android's VIDEO set): played as audio, the break
 ' opened the music screen and the channel stopped after it.
+' A live game already has its HLS URL. Allow the first segment time to
+' arrive, then leave repeated failures to the viewer's Retry button.
+function pbGameRetryDelay(itemType as string, retries as integer) as integer
+    if itemType <> "game_watch" then return 0
+    if retries = 0 then return 1000
+    if retries = 1 then return 2500
+    return 0
+end function
+
 function pbIsVideoType(itemType as string) as boolean
     return itemType = "movie" or itemType = "episode" or itemType = "youtube" or itemType = "home" or itemType = "live_tv" or itemType = "trailer" or itemType = "commercial" or itemType = "music_video" or itemType = "game_watch"
 end function

@@ -182,6 +182,8 @@ sub init()
     m.sessionId = ""
     m.revoked = false
     m.attempt = 0
+    m.gameRetryAt = 0&
+    m.gameRetries = 0
 
     ' the parked (mini player) session state: false while this
     ' player owns the screen; enterPark flips it when the audio
@@ -721,6 +723,8 @@ end sub
 ' "auto" (played on by itself), "ask" (the sheet's answer).
 sub startItem(item as object, via as string)
     m.attempt = m.attempt + 1
+    m.gameRetryAt = 0&
+    m.gameRetries = 0
     m.startAuto = (via = "auto")
     m.ask = invalid
     m.choice = invalid
@@ -3285,6 +3289,8 @@ sub onVideoState()
         if m.global.videoBusy <> busy then m.global.videoBusy = busy
     end if
     if st = "playing"
+        if m.gameRetryAt > 0& then showLoading(false)
+        m.gameRetryAt = 0&
         m.playing = true
         refreshTracks()
         if m.pendingSeekMs > 0&
@@ -3321,6 +3327,18 @@ end sub
 ' own message.
 sub onVideoError()
     item = m.cur
+    if item <> invalid and item.itemType = "game_watch"
+        if m.closing or m.gameRetryAt > 0& or m.errorCard <> invalid then return
+        delayMs = pbGameRetryDelay(item.itemType, m.gameRetries)
+        if delayMs > 0
+            m.gameRetries = m.gameRetries + 1
+            m.gameRetryAt = psNowMs() + delayMs
+            showLoading(true)
+        else
+            showErrorCard("Could not reconnect to the game. Check that it is still live, then retry.")
+        end if
+        return
+    end if
     ' a guide commercial that won't decode is skipped into
     ' the next programme, never an error card (Android's
     ' VideoPlayerOverlay does the same)
@@ -3364,6 +3382,21 @@ sub onTick()
     item = m.cur
     if item = invalid then return
     now = psNowMs()
+    if item.itemType = "game_watch" and not m.parked and m.errorCard = invalid
+        if m.gameRetryAt > 0&
+            if now >= m.gameRetryAt
+                m.gameRetryAt = 0&
+                m.bufferingSinceMs = 0&
+                setContent(item, item.streamUrl)
+            end if
+            return
+        end if
+        if m.video.state = "buffering" and m.bufferingSinceMs > 0& and now - m.bufferingSinceMs > 15000&
+            m.video.control = "stop"
+            onVideoError()
+            return
+        end if
+    end if
     ' the subtitle delay's debounced save, when its
     ' 600 ms are up (DelaySaveDebouncer on the tick)
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
@@ -5912,6 +5945,7 @@ sub paintBuffering()
     transcoding = onConversion() or m.playKind = "hls" or m.hlsPending <> invalid
     secs = int(elapsed \ 1000&)
     headline = "Loading stream…"
+    if item.itemType = "game_watch" and m.gameRetries > 0 then headline = "Reconnecting to game…"
     if transcoding then headline = "Starting transcode…"
     subText = ""
     if transcoding and elapsed >= 8000&
@@ -6121,6 +6155,13 @@ sub activateErrorPill()
     if id = "retry"
         item = m.cur
         if item <> invalid
+            if item.itemType = "game_watch"
+                m.gameRetries = 0
+                m.gameRetryAt = 0&
+                m.bufferingSinceMs = 0&
+                setContent(item, item.streamUrl)
+                return
+            end if
             m.retried = false
             m.pendingStart = { item: item, seq: m.attempt, resumeAtMs: m.posMs }
             showLoading(true)
@@ -7081,7 +7122,7 @@ sub paintPanelHead(group as object)
         group.appendChild(uiLabel("Add to playlist", 1096, 44, 768, 40, 19, "bold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid
             artist = m.cur.subtitle
-            cut = instr(artist, " · ")
+            cut = instr(1, artist, " · ")
             if cut > 0 then artist = left(artist, cut - 1)
             group.appendChild(uiLabel(m.cur.title + " · " + artist, 1096, 92, 768, 30, 13, "regular", m.theme.text_secondary, "left"))
         end if
@@ -9265,7 +9306,7 @@ sub addCurToPlaylist(pid as string)
     if item = invalid then return
     m.plistAdded[pid] = true
     artist = item.subtitle
-    cut = instr(artist, " · ")
+    cut = instr(1, artist, " · ")
     if cut > 0 then artist = left(artist, cut - 1)
     if artist = "" then artist = "Unknown Artist"
     libId = ""
