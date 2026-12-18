@@ -21,6 +21,10 @@ sub main()
     check("a game watch is a video", pbIsVideoType("game_watch"))
     check("nothing saved", not pbSaveAllowed({}, req, 60000&, false))
     check("garbage reads empty", utParseGameSessions(invalid).Count() = 0 and utParseGameSessions({ sessions: "x" }).Count() = 0)
+    check("retry first segment", pbGameRetryDelay(req.itemType, 0) = 1000)
+    check("retry backs off", pbGameRetryDelay(req.itemType, 1) = 2500)
+    check("bounded retry", pbGameRetryDelay(req.itemType, 2) = 0)
+    check("ordinary video untouched", pbGameRetryDelay("movie", 0) = 0)
     print "DONE"
 end sub
 

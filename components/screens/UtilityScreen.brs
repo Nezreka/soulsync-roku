@@ -4813,7 +4813,7 @@ sub calAddCard(parent as object, x as integer, y as integer, card as object)
     badge = ""
     if m.calDay = ""
         dl = utCalDateLabel(card.dateKey, calToday())
-        comma = instr(dl, ",")
+        comma = instr(1, dl, ",")
         if comma > 0 then dl = left(dl, comma - 1)
         badge = dl
         if card.timeLabel <> ""
