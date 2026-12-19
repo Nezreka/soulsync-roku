@@ -12,17 +12,29 @@ sub runTask()
     catalog = m.top.catalogIn
     clock = m.top.clockIn
     homeItems = m.top.homeItemsIn
-    if m.top.catalogData <> invalid
+    data = m.top.catalogData
+    if data <> invalid
         ' The catalog changed: decode and parse it here,
         ' once. (SearchScreen used to decode on the
         ' render thread in onApiResult.)
-        catalog = hmDecodeCatalog(m.top.catalogData)
-        clock = utParseGuideClock(m.top.catalogData)
-        homeItems = utParseGuideHome(m.top.catalogData)
+        catalog = hmDecodeCatalog(data)
         ' the per-item search text rides the decoded
         ' catalog: built once here, a query later is an
         ' instr per token over the ready string
         seBuildSearchIndex(catalog)
+        ' Publish the library before the much slower guide simulation.
+        ' Episode arrays are needed only here for scheduling.
+        summaries = []
+        for each show in catalog.shows
+            summary = {}
+            summary.append(show)
+            summary.delete("episodes")
+            summaries.push(summary)
+        end for
+        m.top.catalogOut = { movies: catalog.movies, shows: summaries, youtube: catalog.youtube, kinds: catalog.kinds }
+        clock = utParseGuideClock(data)
+        homeItems = utParseGuideHome(data)
+        data = invalid
     end if
     cands = []
     if catalog <> invalid
@@ -38,9 +50,6 @@ sub runTask()
         cands = seChannelCandidates(finished, nowSec)
         seStampChannelText(cands)
     end if
-    m.top.catalogOut = catalog
-    m.top.clockOut = clock
-    m.top.homeItemsOut = homeItems
     m.top.channelCands = cands
     m.top.done = true
 end sub

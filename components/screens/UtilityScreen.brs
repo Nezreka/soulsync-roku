@@ -2776,7 +2776,8 @@ sub gdSetFocus(desc as dynamic, grab as boolean)
     m.gdFocusKey = desc.key
     gdPaintFocus(desc, true)
     if desc.zone = "grid" then gdScrollToFocus(desc)
-    if grab then desc.node.setFocus(true)
+    ' A background guide or calendar refresh must not take remote input.
+    if grab and m.top.visible then desc.node.setFocus(true)
 end sub
 
 sub gdScrollToFocus(desc as object)
@@ -4859,7 +4860,8 @@ sub calSetFocus(desc as dynamic, grab as boolean)
             m.calSettleTimer.control = "start"
         end if
     end if
-    if grab then desc.node.setFocus(true)
+    ' A background guide or calendar refresh must not take remote input.
+    if grab and m.top.visible then desc.node.setFocus(true)
 end sub
 
 sub onCalSettleTimer()

@@ -65,6 +65,10 @@ sub init()
     m.theme = thDefaultTheme()
     buildClock()
     m.clockTimer = CreateObject("roSGNode", "Timer")
+    m.refreshTimer = CreateObject("roSGNode", "Timer")
+    m.refreshTimer.duration = 0.12
+    m.refreshTimer.observeField("fire", "flushResults")
+    m.top.appendChild(m.refreshTimer)
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
     m.clockTimer.observeField("fire", "onClockTimer")
@@ -120,6 +124,7 @@ sub onClockTimer()
 end sub
 
 sub resetSearchState()
+    cancelRefresh()
     m.revoked = false
     m.baseUrl = ""
     m.attempt = 0
@@ -138,7 +143,8 @@ sub resetSearchState()
         m.top.removeChild(m.buildTask)
     end if
     m.buildTask = invalid
-    m.buildDirty = false
+    m.guideInputsLeft = 4
+    m.catalogPending = true
     m.pendingCatalogData = invalid
     m.src = {
         catalog: invalid, homeItems: [], clock: { has: false, offsetMin: invalid },
@@ -240,7 +246,7 @@ sub onApiOutcomeField(event as object)
     data = task.data
     attempt = task.epoch
     m.lastHttpCode = task.httpCode
-    m.lastResponseBody = task.response
+    if outcome <> "success" then m.lastResponseBody = task.response
     m.top.removeChild(task)
     if attempt <> m.attempt then return
     onApiResult(tag, outcome, data)
@@ -269,6 +275,8 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         onQueryResult(base, outcome, data)
         return
     end if
+    guideInput = tag = "gcoll" or tag = "gchannels" or tag = "glineup" or tag = "gmchannels"
+    if guideInput then m.guideInputsLeft--
     if outcome = "unauthorized"
         ' only the catalog fetch's revocation unpairs;
         ' the other sources read it as a failure (their
@@ -277,17 +285,18 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             m.revoked = true
             m.top.deviceRevoked = true
         end if
+        if guideInput then rebuildChannels()
         return
     end if
     ok = outcome = "success" and data <> invalid
     if tag = "gcat"
+        m.catalogPending = ok
         if ok
             ' The parsed body goes to the build task,
             ' which decodes and parses it off this thread
             ' (the render-thread decode was the same
             ' watchdog risk as Home's).
             m.pendingCatalogData = data
-            rebuildChannels()
         end if
     else if tag = "gpod"
         if ok
@@ -306,22 +315,18 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             ' pre-task code never rebuilt on this landing,
             ' so late collections silently never reached
             ' the channel candidates.
-            rebuildChannels()
         end if
     else if tag = "gchannels"
         if ok
             m.src.saved = utParseSavedChannels(data)
-            rebuildChannels()
         end if
     else if tag = "glineup"
         if ok
             m.src.lineup = utParseLineup(data)
-            rebuildChannels()
         end if
     else if tag = "gmchannels"
         if ok
             m.src.musicChannels = utParseMusicChannels(data)
-            rebuildChannels()
         end if
     else if tag = "gplaylists"
         if ok then m.src.musicPlaylists = muParsePlaylists(data).all
@@ -331,40 +336,18 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     ' a source landing re-runs the current query (the
     ' runner's sources-change re-submit); on the start
     ' page it re-deals the browse tiles instead
+    if guideInput or tag = "gcat" then rebuildChannels()
     if hmTrim(m.query) = ""
-        buildRows()
+        queueResults(false)
     else if not seIsLinkQuery(m.query)
-        runLocalAndRender()
+        queueResults(true)
     end if
 end sub
 
-' rebuildChannels is the request entry: the catalog
-' decode, the guide parses and the channel build run
-' on a SearchBuildTask, not this thread — together they
-' walk the whole catalog, the work that blew the render
-' thread's watchdog on Home (Dec 11 2026). It is called
-' when a channel-build input lands (the catalog, the
-' collections, the saved channels, the lineup, the
-' music channels); requests that land while a build is
-' running coalesce into one follow-up build with the
-' newer snapshot.
 sub rebuildChannels()
-    ' The in-flight check comes FIRST: during the first
-    ' build the no-catalog guard below is always true
-    ' (startBuild consumed the pending body and the
-    ' decoded catalog only lands in onBuildDone), so a
-    ' landing that hit the guard first would be dropped
-    ' without ever setting the dirty flag — the build
-    ' would apply candidates built from the pre-landing
-    ' snapshot and nothing would ever rebuild.
-    if m.buildTask <> invalid
-        m.buildDirty = true
-        return
-    end if
-    if m.src.catalog = invalid and m.pendingCatalogData = invalid
-        m.src.channelCands = []
-        return
-    end if
+    ' Each source replies once per attempt. Never send a decoded library
+    ' back through SceneGraph to rebuild the same guide for a late source.
+    if m.guideInputsLeft > 0 or m.pendingCatalogData = invalid then return
     startBuild()
 end sub
 
@@ -378,12 +361,10 @@ sub startBuild()
     end if
     dt = CreateObject("roDateTime")
     m.top.appendChild(task)
+    task.observeField("catalogOut", "onSearchCatalog")
     task.observeField("done", "onBuildDone")
     task.base = m.baseUrl
     task.catalogData = m.pendingCatalogData
-    task.catalogIn = m.src.catalog
-    task.clockIn = m.src.clock
-    task.homeItemsIn = m.src.homeItems
     task.musicChannels = m.src.musicChannels
     task.collections = m.src.collections
     task.saved = m.src.saved
@@ -391,8 +372,15 @@ sub startBuild()
     task.nowSec = dt.AsSeconds()
     m.pendingCatalogData = invalid
     m.buildTask = task
-    m.buildDirty = false
     task.control = "RUN"
+end sub
+
+sub onSearchCatalog(event as object)
+    if m.revoked or m.buildTask = invalid then return
+    if not rkSameNode(event.getRoSGNode(), m.buildTask) then return
+    m.src.catalog = event.getData()
+    m.catalogPending = false
+    rerunQueryTail()
 end sub
 
 sub onBuildDone(event as object)
@@ -411,43 +399,24 @@ sub onBuildDone(event as object)
     ' A revocation that landed mid-build (the catalog
     ' fetch's 401): apply nothing.
     if m.revoked then return
-    if task.catalogOut <> invalid then m.src.catalog = task.catalogOut
-    m.src.clock = task.clockOut
-    m.src.homeItems = task.homeItemsOut
+    if m.catalogPending then m.src.catalog = task.catalogOut
+    m.catalogPending = false
     m.src.channelCands = task.channelCands
-    ' the build landing is a source landing: re-run the
-    ' current query (or re-deal the start page), exactly
-    ' as onApiResult's tail does for the other sources
     rerunQueryTail()
-    if m.buildDirty
-        rebuildChannels()
-        if m.buildTask = invalid
-            ' The follow-up ran inline (no task node) or
-            ' cleared the candidates: its results landed
-            ' after the tail above, so run it again. (The
-            ' dirty flag is consumed here — neither of
-            ' those paths passes through startBuild, the
-            ' only place that clears it.)
-            m.buildDirty = false
-            rerunQueryTail()
-        end if
-    end if
 end sub
 
-' onApiResult's source-landing tail, shared with the
-' build completion: an empty query re-deals the start
-' page, a real query re-runs the local search.
 sub rerunQueryTail()
     if hmTrim(m.query) = ""
-        buildRows()
+        queueResults(false)
     else if not seIsLinkQuery(m.query)
-        runLocalAndRender()
+        queueResults(true)
     end if
 end sub
 
 ' The pre-task build, kept as the no-task fallback.
 sub rebuildChannelsInline()
     if m.pendingCatalogData <> invalid
+        m.catalogPending = false
         m.src.catalog = hmDecodeCatalog(m.pendingCatalogData)
         m.src.clock = utParseGuideClock(m.pendingCatalogData)
         m.src.homeItems = utParseGuideHome(m.pendingCatalogData)
@@ -474,7 +443,37 @@ sub rememberQuery(q as string)
     if hmTrim(m.query) = "" then buildRows()
 end sub
 
+sub cancelRefresh()
+    m.refreshTimer.control = "stop"
+    m.refreshQueued = false
+    m.localDirty = false
+end sub
+
+' Batch nearby responses without pushing back the first scheduled refresh.
+sub queueResults(localDirty as boolean)
+    if localDirty then m.localDirty = true
+    if m.refreshQueued then return
+    m.refreshQueued = true
+    m.refreshTimer.control = "start"
+end sub
+
+sub flushResults()
+    if not m.refreshQueued or m.revoked then return
+    m.refreshQueued = false
+    if m.localDirty and hmTrim(m.query) <> "" and not seIsLinkQuery(m.query)
+        m.localDirty = false
+        runLocalAndRender()
+    else
+        buildRows()
+    end if
+end sub
+
 sub runSearch(immediate as boolean)
+    cancelRefresh()
+    m.focusOnBar = true
+    m.enterWhenReady = false
+    m.barFocusIdx = 0
+    m.rowsScrollY = 0
     saveSession()
     q = hmTrim(m.query)
     m.querySeq = m.querySeq + 1
@@ -507,7 +506,8 @@ sub runSearch(immediate as boolean)
         return
     end if
     m.link.mode = ""
-    runLocalAndRender()
+    m.music = invalid
+    m.missing = []
     ql = lcase(q)
     if len(ql) >= 2
         m.musicPending = true
@@ -522,7 +522,7 @@ sub runSearch(immediate as boolean)
         m.missing = []
         m.missingPending = false
     end if
-    buildRows()
+    runLocalAndRender()
 end sub
 
 sub runLocalAndRender()
@@ -551,7 +551,7 @@ sub onQueryResult(base as string, outcome as string, data as dynamic)
             }
             m.musicPending = false
             m.musicFallback = invalid
-            buildRows()
+            queueResults(false)
         else
             ' the quick-search failure fallback: the
             ' three page fetches, same limits
@@ -580,7 +580,7 @@ sub onQueryResult(base as string, outcome as string, data as dynamic)
         if m.musicFallback = invalid then m.musicFallback = seFallbackStart()
         if seFallbackLanded(m.musicFallback, base)
             m.musicPending = false
-            buildRows()
+            queueResults(false)
         end if
         return
     end if
@@ -599,7 +599,7 @@ sub onQueryResult(base as string, outcome as string, data as dynamic)
             end if
             m.missing = seMissingFilter(seParseMissing(data), ownedM, ownedS)
         end if
-        buildRows()
+        queueResults(false)
         return
     end if
     if base = "resolve"
@@ -764,6 +764,11 @@ end sub
 ' show's episode count); cornerMark is the not-in-
 ' library amber disc.
 function ssCardCell(kind as string, item as object, x as integer, artUrl as string, titleText as string, subText as string, badge as string, badgeTone as string, progress as float, fallbackIcon as string, cornerMark as boolean) as object
+    ' Defer node creation and poster requests until the rail is visible.
+    return { pendingCard: true, kind: kind, item: item, x: x, art: artUrl, title: titleText, subtitle: subText, badge: badge, tone: badgeTone, progress: progress, icon: fallbackIcon, mark: cornerMark }
+end function
+
+function ssDrawCard(kind as string, item as object, x as integer, artUrl as string, titleText as string, subText as string, badge as string, badgeTone as string, progress as float, fallbackIcon as string, cornerMark as boolean) as object
     artW = 272
     artH = 408
     rad = 20
@@ -867,18 +872,9 @@ function ssSectionRow(y as integer, text as string, actionText as string, filter
     g = uiGroup(0, y)
     m.rowsGroup.appendChild(g)
     g.appendChild(uiLabel(text, 96, 12, 1200, 42, 17, "bold", m.theme.text_primary, "left"))
-    if actionText = ""
-        return { id: "hdr-" + filterKey, kind: "none", height: 66, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
-    end if
-    inner = uiGroup(0, 0)
-    g.appendChild(inner)
-    chip = ssChip(0, 7, actionText, 13, "semibold", 52, 20, "pill")
-    chip.label.color = m.theme.accent_light
-    chip.group.translation = [1872 - chip.w, 7]
-    chip.x = 1872 - chip.w
-    inner.appendChild(chip.group)
-    chip.def = { id: "seefilter", key: filterKey }
-    return { id: "head-" + filterKey, kind: "pills", height: 66, group: g, inner: inner, nodes: [chip], items: [], focusIdx: 0, top: y, cellW: 0 }
+    ' The filter tabs already provide these actions. Keep Down on results.
+    if actionText <> "" then g.appendChild(uiLabel(actionText, 1300, 12, 436, 42, 13, "semibold", m.theme.accent_light, "right"))
+    return { id: "hdr-" + filterKey, kind: "none", height: 66, group: g, inner: g, nodes: [], items: [], focusIdx: 0, top: y, cellW: 0 }
 end function
 
 ' a plain line of words as a row (the group labels'
@@ -950,7 +946,7 @@ sub buildBar()
         m.barGroup.appendChild(cg)
         m.barNodes.Push({ group: cg, fill: cfill, wash: cwash, ring: cring, label: invalid, def: { id: "clear" }, x: 1644, w: 92 })
     end if
-    busy = m.musicPending or m.missingPending or m.link.mode = "loading"
+    busy = m.catalogPending or m.musicPending or m.missingPending or m.link.mode = "loading"
     if busy and q <> ""
         m.barGroup.appendChild(uiRound(96, 122, 1592, 6, 3, thAlpha(m.theme.accent_light, "B3")))
     end if
@@ -961,10 +957,20 @@ end sub
 
 sub buildRows()
     keepId = ""
-    keepIdx = 0
-    if m.rows.Count() > 0 and m.focusRowIdx < m.rows.Count()
-        keepId = m.rows[m.focusRowIdx].id
-        keepIdx = m.rows[m.focusRowIdx].focusIdx
+    keepTab = ""
+    keepOffset = 0
+    keepOccurrence = 0
+    positions = {}
+    if not m.focusOnBar and m.focusRowIdx < m.rows.Count()
+        current = m.rows[m.focusRowIdx]
+        keepId = current.id
+        keepOffset = current.top - m.rowsScrollY
+        if keepId = "tabs" then keepTab = current.nodes[current.focusIdx].def.key
+        for j = 0 to m.rows.Count() - 1
+            oldRow = m.rows[j]
+            if oldRow.id = keepId and j < m.focusRowIdx then keepOccurrence++
+            if oldRow.kind = "cards" then positions[oldRow.id] = oldRow.focusIdx
+        end for
     end if
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
@@ -992,19 +998,36 @@ sub buildRows()
     m.focusRowIdx = 0
     restored = false
     for ri = 0 to m.rows.Count() - 1
-        if m.rows[ri].id = keepId and m.rows[ri].nodes.Count() > 0
-            m.focusRowIdx = ri
-            if keepIdx < m.rows[ri].nodes.Count() then m.rows[ri].focusIdx = keepIdx
-            restored = true
+        r = m.rows[ri]
+        if positions.DoesExist(r.id) and positions[r.id] < r.nodes.Count() then r.focusIdx = positions[r.id]
+        if not restored and r.id = keepId and r.nodes.Count() > 0
+            if keepOccurrence > 0
+                keepOccurrence--
+            else
+                m.focusRowIdx = ri
+                m.rowsScrollY = r.top - keepOffset
+                if keepTab <> ""
+                    for j = 0 to r.nodes.Count() - 1
+                        if r.nodes[j].def.key = keepTab then r.focusIdx = j
+                    end for
+                end if
+                restored = true
+            end if
         end if
     end for
     if not restored
+        m.focusOnBar = true
         for ri = 0 to m.rows.Count() - 1
             if m.rows[ri].nodes.Count() > 0
                 m.focusRowIdx = ri
                 exit for
             end if
         end for
+    end if
+    if m.enterWhenReady and ssNextFocusable(-1, 1) >= 0
+        m.enterWhenReady = false
+        m.focusOnBar = false
+        m.focusRowIdx = ssNextFocusable(-1, 1)
     end if
     buildBar()
 end sub
@@ -1028,8 +1051,8 @@ function buildStartRows(y as integer) as object
         inner = uiGroup(0, 0)
         g.appendChild(inner)
         chip = ssChip(0, 0, "Clear", 13, "regular", 52, 20, "ghost")
-        chip.group.translation = [1872 - chip.w, 0]
-        chip.x = 1872 - chip.w
+        chip.group.translation = [1736 - chip.w, 0]
+        chip.x = 1736 - chip.w
         inner.appendChild(chip.group)
         chip.def = { id: "clearhistory" }
         rows.Push({ id: "clearhist", kind: "pills", height: 52, group: g, inner: inner, nodes: [chip], items: [], focusIdx: 0, top: cy, cellW: 0 })
@@ -1095,7 +1118,7 @@ function ssRecentRow(y as integer, titleText as string) as object
     g.appendChild(uiIcon("history", 48, 30, 36, m.theme.text_secondary))
     g.appendChild(uiLabel(titleText, 112, 0, 1700, 96, 16, "regular", m.theme.text_primary, "left"))
     nd = { group: g, ring: focusG, x: 48, item: { title: titleText } }
-    return { id: "recent", kind: "cards", height: 96, group: g, inner: g, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1688 }
+    return { id: "recent", kind: "cards", height: 96, group: g, inner: invalid, nodes: [nd], items: [nd.item], focusIdx: 0, top: y, cellW: 1688 }
 end function
 
 ' a browse tile (SearchStart's BrowseTile): a white
@@ -1143,7 +1166,11 @@ function buildResultRows(y as integer) as object
         rows.Push({ id: "tabs", kind: "pills", height: 58, group: g, inner: inner, nodes: nodes, items: tabs, focusIdx: focusIdx, top: cy, cellW: 0 })
         cy = cy + 58 + 16
     end if
-    if counts.total = 0 and not m.musicPending and not m.missingPending
+    if counts.total = 0 and (m.catalogPending or m.musicPending or m.missingPending)
+        rows.Push(ssTextRow(cy, "waiting", "Searching…", 16, "regular", m.theme.text_soft, 52))
+        return rows
+    end if
+    if counts.total = 0
         rows.Push(ssTextRow(cy, "nomatch", "No matches for " + chr(34) + hmTrim(m.query) + chr(34) + ".", 16, "regular", m.theme.text_soft, 52))
         return rows
     end if
@@ -1172,7 +1199,6 @@ function buildResultRows(y as integer) as object
         x = 96
         for each ch in m.local.channels
             nd = ssCardCell("wide", ch, x, ch.artwork, ch.name, "CH " + iplIntStr(ch.number) + " · " + ch.programTitle, "", "", -1.0, "", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 448 + 32
         end for
@@ -1192,7 +1218,6 @@ function buildResultRows(y as integer) as object
             noun = "videos"
             if p.itemCount = 1 then noun = "video"
             nd = ssCardCell("wide", item, x, hmResolveArtwork(m.baseUrl, p.coverArtwork), p.name, "Video playlist · " + iplIntStr(p.itemCount) + " " + noun, "", "", -1.0, "", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 448 + 32
         end for
@@ -1204,7 +1229,6 @@ function buildResultRows(y as integer) as object
             noun = "tracks"
             if p.trackCount = 1 then noun = "track"
             nd = ssCardCell("wide", item, x, art, p.name, "Music playlist · " + iplIntStr(p.trackCount) + " " + noun, "", "", -1.0, "", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 448 + 32
         end for
@@ -1225,7 +1249,6 @@ function buildResultRows(y as integer) as object
             subTxt = ""
             if mv.year > 0 then subTxt = iplIntStr(mv.year)
             nd = ssCardCell("poster", mv, x, hmMoviePoster(m.baseUrl, mv.id), mv.title, subTxt, badge, "warning", -1.0, "movie", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 272 + 32
         end for
@@ -1246,7 +1269,6 @@ function buildResultRows(y as integer) as object
             badge = ""
             if sh.episodeCount > 0 then badge = iplIntStr(sh.episodeCount) + " eps"
             nd = ssCardCell("poster", sh, x, hmShowPoster(m.baseUrl, sh.id), sh.title, subTxt, badge, "accent", -1.0, "movie", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 272 + 32
         end for
@@ -1264,7 +1286,6 @@ function buildResultRows(y as integer) as object
                 noun = "albums"
                 if a.albumCount = 1 then noun = "album"
                 nd = ssCardCell("artist", a, x, hmResolveArtwork(m.baseUrl, a.imageUrl), a.name, iplIntStr(a.albumCount) + " " + noun, "", "", -1.0, "person", false)
-                rail.inner.appendChild(nd.group)
                 nodes.Push(nd)
                 x = x + 236 + 32
             end for
@@ -1285,7 +1306,6 @@ function buildResultRows(y as integer) as object
                 art = ""
                 if a.imageUrl <> "" then art = hmResolveArtwork(m.baseUrl, a.imageUrl) else art = hmAlbumArtwork(m.baseUrl, a.id)
                 nd = ssCardCell("square", a, x, art, a.title, subTxt, "", "", -1.0, "music_note", false)
-                rail.inner.appendChild(nd.group)
                 nodes.Push(nd)
                 x = x + 280 + 32
             end for
@@ -1309,7 +1329,6 @@ function buildResultRows(y as integer) as object
         x = 96
         for each v in m.local.youtube
             nd = ssCardCell("wide", v, x, hmResolveArtwork(m.baseUrl, v.thumbnailUrl), v.title, v.channelTitle, "", "", v.progress, "", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 448 + 32
         end for
@@ -1324,7 +1343,6 @@ function buildResultRows(y as integer) as object
         x = 96
         for each p in m.local.podcasts
             nd = ssCardCell("square", p, x, hmResolveArtwork(m.baseUrl, p.artworkUrl), p.title, p.author, "", "", -1.0, "podcasts", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 280 + 32
         end for
@@ -1341,7 +1359,6 @@ function buildResultRows(y as integer) as object
             art = b.coverUrl
             if art = "" then art = hmAudiobookCover(m.baseUrl, b.asin) else art = hmResolveArtwork(m.baseUrl, art)
             nd = ssCardCell("square", b, x, art, b.title, b.author, "", "", -1.0, "headphones", false)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 280 + 32
         end for
@@ -1363,7 +1380,6 @@ function buildResultRows(y as integer) as object
             if e.yearText <> "" then subTxt = subTxt + " · " + e.yearText
             art = hmResolveArtwork(m.baseUrl, e.poster)
             nd = ssCardCell("poster", e, x, art, e.title, subTxt, "", "", -1.0, "movie", true)
-            rail.inner.appendChild(nd.group)
             nodes.Push(nd)
             x = x + 272 + 32
         end for
@@ -1452,7 +1468,7 @@ function ssTopRow(y as integer, top as object) as object
     pill.appendChild(playLabel)
     card.appendChild(pill)
     nd = { group: g, ring: focusG, x: 48, item: top, playBg: playBg, playIcon: playIcon, playLabel: playLabel }
-    return { id: "top", kind: "cards", height: cardH, group: g, inner: g, nodes: [nd], items: [top], focusIdx: 0, top: y, cellW: 1688, edgeL: 48 }
+    return { id: "top", kind: "cards", height: cardH, group: g, inner: invalid, nodes: [nd], items: [top], focusIdx: 0, top: y, cellW: 1688, edgeL: 48 }
 end function
 
 ' a song (SearchSongRow): borderless — no card, no
@@ -1500,7 +1516,7 @@ function ssSongRow(y as integer, s as object, isLast as boolean) as object
     g.appendChild(uiLabel(dur, 1572, 49, 284, 30, 12, "medium", m.theme.text_secondary, "right"))
     if not isLast then g.appendChild(uiRect(184, 130, 1672, 2, "0xFFFFFF0F"))
     nd = { group: g, ring: wash, x: 48, item: s }
-    return { id: "songs", kind: "cards", height: 132, group: g, inner: g, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1688 }
+    return { id: "songs", kind: "cards", height: 132, group: g, inner: invalid, nodes: [nd], items: [s], focusIdx: 0, top: y, cellW: 1688 }
 end function
 
 function ssTopArt(top as object) as string
@@ -1619,6 +1635,20 @@ sub applySearchFocus()
         end for
     end if
     if m.rows.Count() = 0 then return
+    viewH = 1080 - 100 - m.rowsBaseY
+    if m.focusOnBar
+        m.rowsScrollY = 0
+    else
+        row = m.rows[m.focusRowIdx]
+        ' the rows sit 100 px lower than they were drawn for (under the clock)
+        if row.top - m.rowsScrollY < 0 then m.rowsScrollY = row.top
+        if row.top + row.height - m.rowsScrollY > viewH then m.rowsScrollY = row.top + row.height - viewH
+    end if
+    maxScroll = m.rowsTotalH - viewH
+    if maxScroll < 0 then maxScroll = 0
+    if m.rowsScrollY > maxScroll then m.rowsScrollY = maxScroll
+    if m.rowsScrollY < 0 then m.rowsScrollY = 0
+    m.rowsGroup.translation = [0, m.rowsBaseY - m.rowsScrollY]
     for ri = 0 to m.rows.Count() - 1
         row = m.rows[ri]
         focused = (not m.focusOnBar and ri = m.focusRowIdx)
@@ -1633,7 +1663,7 @@ sub applySearchFocus()
                 nd = row.nodes[ni]
                 ssStyleChip(nd, focused and ni = row.focusIdx)
                 if ni = row.focusIdx
-                    if nd.x + nd.w + tx > 1872 then tx = 1872 - (nd.x + nd.w)
+                    if nd.x + nd.w + tx > 1736 then tx = 1736 - (nd.x + nd.w)
                     if nd.x + tx < 48 then tx = 48 - nd.x
                     if tx > 0 then tx = 0
                 end if
@@ -1641,11 +1671,22 @@ sub applySearchFocus()
             if row.inner <> invalid then row.inner.translation = [tx, 0]
         else if row.kind = "cards"
             tx = 0
-            edgeL = 96
-            if row.DoesExist("edgeL") then edgeL = row.edgeL
+            if row.top > m.rowsScrollY + viewH + 32 or row.top + row.height < m.rowsScrollY then continue for
+            if row.cellW > 0 and row.nodes.Count() > 0
+                tx = 1736 - row.nodes[row.focusIdx].x - row.cellW
+                if tx > 0 then tx = 0
+            end if
             for ni = 0 to row.nodes.Count() - 1
                 nd = row.nodes[ni]
+                if nd.DoesExist("pendingCard")
+                    if nd.x + tx > 1820 or nd.x + tx + row.cellW < -136 then continue for
+                    nd = ssDrawCard(nd.kind, nd.item, nd.x, nd.art, nd.title, nd.subtitle, nd.badge, nd.tone, nd.progress, nd.icon, nd.mark)
+                    row.inner.appendChild(nd.group)
+                    row.nodes[ni] = nd
+                end if
                 isF = focused and ni = row.focusIdx
+                if nd.DoesExist("active") and nd.active = isF then continue for
+                nd.active = isF
                 if nd.DoesExist("ring") and nd.ring <> invalid then nd.ring.visible = isF
                 if nd.DoesExist("scalable")
                     if isF
@@ -1665,29 +1706,10 @@ sub applySearchFocus()
                         uiTint(nd.playLabel, m.theme.ink)
                     end if
                 end if
-                if ni = row.focusIdx and row.cellW > 0
-                    if nd.x + tx < edgeL then tx = edgeL - nd.x
-                    if nd.x + row.cellW + tx > 1872 then tx = 1872 - (nd.x + row.cellW)
-                    if tx > 0 then tx = 0
-                end if
             end for
-            if row.inner <> invalid and row.id <> "songs" and row.id <> "recent" then row.inner.translation = [tx, 0]
+            if row.inner <> invalid then row.inner.translation = [tx, 0]
         end if
     end for
-    if m.focusOnBar
-        m.rowsGroup.translation = [0, m.rowsBaseY]
-        return
-    end if
-    row = m.rows[m.focusRowIdx]
-    ' the rows sit 100 px lower than they were drawn for (under the clock)
-    viewH = 1080 - 100 - m.rowsBaseY
-    if row.top - m.rowsScrollY < 0 then m.rowsScrollY = row.top
-    if row.top + row.height - m.rowsScrollY > viewH then m.rowsScrollY = row.top + row.height - viewH
-    maxScroll = m.rowsTotalH - viewH
-    if maxScroll < 0 then maxScroll = 0
-    if m.rowsScrollY > maxScroll then m.rowsScrollY = maxScroll
-    if m.rowsScrollY < 0 then m.rowsScrollY = 0
-    m.rowsGroup.translation = [0, m.rowsBaseY - m.rowsScrollY]
 end sub
 
 function ssFocusRow() as object
@@ -1823,12 +1845,6 @@ sub pressSearchFocused(row as object)
             saveSession()
             buildRows()
         end if
-        return
-    end if
-    if row.id = "head-movies" or row.id = "head-tv" or row.id = "head-channels" or row.id = "head-request" or row.id = "head-playlists"
-        m.filter = nd.def.key
-        saveSession()
-        buildRows()
         return
     end if
     if row.id = "top"
@@ -1984,6 +2000,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if key = "back" then return false
     if key = "options" then return true
     if m.focusOnBar
+        m.enterWhenReady = false
         if key = "right"
             if m.barFocusIdx < m.barNodes.Count() - 1
                 m.barFocusIdx = m.barFocusIdx + 1
@@ -2003,6 +2020,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 m.focusOnBar = false
                 m.focusRowIdx = nxt
                 applySearchFocus()
+            else if m.catalogPending or m.musicPending or m.missingPending
+                m.enterWhenReady = true
             end if
             return true
         else if key = "up"

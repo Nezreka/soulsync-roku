@@ -6,7 +6,7 @@ SoulSync player app** (`soulsync-mobile-app`, itself a 1:1 port of SoulSync
 
 Stream **Movies, TV Shows, YouTube, Music, Podcasts, Audiobooks, and Live
 Guide** straight from your home SoulSync server with zero cloud media relay.
-Current version: **0.3.7**.
+Current version: **0.3.8**.
 
 ## Install
 

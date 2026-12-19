@@ -809,7 +809,8 @@ end sub
 sub onGuideWarmTimer()
     if not m.guideWarmPending or m.guideWarmKicked then return
     node = m.activeNode
-    if node <> invalid and node.subtype() = "PlayerScreen"
+    ' Search already schedules channels for live matches.
+    if node <> invalid and (node.subtype() = "PlayerScreen" or node.subtype() = "SearchScreen")
         m.guideWarmTimer.control = "start"
         return
     end if
