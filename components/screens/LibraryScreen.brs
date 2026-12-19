@@ -223,7 +223,10 @@ sub resetBrowseState()
     m.pillIdx = 0
     m.gridCards = []
     m.gridIdx = 0
+    m.gridTop = 0
     m.gridWinFirst = -1
+    m.gridFocus = invalid
+    m.gridTiles = {}
     m.rows = []
     m.rowIdx = 0
     m.genreIdx = 0
@@ -1280,7 +1283,10 @@ sub buildLibrary()
     m.contentGroup.appendChild(clip)
     m.gridGroup = CreateObject("roSGNode", "Group")
     clip.appendChild(m.gridGroup)
+    m.gridTop = 0
     m.gridWinFirst = -1
+    m.gridFocus = invalid
+    m.gridTiles = {}
     buildGridWindow()
 end sub
 
@@ -1314,31 +1320,34 @@ sub stylePills()
     end for
 end sub
 
-' The grid window: rows around the focused row, rebuilt
-' only when the window's first row moves.
+' Two complete rows fit. Clip and translate in the same coordinate space:
+' the group scrolls once, cells always use absolute row numbers.
 sub buildGridWindow()
     if m.gridGroup = invalid then return
-    focusRow = 0
-    if m.gridCards.Count() > 0 then focusRow = m.gridIdx \ 6
+    m.gridTop = vdGridTop(m.gridIdx, m.gridCards.Count(), m.gridTop)
+    m.gridGroup.translation = [0, -m.gridTop * 470]
+    first = m.gridTop - 1
+    if first < 0 then first = 0
+    last = m.gridTop + 2
     rowCount = (m.gridCards.Count() + 5) \ 6
-    first = focusRow - 2
-    if first < 0 then first = 0
-    if first + 5 > rowCount then first = rowCount - 5
-    if first < 0 then first = 0
-    if first = m.gridWinFirst and m.gridTiles <> invalid then return
+    if last >= rowCount then last = rowCount - 1
+    if first = m.gridWinFirst and last = m.gridWinLast then return
     m.gridWinFirst = first
-    while m.gridGroup.getChildCount() > 0
-        m.gridGroup.removeChildIndex(0)
-    end while
-    m.gridTiles = {}
-    last = first + 4
-    if last > rowCount - 1 then last = rowCount - 1
+    m.gridWinLast = last
+    ' Keep overlapping rows and their poster requests across scrolls.
+    for each k in m.gridTiles.keys()
+        tile = m.gridTiles[k]
+        if tile.gridRow < first or tile.gridRow > last
+            m.gridGroup.removeChild(tile.cell)
+            m.gridTiles.delete(k)
+        end if
+    end for
     for r = first to last
         for c = 0 to 5
             idx = r * 6 + c
-            if idx < m.gridCards.Count()
+            if idx < m.gridCards.Count() and not m.gridTiles.DoesExist(iplIntStr(idx))
                 card = m.gridCards[idx]
-                cell = uiGroup(156 + c * 292, 158 + (r - first) * 470)
+                cell = uiGroup(156 + c * 292, 172 + r * 470)
                 tile = buildBrowseTile(card)
                 ' the grid is windowed already: its posters load at once
                 ' (buildBrowseTile leaves the uri for the shelves' lazy window)
@@ -1348,12 +1357,13 @@ sub buildGridWindow()
                 end if
                 cell.appendChild(tile.group)
                 cell.appendChild(uiLabel(card.title, 0, 404, 264, 29, 12, "semibold", "0xFFFFFFEB", "left"))
+                tile.cell = cell
+                tile.gridRow = r
                 m.gridGroup.appendChild(cell)
                 m.gridTiles[iplIntStr(idx)] = tile
             end if
         end for
     end for
-    m.gridGroup.translation = [0, -first * 470]
 end sub
 
 ' ------------------------------------------------------------ collections
@@ -1538,18 +1548,16 @@ sub applyFocus()
     else if m.mode = "LIBRARY"
         stylePills()
         buildGridWindow()
-        if m.gridTiles <> invalid
-            for each k in m.gridTiles
-                tile = m.gridTiles[k]
-                tile.ring.visible = false
-                anScaleTo(tile.group, 1.0, 180.0)
-            end for
-            key = iplIntStr(m.gridIdx)
-            if m.focusZone = "grid" and m.gridTiles.DoesExist(key)
-                tile = m.gridTiles[key]
-                tile.ring.visible = true
-                anScaleTo(tile.group, 1.06, 180.0)
-            end if
+        if m.gridFocus <> invalid
+            m.gridFocus.ring.visible = false
+            m.gridFocus.group.scale = [1.0, 1.0]
+            m.gridFocus = invalid
+        end if
+        key = iplIntStr(m.gridIdx)
+        if m.focusZone = "grid" and m.gridTiles.DoesExist(key)
+            m.gridFocus = m.gridTiles[key]
+            m.gridFocus.ring.visible = true
+            m.gridFocus.group.scale = [1.06, 1.06]
         end if
     else if m.mode = "COLLECTIONS"
         for i = 0 to m.rowNodes.Count() - 1
@@ -1771,8 +1779,9 @@ function libraryKeys(key as string) as boolean
         end if
         return false
     else if key = "down"
-        if m.gridIdx + 6 < m.gridCards.Count()
-            m.gridIdx = m.gridIdx + 6
+        nextIdx = vdGridDown(m.gridIdx, m.gridCards.Count(), 6)
+        if nextIdx <> m.gridIdx
+            m.gridIdx = nextIdx
             applyFocus()
         end if
         return true
@@ -1850,8 +1859,9 @@ function genresKeys(key as string) as boolean
         end if
         return false
     else if key = "down"
-        if m.genreIdx + 4 < m.genreCounts.Count()
-            m.genreIdx = m.genreIdx + 4
+        nextIdx = vdGridDown(m.genreIdx, m.genreCounts.Count(), 4)
+        if nextIdx <> m.genreIdx
+            m.genreIdx = nextIdx
             applyFocus()
         end if
         return true

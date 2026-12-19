@@ -6,7 +6,7 @@
      result rails across every kind, the not-in-your-
      library rail, and the pasted-link card, on the true
      1920 frame. Static chrome only: the bar group, the
-     rows group, the keyboard dialog group, the clock
+     rows group, the clock
      group; the .brs builds the rest. -->
 <component name="SearchScreen" extends="Group">
   <interface>
@@ -31,19 +31,6 @@
     <Group id="rowsClip" translation="[136,100]" clippingRect="[-136,138,1920,842]">
       <Group id="rowsGroup" />
     </Group>
-    <Group id="kbGroup" visible="false">
-      <Rectangle width="1920" height="1080" color="0x000000D9" />
-      <Label id="kbTitle" translation="[640,180]" width="640" height="44" horizAlign="center" color="0xFFFFFFFF" text="Search SoulSync" />
-      <MiniKeyboard id="kb" translation="[640,240]" showTextEditBox="true" />
-      <Group id="kbSearchBtn" translation="[710,760]">
-        <Rectangle id="kbSearchBg" width="220" height="56" color="0xFFFFFFFF" />
-        <Label id="kbSearchLabel" width="220" height="56" horizAlign="center" vertAlign="center" color="0x04140AFF" text="Search" />
-      </Group>
-      <Group id="kbCancelBtn" translation="[990,760]">
-        <Rectangle id="kbCancelBg" width="220" height="56" color="0xFFFFFF1F" />
-        <Label id="kbCancelLabel" width="220" height="56" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" text="Cancel" />
-      </Group>
-    </Group>
     <!-- the HUD clock pill is built in code (buildClock,
          the designed screens' measured pill) -->
     <Group id="clockGroup" />
@@ -66,6 +53,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/sharelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/textdialog.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />

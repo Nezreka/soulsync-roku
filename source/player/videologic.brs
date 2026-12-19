@@ -4858,3 +4858,21 @@ function vdMainCopyIndex(copies as object, itemIdInt as integer) as integer
     if copies.Count() > 0 then return 0
     return -1
 end function
+
+' Keep both poster rows visible when reversing direction.
+function vdGridTop(idx as integer, count as integer, first as integer) as integer
+    row = idx \ 6
+    if row < first then first = row
+    if row > first + 1 then first = row - 1
+    maxFirst = ((count + 5) \ 6) - 2
+    if first > maxFirst then first = maxFirst
+    if first < 0 then first = 0
+    return first
+end function
+
+' A short last row still has a reachable tile under the cursor.
+function vdGridDown(idx as integer, count as integer, columns as integer) as integer
+    if ((idx \ columns) + 1) * columns >= count then return idx
+    if idx + columns >= count then return count - 1
+    return idx + columns
+end function

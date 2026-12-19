@@ -112,11 +112,9 @@ restore and the handed-over route query are not text
 changes; the route query resets the filter by its own rule
 at startSearch.
 
-The port's equivalent: the same pill bar; OK opens the port's
-MiniKeyboard overlay (the credential overlay's pattern) titled
-"Search SoulSync", with Search / Cancel stops. MiniKeyboard
-edits the text box live, so the query updates as keys are
-pressed, exactly like the dialog's field.
+On Roku, press OK on the search bar to open the system keyboard.
+Choose Search to submit the text. Back or Cancel discards edits
+and returns focus to the search bar.
 
 ## The runner (SearchEngine.kt)
 

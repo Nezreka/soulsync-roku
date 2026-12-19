@@ -49,6 +49,19 @@ sub tvEq(name as string, got as dynamic, want as dynamic)
 end sub
 
 sub main()
+    gridTop = 0
+    for idx = 0 to 120 step 6
+        gridTop = vdGridTop(idx, 121, gridTop)
+        tvCheck("scroll down keeps selection on screen", (idx \ 6) - gridTop = 1 or idx = 0)
+    end for
+    for idx = 120 to 0 step -6
+        gridTop = vdGridTop(idx, 121, gridTop)
+        tvCheck("scroll up keeps selection on screen", (idx \ 6) - gridTop = 0 or idx = 120)
+    end for
+    tvEq("filter shrinks library", vdGridTop(3, 4, 20), 0)
+    tvEq("short last row", vdGridDown(11, 14, 6), 13)
+    tvEq("last row stays put", vdGridDown(12, 14, 6), 12)
+    tvEq("genres short last row", vdGridDown(3, 6, 4), 5)
     print "== detail parsing =="
     tvTestDetailParse()
     print "== resume rules =="

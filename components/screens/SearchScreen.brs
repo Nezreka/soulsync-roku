@@ -33,10 +33,7 @@
 ' video/search (not in your library); POST /api/links/
 ' resolve and /api/links/action (the link card).
 '
-' DIVERGENCE: the TV query field opens this port's
-' MiniKeyboard dialog (the credential overlay's pattern)
-' instead of Android's in-page TV keyboard; the words,
-' live-typing behaviour and buttons are Android's.
+' The native Roku keyboard owns the draft until Search is pressed.
 ' DIVERGENCE: the Top Result's artwork aura is a 36 dp
 ' blur on Android; Roku has no blur, so the port draws
 ' the artwork straight (masked to the card) under a
@@ -64,36 +61,14 @@ sub init()
     m.canvasRect = m.top.findNode("canvasRect")
     m.barGroup = m.top.findNode("barGroup")
     m.rowsGroup = m.top.findNode("rowsGroup")
-    m.kbGroup = m.top.findNode("kbGroup")
-    m.kb = m.top.findNode("kb")
-    m.kbSearchBtn = m.top.findNode("kbSearchBtn")
-    m.kbCancelBtn = m.top.findNode("kbCancelBtn")
-    m.kbSearchBg = m.top.findNode("kbSearchBg")
-    m.kbCancelBg = m.top.findNode("kbCancelBg")
     m.clockGroup = m.top.findNode("clockGroup")
     m.theme = thDefaultTheme()
     buildClock()
-    kbTitle = m.top.findNode("kbTitle")
-    if kbTitle <> invalid then kbTitle.font = uiFont(20, "bold")
-    kbSearchLabel = m.top.findNode("kbSearchLabel")
-    if kbSearchLabel <> invalid then kbSearchLabel.font = uiFont(16, "semibold")
-    kbCancelLabel = m.top.findNode("kbCancelLabel")
-    if kbCancelLabel <> invalid then kbCancelLabel.font = uiFont(16, "semibold")
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
     m.clockTimer.observeField("fire", "onClockTimer")
     m.top.appendChild(m.clockTimer)
-    m.debounce = CreateObject("roSGNode", "Timer")
-    m.debounce.duration = 0.3
-    m.debounce.repeat = false
-    m.debounce.observeField("fire", "onDebounce")
-    m.top.appendChild(m.debounce)
-    m.settle = CreateObject("roSGNode", "Timer")
-    m.settle.duration = 2.5
-    m.settle.repeat = false
-    m.settle.observeField("fire", "onSettle")
-    m.top.appendChild(m.settle)
     resetSearchState()
     m.session = { query: "", filter: "all" }
     m.history = []
@@ -152,7 +127,6 @@ sub resetSearchState()
     m.lastHttpCode = 0
     m.lastResponseBody = ""
     m.barNodes = []
-    m.kbTextObserved = false
     m.query = ""
     m.filter = "all"
     ' SearchBuildTask state (see rebuildChannels): a
@@ -180,7 +154,6 @@ sub resetSearchState()
     m.missingPending = false
     m.topLocked = invalid
     m.link = { mode: "", url: "", data: invalid, note: "", busy: "" }
-    m.kbOpen = false
     m.rows = []
     m.focusRowIdx = 0
     m.focusOnBar = true
@@ -495,28 +468,10 @@ end sub
 
 ' ------------------------------------------------------------ the runner
 
-sub onDebounce()
-    runSearch(true)
-end sub
-
-sub onSettle()
-    ' a query that sat for 2.5s is remembered (the
-    ' runner's settle rule; link queries never are)
-    q = hmTrim(m.query)
-    if q <> "" and not seIsLinkQuery(q) then rememberQuery(q)
-end sub
-
 sub rememberQuery(q as string)
     m.history = seHistoryAdd(m.history, q)
     ssHistorySave(m.history)
     if hmTrim(m.query) = "" then buildRows()
-end sub
-
-sub scheduleSearch()
-    m.debounce.control = "stop"
-    m.debounce.control = "start"
-    m.settle.control = "stop"
-    m.settle.control = "start"
 end sub
 
 sub runSearch(immediate as boolean)
@@ -1751,64 +1706,26 @@ end function
 
 ' ------------------------------------------------------------ keyboard dialog
 
-function ssTextBox() as dynamic
-    if m.kb = invalid then return invalid
-    tbox = m.kb.textEditBox
-    if tbox = invalid then tbox = m.kb.findNode("textEditBox")
-    return tbox
-end function
-
-sub syncKbText()
-    tbox = ssTextBox()
-    if tbox <> invalid then tbox.text = m.query
-end sub
-
 sub openKeyboard()
-    m.kbOpen = true
-    m.kbGroup.visible = true
-    syncKbText()
-    tbox = ssTextBox()
-    if tbox <> invalid
-        tbox.hintText = "Movies, shows, artists, albums, songs…"
-        if not m.kbTextObserved
-            m.kbTextObserved = true
-            tbox.observeField("text", "onKbText")
-        end if
-    end if
-    if m.kb <> invalid then m.kb.setFocus(true)
+    uiOpenTextDialog("Search SoulSync", m.query, ["Search", "Cancel"])
 end sub
 
-sub closeKeyboard()
-    m.kbOpen = false
-    m.kbGroup.visible = false
-    m.top.setFocus(true)
-end sub
-
-sub onKbText(event as object)
-    ' typing in the dialog updates the query live (the
-    ' dialog's field IS the query state on Android) —
-    ' and EVERY text change resets the filter to "all"
-    ' (SearchField.onValueChange: query = it AND
-    ' filter = "all"), so typing out of a filtered
-    ' view lands back on the full results
-    tbox = ssTextBox()
-    if tbox = invalid then return
-    chg = seTextChanged(m.query, tbox.text)
+sub onTextDialogClosed()
+    draft = m.textDialog.text
+    action = uiFinishTextDialog()
+    if action <> 0 then return
+    chg = seTextChanged(m.query, draft)
     if chg <> invalid
         m.query = chg.query
         m.filter = chg.filter
-        saveSession()
-        buildBar()
-        scheduleSearch()
     end if
-end sub
-
-sub submitFromKeyboard()
-    ' Search: remember + run at once, and close
+    m.focusOnBar = true
+    m.barFocusIdx = 0
     q = hmTrim(m.query)
     if q <> "" and not seIsLinkQuery(q) then rememberQuery(q)
+    buildBar()
     runSearch(true)
-    closeKeyboard()
+    applySearchFocus()
 end sub
 
 ' ------------------------------------------------------------ activations
@@ -2005,7 +1922,6 @@ sub pressSearchFocused(row as object)
             m.filter = chg.filter
         end if
         saveSession()
-        syncKbText()
         buildBar()
         runSearch(true)
         return
@@ -2064,26 +1980,7 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return true
-    if m.kbOpen
-        if key = "back"
-            closeKeyboard()
-            return true
-        end if
-        if key = "OK"
-            if m.kbSearchBtn.hasFocus()
-                submitFromKeyboard()
-                return true
-            end if
-            if m.kbCancelBtn.hasFocus()
-                closeKeyboard()
-                return true
-            end if
-        end if
-        ' everything else belongs to the keyboard node
-        ' (it holds focus); unhandled keys bubble here
-        ' and are swallowed so the page beneath stays put
-        return true
-    end if
+    if m.textDialog <> invalid then return true
     if key = "back" then return false
     if key = "options" then return true
     if m.focusOnBar
@@ -2124,7 +2021,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
                     m.filter = chg.filter
                 end if
                 saveSession()
-                syncKbText()
                 buildBar()
                 runSearch(true)
             end if

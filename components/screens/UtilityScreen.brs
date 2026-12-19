@@ -146,10 +146,6 @@ sub init()
     m.wnHeadGroup = m.top.findNode("wnHeadGroup")
     m.wnShelvesGroup = m.top.findNode("wnShelvesGroup")
     m.wnEmptyGroup = m.top.findNode("wnEmptyGroup")
-    m.gdKbGroup = m.top.findNode("gdKbGroup")
-    m.gdKb = m.top.findNode("gdKb")
-    m.gdKbDoneBtn = m.top.findNode("gdKbDoneBtn")
-    m.gdKbClearBtn = m.top.findNode("gdKbClearBtn")
     m.calGroup = m.top.findNode("calGroup")
     m.calBackdropGroup = m.top.findNode("calBackdropGroup")
     m.calSpotGroup = m.top.findNode("calSpotGroup")
@@ -176,10 +172,6 @@ sub init()
     m.mkScrim = m.top.findNode("mkScrim")
     m.modalGroup = m.top.findNode("modalGroup")
     m.modalContent = m.top.findNode("modalContent")
-    m.mkKbGroup = m.top.findNode("mkKbGroup")
-    m.mkKb = m.top.findNode("mkKb")
-    m.mkKbDoneBtn = m.top.findNode("mkKbDoneBtn")
-    m.mkKbCancelBtn = m.top.findNode("mkKbCancelBtn")
     ' The header now speaks in the browse header's voice
     ' (BrowseHeaderAndTabs: the 24sp ExtraBold title, the
     ' 12.5sp meta under it). Their XML rects sit at the
@@ -567,7 +559,6 @@ sub resetUtilityState()
     ' — without this call the header and clock would stay
     ' hidden for the next mode, the guide bug over again.
     calSetChrome(false)
-    if m.gdKbGroup <> invalid then m.gdKbGroup.visible = false
     if m.mkScrim <> invalid then m.mkScrim.visible = false
     ' line-engine geometry (chrome pass): the clip height
     ' applyFocus scrolls against, and the content box the
@@ -1635,49 +1626,7 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
-    if m.gdKbOpen
-        ' the guide filter keyboard owns keys while open
-        ' (the same contract as the Make-a-Channel one):
-        ' back cancels, OK on Done commits, OK on Clear
-        ' commits an empty query, everything else is
-        ' swallowed and native focus walks
-        if key = "back"
-            closeGuideKeyboard(false)
-            return true
-        end if
-        if key = "OK"
-            if m.gdKbDoneBtn.hasFocus()
-                closeGuideKeyboard(true)
-                return true
-            end if
-            if m.gdKbClearBtn.hasFocus()
-                clearGuideKeyboard()
-                return true
-            end if
-        end if
-        return true
-    end if
-    if m.makeKbOpen
-        ' the Make-a-Channel keyboard owns keys while open
-        ' (the Search screen's contract): back cancels,
-        ' OK on Done / Cancel acts, everything else is
-        ' swallowed and native focus walks
-        if key = "back"
-            closeMakeKeyboard(false)
-            return true
-        end if
-        if key = "OK"
-            if m.mkKbDoneBtn.hasFocus()
-                closeMakeKeyboard(true)
-                return true
-            end if
-            if m.mkKbCancelBtn.hasFocus()
-                closeMakeKeyboard(false)
-                return true
-            end if
-        end if
-        return true
-    end if
+    if m.textDialog <> invalid then return true
     if m.makeForm <> invalid and key = "back"
         ' Back leaves the Make-a-Channel form, like
         ' dismissing Android's dialog
@@ -2227,37 +2176,27 @@ sub doMakeCreate()
     rebuildLines()
 end sub
 
-function mkTextBox() as dynamic
-    if m.mkKb = invalid then return invalid
-    tbox = m.mkKb.textEditBox
-    if tbox = invalid then tbox = m.mkKb.findNode("textEditBox")
-    return tbox
-end function
-
 sub openMakeKeyboard()
     if m.makeForm = invalid then return
     m.makeKbOpen = true
-    m.makeKbSnapshot = m.makeForm.name
-    m.mkKbGroup.visible = true
-    tbox = mkTextBox()
-    if tbox <> invalid
-        tbox.text = m.makeForm.name
-        tbox.hintText = "Channel name"
-    end if
-    if m.mkKb <> invalid then m.mkKb.setFocus(true)
+    uiOpenTextDialog("Name the channel", m.makeForm.name, ["Done", "Cancel"])
 end sub
 
-sub closeMakeKeyboard(commit as boolean)
-    if commit
-        tbox = mkTextBox()
-        if tbox <> invalid then m.makeForm.name = tbox.text
-    else
-        m.makeForm.name = m.makeKbSnapshot
+sub onTextDialogClosed()
+    draft = m.textDialog.text
+    action = uiFinishTextDialog()
+    if m.makeKbOpen
+        m.makeKbOpen = false
+        if action = 0 and m.makeForm <> invalid then m.makeForm.name = draft
+        rebuildLines()
+    else if m.gdKbOpen
+        m.gdKbOpen = false
+        if action = 0 then m.guideQuery = draft
+        if action = 1 then m.guideQuery = ""
+        gdBuildView()
+        pill = gdFindKey(m.gdChromeF, "filterpill")
+        if pill <> invalid then gdSetFocus(pill, true)
     end if
-    m.makeKbOpen = false
-    m.mkKbGroup.visible = false
-    m.top.setFocus(true)
-    rebuildLines()
 end sub
 
 sub refetchGuideWindow()
@@ -3172,46 +3111,9 @@ end sub
 
 ' ------------------------------------------------ guide filter search
 
-function gdKbTextBox() as dynamic
-    if m.gdKb = invalid then return invalid
-    tbox = m.gdKb.textEditBox
-    if tbox = invalid then tbox = m.gdKb.findNode("textEditBox")
-    return tbox
-end function
-
 sub openGuideKeyboard()
     m.gdKbOpen = true
-    m.gdKbSnapshot = m.guideQuery
-    m.gdKbGroup.visible = true
-    tbox = gdKbTextBox()
-    if tbox <> invalid
-        tbox.text = m.guideQuery
-        tbox.hintText = "Channel name, show, number…"
-    end if
-    if m.gdKb <> invalid then m.gdKb.setFocus(true)
-end sub
-
-sub closeGuideKeyboard(commit as boolean)
-    if commit
-        tbox = gdKbTextBox()
-        if tbox <> invalid then m.guideQuery = tbox.text
-    else
-        m.guideQuery = m.gdKbSnapshot
-    end if
-    m.gdKbOpen = false
-    m.gdKbGroup.visible = false
-    gdBuildView()
-    pill = gdFindKey(m.gdChromeF, "filterpill")
-    if pill <> invalid then gdSetFocus(pill, true)
-end sub
-
-sub clearGuideKeyboard()
-    m.guideQuery = ""
-    m.gdKbOpen = false
-    m.gdKbGroup.visible = false
-    gdBuildView()
-    pill = gdFindKey(m.gdChromeF, "filterpill")
-    if pill <> invalid then gdSetFocus(pill, true)
+    uiOpenTextDialog("Filter channels", m.guideQuery, ["Done", "Clear", "Cancel"])
 end sub
 
 ' ------------------------------------------------ view construction
