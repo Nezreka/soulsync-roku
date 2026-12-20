@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="DeviceCodeTask" extends="Task">
+  <interface>
+    <!-- inputs -->
+    <field id="baseUrl" type="string" value="https://connect.ssync.net" />
+    <field id="mode" type="string" value="run" />
+    <field id="deviceName" type="string" value="" />
+    <field id="appVersion" type="string" value="" />
+    <field id="cancel" type="boolean" value="false" />
+    <!-- outputs: every other field is set before event, which fires last -->
+    <field id="event" type="string" value="" alwaysNotify="true" />
+    <field id="available" type="boolean" value="false" />
+    <field id="shortCode" type="string" value="" />
+    <field id="expiresIn" type="integer" value="0" />
+    <field id="userMessage" type="string" value="" />
+    <field id="retryAfterSeconds" type="integer" value="0" />
+    <field id="answer" type="assocarray" />
+    <field id="grant" type="string" value="" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/DeviceCodeTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingmessages.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+</component>

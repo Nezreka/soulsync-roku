@@ -278,6 +278,11 @@ function vxPayloadShapesOk(p as object) as boolean
     if p.DoesExist("fingerprint") and p.fingerprint <> invalid
         if rkType(p.fingerprint) <> "String" and rkType(p.fingerprint) <> "roString" then return false
     end if
+    ' grant: the invite code a short-code answer carries (DESIGN-CONNECT 11);
+    ' String? in the Kotlin payload, so any other type fails the decode
+    if p.DoesExist("grant") and p.grant <> invalid
+        if rkType(p.grant) <> "String" and rkType(p.grant) <> "roString" then return false
+    end if
     if p.DoesExist("server_name") and p.server_name <> invalid
         if rkType(p.server_name) <> "String" and rkType(p.server_name) <> "roString" then return false
     end if
@@ -388,6 +393,10 @@ function verifySealedAnswer(ephemeralPrivateKey as object, sealedBytes as object
     }
     if payload.DoesExist("server_name") and payload.server_name <> invalid
         answer.server_name = payload.server_name
+    end if
+    ' signed with the rest: the canonical bytes cover the whole payload
+    if payload.DoesExist("grant") and payload.grant <> invalid
+        answer.grant = payload.grant
     end if
     return answer
 end function

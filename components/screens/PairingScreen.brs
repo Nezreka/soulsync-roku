@@ -92,6 +92,7 @@ sub init()
     m.theme = thDefaultTheme()
 
     m.codeGroup = m.top.findNode("codeGroup")
+    m.shortGroup = m.top.findNode("shortGroup")
     m.fingerprintGroup = m.top.findNode("fingerprintGroup")
     m.profileGroup = m.top.findNode("profileGroup")
     m.credGroup = m.top.findNode("credGroup")
@@ -110,7 +111,7 @@ sub init()
     buildChrome()
 
     ' a BusySpinner draws nothing until its poster has an image
-    for each sp in [m.continueSpinner, m.matchesSpinner, m.profileSpinner, m.pairedSpinner]
+    for each sp in [m.continueSpinner, m.matchesSpinner, m.profileSpinner, m.pairedSpinner, m.shortSpinner]
         if sp <> invalid then sp.poster.uri = "pkg:/images/spinner.png"
     end for
 
@@ -156,7 +157,7 @@ sub init()
         m.credBox.observeField("text", "onCredTextChanged")
     end if
 
-    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn]
+    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn, m.shortOfferBtn, m.newCodeBtn, m.typeCodeBtn]
         btn.observeField("focusedChild", "onFocusChanged")
     end for
     m.top.observeField("focusedChild", "onScreenFocus")
@@ -167,8 +168,20 @@ sub init()
         layoutHeaderStack()
     end if
 
+    ' sign in with a code shown here (DESIGN-CONNECT 11): offered only
+    ' when connect.ssync.net says it hands out short codes
+    m.shortOffered = false
+    m.shortTask = invalid
+    m.shortCode = ""
+    m.shortStopped = false
+    m.shortRefreshes = 0
+    m.shortExpiresIn = 0
+    m.shortClock = CreateObject("roTimespan")
+    m.linked = false            ' the answer came from an approved short code
+
     showState("code")
     startLocalScan()
+    startShortCodeStatus()
 end sub
 
 ' ---------------------------------------------------------------- helpers
@@ -228,6 +241,7 @@ sub buildChrome()
     buildHeaderRow()
     buildHeaderStack()
     buildCodeCard()
+    buildShortCard()
     buildFingerprintCard()
     buildProfileStage()
     buildCredDialog()
@@ -537,7 +551,140 @@ sub buildCodeCard()
         m.continueSpinner.poster.height = 44
         uiTint(m.continueSpinner.poster, "0x0A0C14FF")
     end if
+    ' Sign in with a code instead: the outlined pill, hidden until the
+    ' service says it hands out short codes
+    m.shortOfferBtn = uiGroup(216, 910)
+    m.shortOfferBtn.scaleRotateCenter = [424, 52]
+    m.shortOfferBtn.appendChild(uiRound(0, 0, 848, 104, 52, "0xFFFFFF00"))
+    m.shortOfferRing = uiRing(0, 0, 848, 104, 52, 2, "0xFFFFFF38")
+    m.shortOfferBtn.appendChild(m.shortOfferRing)
+    m.shortOfferBtn.appendChild(uiLabel("Sign in with a code instead", 0, 0, 848, 104, 15, "bold", "0xFFFFFFFF", "center"))
+    m.shortOfferBtn.visible = false
+    m.codeGroup.appendChild(m.shortOfferBtn)
     refreshCodeTiles()
+end sub
+
+sub buildShortCard()
+    ' ShortCodeCard (PairingScreen.kt): the code this device shows, where
+    ' to type it, a countdown, and the way back to a typed code. No
+    ' keyboard here, so the card's interior is centred.
+    card = uiGroup(160, 170)
+    sprite = CreateObject("roSGNode", "Poster")
+    sprite.uri = "pkg:/images/ui/pairing_card.png"
+    sprite.width = 1600
+    sprite.height = 856
+    sprite.loadDisplayMode = "scaleToFill"
+    card.appendChild(sprite)
+    card.appendChild(uiRing(0, 0, 1600, 856, 52, 2, "0xFFFFFF24"))
+    m.shortGroup.appendChild(card)
+
+    m.shortGroup.appendChild(uiLabel("Sign in with a code", 160, 236, 1600, 62, 26, "extrabold", "0xFFFFFFFF", "center"))
+    m.shortGroup.appendChild(uiLabel("On your phone or computer, open the SoulSync player and type this code:", 160, 310, 1600, 33, 13.5, "regular", "0x9AA0AAFF", "center"))
+    crumbText = "Player  ›  Settings  ›  Link a device"
+    crumbW = uiTextWidth(crumbText, 11.5, "semibold") + 48
+    crumb = uiGroup(960 - crumbW \ 2, 362)
+    crumb.appendChild(uiRound(0, 0, crumbW, 48, 24, "0xFFFFFF0F"))
+    crumb.appendChild(uiRing(0, 0, crumbW, 48, 24, 2, "0xFFFFFF1A"))
+    crumb.appendChild(uiLabel(crumbText, 0, 0, crumbW, 48, 11.5, "semibold", "0x1ED760FF", "center"))
+    m.shortGroup.appendChild(crumb)
+
+    ' six tiles, XXX-XXX: two groups of three around a dash
+    m.shortTiles = []
+    m.shortTileRow = uiGroup(0, 0)
+    m.shortGroup.appendChild(m.shortTileRow)
+    x = 524
+    for i = 0 to 5
+        if i = 3
+            m.shortTileRow.appendChild(uiRound(x + 2, 535, 40, 8, 4, "0xFFFFFF61"))
+            x = x + 80
+        end if
+        tile = uiGroup(x, 464)
+        tile.appendChild(uiRound(0, 0, 120, 150, 28, "0x1DB9542E"))
+        tile.appendChild(uiRing(0, 0, 120, 150, 28, 2, "0x1DB9548C"))
+        lbl = uiLabel("", 0, 0, 120, 150, 30, "bold", "0xFFFFFFFF", "center")
+        tile.appendChild(lbl)
+        m.shortTileRow.appendChild(tile)
+        m.shortTiles.push(lbl)
+        x = x + 138
+    end for
+
+    ' waiting line: spinner + countdown; or the error once stopped
+    m.shortSpinner = CreateObject("roSGNode", "BusySpinner")
+    m.shortSpinner.translation = [700, 664]
+    m.shortGroup.appendChild(m.shortSpinner)
+    m.shortWaitLabel = uiLabel("", 160, 660, 1600, 48, 14, "medium", "0x9AA0AAFF", "center")
+    m.shortGroup.appendChild(m.shortWaitLabel)
+    m.shortError = CreateObject("roSGNode", "Label")
+    m.shortError.font = uiFont(13, "medium")
+    m.shortError.translation = [360, 648]
+    m.shortError.width = 1200
+    m.shortError.height = 80
+    m.shortError.wrap = true
+    m.shortError.horizAlign = "center"
+    m.shortError.vertAlign = "top"
+    m.shortError.color = "0xEF4444FF"
+    m.shortError.visible = false
+    m.shortGroup.appendChild(m.shortError)
+
+    ' Get a new code: the white pill, only once stopped
+    m.newCodeBtn = uiGroup(560, 760)
+    m.newCodeBtn.scaleRotateCenter = [400, 50]
+    m.newCodeBtn.appendChild(uiRound(0, 0, 800, 100, 50, "0xFFFFFFFF"))
+    m.newCodeRing = uiRing(0, 0, 800, 100, 50, 6, "0xFFFFFF00")
+    m.newCodeBtn.appendChild(m.newCodeRing)
+    m.newCodeBtn.appendChild(uiLabel("Get a new code", 0, 0, 800, 100, 16, "extrabold", "0x0A0C14FF", "center"))
+    m.newCodeBtn.visible = false
+    m.shortGroup.appendChild(m.newCodeBtn)
+
+    ' Type a pairing code instead: the outlined pill
+    m.typeCodeBtn = uiGroup(560, 760)
+    m.typeCodeBtn.scaleRotateCenter = [400, 50]
+    m.typeCodeBtn.appendChild(uiRound(0, 0, 800, 100, 50, "0xFFFFFF14"))
+    m.typeCodeRing = uiRing(0, 0, 800, 100, 50, 2, "0xFFFFFF38")
+    m.typeCodeBtn.appendChild(m.typeCodeRing)
+    m.typeCodeBtn.appendChild(uiLabel("Type a pairing code instead", 0, 0, 800, 100, 15, "bold", "0xFFFFFFFF", "center"))
+    m.shortGroup.appendChild(m.typeCodeBtn)
+
+    m.shortTimer = CreateObject("roSGNode", "Timer")
+    m.shortTimer.duration = 1
+    m.shortTimer.repeat = true
+    m.shortTimer.observeField("fire", "refreshShortCard")
+    m.shortGroup.appendChild(m.shortTimer)
+end sub
+
+sub refreshShortCard()
+    if m.shortTiles = invalid then return
+    for i = 0 to 5
+        if i < len(m.shortCode) then m.shortTiles[i].text = mid(m.shortCode, i + 1, 1) else m.shortTiles[i].text = ""
+    end for
+    ' a stopped code is dead: it leaves the screen with the countdown
+    m.shortTileRow.visible = (not m.shortStopped) and m.shortCode <> ""
+    waiting = (not m.shortStopped) and m.shortCode <> ""
+    if waiting
+        remain = m.shortExpiresIn - m.shortClock.TotalSeconds()
+        if remain < 0 then remain = 0
+        secs = (remain mod 60).toStr()
+        if len(secs) < 2 then secs = "0" + secs
+        text = "Waiting for you to approve it · " + (remain \ 60).toStr() + ":" + secs
+        m.shortWaitLabel.text = text
+        m.shortSpinner.translation = [960 - uiTextWidth(text, 14, "medium") \ 2 - 56, 666]
+    else if not m.shortStopped
+        m.shortWaitLabel.text = "Getting a code…"
+        m.shortSpinner.translation = [960 - uiTextWidth("Getting a code…", 14, "medium") \ 2 - 56, 666]
+    end if
+    m.shortWaitLabel.visible = not m.shortStopped
+    m.shortSpinner.visible = not m.shortStopped
+    if m.shortSpinner.poster <> invalid
+        m.shortSpinner.poster.width = 36
+        m.shortSpinner.poster.height = 36
+        uiTint(m.shortSpinner.poster, "0x1ED760FF")
+    end if
+    m.newCodeBtn.visible = m.shortStopped
+    if m.shortStopped
+        m.typeCodeBtn.translation = [560, 880]
+    else
+        m.typeCodeBtn.translation = [560, 760]
+    end if
 end sub
 
 sub refreshCodeTiles()
@@ -638,6 +785,7 @@ sub buildFingerprintCard()
     card.appendChild(m.fpNamePill)
 
     body = CreateObject("roSGNode", "Label")
+    m.fpBody = body
     body.font = uiFont(13.5, "regular")
     body.text = "Check this server fingerprint matches the one SoulSync shows with your pairing code:"
     body.translation = [56, 360]
@@ -1029,7 +1177,7 @@ sub showState(state as string)
     if state = "code" then refreshLocalFoundLabel()
     ' the header follows the step: the compact row over the code
     ' card, the stacked header over the other steps
-    if state = "code"
+    if state = "code" or state = "short"
         m.headerRow.visible = true
         m.headerStack.visible = false
     else
@@ -1039,6 +1187,7 @@ sub showState(state as string)
         if state = "profiles" or state = "paired" then layoutProfileStage()
     end if
     m.codeGroup.visible = (state = "code")
+    m.shortGroup.visible = (state = "short")
     m.fingerprintGroup.visible = (state = "fingerprint")
     m.profileGroup.visible = (state = "profiles")
     m.pairedGroup.visible = (state = "paired")
@@ -1046,6 +1195,8 @@ sub showState(state as string)
         m.pairedGroup.setFocus(true)
     else if state = "code"
         m.codeKeyboard.setFocus(true)
+    else if state = "short"
+        focusShortCard()
     else if state = "fingerprint"
         m.matchesBtn.setFocus(true)
     else if state = "profiles"
@@ -1090,6 +1241,8 @@ sub onScreenFocus()
         m.credKeyboard.setFocus(true)
     else if m.state = "code"
         m.codeKeyboard.setFocus(true)
+    else if m.state = "short"
+        focusShortCard()
     else if m.state = "fingerprint"
         m.matchesBtn.setFocus(true)
     else if m.state = "profiles"
@@ -1149,6 +1302,21 @@ sub refreshStyles()
         m.continueBtnLabel.color = "0x0A0C14FF"
     end if
     styleRingButton(m.continueBtn, m.continueRing, m.continueBtn.hasFocus())
+
+    ' the short-code buttons: outlined pills brighten their ring, the
+    ' white Get a new code takes the white focus ring
+    for each b in [[m.shortOfferBtn, m.shortOfferRing], [m.typeCodeBtn, m.typeCodeRing]]
+        if b[0] <> invalid
+            if b[0].hasFocus()
+                uiTint(b[1], "0xFFFFFFFF")
+                b[0].scale = [1.028, 1.028]
+            else
+                uiTint(b[1], "0xFFFFFF38")
+                b[0].scale = [1.0, 1.0]
+            end if
+        end if
+    end for
+    if m.newCodeBtn <> invalid then styleRingButton(m.newCodeBtn, m.newCodeRing, m.newCodeBtn.hasFocus())
 
     ' Matches (the accent pill; ring + lift on focus)
     styleRingButton(m.matchesBtn, m.matchesRing, m.matchesBtn.hasFocus())
@@ -1620,6 +1788,9 @@ end sub
 
 sub resetToCodeEntry(message as string)
     setBusy(false)
+    stopShortTask()
+    m.linked = false
+    m.fpBody.text = "Check this server fingerprint matches the one SoulSync shows with your pairing code:"
     m.credOpen = false
     m.credGroup.visible = false
     m.selectedProfile = invalid
@@ -1784,9 +1955,23 @@ sub onRedeemOutcomeField(event as object)
     outcome = task.outcome
     token = task.deviceToken
     status = task.httpStatus
+    joined = invalid
+    if outcome = "success" and task.pickedProfileId <> invalid and task.pickedProfileId <> ""
+        joined = pairedRecordFromPick(task)
+    end if
     m.top.removeChild(task)
     if m.redeemTask <> invalid and m.redeemTask.isSameNode(task) then m.redeemTask = invalid
-    if outcome = "success"
+    if joined <> invalid
+        ' a linked device's grant named its profile (DESIGN-CONNECT
+        ' 11.5): the server already put this device on it, no pick
+        if not persistPairedRecord(joined)
+            resetToCodeEntry("Could not save the pairing on this device. Try again.")
+            return
+        end if
+        setBusy(false)
+        showState("paired")
+        m.top.paired = true
+    else if outcome = "success"
         m.unprofiledToken = token
         startProfiles()
     else
@@ -2248,6 +2433,144 @@ sub onPickOutcome(outcome as string, message as string, record as dynamic)
     end if
 end sub
 
+' ------------------------------------------------------- sign in with a code
+' PairingViewModel.runShortCode: each DeviceCodeTask run is one session;
+' a code that runs out is replaced on its own twice, then the card waits
+' for "Get a new code". Approval lands on the same Verify step a typed
+' code reaches, and its grant is redeemed like a typed code.
+
+sub startShortCodeStatus()
+    task = CreateObject("roSGNode", "DeviceCodeTask")
+    if task = invalid then return
+    m.shortStatusTask = task
+    m.top.appendChild(task)
+    task.observeField("event", "onShortStatusEvent")
+    task.mode = "status"
+    task.control = "RUN"
+end sub
+
+sub onShortStatusEvent(event as object)
+    task = event.getRoSGNode()
+    if task = invalid then return
+    m.shortOffered = task.available
+    task.unobserveField("event")
+    m.top.removeChild(task)
+    m.shortStatusTask = invalid
+    m.shortOfferBtn.visible = m.shortOffered
+end sub
+
+sub startShortCode()
+    m.shortRefreshes = 0
+    setError(m.codeError, invalid)
+    showState("short")
+    beginShortSession()
+end sub
+
+sub beginShortSession()
+    stopShortTask()
+    m.shortCode = ""
+    m.shortStopped = false
+    setError(m.shortError, invalid)
+    refreshShortCard()
+    focusShortCard()
+    task = CreateObject("roSGNode", "DeviceCodeTask")
+    if task = invalid
+        stopShortCode(pmRelayError())
+        return
+    end if
+    m.shortTask = task
+    m.top.appendChild(task)
+    task.observeField("event", "onShortEvent")
+    task.mode = "run"
+    task.deviceName = deviceName()
+    task.appVersion = CreateObject("roAppInfo").GetVersion()
+    task.control = "RUN"
+end sub
+
+sub onShortEvent(event as object)
+    task = event.getRoSGNode()
+    if task = invalid or m.shortTask = invalid or not m.shortTask.isSameNode(task) then return
+    ev = task.event
+    if ev = "started"
+        m.shortCode = task.shortCode
+        m.shortExpiresIn = task.expiresIn
+        m.shortClock.Mark()
+        m.shortTimer.control = "start"
+        refreshShortCard()
+    else if ev = "approved"
+        answer = task.answer
+        grant = task.grant
+        stopShortTask()
+        m.shortCode = ""
+        ' -> ConfirmFingerprint, as a typed code (11.1 step 6)
+        m.answer = answer
+        m.codeRaw = grant
+        m.linked = true
+        m.linkFingerprint = ""
+        m.linkFingerprintSet = false
+        m.fpBody.text = "Check this fingerprint matches the one SoulSync showed when you approved:"
+        m.fpName = ""
+        if answer.DoesExist("server_name") and answer.server_name <> invalid then m.fpName = answer.server_name
+        renderFingerprint()
+        setError(m.fpError, invalid)
+        showState("fingerprint")
+    else if ev = "expired"
+        stopShortTask()
+        m.shortRefreshes = m.shortRefreshes + 1
+        if m.shortRefreshes > 2
+            stopShortCode("The code ran out. Get a new one when you're ready.")
+        else
+            beginShortSession()
+        end if
+    else if ev = "denied"
+        stopShortCode("That was turned away in SoulSync. Get a new code to try again.")
+    else if ev = "rate_limited"
+        stopShortCode("Too many codes asked for. Try again in " + iplIntStr(task.retryAfterSeconds) + "s.")
+    else if ev = "bad_answer" or ev = "failed"
+        msg = task.userMessage
+        if msg = "" then msg = pmFallback()
+        stopShortCode(msg)
+    end if
+end sub
+
+sub stopShortCode(message as string)
+    stopShortTask()
+    m.shortStopped = true
+    setError(m.shortError, message)
+    refreshShortCard()
+    focusShortCard()
+    refreshStyles()
+end sub
+
+' the running session ends: the task sees cancel within a quarter second
+' and zeroes its key; nothing it says after this is read
+sub stopShortTask()
+    if m.shortTimer <> invalid then m.shortTimer.control = "stop"
+    task = m.shortTask
+    m.shortTask = invalid
+    if task = invalid then return
+    task.cancel = true
+    task.unobserveField("event")
+    m.top.removeChild(task)
+end sub
+
+sub cancelShortCode()
+    stopShortTask()
+    m.shortCode = ""
+    m.shortStopped = false
+    showState("code")
+end sub
+
+sub focusShortCard()
+    if m.state <> "short" then return
+    if m.shortStopped
+        m.newCodeBtn.setFocus(true)
+    else
+        m.typeCodeBtn.setFocus(true)
+    end if
+    refreshStyles()
+end sub
+
 ' ------------------------------------------------------------------- vault
 
 function persistPairedRecord(record as object) as boolean
@@ -2276,6 +2599,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
             if not m.busy then returnToFingerprintFromEmpty()
             return true
         end if
+        if m.state = "short"
+            cancelShortCode()
+            return true
+        end if
         if m.state = "fingerprint"
             ' Back from fingerprint restarts pairing, like Android's
             ' reject path.
@@ -2301,6 +2628,19 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if m.state = "code"
             if m.continueBtn.hasFocus()
                 submitCode()
+                return true
+            else if m.shortOfferBtn.hasFocus() and m.shortOfferBtn.visible
+                startShortCode()
+                return true
+            end if
+            return false
+        else if m.state = "short"
+            if m.newCodeBtn.hasFocus() and m.newCodeBtn.visible
+                m.shortRefreshes = 0
+                beginShortSession()
+                return true
+            else if m.typeCodeBtn.hasFocus()
+                cancelShortCode()
                 return true
             end if
             return false
@@ -2361,12 +2701,35 @@ function handleNavigation(key as string) as boolean
     end if
 
     if m.state = "code"
+        offered = m.shortOfferBtn.visible
         if key = "down" and m.codeKeyboard.isInFocusChain()
             m.continueBtn.setFocus(true)
             refreshStyles()
             return true
-        else if key = "up" and m.continueBtn.hasFocus()
+        else if key = "up" and (m.continueBtn.hasFocus() or m.shortOfferBtn.hasFocus())
             m.codeKeyboard.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "left" and offered and (m.continueBtn.hasFocus() or m.codeKeyboard.isInFocusChain())
+            ' the keyboard hands left back at its edge: the offer sits
+            ' to its left, under the text column
+            m.shortOfferBtn.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "right" and m.shortOfferBtn.hasFocus()
+            m.continueBtn.setFocus(true)
+            refreshStyles()
+            return true
+        end if
+        return false
+    else if m.state = "short"
+        if key = "up" and m.typeCodeBtn.hasFocus() and m.newCodeBtn.visible
+            m.newCodeBtn.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "down" and m.newCodeBtn.hasFocus()
+            m.typeCodeBtn.setFocus(true)
+            refreshStyles()
             return true
         end if
         return false

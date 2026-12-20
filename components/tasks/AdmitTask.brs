@@ -213,6 +213,19 @@ sub atRedeem()
             return
         end if
     end if
+    ' a linked device's grant named its profile (DESIGN-CONNECT 11.5):
+    ' pick_seconds 0 + profile means the device is already on it
+    ' (AdmitClient RedeemCodeResponse.joinedProfile). anything less
+    ' leaves the normal pick
+    m.top.pickedProfileId = ""
+    m.top.pickedProfileName = ""
+    if m.top.pickSeconds = 0 and parsed.DoesExist("profile") and rkType(parsed.profile) = "roAssociativeArray"
+        joinedId = atIdString(parsed.profile.id)
+        if joinedId <> ""
+            m.top.pickedProfileId = joinedId
+            m.top.pickedProfileName = atCoerceString(parsed.profile.name)
+        end if
+    end if
     m.pendingOutcome = "success"
     m.top.message = ""
 end sub

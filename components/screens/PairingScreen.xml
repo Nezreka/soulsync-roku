@@ -51,6 +51,9 @@
       <MiniKeyboard id="codeKeyboard" translation="[1120,216]" showTextEditBox="true" />
     </Group>
 
+    <!-- ============ State: sign in with a code shown here (built in .brs) ============ -->
+    <Group id="shortGroup" visible="false" />
+
     <!-- ============ State: fingerprint verify (built in .brs) ============ -->
     <Group id="fingerprintGroup" visible="false" />
 
