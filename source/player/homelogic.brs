@@ -1054,8 +1054,9 @@ function hmParseContinueItems(data as dynamic) as object
                     finished: hmBoolOrDef(raw.finished, false),
                     meta: hmParseMeta(raw.meta),
                     updatedAt: hmPrimStr(raw.updated_at),
-                    ' the server's pick by card shape (#2819): the
-                    ' episode's still / movie's backdrop, else a poster
+                    ' the server's pick by card shape (#2819): an
+                    ' episode's show banner (else its still) / a
+                    ' movie's backdrop, else a poster
                     landscapeUrl: hmPrimStr(raw.landscape_url),
                     posterPick: hmPrimStr(raw.poster_url)
                 })
@@ -2460,7 +2461,16 @@ function hmNewEpisodeCard(base as string, copies as object, watched as object, g
     else
         card.posterUrl = hmShowPosterW(base, ep.showId, 500)
     end if
-    if ep.hasStill then card.backdropUrl = hmEpisodeStillW(base, ep.id, 1280) else card.backdropUrl = hmShowBackdropW(base, ep.showId, 1280)
+    ' the server's wide pick (the show's banner, its logo on a
+    ' clean backdrop, as the web draws it); an older server sends
+    ' none and the still / backdrop stand in
+    if ep.landscapeUrl <> invalid and ep.landscapeUrl <> ""
+        card.backdropUrl = hmResolveArtwork(base, ep.landscapeUrl)
+    else if ep.hasStill
+        card.backdropUrl = hmEpisodeStillW(base, ep.id, 1280)
+    else
+        card.backdropUrl = hmShowBackdropW(base, ep.showId, 1280)
+    end if
     card.progress = ep.progress
     card.watched = (ep.progress < 0) and watched.episode.DoesExist(ep.idStr)
     act = hmNavAction("ShowDetail", iplIntStr(ep.showId))

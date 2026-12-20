@@ -472,6 +472,13 @@ sub tpTestEpisodeBadge()
     tpCheck("group count uses the newest episode's new_in_show", groups.Count() = 1 and groups[0].count = 3)
     card = hmNewEpisodeCard("http://server:8008", hmBuildCopies(cat), cat.watched, groups[0])
     tpCheck("badge reads 3 new", card.badge = "3 new")
+    ' the server's wide pick (the show's banner) wins over the still
+    groups[0].newest.landscapeUrl = "/api/video/banner/show/7?w=1280"
+    card = hmNewEpisodeCard("http://server:8008", hmBuildCopies(cat), cat.watched, groups[0])
+    tpCheck("new episode card draws the show's banner", card.backdropUrl = "http://server:8008/api/video/banner/show/7?w=1280")
+    groups[0].newest.landscapeUrl = ""
+    card = hmNewEpisodeCard("http://server:8008", hmBuildCopies(cat), cat.watched, groups[0])
+    tpCheck("an older server's card keeps its still or backdrop", instr(1, card.backdropUrl, "/banner/") = 0 and card.backdropUrl <> "")
 end sub
 
 ' ------------------------------------------------------------ copies 4k
