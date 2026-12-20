@@ -5409,7 +5409,7 @@ sub renderWatchlist()
                     cell.appendChild(fring)
                     fring.visible = false
                     cell.appendChild(uiLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 0, 494, 320, 32, 13, "semibold", m.theme.text_primary, "left"))
-                    cell.appendChild(uiLabel(utWatchlistSubtitle(item.itemType), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary, "left"))
+                    cell.appendChild(uiLabel(utWatchlistSubtitleOf(item), 0, 528, 320, 26, 11, "regular", m.theme.text_secondary, "left"))
                     stops.Push({ x: cellX, y: y, w: 320, h: 554, fx: { kind: "ring", cell: cell, cellW: 320, cellH: 554, ring: fring }, action: "wcard", data: item })
                 end if
             end for
@@ -5433,7 +5433,7 @@ sub renderWatchlist()
             ttl = uiLabel(utWatchlistTitle(item, m.wlMovieTitles, m.wlShowTitles), 148, 57, 1400, 36, 15, "bold", m.theme.text_primary, "left")
             rowG.appendChild(ttl)
             ttl.vertAlign = "top"
-            subL = uiLabel(utWatchlistSubtitle(item.itemType), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary, "left")
+            subL = uiLabel(utWatchlistSubtitleOf(item), 148, 101, 1400, 29, 12, "regular", m.theme.text_secondary, "left")
             rowG.appendChild(subL)
             subL.vertAlign = "top"
             wfx = usWashFx(rowG, 1584, 168, 24)
@@ -5483,7 +5483,7 @@ sub activateWatchlistStop(stp as object)
         fireApi("wdel", "delete", "/api/player/watchlist?item_type=" + hmUrlEncode(item.itemType) + "&item_id=" + hmUrlEncode(item.itemId), "")
         rebuildLines()
     else if a = "wcard"
-        nav = utWatchlistNav(stp.data)
+        nav = utWatchlistNav(stp.data, m.baseUrl)
         if nav <> invalid then m.top.navigateRequest = nav
     end if
 end sub

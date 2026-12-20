@@ -3184,12 +3184,33 @@ function utWatchlistTitle(item as object, movieTitles as object, showTitles as o
     return item.itemId
 end function
 
+' a movie or show on the list by its TMDB id ("tmdb:<id>",
+' #2845): not in the library yet. Its TMDB id, or invalid
+' for a library title (or anything else).
+function utWatchlistTmdb(item as object) as dynamic
+    if item.itemType <> "movie" and item.itemType <> "show" then return invalid
+    if left(item.itemId, 5) <> "tmdb:" then return invalid
+    n = utPrimInt(mid(item.itemId, 6))
+    if n = invalid or n <= 0 then return invalid
+    return n
+end function
+
 function utWatchlistArt(item as object, base as string) as string
     ' artOf: resolve(meta.artwork), else the per-kind
-    ' artwork builder (preferBackdrop = false).
+    ' artwork builder (preferBackdrop = false). A title not
+    ' in the library has only its saved poster: the
+    ' library's artwork route has no such id.
     art = hmResolveArtwork(base, item.meta.artwork)
     if art <> "" then return art
+    if utWatchlistTmdb(item) <> invalid then return ""
     return hmArtworkForItem(base, item.itemType, item.itemId, false, "")
+end function
+
+' the row's second line: "Not in your library" for a title
+' saved by its TMDB id, else the item type
+function utWatchlistSubtitleOf(item as object) as string
+    if utWatchlistTmdb(item) <> invalid then return "Not in your library"
+    return utWatchlistSubtitle(item.itemType)
 end function
 
 function utWatchlistSubtitle(itemType as string) as string
@@ -3220,10 +3241,17 @@ function utWatchlistVisible(items as object, filterKey as string, byTitle as boo
     return out
 end function
 
-function utWatchlistNav(item as object) as dynamic
+function utWatchlistNav(item as object, base = "" as string) as dynamic
     ' A movie/show with a parseable Int id navigates;
-    ' YouTube items (and anything else) are inert.
+    ' one saved by its TMDB id opens the title page for
+    ' titles not in the library (UnownedTitle, as Android's
+    ' watchlist does); YouTube items (and anything else)
+    ' are inert.
     if item.itemType <> "movie" and item.itemType <> "show" then return invalid
+    tmdb = utWatchlistTmdb(item)
+    if tmdb <> invalid
+        return { destination: "UnownedTitle", id: iplIntStr(tmdb), kind: item.itemType, title: item.meta.title, year: item.meta.subtitle, subtitle: "", poster: hmResolveArtwork(base, item.meta.artwork) }
+    end if
     iid = utPrimInt(item.itemId)
     if iid = invalid then return invalid
     if item.itemType = "movie" then return { destination: "MovieDetail", id: hmIdStr(iid) }
