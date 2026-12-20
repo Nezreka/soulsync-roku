@@ -2768,13 +2768,25 @@ function utBuildLiveChannels(channels as object, programsById as object, windowS
             mosaic: mosaic,
             programs: progs,
             musicPool: [],
-            liveTvChannelId: ch.id
+            liveTvChannelId: ch.id,
+            groups: utSplitGroups(ch.groupTitle)
         })
     end for
     return out
 end function
 
 ' --------------------------------------------- guide view
+
+function utSplitGroups(groupTitle as dynamic) as object
+    ' a playlist's group-title, split on ';' as the server does
+    out = []
+    if groupTitle = invalid or groupTitle = "" then return out
+    for each g in groupTitle.Split(";")
+        t = g.Trim()
+        if t <> "" then out.Push(t)
+    end for
+    return out
+end function
 
 function utParseTuneSession(data as dynamic) as object
     ' tuneLiveTvChannel's decode (PlayerApiClient):
@@ -3006,12 +3018,33 @@ function utGuideMatchesFilter(channel as object, filterKey as string, favorites 
     end if
     if filterKey = "video" then return not channel.isMusic
     if filterKey = "music" then return channel.isMusic
-    if filterKey = "kids"
-        if channel.kind = "kids" then return true
-        if channel.kind = "rule" and instr(1, LCase(channel.blurb), "kids") > 0 then return true
-        return false
-    end if
+    if filterKey = "kids" then return utIsKidsChannel(channel)
     return true
+end function
+
+function utIsKidsChannel(channel as object) as boolean
+    ' the Kids tab: the kids channels, a kids-only rule, TMDB's Kids genre,
+    ' and live stations and networks made for kids. the same rule as the
+    ' web guide (channels.ts isKidsChannel) and the app (GuideScreen.kt).
+    ' Nick at Nite is Nickelodeon's grown-up night block; a "family" group
+    ' is Hallmark as often as cartoons, so it doesn't count
+    kind = channel.kind
+    if kind = "kids" then return true
+    if kind = "rule" then return instr(1, LCase(channel.blurb), "kids") > 0
+    if kind = "genre" then return LCase(channel.name.Trim()) = "kids"
+    if kind <> "livetv" and kind <> "network" then return false
+    notKids = CreateObject("roRegex", "\bnick at nite\b|\badult ?swim\b", "i")
+    if notKids.IsMatch(channel.name) then return false
+    kidsNet = CreateObject("roRegex", "\b(nick(elodeon)?( jr\.?)?|nicktoons|teennick|disney( channel| junior| jr\.?| xd)|cartoon ?network|cartoonito|boomerang|pbs kids|universal kids|sprout|discovery family|baby ?tv|babyfirst|duck ?tv|cbeebies|cbbc|treehouse|ytv|teletoon|nat ?geo kids|kidz|kids)\b", "i")
+    if kidsNet.IsMatch(channel.name) then return true
+    if kind <> "livetv" then return false
+    kidsGroup = CreateObject("roRegex", "\b(kids?|children'?s?|cartoons?|preschool|animation)\b", "i")
+    groups = channel.groups
+    if groups = invalid then return false
+    for each g in groups
+        if kidsGroup.IsMatch(g) then return true
+    end for
+    return false
 end function
 
 function utGuideSections(channels as object, filterKey as string, favorites as object, query as string) as object
