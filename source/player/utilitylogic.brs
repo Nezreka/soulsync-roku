@@ -2902,6 +2902,65 @@ function utGuideVideoHandOff(base as string, channel as object, active as object
     return { primary: utGuideProgramPlayable(base, channel, active, offsetMs), queue: queue }
 end function
 
+' A guide channel moving on (GuideOnAir.next on Android, the
+' web's retuneIfDrifted): when a programme ends, what airs now
+' on the channel's clock and how far in. A queue plays whole
+' files back to back and every load starts a few seconds late,
+' so a channel left on fell behind the guide, and the queue the
+' tune handed over ran out after the guide window (three hours
+' or so) and the channel stopped. Asking the server's schedule
+' at each change keeps it on the minute and never runs out.
+' raw: one channel of GET /guide/schedule. finishedType/Id: the
+' programme that just ended. invalid: nothing to play from it.
+function utGuideOnAirRequest(base as string, raw as dynamic, baseSec as longinteger, nowSec as longinteger, finishedType as string, finishedId as string) as dynamic
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    ch = utServerChannel(raw, baseSec, base)
+    if ch.id = "" or ch.isMusic then return invalid
+    progs = ch.programs
+    pick = -1
+    offsetMs = 0&
+    onIdx = -1
+    for i = 0 to progs.Count() - 1
+        if nowSec >= progs[i].startSec and nowSec < progs[i].endSec
+            onIdx = i
+            exit for
+        end if
+    end for
+    if onIdx < 0
+        ' a gap in the schedule: the next thing on, from its top
+        for i = 0 to progs.Count() - 1
+            if progs[i].startSec > nowSec
+                pick = i
+                exit for
+            end if
+        end for
+    else
+        onP = progs[onIdx]
+        ' the one that just ended is still on for a moment (its
+        ' file ran a little short of its slot), or what's on is
+        ' nearly over (15 s): the one after it, from its top
+        justPlayed = (onP.itemType = finishedType and onP.itemId = finishedId)
+        if justPlayed or onP.endSec - nowSec <= 15&
+            if onIdx + 1 < progs.Count() then pick = onIdx + 1
+        else
+            pick = onIdx
+            into = nowSec - onP.startSec
+            ' a load's own few seconds start from the top
+            if into > 5& then offsetMs = into * 1000&
+        end if
+    end if
+    if pick < 0 then return invalid
+    active = progs[pick]
+    queue = []
+    for i = pick + 1 to progs.Count() - 1
+        if progs[i].startSec >= active.endSec
+            queue.Push(utGuideProgramPlayable(base, ch, progs[i], 0&))
+            if queue.Count() >= 18 then exit for
+        end if
+    end for
+    return muPlayRequest(utGuideProgramPlayable(base, ch, active, offsetMs), queue, "watch")
+end function
+
 function utGuideCurrentProgram(channel as object, nowSec as longinteger) as dynamic
     for each p in channel.programs
         if nowSec >= p.startSec and nowSec < p.endSec then return p

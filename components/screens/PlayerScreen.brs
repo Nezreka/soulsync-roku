@@ -216,6 +216,8 @@ sub init()
     m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid }
 
     ' per-item state
+    m.guideNext = invalid
+    m.guideQueueOnly = false
     m.playing = false
     m.posMs = 0&
     m.durMs = 0&
@@ -2875,6 +2877,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onSurfTuned(outcome, data)
         return
     end if
+    if tag = "guidenext"
+        if seq <> m.attempt then return
+        onGuideNext(outcome, data)
+        return
+    end if
     if tag = "lyrics"
         if seq <> m.attempt then return
         onLyricsAnswer(outcome, data)
@@ -3621,6 +3628,18 @@ function playNextVideo(auto as boolean, autoplay as boolean) as boolean
     m.stillGroup.visible = false
     if not auto then m.autoRun = 0
     finished = m.cur
+    ' a guide channel moves on by its clock, not the queue
+    ' its tune handed over: what's on now, at its minute
+    ' (utGuideOnAirRequest). that queue ran out after the
+    ' guide window and the channel stopped; it's the
+    ' fallback now, when the server can't say
+    if finished <> invalid and finished.isLiveGuide and finished.isVideo and finished.itemType <> "live_tv" and pbStrOf(finished.channelId) <> "" and not m.guideQueueOnly
+        nowSec = CreateObject("roDateTime").AsSeconds() * 1&
+        m.guideNext = { auto: auto, autoplay: autoplay, itemType: finished.itemType, itemId: finished.itemId }
+        fireApi("guidenext", "get", utServerSchedulePath(nowSec - 60&, nowSec + 21600&, 0, 1, [pbStrOf(finished.channelId)]), "", m.attempt)
+        return true
+    end if
+    m.guideQueueOnly = false
     if finished <> invalid and finished.isLiveGuide and finished.itemType = "movie"
         markWatchedNow(finished)
     end if
@@ -10996,6 +11015,31 @@ sub surfChannel(delta as integer)
     m.surfPending = ch
     showCenterTimed("CH " + iplIntStr(ch.number) + "  " + ch.name, 4000&)
     fireApi("surftune", "post", "/api/live/tune/" + ch.id, "{}", m.attempt)
+end sub
+
+' the server's answer for a guide channel's next programme
+' (playNextVideo). no answer, a guide still being built, or
+' nothing on: the queue the tune handed over plays on
+sub onGuideNext(outcome as string, data as dynamic)
+    ctx = m.guideNext
+    m.guideNext = invalid
+    if ctx = invalid or m.closing or m.cur = invalid then return
+    req = invalid
+    if outcome = "success" and data <> invalid and rkType(data) = "roAssociativeArray" and not hmBoolOrDef(data.building, false)
+        if data.channels <> invalid and rkType(data.channels) = "roArray" and data.channels.Count() > 0
+            nowSec = CreateObject("roDateTime").AsSeconds() * 1&
+            req = utGuideOnAirRequest(m.baseUrl, data.channels[0], utServerBaseSec(data), nowSec, ctx.itemType, ctx.itemId)
+        end if
+    end if
+    if req = invalid
+        m.guideQueueOnly = true
+        playNextVideo(ctx.auto, ctx.autoplay)
+        return
+    end if
+    finished = m.cur
+    if finished.itemType = "movie" then markWatchedNow(finished)
+    saveOutgoingItem(finished)
+    beginRequest(req)
 end sub
 
 sub onSurfTuned(outcome as string, data as dynamic)
