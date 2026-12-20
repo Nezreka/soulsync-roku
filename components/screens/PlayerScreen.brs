@@ -3291,6 +3291,13 @@ sub onVideoState()
     if st = "playing"
         if m.gameRetryAt > 0& then showLoading(false)
         m.gameRetryAt = 0&
+        ' playback starting (or resuming from a pause) gives
+        ' the deck its full 5 s from now, not from whenever
+        ' it was raised during the load
+        if not m.playing and m.hud
+            m.hudTimer.control = "stop"
+            m.hudTimer.control = "start"
+        end if
         m.playing = true
         refreshTracks()
         if m.pendingSeekMs > 0&
@@ -4449,6 +4456,12 @@ sub onHudTimer()
     ' the 5 s TV auto-hide, while playing with nothing open
     if m.playing and m.panel = "" and m.vm = invalid and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.preview = invalid and m.popup = "" and m.errorCard = invalid
         showHud(false)
+    else if m.hud
+        ' the timer fires once: one that landed while the
+        ' video was still loading or buffering (or a popup
+        ' was up) left the deck up until Back. it keeps
+        ' checking until the deck can go
+        m.hudTimer.control = "start"
     end if
 end sub
 
