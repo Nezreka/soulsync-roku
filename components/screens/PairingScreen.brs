@@ -639,7 +639,7 @@ sub buildFingerprintCard()
 
     body = CreateObject("roSGNode", "Label")
     body.font = uiFont(13.5, "regular")
-    body.text = "Confirm this security code matches the fingerprint shown in SoulSync Settings:"
+    body.text = "Check this server fingerprint matches the one SoulSync shows with your pairing code:"
     body.translation = [56, 360]
     body.width = 1008
     body.height = 66
