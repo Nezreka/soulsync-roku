@@ -236,6 +236,23 @@ sub main()
     tuCheck("watchlist nav movie", nav <> invalid and nav.destination = "MovieDetail" and nav.id = "5")
     tuCheck("watchlist nav youtube inert", utWatchlistNav(wl[2]) = invalid)
     tuCheck("watchlist bad item fails whole", utParseWatchlist({ items: [{ item_id: "5" }] }) = invalid)
+    ' a title not in the library, saved by its TMDB id (#2845)
+    un = utParseWatchlist({ items: [
+        { item_type: "show", item_id: "tmdb:1399", meta: { title: "Game of Thrones", subtitle: "2011", artwork: "/api/video/img?u=x" } },
+        { item_type: "movie", item_id: "tmdb:603" },
+        { item_type: "youtube", item_id: "tmdb:5" }
+    ] })
+    tuCheck("unowned parsed", un <> invalid and un.Count() = 3)
+    tuEq("unowned tmdb id", utWatchlistTmdb(un[0]), 1399)
+    tuCheck("library title has no tmdb id", utWatchlistTmdb(wl[0]) = invalid)
+    tuCheck("youtube is never unowned", utWatchlistTmdb(un[2]) = invalid)
+    tuEq("unowned subtitle", utWatchlistSubtitleOf(un[0]), "Not in your library")
+    tuEq("library subtitle unchanged", utWatchlistSubtitleOf(wl[0]), "Movie")
+    tuEq("unowned art is its saved poster", utWatchlistArt(un[0], "http://srv:8008"), "http://srv:8008/api/video/img?u=x")
+    tuEq("unowned without a poster builds no library url", utWatchlistArt(un[1], "http://srv:8008"), "")
+    un0 = utWatchlistNav(un[0], "http://srv:8008")
+    tuCheck("unowned opens the title page", un0 <> invalid and un0.destination = "UnownedTitle" and un0.id = "1399" and un0.kind = "show")
+    tuCheck("unowned nav carries title, year and poster", un0 <> invalid and un0.title = "Game of Thrones" and un0.year = "2011" and un0.poster = "http://srv:8008/api/video/img?u=x")
 
     ' -------------------------------- presence / parties
     pres = utParsePresence({ sessions: [
