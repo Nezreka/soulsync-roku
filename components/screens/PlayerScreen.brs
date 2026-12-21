@@ -2607,6 +2607,10 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' playlist exists: a cold converted channel takes
     ' longer than the default 10 s (#2698)
     if tag = "surftune" then task.deadlineMs = 130000
+    ' a subtitle's first ask waits while the server reads
+    ' the whole file for it: 14 s for an episode on a nas,
+    ' longer for a movie (kept there after that)
+    if tag = "subvtt" then task.deadlineMs = 180000
     task.control = "RUN"
 end sub
 
@@ -4703,7 +4707,7 @@ sub paintTimeline()
     shownMs = m.posMs
     if previewing then shownMs = m.preview.targetMs
     frac = 0.0
-    if dur > 0& then frac = m.posMs / dur
+    if dur > 0& then frac = pbFrac(m.posMs, dur)
     if frac < 0.0 then frac = 0.0
     if frac > 1.0 then frac = 1.0
     trackX = 80
@@ -4721,7 +4725,7 @@ sub paintTimeline()
             offMs = 0&
             if m.playKind = "transcode" then offMs = int(m.transStartSec * 1000.0) * 1&
             if m.playKind = "hls" then offMs = int(m.hlsStartSec * 1000.0) * 1&
-            bf = (offMs + int(bp * 1000.0) * 1&) / dur
+            bf = pbFrac(offMs + int(bp * 1000.0) * 1&, dur)
             if bf > bufFrac then bufFrac = bf
             if bufFrac > 1.0 then bufFrac = 1.0
         end if
@@ -4730,7 +4734,7 @@ sub paintTimeline()
     bounds = [0.0]
     if dur > 0&
         for each c in m.chapters
-            f = c.startMs / dur
+            f = pbFrac(c.startMs, dur)
             if f > 0.0 and f < 1.0 then bounds.Push(f)
         end for
     end if
@@ -4754,9 +4758,9 @@ sub paintTimeline()
     ' marker spans tint the unplayed track
     if dur > 0&
         for each mk in m.markers
-            f0 = mk.startMs / dur
+            f0 = pbFrac(mk.startMs, dur)
             f1 = 1.0
-            if mk.endMs >= 0& then f1 = mk.endMs / dur
+            if mk.endMs >= 0& then f1 = pbFrac(mk.endMs, dur)
             if f1 > 1.0 then f1 = 1.0
             if f1 > f0
                 group.appendChild(uiRect(trackX + int(f0 * trackW), cy - thick \ 2, int((f1 - f0) * trackW), thick, thAlpha(m.theme.accent_light, "8C")))
@@ -4801,7 +4805,7 @@ sub paintTimeline()
     ' the bubble
     if previewing
         targetX = playedX
-        if dur > 0& then targetX = trackX + int((shownMs / dur) * trackW)
+        if dur > 0& then targetX = trackX + int(pbFrac(shownMs, dur) * trackW)
         lx0 = playedX
         lx1 = targetX
         if lx1 < lx0
@@ -5530,11 +5534,11 @@ sub paintAudioSeek()
     shownMs = m.posMs
     if m.preview <> invalid then shownMs = m.preview.targetMs
     frac = 0.0
-    if dur > 0& then frac = m.posMs / dur
+    if dur > 0& then frac = pbFrac(m.posMs, dur)
     if frac < 0.0 then frac = 0.0
     if frac > 1.0 then frac = 1.0
     targetFrac = frac
-    if m.preview <> invalid and dur > 0& then targetFrac = m.preview.targetMs / dur
+    if m.preview <> invalid and dur > 0& then targetFrac = pbFrac(m.preview.targetMs, dur)
     bars = m.waveBars
     if bars = invalid then bars = pbWavePlaceholder(76)
     maxH = 56

@@ -1020,6 +1020,12 @@ sub tpTestTrickplayScrub()
     tpTestRateAtEnd()
     tpEq("remaining text", pbRemainingText(125000&), "-2:05")
     tpEq("remaining text zero", pbRemainingText(0&), "-0:00")
+    ' the timeline's fraction from LongIntegers (long / long came out 0)
+    f = pbFrac(1382000&, 1697184&)
+    tpEq("frac longs", f > 0.81 and f < 0.82, true)
+    tpEq("frac int over long", pbFrac(500, 1000&) > 0.49, true)
+    tpEq("frac zero whole", pbFrac(5&, 0&), 0.0)
+    tpEq("frac invalid", pbFrac(invalid, 1000&), 0.0)
 end sub
 
 sub tpTestVmPanel()

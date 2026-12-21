@@ -3431,3 +3431,15 @@ function pbRatePromptAsks(data as dynamic) as boolean
     if not hmBoolOrDef(data.ask, false) then return false
     return hmPrimStr(data.item_type) <> "" and hmPrimStr(data.item_id) <> ""
 end function
+
+' A part of the whole as a fraction. Positions and
+' durations are LongIntegers, and a LongInteger divided
+' by a LongInteger comes out 0 (the timeline's dot sat at
+' the start of every item, Dec 20 2026): both go through
+' Cdbl first.
+function pbFrac(part as dynamic, whole as dynamic) as float
+    if part = invalid or whole = invalid then return 0.0
+    w = Cdbl(whole)
+    if w <= 0 then return 0.0
+    return Cdbl(part) / w
+end function
