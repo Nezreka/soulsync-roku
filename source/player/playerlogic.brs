@@ -3443,3 +3443,13 @@ function pbFrac(part as dynamic, whole as dynamic) as float
     if w <= 0 then return 0.0
     return Cdbl(part) / w
 end function
+
+' Why there's nothing to play: a server that never
+' answered isn't one that sent no address. The outcome is
+' the playable ask's, or invalid before the first one.
+function pbNoAddressText(outcome as dynamic) as string
+    if rkType(outcome) = "roString" or rkType(outcome) = "String"
+        if outcome = "unreachable" then return "SoulSync took too long to answer. Try again in a moment."
+    end if
+    return "Couldn't play that. The server didn't send a playable address."
+end function

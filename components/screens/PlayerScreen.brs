@@ -220,6 +220,7 @@ sub init()
     m.guideQueueOnly = false
     m.playing = false
     m.posMs = 0&
+    m.playableOutcome = ""
     m.durMs = 0&
     m.lastBeatMs = 0&
     m.lastSaveMs = 0&
@@ -1053,6 +1054,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
     if pend = invalid then return
     item = pend.item
     if m.cur = invalid or m.cur.itemId <> item.itemId or m.cur.itemType <> item.itemType then return
+    m.playableOutcome = outcome
     atMs = item.resumeMs
     if pend.DoesExist("resumeAtMs") then atMs = pend.resumeAtMs
     isReload = pend.DoesExist("resumeAtMs")
@@ -2176,7 +2178,7 @@ end sub
 sub setContent(item as object, url as string)
     showLoading(false)
     if url = ""
-        showErrorCard("Couldn't play that. The server didn't send a playable address.")
+        showErrorCard(pbNoAddressText(m.playableOutcome))
         return
     end if
     m.launchedKey = pbHoldKey(item)
@@ -2611,6 +2613,9 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' the whole file for it: 14 s for an episode on a nas,
     ' longer for a movie (kept there after that)
     if tag = "subvtt" then task.deadlineMs = 180000
+    ' what to play: a busy server gets as long as the phone
+    ' app gives it, 10 s turned a slow moment into an error
+    if tag = "playable" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 

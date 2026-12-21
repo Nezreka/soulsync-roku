@@ -1026,6 +1026,9 @@ sub tpTestTrickplayScrub()
     tpEq("frac int over long", pbFrac(500, 1000&) > 0.49, true)
     tpEq("frac zero whole", pbFrac(5&, 0&), 0.0)
     tpEq("frac invalid", pbFrac(invalid, 1000&), 0.0)
+    tpEq("no address: no answer", pbNoAddressText("unreachable"), "SoulSync took too long to answer. Try again in a moment.")
+    tpEq("no address: answered without one", pbNoAddressText("success"), "Couldn't play that. The server didn't send a playable address.")
+    tpEq("no address: never asked", pbNoAddressText(invalid), "Couldn't play that. The server didn't send a playable address.")
 end sub
 
 sub tpTestVmPanel()
