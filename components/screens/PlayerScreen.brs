@@ -254,6 +254,7 @@ sub init()
     m.fallbackUsed = false
     m.playableFetchedMs = 0& ' when the answer in hand arrived
     m.tcAudio = -1 ' the conversion's picked audio (-1 default)
+    m.tcQuality = "" ' the quality picked on the converter's HLS ("" none: what playable chose)
     m.tcBurn = -1 ' the conversion's burned subtitle (-1 none)
     m.tcSeek = invalid ' a /start call in flight
     m.confirmAnswer = "" ' the 4K answer given for this item ("" = not asked)
@@ -874,6 +875,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.fallbackUsed = false
     m.playableFetchedMs = 0&
     m.tcAudio = -1
+    m.tcQuality = ""
     m.tcBurn = -1
     m.tcSeek = invalid
     m.confirmAnswer = ""
@@ -1130,6 +1132,13 @@ sub onPlayableResult(outcome as string, data as dynamic)
         if decision.streamTranscodeUrl <> "" then m.transcodeUrl = pbResolveStreamUrl(m.baseUrl, decision.streamTranscodeUrl)
         m.serverHls = decision.tokenHls
     end if
+    if url <> "" and m.tcQuality <> "" and m.serverHls = true and m.transcodeUrl <> ""
+        ' a picked quality outlives a fresh answer (a long
+        ' pause, a retry, another version): Direct goes
+        ' back to the new address, the pick plays on
+        m.chosenUrl = url
+        url = m.transcodeUrl
+    end if
     if url = ""
         if item.streamUrl <> "" and not pbIsHeaderStreamUrl(m.baseUrl, item.streamUrl)
             url = item.streamUrl
@@ -1157,8 +1166,10 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     m.convHls = false
     ' the Direct row's way back: the address as it
     ' arrived, before any converter-HLS rewrite — a
-    ' reload re-derives the playable form from it
-    m.chosenUrl = url
+    ' reload re-derives the playable form from it. A
+    ' picked quality isn't it: Direct goes back to what
+    ' played before the pick
+    if m.tcQuality = "" then m.chosenUrl = url
     if pbIsTokenTranscodeUrl(url)
         ' the node can't play the converter's fragmented mp4. a server
         ' that offers it: the converter's own HLS, the standing track
@@ -1166,7 +1177,7 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
         ' older one: the cast HLS twin (pbCastHlsFromTranscode), where
         ' no picks ride, so the track sheet's conversion switch is off
         if m.serverHls = true
-            url = pbTokenHlsUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn))
+            url = pbTokenHlsUrl(pbQualityUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn), m.tcQuality))
             m.convHls = true
             fetchServerTracks(item)
         else
@@ -1589,6 +1600,8 @@ sub ssReloadStream()
     if m.cur = invalid then return
     if m.hls <> invalid
         startHlsAt(m.posMs, m.hls.quality)
+    else if m.tcQuality <> "" and m.transcodeUrl <> ""
+        loadPlayableUrl(m.cur, m.transcodeUrl, m.posMs)
     else
         loadPlayableUrl(m.cur, m.chosenUrl, m.posMs)
     end if
@@ -2014,7 +2027,30 @@ end sub
 sub pickQuality(qid as string)
     item = m.cur
     if item = invalid then return
-    if qid = "direct"
+    if qid = "direct" and m.tcQuality <> ""
+        ' back to what playable chose: its own picks stay
+        ' when that is a conversion, a file has none
+        m.tcQuality = ""
+        if not pbIsTokenTranscodeUrl(m.chosenUrl)
+            m.tcAudio = -1
+            m.tcBurn = -1
+        end if
+        showLoading(true)
+        loadPlayableUrl(item, m.chosenUrl, m.posMs)
+        keepPausedIfPaused()
+    else if qid <> "direct" and m.serverHls = true and m.transcodeUrl <> ""
+        ' the converter's HLS at that quality: one playlist
+        ' of the whole item, so it seeks like a file and
+        ' the audio and burn picks ride. An older server
+        ' has the sessions below
+        if qid = m.tcQuality then return
+        if not onConversion() and m.audioSel >= 0 then m.tcAudio = m.audioSel
+        stopHlsSession()
+        m.tcQuality = qid
+        showLoading(true)
+        loadPlayableUrl(item, m.transcodeUrl, m.posMs)
+        keepPausedIfPaused()
+    else if qid = "direct"
         if m.hls = invalid then return
         if m.chosenUrl = ""
             showCenter("There's no original stream to return to.")
@@ -4582,6 +4618,7 @@ end sub
 function currentQualityBadges() as object
     rung = ""
     if m.playKind = "hls" and m.hls <> invalid then rung = hmPrimStr(m.hls.quality)
+    if m.tcQuality <> "" then rung = m.tcQuality
     return pbQualityBadges(m.playQuality, onConversion() or m.playKind = "hls", rung)
 end function
 
@@ -6718,9 +6755,9 @@ sub buildPanelRows()
                 ' playing, which is no row's pick
                 rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and not onConversion()) })
                 for each q in m.hlsCaps.qualities
-                    rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.hls <> invalid and m.hls.quality = q.id) })
+                    rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.tcQuality = q.id or (m.hls <> invalid and m.hls.quality = q.id)) })
                 end for
-                if m.tcBurn >= 0
+                if m.tcBurn >= 0 and m.serverHls <> true
                     rows.Push({ kind: "note", label: "Burned subtitles ride the converted stream; a quality pick plays without them.", value: "" })
                 end if
             end if

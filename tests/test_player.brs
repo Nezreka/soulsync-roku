@@ -1026,6 +1026,11 @@ sub tpTestTrickplayScrub()
     tpEq("frac int over long", pbFrac(500, 1000&) > 0.49, true)
     tpEq("frac zero whole", pbFrac(5&, 0&), 0.0)
     tpEq("frac invalid", pbFrac(invalid, 1000&), 0.0)
+    ' a picked quality on the converter's HLS: its own q, the token and the picks kept
+    qu = "http://s/api/player/token-transcode/movie/5?q=original&part=9&codecs=h264&ct=a.b"
+    tpEq("quality url", pbTokenHlsUrl(pbQualityUrl(pbTranscodeTrackUrl(qu, 2, -1), "720p")), "http://s/api/player/token-transcode/movie/5/index.m3u8?part=9&codecs=h264&ct=a.b&audio=2&q=720p")
+    tpEq("quality url: no pick", pbQualityUrl(qu, ""), qu)
+    tpEq("quality url: no address", pbQualityUrl("", "720p"), "")
     tpEq("no address: no answer", pbNoAddressText("unreachable"), "SoulSync took too long to answer. Try again in a moment.")
     tpEq("no address: answered without one", pbNoAddressText("success"), "Couldn't play that. The server didn't send a playable address.")
     tpEq("no address: never asked", pbNoAddressText(invalid), "Couldn't play that. The server didn't send a playable address.")

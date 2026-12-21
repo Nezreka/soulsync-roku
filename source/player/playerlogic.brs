@@ -3453,3 +3453,11 @@ function pbNoAddressText(outcome as dynamic) as string
     end if
     return "Couldn't play that. The server didn't send a playable address."
 end function
+
+' A converter address with a picked quality: its ?q=
+' replaced ("" keeps the one it came with). The audio and
+' burn picks ride through pbTranscodeTrackUrl as ever.
+function pbQualityUrl(url as string, quality as string) as string
+    if url = "" or quality = "" then return url
+    return pbWithUrlArg(pbStripUrlArg(url, "q"), "q", quality)
+end function
