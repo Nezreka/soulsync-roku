@@ -574,6 +574,11 @@ function pbCapsFromDevice(raw as dynamic) as object
     if hmBoolOrDef(raw.canHevc, false) or hmBoolOrDef(raw.canHevcMain10, false) then names.Push("hevc")
     if hmBoolOrDef(raw.canAv1, false) then names.Push("av1")
     if hmBoolOrDef(raw.canVp9, false) then names.Push("vp9")
+    ' dolby vision ("dv") only when the panel shows it and the
+    ' device decodes it: the server copies a profile 5 file (no
+    ' hdr10 base layer) only to a device that says so, and
+    ' converts it for the rest, where it shows purple and green
+    if names.Count() > 0 and hmBoolOrDef(raw.displayDv, false) and hmBoolOrDef(raw.canDv, false) then names.Push("dv")
     if names.Count() > 0
         joined = ""
         for j = 0 to names.Count() - 1

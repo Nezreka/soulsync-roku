@@ -76,7 +76,8 @@ sub runGuideSummary()
         m.top.catalogData = {}
         m.top.catalogSummary = {
             genreOptions: utMakeChannelGenres(m.catalog),
-            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog),
+            pickables: utMakePickables(m.catalog)
         }
         print "[guide] pickers from the catalog "; gclk.TotalMilliseconds(); "ms"
     end if
@@ -105,7 +106,8 @@ sub runGuideBuild()
         m.top.catalogData = {}
         m.top.catalogSummary = {
             genreOptions: utMakeChannelGenres(m.catalog),
-            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog),
+            pickables: utMakePickables(m.catalog)
         }
     end if
     data = invalid
@@ -329,7 +331,10 @@ function runServerGuideBuild() as boolean
         ' after it (each page is a round trip and a parse here)
         pageSize = 80
         if offset = 0 then pageSize = 24
-        answer = guideServerGet(origin, token, utServerSchedulePath(winStart, winEnd, offset, pageSize, ids))
+        path = utServerSchedulePath(winStart, winEnd, offset, pageSize, ids)
+        ' a channel just changed: the server builds its guide afresh
+        if first and m.top.refreshServer then path = path + "&refresh=1"
+        answer = guideServerGet(origin, token, path)
         if answer = invalid
             if published = 0
                 print "[guide] the server's schedule isn't there: building here"
@@ -391,7 +396,8 @@ function runServerGuideBuild() as boolean
         m.top.catalogData = {}
         m.top.catalogSummary = {
             genreOptions: utMakeChannelGenres(m.catalog),
-            ytOptions: utMakeChannelYoutubeChannels(m.catalog)
+            ytOptions: utMakeChannelYoutubeChannels(m.catalog),
+            pickables: utMakePickables(m.catalog)
         }
     end if
     m.top.guideWinStart = winStart

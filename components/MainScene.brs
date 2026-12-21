@@ -1137,7 +1137,14 @@ sub ensureUtilityBase()
     utl.observeField("deviceRevoked", "onScreenRevoked")
     utl.observeField("navigateRequest", "onNavigateEvent")
     utl.observeField("playRequest", "onPlayEvent")
+    utl.observeField("overlayOpen", "onUtilityOverlay")
     m.baseUtility = utl
+end sub
+
+sub onUtilityOverlay(ev as object)
+    open = ev.getData()
+    if m.sidebar <> invalid then m.sidebar.visible = not open
+    if m.clockGroup <> invalid then m.clockGroup.visible = not open
 end sub
 
 sub showUtilityBase(mode as string)

@@ -30,6 +30,8 @@
          tvContentStartPadding gutter while the rail shows so
          the collapsed pill never covers the channel column -->
     <field id="railHidden" type="boolean" value="false" onChange="onRailHiddenChanged" />
+    <!-- a full-screen card is up (Make a Channel): the shell hides its rail and clock -->
+    <field id="overlayOpen" type="boolean" value="false" />
     <!-- a 401 with a revocation marker on any call: the shell unpairs -->
     <field id="deviceRevoked" type="boolean" value="false" />
     <!-- activations for the shell: the utRouteFor /

@@ -414,6 +414,13 @@ sub tpTestContract()
     tpEq("caps 4k codecs", caps.codecs, "h264,hevc,av1")
     tpCheck("caps 4k hdr", caps.hdr)
     tpEq("caps 4k query", pbCapsQuery(caps), "&max_h=2160&dec_h=2160&codecs=h264%2Chevc%2Cav1&hdr=1&containers=mp4%2Cmov%2Cts&acodecs=aac%2Cmp3")
+    ' dolby vision: said only with a dv panel and a dv decode
+    caps = pbCapsFromDevice({ videoMode: "2160p60", displayType: "4K/UHD", canH264: true, canHevc: true, canHevcMain10: true, displayDv: true, canDv: true })
+    tpEq("caps dv both", caps.codecs, "h264,hevc,dv")
+    caps = pbCapsFromDevice({ videoMode: "2160p60", displayType: "4K/UHD", canH264: true, canHevc: true, canHevcMain10: true, displayDv: true, canDv: false })
+    tpEq("caps dv panel only", caps.codecs, "h264,hevc")
+    caps = pbCapsFromDevice({ videoMode: "2160p60", displayType: "4K/UHD", canH264: true, canHevc: true, canHevcMain10: true, displayDv: false, canDv: true })
+    tpEq("caps dv decode only", caps.codecs, "h264,hevc")
     ' a 1080p set: mode and class agree, no Main10
     caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "HDTV", canH264: true, canHevc: true, canAv1: false, canVp9: true, canHevcMain10: false })
     tpEq("caps 1080 max h", caps.maxH, 1080)

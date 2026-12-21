@@ -54,6 +54,7 @@
     <field id="livePrograms" type="assocarray" />
     <field id="clock" type="assocarray" />
     <field id="offsetHours" type="integer" value="0" />
+    <field id="refreshServer" type="boolean" value="false" />
     <!-- ask the server for the schedule first (GET /api/player/guide/schedule);
          an older server, or one that can't, gets the build below -->
     <field id="serverFirst" type="boolean" value="false" />

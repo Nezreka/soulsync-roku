@@ -560,6 +560,8 @@ sub resetUtilityState()
     ' hidden for the next mode, the guide bug over again.
     calSetChrome(false)
     if m.mkScrim <> invalid then m.mkScrim.visible = false
+    if m.top.overlayOpen then m.top.overlayOpen = false
+    m.mkWasOpen = false
     ' line-engine geometry (chrome pass): the clip height
     ' applyFocus scrolls against, and the content box the
     ' shared adders draw into. startUtility sets the
@@ -1165,6 +1167,72 @@ sub finishLoad()
 end sub
 
 sub onApiResult(tag as string, outcome as string, data as dynamic)
+    if tag = "gmkpreview"
+        if m.makeForm <> invalid
+            pv = invalid
+            if outcome = "success" then pv = utParsePreview(data)
+            if pv = invalid then pv = { count: 0, hours: 0, blurb: "", rows: [] }
+            m.makePreview = pv
+            rebuildLines()
+        end if
+        settle(tag)
+        return
+    end if
+    if tag = "gmkseasons"
+        nums = []
+        if outcome = "success"
+            detail = vdParseShowDetail(data)
+            if detail <> invalid
+                for each sn in vdOrderedSeasons(detail.seasons)
+                    if sn.seasonNumber > 0 then nums.Push(sn.seasonNumber)
+                end for
+            end if
+        end if
+        if m.makeSeasonsFor <> invalid then m.makeSeasons[m.makeSeasonsFor] = nums
+        if m.makeForm <> invalid then rebuildLines()
+        settle(tag)
+        return
+    end if
+    if tag = "gmksaved"
+        ' your saved channels, for "change one of yours": the
+        ' server-built guide never loads them
+        if outcome = "success"
+            g = guideStore()
+            g.saved = utParseSavedChannels(data)
+        end if
+        if m.makeForm <> invalid then rebuildLines()
+        settle(tag)
+        return
+    end if
+    if tag = "gmkdel"
+        ' Make-a-Channel's delete: drop it from the saved list
+        ' and ask the server for a fresh guide without it
+        m.makeSaving = false
+        if outcome = "success"
+            g = guideStore()
+            kept = []
+            for each ch in g.saved
+                if ch.id <> m.makeReplaces then kept.Push(ch)
+            end for
+            g.saved = kept
+            m.makeReplaces = ""
+            m.guideRefresh = true
+            m.makeForm = invalid
+            if m.mkScrim <> invalid then m.mkScrim.visible = false
+            m.top.overlayOpen = false
+            m.mkWasOpen = false
+            buildGuideChannels()
+            return
+        end if
+        if m.makeForm <> invalid
+            msg = seHttpErrorText(m.lastHttpCode, m.lastResponseBody)
+            if msg = "" then msg = "Couldn't delete the channel."
+            m.makeForm.error = msg
+            rebuildLines()
+        end if
+        settle(tag)
+        return
+    end if
     if tag = "gmake"
         ' Make-a-Channel's create call: Android's dialog
         ' just stops saving on ANY failure (a 401 here
@@ -1175,12 +1243,22 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             created = utParseCreatedChannel(data, m.makeSentSpec)
             if created <> invalid
                 g = guideStore()
-                g.saved.Push(created)
+                kept = []
+                for each ch in g.saved
+                    if m.makeReplaces = "" or ch.id <> m.makeReplaces then kept.Push(ch)
+                end for
+                kept.Push(created)
+                g.saved = kept
+                ' the server built the guide before this channel
+                ' changed: ask it for a fresh one
+                m.guideRefresh = true
                 m.makeForm = invalid
                 ' this path returns without rebuildLines,
                 ' the one place scrim visibility is
                 ' derived from the form — hide it here
                 if m.mkScrim <> invalid then m.mkScrim.visible = false
+                m.top.overlayOpen = false
+                m.mkWasOpen = false
                 buildGuideChannels()
                 return
             end if
@@ -1378,6 +1456,9 @@ sub usAddCard(spec as object)
 end sub
 
 sub rebuildLines()
+    ' the card takes the whole screen: the shell's rail and clock step aside
+    overlay = m.makeForm <> invalid
+    if m.top.overlayOpen <> overlay then m.top.overlayOpen = overlay
     if m.mode = "guide" and m.makeForm = invalid
         ' the guide's grid is its own rendering path
         ' (the gd* section), not the line/stop list
@@ -1420,6 +1501,7 @@ sub rebuildLines()
     end if
     m.mkWasOpen = (m.makeForm <> invalid)
     if m.calChrome then calSetChrome(false)
+    if m.clockGroup <> invalid then m.clockGroup.visible = not m.mkWasOpen
     usBeginLines()
     if m.mode = "guide"
         renderGuide()
@@ -1920,19 +2002,305 @@ sub openMakeForm()
     ' catalog stays on the task's thread)
     genreOptions = []
     ytOptions = []
+    pickables = []
     if g.catalog <> invalid
         genreOptions = g.catalog.genreOptions
         ytOptions = g.catalog.ytOptions
+        if g.catalog.DoesExist("pickables") and g.catalog.pickables <> invalid then pickables = g.catalog.pickables
     end if
-    m.makeForm = {
-        name: "", kinds: ["movies", "tv"], genres: [], decades: [], yt: [],
-        kids: false, order: "shuffle", error: "",
-        genreOptions: genreOptions,
-        ytOptions: ytOptions
-    }
+    m.makeForm = utMakeNewForm(genreOptions, ytOptions, pickables)
+    ' a new form starts at its top, not where the last one was left
+    m.lineIdx = 0
+    m.stopIdx = 0
     m.makeSaving = false
+    m.makePreview = invalid
+    if m.makeSeasons = invalid then m.makeSeasons = {}
+    fireApi("gmksaved", "get", "/api/player/guide/channels", "")
     rebuildLines()
 end sub
+
+' your own saved channels, newest last
+function mkMineChannels() as object
+    out = []
+    for each ch in guideStore().saved
+        if ch.scope = "mine" and ch.id <> "" then out.Push(ch)
+    end for
+    return out
+end function
+
+' a saved channel of yours, opened for a change
+sub mkOpenSaved(id as string)
+    f = m.makeForm
+    for each ch in mkMineChannels()
+        if ch.id = id
+            m.makeForm = utMakeFormFromSaved(ch, f.genreOptions, f.ytOptions, f.pickables)
+            m.lineIdx = 0
+            m.stopIdx = 0
+            m.makePreview = invalid
+            mkPreviewSoon()
+            return
+        end if
+    end for
+end sub
+
+' a pick's title from the library ("type:id")
+function mkTitleOf(key as string) as string
+    f = m.makeForm
+    if f <> invalid
+        for each p in f.pickables
+            if p.key = key then return p.title
+        end for
+    end if
+    if Left(key, 5) = "show:" then return "Show " + Mid(key, 6)
+    if Left(key, 6) = "movie:" then return "Film " + Mid(key, 7)
+    return Mid(key, 9)
+end function
+
+' one row: the words on the left, the buttons on the right
+sub mkDialogRow(title as string, detail as string, chips as object)
+    sp = 11.5
+    weight = "semibold"
+    padX = 24
+    padY = 12
+    gap = 12
+    widths = []
+    total = 0
+    for each chip in chips
+        w = uiTextWidth(chip.label, sp, weight) + padX * 2
+        widths.Push(w)
+        total = total + w + gap
+    end for
+    total = total - gap
+    stops = []
+    y = m.yCursor
+    g = uiGroup(0, y)
+    m.rowsGroup.appendChild(g)
+    cx = 1860 - total
+    h = 0
+    for i = 0 to chips.Count() - 1
+        chip = chips[i]
+        fillRest = "0xFFFFFF0D"
+        ringRest = m.theme.line
+        if chip.selected
+            fillRest = thAlpha(m.theme.accent, "3D")
+            ringRest = m.theme.accent_light
+        end if
+        pill = usPill(g, cx, 0, { label: chip.label, sp: sp, weight: weight, padX: padX, padY: padY, fillRest: fillRest, ringRest: ringRest, labelRest: m.theme.text_primary })
+        wfx = usWashFx(pill.group, pill.w, pill.h, pill.h \ 2)
+        stops.Push({ x: cx, y: y, w: pill.w, h: pill.h, fx: wfx, action: chip.action, data: chip.data })
+        cx = cx + pill.w + gap
+        h = pill.h
+    end for
+    if h = 0 then h = 56
+    textW = 1860 - total - 60 - 32
+    if textW < 300 then textW = 300
+    words = title
+    if detail <> "" then words = title + "  ·  " + detail
+    lbl = uiLabel(words, 60, 0, textW, h, 13, "semibold", m.theme.text_primary, "left")
+    g.appendChild(lbl)
+    lbl.vertAlign = "center"
+    usPushLineX(stops, h, 14)
+end sub
+
+' a plain line of words in the card
+sub mkDialogText(text as string, color as string)
+    g = uiGroup(60, m.yCursor)
+    m.rowsGroup.appendChild(g)
+    lbl = uiLabel(text, 0, 0, 1800, 34, 13, "semibold", color, "left")
+    g.appendChild(lbl)
+    lbl.vertAlign = "top"
+    usPushLineX([], 34, 12)
+end sub
+
+' a full-width button: the accent face for the main one
+sub mkDialogButton(text as string, action as string, main as boolean)
+    stops = []
+    y = m.yCursor
+    grp = uiGroup(60, y)
+    m.rowsGroup.appendChild(grp)
+    fillRest = "0xFFFFFF14"
+    labelRest = m.theme.text_primary
+    if main
+        fillRest = m.theme.accent
+        labelRest = m.theme.on_accent
+    end if
+    fill = uiRound(0, 0, 1800, 88, 44, fillRest)
+    grp.appendChild(fill)
+    lbl = uiLabel(text, 0, 27, 1800, 34, 14, "bold", labelRest, "center")
+    grp.appendChild(lbl)
+    lbl.horizAlign = "center"
+    fx = { kind: "pill", fill: fill, fillRest: fillRest, parts: [{ node: lbl, rest: labelRest }] }
+    stops.Push({ x: 60, y: y, w: 1800, h: 88, fx: fx, action: action, data: "" })
+    usPushLineX(stops, 88, 16)
+end sub
+
+' a program's start, as the guide shows the time
+function mkClock(sec as dynamic) as string
+    d = CreateObject("roDateTime")
+    d.FromSeconds(Int(sec))
+    d.ToLocalTime()
+    h = d.GetHours()
+    mi = d.GetMinutes()
+    ap = "am"
+    if h >= 12 then ap = "pm"
+    h = h mod 12
+    if h = 0 then h = 12
+    mm = iplIntStr(mi)
+    if mi < 10 then mm = "0" + mm
+    return iplIntStr(h) + ":" + mm + ap
+end function
+
+' the form as the preview sees it: a name isn't needed yet
+function mkPreviewForm(f as object) as object
+    return { name: "preview", marathon: f.marathon, show: f.show, picks: f.picks, rulesOn: f.rulesOn, kinds: f.kinds }
+end function
+
+' a change asks for a fresh preview once the remote rests
+sub mkPreviewSoon()
+    if m.makeForm = invalid then return
+    if m.mkPreviewTimer = invalid
+        m.mkPreviewTimer = CreateObject("roSGNode", "Timer")
+        m.mkPreviewTimer.duration = 0.6
+        m.mkPreviewTimer.repeat = false
+        m.mkPreviewTimer.observeField("fire", "onMakePreviewTimer")
+        m.top.appendChild(m.mkPreviewTimer)
+    end if
+    m.mkPreviewTimer.control = "stop"
+    m.mkPreviewTimer.control = "start"
+end sub
+
+sub onMakePreviewTimer()
+    f = m.makeForm
+    if f = invalid then return
+    if utMakeValidate(mkPreviewForm(f)) <> ""
+        m.makePreview = invalid
+        rebuildLines()
+        return
+    end if
+    sp = utMakeFormSpec(f)
+    if hmTrim(sp.name) = "" then sp.name = "preview"
+    body = "{""spec"":" + utSpecJson(sp)
+    if f.editing <> invalid then body = body + ",""channel_id"":" + vxEscapeJsonString("made-" + f.editing.id)
+    fireApi("gmkpreview", "post", "/api/player/guide/channels/preview", body + "}")
+end sub
+
+' a show's seasons, read once for the seasons chips
+sub mkLoadSeasons(showId as string)
+    if m.makeSeasons.DoesExist(showId) then return
+    fireApi("gmkseasons", "get", "/api/video/detail/show/" + showId, "")
+    m.makeSeasonsFor = showId
+end sub
+
+function mkSplit(data as string) as object
+    i = Instr(1, data, "|")
+    return { key: Left(data, i - 1), val: Mid(data, i + 1) }
+end function
+
+sub mkAction(a as string, data as dynamic)
+    f = m.makeForm
+    if f = invalid then return
+    ' delete asks twice: any other press takes the question back
+    asking = f.DoesExist("confirmDelete") and f.confirmDelete = true
+    f.confirmDelete = false
+    if a = "mkdelete"
+        if f.editing = invalid or m.makeSaving then return
+        if asking
+            m.makeSaving = true
+            m.makeReplaces = f.editing.id
+            fireApi("gmkdel", "delete", "/api/player/guide/channels/" + f.editing.id, "")
+        else
+            f.confirmDelete = true
+        end if
+        f.error = ""
+        rebuildLines()
+        return
+    end if
+    if a = "mksearch"
+        openMakeSearch()
+        return
+    else if a = "mkopen"
+        mkOpenSaved(data)
+    else if a = "mkstarter"
+        utMakeApplyStarter(f, data)
+        m.makePreview = invalid
+        if data = "show" or data = "picks" then openMakeSearch()
+    else if a = "mkpickshow"
+        f.show = val(data)
+        if hmTrim(f.name) = "" then f.name = mkTitleOf("show:" + data)
+        f.hits = []
+        f.query = ""
+    else if a = "mkadd"
+        p = mkFindPickable(data)
+        if p <> invalid then f.picks = utMakeTogglePick(f.picks, p)
+        f.exclude = utMakeRemovePick(f.exclude, data)
+    else if a = "mkkeepoff"
+        p = mkFindPickable(data)
+        if p <> invalid
+            f.exclude = utMakeTogglePick(f.exclude, p)
+            f.picks = utMakeRemovePick(f.picks, data)
+        end if
+    else if a = "mkunkeep"
+        f.exclude = utMakeRemovePick(f.exclude, data)
+    else if a = "mkweight"
+        kv = mkSplit(data)
+        utMakeSetWeight(f.picks, kv.key, val(kv.val))
+    else if a = "mkseasons"
+        if f.seasonsOpen = data
+            f.seasonsOpen = ""
+        else
+            f.seasonsOpen = data
+            mkLoadSeasons(Mid(data, 6))
+        end if
+        rebuildLines()
+        return
+    else if a = "mkseason"
+        kv = mkSplit(data)
+        all = m.makeSeasons[Mid(kv.key, 6)]
+        if all <> invalid then utMakeToggleSeason(f.picks, kv.key, val(kv.val), all)
+    else if a = "mkmove"
+        kv = mkSplit(data)
+        f.picks = utMakeMovePick(f.picks, kv.key, val(kv.val))
+    else if a = "mkremove"
+        f.picks = utMakeRemovePick(f.picks, data)
+        if f.seasonsOpen = data then f.seasonsOpen = ""
+    else if a = "mkrules"
+        f.rulesOn = not f.rulesOn
+        if f.rulesOn and f.kinds.Count() = 0 then f.kinds = ["movies", "tv"]
+    else if a = "mkkind"
+        f.kinds = utToggleString(f.kinds, data)
+    else if a = "mkgenre"
+        f.genres = utToggleString(f.genres, data)
+    else if a = "mkdecade"
+        f.decades = utToggleInt(f.decades, val(data))
+    else if a = "mkyt"
+        f.yt = utToggleString(f.yt, data)
+    else if a = "mkkids"
+        f.kids = not f.kids
+    else if a = "mkdropscore"
+        f.hasMinScore = false
+    else if a = "mkdropadded"
+        f.hasAddedDays = false
+    else if a = "mkflow"
+        utMakeApplyFlow(f, data)
+    else if a = "mkblocks"
+        f.air.blocks = val(data)
+    else if a = "mkdaypart"
+        f.air.daypart = data = "1"
+    else if a = "mkname"
+        openMakeKeyboard()
+        return
+    end if
+    f.error = ""
+    mkPreviewSoon()
+    rebuildLines()
+end sub
+
+function mkFindPickable(key as string) as dynamic
+    for each p in m.makeForm.pickables
+        if p.key = key then return p
+    end for
+    return invalid
+end function
 
 ' The dialog's section label (MakeGuideChannelDialog:
 ' the literal uppercase labels, 10.5sp Bold in the
@@ -2063,7 +2431,9 @@ sub buildMakeFormLines()
     y = m.yCursor
     hg = uiGroup(0, y)
     m.rowsGroup.appendChild(hg)
-    tl = uiLabel("Make a Channel", 60, 33, 900, 46, 19, "extrabold", m.theme.text_primary, "left")
+    title = "Make a Channel"
+    if f.editing <> invalid then title = "Change " + f.name
+    tl = uiLabel(title, 60, 33, 1600, 46, 19, "extrabold", m.theme.text_primary, "left")
     hg.appendChild(tl)
     tl.vertAlign = "top"
     cg = uiGroup(1764, 0)
@@ -2096,90 +2466,244 @@ sub buildMakeFormLines()
     nfx = usWashFx(ncell, 1800, 112, 24)
     stops.Push({ x: 60, y: y, w: 1800, h: 112, fx: nfx, action: "mkname", data: "" })
     usPushLineX(stops, 112, 24)
-    ' SOURCES
-    mkDialogSection("SOURCES")
-    kindChips = []
-    for each k in [{ key: "movies", label: "Movies" }, { key: "tv", label: "TV" }, { key: "youtube", label: "YouTube" }]
-        kindChips.Push({ label: k.label, selected: mkInList(f.kinds, k.key), action: "mkkind", data: k.key })
-    end for
-    mkDialogChips(kindChips, true)
-    ' YOUTUBE CHANNELS (OPTIONAL) — only with the
-    ' YouTube source on and options to offer
-    if mkInList(f.kinds, "youtube") and f.ytOptions.Count() > 0
-        mkDialogSection("YOUTUBE CHANNELS (OPTIONAL)")
-        ytChips = []
-        for each cn in f.ytOptions
-            ytChips.Push({ label: cn, selected: mkInList(f.yt, cn), action: "mkyt", data: cn })
-        end for
-        mkDialogChips(ytChips, false)
-    end if
-    ' GENRES (OPTIONAL) and DECADES (OPTIONAL) — only
-    ' with a Movies/TV source on (genres also need
-    ' options to offer)
-    if mkInList(f.kinds, "movies") or mkInList(f.kinds, "tv")
-        if f.genreOptions.Count() > 0
-            mkDialogSection("GENRES (OPTIONAL)")
-            genreChips = []
-            for each gn in f.genreOptions
-                genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
+    if f.editing = invalid
+        ' change one of yours
+        mine = mkMineChannels()
+        if mine.Count() > 0
+            mkDialogSection("CHANGE ONE OF YOURS")
+            chips = []
+            for each ch in mine
+                nm = ch.spec.name
+                if nm = "" then nm = "Channel"
+                chips.Push({ label: nm, selected: false, action: "mkopen", data: ch.id })
             end for
-            mkDialogChips(genreChips, false)
+            mkDialogChips(chips, false)
         end if
-        mkDialogSection("DECADES (OPTIONAL)")
-        decadeChips = []
-        for each d in utMakeChannelDecades()
-            decadeChips.Push({ label: iplIntStr(d) + "s", selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
+        mkDialogSection("START FROM")
+        chips = []
+        for each st in utMakeStarters()
+            chips.Push({ label: st.label, selected: false, action: "mkstarter", data: st.id })
         end for
-        mkDialogChips(decadeChips, false)
+        mkDialogChips(chips, true)
     end if
-    ' the order / kids row
-    kidsLabel = "Kids Only"
-    if f.kids then kidsLabel = "✓ Kids Only"
-    mkDialogChips([
-        { label: utMakeChannelOrderLabel(f.order), selected: false, action: "mkorder", data: "" },
-        { label: kidsLabel, selected: f.kids, action: "mkkids", data: "" }
-    ], false)
+    ' the show of a start-to-finish channel
+    if f.marathon
+        if f.show > 0
+            mkDialogSection("EVERY EPISODE OF " + UCase(mkTitleOf("show:" + iplIntStr(f.show))) + ", IN ORDER")
+        else
+            mkDialogSection("PICK THE SHOW")
+        end if
+    else
+        mkDialogSection("WHAT'S ON IT")
+    end if
+    ' the search box: opens the keyboard
+    q = f.query
+    qLabel = "Search shows, films and YouTube"
+    if f.marathon then qLabel = "Search your shows"
+    if q <> "" then qLabel = "Search: " + q
+    mkDialogChips([{ label: qLabel, selected: q <> "", action: "mksearch", data: "" }], true)
+    ' what it found: add (or pick), and keep off with rules on
+    for each h in f.hits
+        chips = []
+        if f.marathon
+            lbl = "Pick"
+            if f.show > 0 and h.key = "show:" + iplIntStr(f.show) then lbl = "Picked"
+            chips.Push({ label: lbl, selected: lbl = "Picked", action: "mkpickshow", data: h.id })
+        else
+            added = utMakeFindPick(f.picks, h.key) >= 0
+            lbl = "Add"
+            if added then lbl = "Added"
+            chips.Push({ label: lbl, selected: added, action: "mkadd", data: h.key })
+            if f.rulesOn
+                kept = utMakeFindPick(f.exclude, h.key) >= 0
+                klbl = "Keep off"
+                if kept then klbl = "Kept off"
+                chips.Push({ label: klbl, selected: kept, action: "mkkeepoff", data: h.key })
+            end if
+        end if
+        mkDialogRow(h.title, h.detail, chips)
+    end for
+    ' the picks: how often, seasons, order, remove
+    if not f.marathon and f.picks.Count() > 0
+        mkDialogSection("ON THIS CHANNEL (" + iplIntStr(f.picks.Count()) + ")")
+        flow = utMakeFlowOf(f)
+        for each p in f.picks
+            chips = []
+            for each w in [{ n: 1, l: "Less" }, { n: 2, l: "Normal" }, { n: 3, l: "More" }]
+                chips.Push({ label: w.l, selected: p.weight = w.n, action: "mkweight", data: p.key + "|" + iplIntStr(w.n) })
+            end for
+            if p.type = "show"
+                slbl = "All seasons"
+                if p.seasons <> invalid then slbl = iplIntStr(p.seasons.Count()) + " seasons"
+                chips.Push({ label: slbl, selected: f.seasonsOpen = p.key, action: "mkseasons", data: p.key })
+            end if
+            if flow = "in_order"
+                chips.Push({ label: "Move up", selected: false, action: "mkmove", data: p.key + "|-1" })
+                chips.Push({ label: "Move down", selected: false, action: "mkmove", data: p.key + "|1" })
+            end if
+            chips.Push({ label: "Remove", selected: false, action: "mkremove", data: p.key })
+            mkDialogRow(mkTitleOf(p.key), "", chips)
+            if f.seasonsOpen = p.key
+                all = invalid
+                if m.makeSeasons <> invalid and m.makeSeasons.DoesExist(p.id) then all = m.makeSeasons[p.id]
+                if all = invalid
+                    mkDialogText("Reading the seasons…", m.theme.text_secondary)
+                else
+                    chips = []
+                    for each sn in all
+                        picked = p.seasons = invalid or mkInList(p.seasons, sn)
+                        chips.Push({ label: "Season " + iplIntStr(sn), selected: picked, action: "mkseason", data: p.key + "|" + iplIntStr(sn) })
+                    end for
+                    mkDialogChips(chips, false)
+                end if
+            end if
+        end for
+    end if
+    if not f.marathon
+        ' rules: also add everything that matches
+        mkDialogSection("ALSO ADD EVERYTHING THAT MATCHES")
+        rlbl = "Add rules"
+        if f.rulesOn then rlbl = "Rules on"
+        mkDialogChips([{ label: rlbl, selected: f.rulesOn, action: "mkrules", data: "" }], false)
+        if f.rulesOn
+            kindChips = []
+            for each k in [{ key: "movies", label: "Films" }, { key: "tv", label: "TV" }, { key: "youtube", label: "YouTube" }]
+                kindChips.Push({ label: k.label, selected: mkInList(f.kinds, k.key), action: "mkkind", data: k.key })
+            end for
+            mkDialogChips(kindChips, true)
+            if mkInList(f.kinds, "youtube") and f.ytOptions.Count() > 0
+                mkDialogSection("YOUTUBE CHANNELS")
+                ytChips = []
+                for each cn in f.ytOptions
+                    ytChips.Push({ label: cn, selected: mkInList(f.yt, cn), action: "mkyt", data: cn })
+                end for
+                mkDialogChips(ytChips, false)
+            end if
+            if mkInList(f.kinds, "movies") or mkInList(f.kinds, "tv")
+                if f.genreOptions.Count() > 0
+                    mkDialogSection("GENRES")
+                    genreChips = []
+                    for each gn in f.genreOptions
+                        genreChips.Push({ label: gn, selected: mkInList(f.genres, gn), action: "mkgenre", data: gn })
+                    end for
+                    mkDialogChips(genreChips, false)
+                end if
+                mkDialogSection("DECADES")
+                decadeChips = []
+                for each d in utMakeChannelDecades()
+                    decadeChips.Push({ label: iplIntStr(d) + "s", selected: mkInList(f.decades, d), action: "mkdecade", data: iplIntStr(d) })
+                end for
+                mkDialogChips(decadeChips, false)
+            end if
+            extra = [{ label: "Kids only", selected: f.kids, action: "mkkids", data: "" }]
+            if f.hasMinScore then extra.Push({ label: "Rated " + utNumStr(f.minScore) + "+", selected: true, action: "mkdropscore", data: "" })
+            if f.hasAddedDays then extra.Push({ label: "Added in " + iplIntStr(f.addedDays) + " days", selected: true, action: "mkdropadded", data: "" })
+            mkDialogChips(extra, false)
+            if f.exclude.Count() > 0
+                mkDialogSection("KEPT OFF")
+                chips = []
+                for each x in f.exclude
+                    chips.Push({ label: mkTitleOf(x.key) + "  ✕", selected: true, action: "mkunkeep", data: x.key })
+                end for
+                mkDialogChips(chips, false)
+            end if
+        end if
+        ' how it airs
+        mkDialogSection("HOW IT AIRS")
+        flow = utMakeFlowOf(f)
+        mkDialogChips([
+            { label: "Everything takes turns", selected: flow = "turns", action: "mkflow", data: "turns" },
+            { label: "Shuffled", selected: flow = "shuffle", action: "mkflow", data: "shuffle" },
+            { label: "In order", selected: flow = "in_order", action: "mkflow", data: "in_order" }
+        ], false)
+        mkDialogSection("EPISODES BACK TO BACK")
+        chips = []
+        for n = 1 to 4
+            chips.Push({ label: iplIntStr(n), selected: f.air.blocks = n, action: "mkblocks", data: iplIntStr(n) })
+        end for
+        mkDialogChips(chips, false)
+        mkDialogSection("FILMS")
+        mkDialogChips([
+            { label: "Any time", selected: not f.air.daypart, action: "mkdaypart", data: "0" },
+            { label: "Evenings only", selected: f.air.daypart, action: "mkdaypart", data: "1" }
+        ], false)
+    end if
+    ' coming up: what it would air
+    mkDialogSection("COMING UP")
+    pv = m.makePreview
+    if pv = invalid
+        if utMakeValidate(mkPreviewForm(f)) <> ""
+            mkDialogText("Add something to see what it would air.", m.theme.text_secondary)
+        else
+            mkDialogText("Working it out…", m.theme.text_secondary)
+        end if
+    else if pv.rows.Count() = 0
+        mkDialogText("Nothing matches yet.", m.theme.text_secondary)
+    else
+        line = iplIntStr(pv.count) + " things · " + utNumStr(pv.hours) + " hours"
+        if pv.blurb <> "" then line = line + " · " + pv.blurb
+        mkDialogText(line, m.theme.text_secondary)
+        shown = 0
+        for each row in pv.rows
+            if shown >= 6 then exit for
+            t = row.title
+            if row.subtitle <> "" then t = t + " · " + row.subtitle
+            mkDialogText(mkClock(row.start) + "   " + t, m.theme.text_primary)
+            shown = shown + 1
+        end for
+    end if
     if f.error <> "" then mkDialogError(f.error)
-    ' the create button: full width, the accent face
-    ' (TvAwareButton — the white fill and inked label
-    ' when focused ride the pill paint)
-    stops = []
-    y = m.yCursor
+    ' save (and save a copy when changing one)
     createLabel = "Make Channel"
+    if f.editing <> invalid then createLabel = "Save changes"
     if m.makeSaving then createLabel = "Saving…"
-    cgrp = uiGroup(60, y)
-    m.rowsGroup.appendChild(cgrp)
-    cfill2 = uiRound(0, 0, 1800, 88, 44, m.theme.accent)
-    cgrp.appendChild(cfill2)
-    clbl = uiLabel(createLabel, 0, 27, 1800, 34, 14, "bold", m.theme.on_accent, "center")
-    cgrp.appendChild(clbl)
-    clbl.horizAlign = "center"
-    cfx2 = { kind: "pill", fill: cfill2, fillRest: m.theme.accent, parts: [{ node: clbl, rest: m.theme.on_accent }] }
-    stops.Push({ x: 60, y: y, w: 1800, h: 88, fx: cfx2, action: "mkcreate", data: "" })
-    usPushLineX(stops, 88, 24)
+    mkDialogButton(createLabel, "mkcreate", true)
+    if f.editing <> invalid
+        mkDialogButton("Save a copy", "mkcopy", false)
+        delLabel = "Delete channel"
+        if f.DoesExist("confirmDelete") and f.confirmDelete = true then delLabel = "Press OK again to delete " + f.name
+        if m.makeSaving and m.makeReplaces = f.editing.id and delLabel <> "Delete channel" then delLabel = "Deleting…"
+        mkDialogButton(delLabel, "mkdelete", false)
+    end if
 end sub
 
-sub doMakeCreate()
+sub doMakeCreate(asCopy as boolean)
     if m.makeForm = invalid or m.makeSaving then return
     f = m.makeForm
-    err = utMakeChannelValidate(f.name, f.kinds)
+    err = utMakeValidate(f)
     if err <> ""
         f.error = err
         rebuildLines()
         return
     end if
-    spec = utMakeChannelSpec(f.name, f.kinds, f.genres, f.decades, f.yt, f.kids, f.order)
+    spec = utMakeFormSpec(f)
     m.makeSentSpec = spec
     m.makeSaving = true
     f.error = ""
-    fireApi("gmake", "post", "/api/player/guide/channels", utMakeChannelBody(spec))
+    if f.editing <> invalid and not asCopy
+        m.makeReplaces = f.editing.id
+        fireApi("gmake", "put", "/api/player/guide/channels/" + f.editing.id, utEditChannelBody(spec))
+    else
+        m.makeReplaces = ""
+        fireApi("gmake", "post", "/api/player/guide/channels", utMakeChannelBody(spec))
+    end if
     rebuildLines()
 end sub
 
 sub openMakeKeyboard()
     if m.makeForm = invalid then return
     m.makeKbOpen = true
+    m.makeKbWhat = "name"
     uiOpenTextDialog("Name the channel", m.makeForm.name, ["Done", "Cancel"])
+end sub
+
+sub openMakeSearch()
+    if m.makeForm = invalid then return
+    m.makeKbOpen = true
+    m.makeKbWhat = "search"
+    title = "Find shows, films or YouTube channels"
+    if m.makeForm.marathon then title = "Find the show"
+    uiOpenTextDialog(title, m.makeForm.query, ["Search", "Cancel"])
 end sub
 
 sub onTextDialogClosed()
@@ -2187,7 +2711,17 @@ sub onTextDialogClosed()
     action = uiFinishTextDialog()
     if m.makeKbOpen
         m.makeKbOpen = false
-        if action = 0 and m.makeForm <> invalid then m.makeForm.name = draft
+        if action = 0 and m.makeForm <> invalid
+            if m.makeKbWhat = "search"
+                f = m.makeForm
+                f.query = draft
+                onlyType = ""
+                if f.marathon then onlyType = "show"
+                f.hits = utMakeSearch(f.pickables, draft, onlyType, 8)
+            else
+                m.makeForm.name = draft
+            end if
+        end if
         rebuildLines()
     else if m.gdKbOpen
         m.gdKbOpen = false
@@ -2294,6 +2828,8 @@ sub startGuideBuild()
     task.livePrograms = g.livePrograms
     task.clock = g.clock
     task.offsetHours = m.guideOffsetHours
+    task.refreshServer = m.guideRefresh = true
+    m.guideRefresh = false
     m.pendingGuideCatalogData = invalid
     m.buildTask = task
     m.guideBuildDirty = false
@@ -2437,6 +2973,7 @@ sub buildGuideChannelsInline()
         g.catalog.genreOptions = utMakeChannelGenres(g.catalog)
         g.catalog.ytOptions = utMakeChannelYoutubeChannels(g.catalog)
     end if
+    if not g.catalog.DoesExist("pickables") then g.catalog.pickables = utMakePickables(g.catalog)
     ns = nowSec()
     offMin = g.clock.offsetMin
     dayStartMs = utGuideDayStartMs(ns * 1000&, offMin)
@@ -2547,26 +3084,12 @@ sub activateGuideStop(stp as object)
         openMakeForm()
     else if a = "mkname"
         openMakeKeyboard()
-    else if a = "mkkind"
-        m.makeForm.kinds = utToggleString(m.makeForm.kinds, stp.data)
-        rebuildLines()
-    else if a = "mkgenre"
-        m.makeForm.genres = utToggleString(m.makeForm.genres, stp.data)
-        rebuildLines()
-    else if a = "mkdecade"
-        m.makeForm.decades = utToggleInt(m.makeForm.decades, val(stp.data))
-        rebuildLines()
-    else if a = "mkyt"
-        m.makeForm.yt = utToggleString(m.makeForm.yt, stp.data)
-        rebuildLines()
-    else if a = "mkkids"
-        m.makeForm.kids = not m.makeForm.kids
-        rebuildLines()
-    else if a = "mkorder"
-        m.makeForm.order = utMakeChannelOrderNext(m.makeForm.order)
-        rebuildLines()
+    else if Left(a, 2) = "mk" and a <> "mkcancel" and a <> "mkcreate" and a <> "mkcopy"
+        mkAction(a, stp.data)
     else if a = "mkcreate"
-        doMakeCreate()
+        doMakeCreate(false)
+    else if a = "mkcopy"
+        doMakeCreate(true)
     else if a = "mkcancel"
         m.makeForm = invalid
         rebuildLines()

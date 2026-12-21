@@ -623,7 +623,11 @@ sub buildCaps()
         props = di.GetDisplayProperties()
         if props <> invalid and rkType(props) = "roAssociativeArray"
             raw.displayHdr = hmBoolOrDef(props.Hdr10, false) or hmBoolOrDef(props.DolbyVision, false) or hmBoolOrDef(props.HLG, false) or hmBoolOrDef(props.Hdr10Plus, false)
+            raw.displayDv = hmBoolOrDef(props.DolbyVision, false)
         end if
+        ' dolby vision decode (Roku's spec names dvhe.05 for hevc);
+        ' asked both ways firmware spells it
+        raw.canDv = diCanDecode(di, "hevc", "dvhe.05", "5.1") or diCanDecode(di, "dvhe", "dvhe.05", "5.1")
     end if
     capsAA = pbCapsFromDevice(raw)
     m.caps = capsAA

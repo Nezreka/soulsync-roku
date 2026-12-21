@@ -611,7 +611,46 @@ function utParseGuideSpec(raw as dynamic) as dynamic
             spec.people.Push({ id: pidF.value, name: pnameF.value })
         end for
     end if
+    ' hand-picked (soulsync 3.7.5): kept whole so a channel
+    ' the web made keeps every pick when changed here
+    spec.picks = utParsePicks(raw.picks)
+    spec.exclude = utParsePicks(raw.exclude)
+    spec.hasAir = false
+    spec.air = { rotate: true, blocks: 1, daypart: false }
+    if raw.DoesExist("air") and raw.air <> invalid and rkType(raw.air) = "roAssociativeArray"
+        spec.hasAir = true
+        spec.air.rotate = hmBoolOrDef(raw.air.rotate, true)
+        spec.air.blocks = hmIntOrDef(raw.air.blocks, 1)
+        spec.air.daypart = hmBoolOrDef(raw.air.daypart, false)
+    end if
     return spec
+end function
+
+' a spec's picks or exclude: [{type, id, seasons?, weight?}],
+' the id kept as words (a show or film id, or a youtube
+' channel id). an element that isn't one is skipped
+function utParsePicks(raw as dynamic) as object
+    out = []
+    if raw = invalid or rkType(raw) <> "roArray" then return out
+    for each p in raw
+        if p <> invalid and rkType(p) = "roAssociativeArray"
+            t = hmPrimStr(p.type)
+            id = hmPrimStr(p.id)
+            if (t = "show" or t = "movie" or t = "youtube") and id <> ""
+                item = { type: t, id: id, key: t + ":" + id, weight: hmIntOrDef(p.weight, 2), seasons: invalid }
+                if p.DoesExist("seasons") and p.seasons <> invalid and rkType(p.seasons) = "roArray"
+                    ss = []
+                    for each x in p.seasons
+                        n = lnStrictInt(x)
+                        if n <> invalid then ss.Push(n)
+                    end for
+                    item.seasons = ss
+                end if
+                out.Push(item)
+            end if
+        end if
+    end for
+    return out
 end function
 
 function utParseSavedChannels(data as dynamic) as object
@@ -1055,6 +1094,7 @@ function utShowEpisodePoolItems(show as object, base as string) as object
             itemType: "episode",
             itemId: iplIntStr(ep.id),
             detailId: show.id,
+            season: ep.season,
             title: show.title,
             subtitle: subTxt,
             seconds: ep.seconds,
@@ -1204,6 +1244,69 @@ function utSpecPool(spec as object, catalog as object, episodesByShow as object,
         if episodesByShow.DoesExist(key) then return episodesByShow[key]
         return []
     end if
+    picks = utListOr(spec, "picks")
+    exclude = utListOr(spec, "exclude")
+    if picks.Count() = 0 and exclude.Count() = 0 then return utSpecRulesPool(spec, catalog, episodesByShow, homeItems, nowMs, base)
+    ' hand-picked first, then what the rules add, each once,
+    ' less anything kept off
+    out = []
+    seen = {}
+    for each p in picks
+        for each item in utPickPool(p, catalog, episodesByShow, base)
+            if not seen.DoesExist(item.key)
+                seen[item.key] = true
+                out.Push(item)
+            end if
+        end for
+    end for
+    for each item in utSpecRulesPool(spec, catalog, episodesByShow, homeItems, nowMs, base)
+        if not seen.DoesExist(item.key)
+            seen[item.key] = true
+            out.Push(item)
+        end if
+    end for
+    if exclude.Count() = 0 then return out
+    off = {}
+    for each x in exclude
+        for each item in utPickPool(x, catalog, episodesByShow, base)
+            off[item.key] = true
+        end for
+    end for
+    kept = []
+    for each item in out
+        if not off.DoesExist(item.key) then kept.Push(item)
+    end for
+    return kept
+end function
+
+' one pick's programs: a show's episodes (its picked
+' seasons), a film, a youtube channel's videos
+function utPickPool(p as object, catalog as object, episodesByShow as object, base as string) as object
+    out = []
+    if p.type = "show"
+        eps = episodesByShow[p.id]
+        if eps = invalid then return out
+        for each e in eps
+            if p.seasons = invalid or p.seasons.Count() = 0 or utIntIn(p.seasons, hmIntOrDef(e.season, -1))
+                out.Push(e)
+            end if
+        end for
+    else if p.type = "movie"
+        for each mv in catalog.movies
+            if mv.idStr = p.id
+                out.Push(utMoviePoolItem(mv, base))
+                exit for
+            end if
+        end for
+    else if p.type = "youtube"
+        for each v in catalog.youtube
+            if v.channelId = p.id then out.Push(utYoutubePoolItem(v, base))
+        end for
+    end if
+    return out
+end function
+
+function utSpecRulesPool(spec as object, catalog as object, episodesByShow as object, homeItems as object, nowMs as longinteger, base as string) as object
     out = []
     hasCutoff = spec.hasAddedDays
     cutoff = 0&
@@ -1322,6 +1425,9 @@ function utSpecBlurb(spec as object, showTitle as string) as string
         end for
         parts.Push(hmJoinParts(names, ", "))
     end if
+    picks = utListOr(spec, "picks")
+    if picks.Count() = 1 then parts.Push("1 pick")
+    if picks.Count() > 1 then parts.Push(iplIntStr(picks.Count()) + " picks")
     if spec.kinds.Count() > 0
         mapped = []
         for each k in spec.kinds
@@ -5280,29 +5386,84 @@ function utIntListJson(items as object) as string
 end function
 
 function utMakeChannelBody(spec as object) as string
-    ' createSavedGuideChannel's body: {"scope": "mine",
-    ' "spec": {...}} with the spec serialized by the
-    ' client's Json (encodeDefaults — every field rides, in
-    ' GuideChannelSpec's declaration order: name, kinds,
-    ' genres, decades, studios, networks, youtube_channels,
-    ' collection, min_score, kids, added_days, show,
-    ' people, order).
-    body = "{""scope"":""mine"",""spec"":{"
-    body = body + """name"":" + vxEscapeJsonString(spec.name)
+    ' a new channel: {"scope": "mine", "spec": {...}}
+    return "{""scope"":""mine"",""spec"":" + utSpecJson(spec) + "}"
+end function
+
+function utEditChannelBody(spec as object) as string
+    ' a change: PUT /api/player/guide/channels/<id> {"spec": {...}}
+    return "{""spec"":" + utSpecJson(spec) + "}"
+end function
+
+' the spec as the server keeps it: every field the spec
+' carries (an older channel's rules ride as they were),
+' picks / exclude / air only when it has them, so an older
+' server sees what it always did
+function utSpecJson(spec as object) as string
+    body = "{""name"":" + vxEscapeJsonString(hmTrim(spec.name))
     body = body + ",""kinds"":" + utStringListJson(spec.kinds)
     body = body + ",""genres"":" + utStringListJson(spec.genres)
     body = body + ",""decades"":" + utIntListJson(spec.decades)
-    body = body + ",""studios"":[]"
-    body = body + ",""networks"":[]"
+    body = body + ",""studios"":" + utStringListJson(utListOr(spec, "studios"))
+    body = body + ",""networks"":" + utStringListJson(utListOr(spec, "networks"))
     body = body + ",""youtube_channels"":" + utStringListJson(spec.youtubeChannels)
-    body = body + ",""collection"":null"
-    body = body + ",""min_score"":null"
+    if hmBoolOrDef(spec.hasCollection, false) then body = body + ",""collection"":" + vxEscapeJsonString(spec.collection) else body = body + ",""collection"":null"
+    if hmBoolOrDef(spec.hasMinScore, false) then body = body + ",""min_score"":" + utNumStr(spec.minScore) else body = body + ",""min_score"":null"
     if spec.kids then body = body + ",""kids"":true" else body = body + ",""kids"":false"
-    body = body + ",""added_days"":null"
-    body = body + ",""show"":null"
-    body = body + ",""people"":[]"
+    if hmBoolOrDef(spec.hasAddedDays, false) then body = body + ",""added_days"":" + iplIntStr(spec.addedDays) else body = body + ",""added_days"":null"
+    if hmBoolOrDef(spec.hasShow, false) then body = body + ",""show"":" + iplIntStr(spec.show) else body = body + ",""show"":null"
+    people = "["
+    first = true
+    for each pp in utListOr(spec, "people")
+        if not first then people = people + ","
+        first = false
+        people = people + "{""id"":" + iplIntStr(pp.id) + ",""name"":" + vxEscapeJsonString(pp.name) + "}"
+    end for
+    body = body + ",""people"":" + people + "]"
     body = body + ",""order"":" + vxEscapeJsonString(spec.order)
-    return body + "}}"
+    picks = utListOr(spec, "picks")
+    if picks.Count() > 0 then body = body + ",""picks"":" + utPicksJson(picks, true)
+    ex = utListOr(spec, "exclude")
+    if ex.Count() > 0 then body = body + ",""exclude"":" + utPicksJson(ex, false)
+    if hmBoolOrDef(spec.hasAir, false)
+        a = spec.air
+        body = body + ",""air"":{""rotate"":" + utBoolStr(a.rotate) + ",""blocks"":" + iplIntStr(a.blocks) + ",""daypart"":" + utBoolStr(a.daypart) + "}"
+    end if
+    return body + "}"
+end function
+
+function utListOr(aa as object, key as string) as object
+    if aa.DoesExist(key) and aa[key] <> invalid and rkType(aa[key]) = "roArray" then return aa[key]
+    return []
+end function
+
+function utBoolStr(b as dynamic) as string
+    if hmBoolOrDef(b, false) then return "true"
+    return "false"
+end function
+
+function utNumStr(n as dynamic) as string
+    ' a score like 7 or 7.5, as json writes it
+    i = Int(n)
+    if i = n then return iplIntStr(i)
+    return Str(n).Trim()
+end function
+
+' picks as json: a show or film id is a number, a youtube
+' channel id words
+function utPicksJson(picks as object, withWeight as boolean) as string
+    out = "["
+    first = true
+    for each p in picks
+        if not first then out = out + ","
+        first = false
+        if p.type = "youtube" then idJson = vxEscapeJsonString(p.id) else idJson = p.id
+        item = "{""type"":""" + p.type + """,""id"":" + idJson
+        if p.type = "show" and p.seasons <> invalid and p.seasons.Count() > 0 then item = item + ",""seasons"":" + utIntListJson(p.seasons)
+        if withWeight then item = item + ",""weight"":" + iplIntStr(p.weight)
+        out = out + item + "}"
+    end for
+    return out + "]"
 end function
 
 ' the kind / genre / decade / channel toggles: a value
@@ -5644,4 +5805,337 @@ function utFavSurf(base as string, surf as dynamic, currentId as string, delta a
         if req <> invalid then return { raw: chans[i], request: req }
     end for
     return invalid
+end function
+
+' ── the channel maker (the web player's guide form, on a remote) ──
+
+' the starters: one press fills the form
+function utMakeStarters() as object
+    return [
+        { id: "picks", label: "Pick my own", hint: "shows, films and YouTube, any mix" },
+        { id: "cartoons", label: "Saturday morning cartoons", hint: "animated shows fine for kids" },
+        { id: "movies", label: "Movie night", hint: "well-rated films around the clock" },
+        { id: "comfort", label: "Comfort TV", hint: "comedies, two episodes at a time" },
+        { id: "new", label: "Just added", hint: "whatever came in this month" },
+        { id: "show", label: "One show, start to finish", hint: "every episode, in order" }
+    ]
+end function
+
+' a fresh form: a hand-picked channel, everything takes turns
+function utMakeNewForm(genreOptions as object, ytOptions as object, pickables as object) as object
+    return {
+        name: "", kinds: [], genres: [], decades: [], yt: [], kids: false, order: "shuffle",
+        picks: [], exclude: [], air: { rotate: true, blocks: 1, daypart: false },
+        rulesOn: false, marathon: false, show: 0, showTitle: "",
+        hasMinScore: false, minScore: 0.0, hasAddedDays: false, addedDays: 0,
+        base: invalid, editing: invalid, query: "", hits: [], seasonsOpen: "", error: "",
+        genreOptions: genreOptions, ytOptions: ytOptions, pickables: pickables
+    }
+end function
+
+function utMakeHasWord(list as object, want as string) as string
+    for each g in list
+        if LCase(g) = LCase(want) then return g
+    end for
+    return want
+end function
+
+' a starter applied to the form
+sub utMakeApplyStarter(f as object, id as string)
+    keep = utMakeNewForm(f.genreOptions, f.ytOptions, f.pickables)
+    keep.editing = f.editing
+    for each k in keep
+        f[k] = keep[k]
+    end for
+    if id = "cartoons"
+        f.name = "Saturday morning"
+        f.kinds = ["tv"]
+        f.genres = [utMakeHasWord(f.genreOptions, "Animation")]
+        f.kids = true
+        f.air.blocks = 2
+    else if id = "movies"
+        f.name = "Movie night"
+        f.kinds = ["movies"]
+        f.hasMinScore = true
+        f.minScore = 7.0
+    else if id = "comfort"
+        f.name = "Comfort TV"
+        f.kinds = ["tv"]
+        f.genres = [utMakeHasWord(f.genreOptions, "Comedy")]
+        f.air.blocks = 2
+    else if id = "new"
+        f.name = "Just added"
+        f.kinds = ["movies", "tv"]
+        f.hasAddedDays = true
+        f.addedDays = 30
+        f.air.daypart = true
+    else if id = "show"
+        f.marathon = true
+        f.order = "in_order"
+    end if
+    f.rulesOn = f.kinds.Count() > 0
+end sub
+
+' a saved channel opened for a change. one made before
+' picks keeps how it aired: films in the evening
+function utMakeFormFromSaved(ch as object, genreOptions as object, ytOptions as object, pickables as object) as object
+    sp = ch.spec
+    f = utMakeNewForm(genreOptions, ytOptions, pickables)
+    f.editing = { id: ch.id, scope: ch.scope }
+    f.base = sp
+    f.name = sp.name
+    f.kinds = sp.kinds
+    f.genres = sp.genres
+    f.decades = sp.decades
+    f.yt = sp.youtubeChannels
+    f.kids = sp.kids
+    f.order = sp.order
+    f.picks = utListOr(sp, "picks")
+    f.exclude = utListOr(sp, "exclude")
+    f.hasMinScore = sp.hasMinScore
+    f.minScore = sp.minScore
+    f.hasAddedDays = sp.hasAddedDays
+    f.addedDays = sp.addedDays
+    if sp.hasShow
+        f.marathon = true
+        f.show = sp.show
+    end if
+    if hmBoolOrDef(sp.hasAir, false)
+        f.air = { rotate: sp.air.rotate, blocks: sp.air.blocks, daypart: sp.air.daypart }
+    else if f.picks.Count() = 0
+        f.air = { rotate: true, blocks: 1, daypart: true }
+    end if
+    f.rulesOn = f.kinds.Count() > 0
+    return f
+end function
+
+' the spec the form makes: an edited channel's untouched
+' rules (studios, networks, collection, people) ride along
+function utMakeFormSpec(f as object) as object
+    base = f.base
+    sp = {
+        name: hmTrim(f.name), kinds: f.kinds, genres: f.genres, decades: f.decades,
+        studios: [], networks: [], youtubeChannels: f.yt,
+        hasCollection: false, collection: "",
+        hasMinScore: f.hasMinScore, minScore: f.minScore,
+        kids: f.kids, hasAddedDays: f.hasAddedDays, addedDays: f.addedDays,
+        hasShow: false, show: 0, people: [], order: f.order,
+        picks: [], exclude: [], hasAir: true, air: f.air
+    }
+    if not f.rulesOn
+        sp.kinds = []
+    else
+        sp.exclude = f.exclude
+    end if
+    if base <> invalid
+        sp.studios = base.studios
+        sp.networks = base.networks
+        sp.hasCollection = base.hasCollection
+        sp.collection = base.collection
+        sp.people = base.people
+    end if
+    if f.marathon
+        sp.hasShow = f.show > 0
+        sp.show = f.show
+        sp.order = "in_order"
+        sp.kinds = []
+        sp.hasAir = false
+    else
+        sp.picks = f.picks
+    end if
+    return sp
+end function
+
+' why it can't be saved yet, or ""
+function utMakeValidate(f as object) as string
+    if hmTrim(f.name) = "" then return "Give the channel a name."
+    if f.marathon
+        if f.show <= 0 then return "Pick the show."
+        return ""
+    end if
+    if f.picks.Count() = 0 and (not f.rulesOn or f.kinds.Count() = 0) then return "Add a show, film or YouTube channel, or turn on a rule."
+    return ""
+end function
+
+' everything a channel can pick, from the decoded catalog
+' (built on the task: the screen only gets this summary)
+function utMakePickables(catalog as object) as object
+    out = []
+    if catalog = invalid then return out
+    for each sh in catalog.shows
+        detail = "Show"
+        if sh.year > 0 then detail = detail + " · " + iplIntStr(sh.year)
+        out.Push({ key: "show:" + iplIntStr(sh.id), type: "show", id: iplIntStr(sh.id), title: sh.title, detail: detail })
+    end for
+    for each mv in catalog.movies
+        detail = "Film"
+        if mv.year > 0 then detail = detail + " · " + iplIntStr(mv.year)
+        out.Push({ key: "movie:" + iplIntStr(mv.id), type: "movie", id: iplIntStr(mv.id), title: mv.title, detail: detail })
+    end for
+    seen = {}
+    counts = {}
+    for each v in catalog.youtube
+        if v.channelId <> ""
+            if counts.DoesExist(v.channelId) then counts[v.channelId] = counts[v.channelId] + 1 else counts[v.channelId] = 1
+        end if
+    end for
+    for each v in catalog.youtube
+        cid = v.channelId
+        if cid <> "" and not seen.DoesExist(cid)
+            seen[cid] = true
+            t = v.channelTitle
+            if hmTrim(t) = "" then t = cid
+            n = counts[cid]
+            word = " videos"
+            if n = 1 then word = " video"
+            out.Push({ key: "youtube:" + cid, type: "youtube", id: cid, title: t, detail: "YouTube · " + iplIntStr(n) + word })
+        end if
+    end for
+    return out
+end function
+
+' titles that start with the words first, then those that
+' contain them; onlyType "" for all
+function utMakeSearch(all as object, query as string, onlyType as string, limit as integer) as object
+    q = LCase(hmTrim(query))
+    if q = "" then return []
+    starts = []
+    inside = []
+    for each p in all
+        if onlyType = "" or p.type = onlyType
+            t = LCase(p.title)
+            if Left(t, Len(q)) = q
+                starts.Push(p)
+            else if Instr(1, t, q) > 0
+                inside.Push(p)
+            end if
+        end if
+    end for
+    out = []
+    for each p in starts
+        if out.Count() >= limit then return out
+        out.Push(p)
+    end for
+    for each p in inside
+        if out.Count() >= limit then return out
+        out.Push(p)
+    end for
+    return out
+end function
+
+function utMakeFindPick(picks as object, key as string) as integer
+    for i = 0 to picks.Count() - 1
+        if picks[i].key = key then return i
+    end for
+    return -1
+end function
+
+function utMakeTogglePick(picks as object, p as object) as object
+    out = []
+    found = false
+    for each x in picks
+        if x.key = p.key then found = true else out.Push(x)
+    end for
+    if not found then out.Push({ type: p.type, id: p.id, key: p.key, weight: 2, seasons: invalid })
+    return out
+end function
+
+function utMakeRemovePick(picks as object, key as string) as object
+    out = []
+    for each x in picks
+        if x.key <> key then out.Push(x)
+    end for
+    return out
+end function
+
+sub utMakeSetWeight(picks as object, key as string, weight as integer)
+    i = utMakeFindPick(picks, key)
+    if i >= 0 then picks[i].weight = weight
+end sub
+
+' a season in or out; every season (or none) is the whole show
+sub utMakeToggleSeason(picks as object, key as string, season as integer, allSeasons as object)
+    i = utMakeFindPick(picks, key)
+    if i < 0 then return
+    cur = picks[i].seasons
+    if cur = invalid then cur = allSeasons
+    want = utToggleInt(cur, season)
+    if want.Count() = 0 or want.Count() = allSeasons.Count()
+        picks[i].seasons = invalid
+    else
+        sorted = []
+        for each sn in allSeasons
+            for each x in want
+                if x = sn then sorted.Push(sn)
+            end for
+        end for
+        picks[i].seasons = sorted
+    end if
+end sub
+
+function utMakeMovePick(picks as object, key as string, by as integer) as object
+    i = utMakeFindPick(picks, key)
+    j = i + by
+    if i < 0 or j < 0 or j >= picks.Count() then return picks
+    out = []
+    for each x in picks
+        out.Push(x)
+    end for
+    t = out[i]
+    out[i] = out[j]
+    out[j] = t
+    return out
+end function
+
+' "turns" / "shuffle" / "in_order"
+function utMakeFlowOf(f as object) as string
+    if f.order = "in_order" then return "in_order"
+    if not f.air.rotate then return "shuffle"
+    return "turns"
+end function
+
+sub utMakeApplyFlow(f as object, flow as string)
+    if flow = "in_order"
+        f.order = "in_order"
+        f.air.rotate = false
+    else if flow = "shuffle"
+        f.order = "shuffle"
+        f.air.rotate = false
+    else
+        f.order = "shuffle"
+        f.air.rotate = true
+    end if
+end sub
+
+' POST /api/player/guide/channels/preview's answer: the
+' next programs, start in epoch seconds
+function utParsePreview(data as dynamic) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return invalid
+    base = val(hmPrimStr(data.base_s))
+    fields = ["start", "end", "type", "id", "detail_id", "title", "subtitle", "art", "premiere"]
+    if data.DoesExist("fields") and rkType(data.fields) = "roArray" then fields = data.fields
+    iStart = -1
+    iTitle = -1
+    iSub = -1
+    for i = 0 to fields.Count() - 1
+        if fields[i] = "start" then iStart = i
+        if fields[i] = "title" then iTitle = i
+        if fields[i] = "subtitle" then iSub = i
+    end for
+    rows = []
+    if data.DoesExist("programs") and rkType(data.programs) = "roArray"
+        for each r in data.programs
+            if rkType(r) = "roArray" and iStart >= 0 and iTitle >= 0 and r.Count() > iTitle
+                subt = ""
+                if iSub >= 0 and r.Count() > iSub then subt = hmPrimStr(r[iSub])
+                rows.Push({ start: base + val(hmPrimStr(r[iStart])), title: hmPrimStr(r[iTitle]), subtitle: subt })
+            end if
+        end for
+    end if
+    return {
+        count: hmIntOrDef(data.count, 0),
+        hours: val(hmPrimStr(data.hours)),
+        blurb: hmPrimStr(data.blurb),
+        rows: rows
+    }
 end function
