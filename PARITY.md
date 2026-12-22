@@ -242,6 +242,14 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [ ] Songs you don't have (Dec 22, 2026): built, and waits on the
+      server. A playlist or a mix plays its missing songs too, each
+      looked up while the one before plays and passed over when nobody
+      has it, marked "Not in your library" or "30 s clip"
+      (source/player/missinglogic.brs). It shows only once a paired
+      device may use POST /api/player/music/missing and GET
+      /api/player/music/missing/<key>, and the first answers with a
+      signed `stream_url` as playable does
 - [x] Your playlists in your order (Dec 22, 2026): pinned ones first,
       Pin to the top / Move earlier / Move later in a playlist's menu
       (options on its card, More on its page), smart playlists among

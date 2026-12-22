@@ -1111,7 +1111,9 @@ function muParsePlaylistTrackItem(raw as dynamic) as object
         trackIdStr: muStatIdStr(tidVal),
         albumId: aidVal,
         albumIdStr: muStatIdStr(aidVal),
-        durationMs: durVal
+        durationMs: durVal,
+        ' why it can't be played, from newer servers ("missing", "explicit")
+        unplayable: hmStrOrNull(raw.unplayable)
     }
 end function
 

@@ -224,6 +224,7 @@ sub startSettings()
     m.railProfile.text = m.profileName
     m.devicePrefs = dpLoad()
     m.saveError = ""
+    m.missingOpen = false
     m.commError = ""
     m.commNote = ""
     m.commClearing = false
@@ -298,6 +299,10 @@ sub onTaskState(event as object)
     if task.epoch < m.visitBase or task.epoch = -1 then return
     tag = task.tag
     if tag = "settings" then settleSettings(task)
+    if tag = "missingopen"
+        m.missingOpen = mzOpen(task.outcome, task.httpCode)
+        if m.missingOpen then rebuildLines()
+    end if
     if tag = "signinprofiles" then settleSignInProfiles(task)
     if tag = "settingssave" then settleSettingsSave(task)
     if tag = "commercials" then settleCommercials(task)
@@ -324,6 +329,8 @@ sub settleSettings(task as object)
         m.settings = env.settings
         m.settingsLoaded = true
         m.top.settingsChanged = m.settings
+        ' can this device play songs you don't have at all?
+        if m.settings.play_missing_songs <> invalid then fireApi("missingopen", "get", mzOpenPath(), "")
     end if
     rebuildLines()
 end sub
@@ -1205,6 +1212,10 @@ sub buildPlayback()
     if s.keep_music_going <> invalid
         ssDivider()
         ssToggleRow("Keep the music going", "When your queue runs out, go on with songs like the ones you just heard.", s.keep_music_going, "profiletoggle", "keep_music_going", true)
+    end if
+    if s.play_missing_songs <> invalid and m.missingOpen
+        ssDivider()
+        ssToggleRow("Play songs you don't have", "Songs in a playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip.", s.play_missing_songs, "profiletoggle", "play_missing_songs", true)
     end if
     ssDivider()
     ' intros, recaps and credits: a 15sp title, the

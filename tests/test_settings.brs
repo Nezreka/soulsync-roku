@@ -100,6 +100,11 @@ sub main()
     tseCheck("the player hears it", hmParseSettings({ settings: { keep_music_going: true } }).keep_music_going = true)
     tseCheck("the player hears nothing from an older server", hmParseSettings({ settings: {} }).keep_music_going = invalid)
 
+    ' play songs you don't have: the same
+    tseCheck("missing songs absent on an older server", stParseSettingsObj({ autoplay_next: true }).play_missing_songs = invalid and hmParseSettings({ settings: {} }).play_missing_songs = invalid)
+    keep = stParseSettingsObj(ParseJSON("{""play_missing_songs"":false}"))
+    tseCheck("missing songs saved", instr(1, stSettingsBody(keep), """play_missing_songs"":false") > 0)
+
     ' stWith copies
     changed = stWith(defs, "autoplay_next", false)
     tseCheck("stWith changed", changed.autoplay_next = false)

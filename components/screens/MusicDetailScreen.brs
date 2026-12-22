@@ -149,6 +149,7 @@ sub resetDetailState()
     m.fallbackPending = false
     m.fallbackShuffled = false
     m.pinTo = false
+    m.missingOpen = false
     ' hero + rows focus
     m.actions = []
     m.actionNodes = []
@@ -232,6 +233,7 @@ sub onApiOutcomeField(event as object)
     epoch = task.epoch
     m.top.removeChild(task)
     if m.tagEpoch.DoesExist(tag) and epoch < m.tagEpoch[tag] then return
+    m.lastCode = task.httpCode
     onApiResult(tag, outcome, data)
 end sub
 
@@ -329,6 +331,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         onRadioAlbumResult(outcome, data)
         return
     end if
+    if tag = "missingopen"
+        m.missingOpen = mzOpen(outcome, m.lastCode)
+        if m.missingOpen and m.detail <> invalid
+            buildHero()
+            rebuildRows()
+        end if
+        return
+    end if
     if tag = "pin"
         ok = (outcome = "success")
         name = ""
@@ -416,6 +426,7 @@ sub onDetailResult(outcome as string, data as dynamic)
     m.rowsClip.visible = true
     buildHero()
     rebuildRows()
+    if firstLoad then askMissingOpen()
     if m.kind = "artist"
         genre = muGenreSeed(m.detail)
         if genre <> ""
@@ -907,10 +918,34 @@ function playlistPlayableItems() as object
     out = []
     if m.detail = invalid then return out
     for each s in m.detail.songs
-        if s.trackId >= 0 then out.Push(s)
+        if canPlaySong(s) then out.Push(s)
     end for
     return out
 end function
+
+' in the library, or one that can be looked for
+function canPlaySong(s as object) as boolean
+    if s.trackId >= 0 then return true
+    return m.missingOpen and mzCanFind(s)
+end function
+
+function playlistPlayable(s as object, cover as string) as object
+    if s.trackId < 0 then return mzItem(s, cover)
+    return muPlaylistItemPlayable(m.baseUrl, s, cover)
+end function
+
+' songs that aren't here play too, when the profile wants that and the
+' server lets this device ask for them
+sub askMissingOpen()
+    if not m.top.playMissing or vaultVisitId() > 0 then return
+    if m.kind <> "playlist" and m.kind <> "discover" then return
+    for each s in m.detail.songs
+        if mzCanFind(s)
+            fireApi("missingopen", "get", mzOpenPath(), "")
+            return
+        end if
+    end for
+end sub
 
 function buildSplitPill(act as object, x as integer, y as integer, w as integer) as object
     ' The playlist pages' wide split button: 44 dp tall
@@ -1485,10 +1520,12 @@ function buildPlaylistTrackRowNode(item as object) as object
     ' after its measured title.
     s = item.data
     playable = s.trackId >= 0
+    findable = not playable and canPlaySong(s)
+    hidden = s.unplayable = "explicit"
     w = 1700
     h = 132
     g = CreateObject("roSGNode", "Group")
-    if not playable then g.opacity = 0.45
+    if not playable and not findable then g.opacity = 0.45
     bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
     art = item.cover
@@ -1500,12 +1537,18 @@ function buildPlaylistTrackRowNode(item as object) as object
     title = uiLabel(s.title, 152, 30, titleW, 36, 15, "medium", m.theme.text_primary, "left")
     g.appendChild(title)
     missingPill = invalid
-    if not playable
+    if not playable and not findable and not hidden
         missingPill = mdMiniPill(g, 152 + titleW + 12, 36, "MISSING", "0xFFFFFF38", m.theme.text_secondary)
     end if
     parts = []
     if s.artist <> "" then parts.Push(s.artist)
-    if s.album <> "" then parts.Push(s.album)
+    if findable
+        parts.Push("Not in your library")
+    else if hidden
+        parts.Push("Explicit, hidden for this profile")
+    else if s.album <> ""
+        parts.Push(s.album)
+    end if
     subLab = uiLabel(hmJoinParts(parts, " · "), 152, 72, 1000, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
     durLab = uiLabel(muFormatDuration(s.durationMs), 1330, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
@@ -2171,7 +2214,7 @@ sub onActionOK()
             cover = m.top.seedArt
         end if
         for each s in playlistPlayableItems()
-            playables.Push(muPlaylistItemPlayable(m.baseUrl, s, cover))
+            playables.Push(playlistPlayable(s, cover))
         end for
         if id = "play" then playPlayables(playables)
         if id = "shuffle" then playPlayables(muShuffle(playables, shuffleSeed()))
@@ -2436,7 +2479,7 @@ sub onDetailRowOK(row as object)
                 toggleLikeRef(playlistItemRef(s))
                 return
             end if
-            if s.trackId >= 0
+            if canPlaySong(s)
                 cover = ""
                 if m.kind = "playlist"
                     cover = hmResolveArtwork(m.baseUrl, m.detail.imageUrl)
@@ -2447,7 +2490,7 @@ sub onDetailRowOK(row as object)
                 started = false
                 for each s2 in playlistPlayableItems()
                     if s2.trackIdStr = s.trackIdStr and s2.title = s.title then started = true
-                    if started then playables.Push(muPlaylistItemPlayable(m.baseUrl, s2, cover))
+                    if started then playables.Push(playlistPlayable(s2, cover))
                 end for
                 playPlayables(playables)
             end if

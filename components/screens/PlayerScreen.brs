@@ -214,6 +214,7 @@ sub init()
     m.shuffleOn = false
     m.repeatMode = "off"
     m.keep = invalid ' what a queue running low asked for (keepNew)
+    m.miss = { off: false, found: {}, asks: {}, n: 0, passed: 0, dir: 1 } ' songs that aren't in the library (startMissing)
     m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid, keep_music_going: false }
 
     ' per-item state
@@ -747,6 +748,8 @@ sub startItem(item as object, via as string)
     m.gameRetryAt = 0&
     m.gameRetries = 0
     m.startAuto = (via = "auto")
+    m.miss.dir = 1
+    if via = "prev" then m.miss.dir = -1
     m.ask = invalid
     m.choice = invalid
     m.liveWait = invalid
@@ -953,6 +956,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     else if it.itemType = "trailer" or it.itemType = "game_watch"
         ' a live game watched (game_watch): its HLS stream as it is
         setContent(it, it.streamUrl)
+    else if it.missing
+        startMissing(it)
     else
         m.pendingStart = { item: it, seq: m.attempt, autoplay: m.startAuto }
         showLoading(true)
@@ -992,6 +997,10 @@ sub fetchPlayerExtras(it as object)
             m.hlsCapsLoaded = true
             fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
         end if
+    else if it.missing
+        ' nobody has its lyrics or its levels by a number
+        ensureLikedLoaded()
+        resetSongExtras()
     else if it.itemType = "track"
         ensureLikedLoaded()
         ' the song's lyrics and its real levels for the
@@ -2147,13 +2156,16 @@ end sub
 function trackLiked() as boolean
     item = m.cur
     if item = invalid or item.itemType <> "track" then return false
-    return muIsLiked(m.likedState, item.itemId, item.subtitle, item.title)
+    libId = item.itemId
+    if item.missing then libId = ""
+    return muIsLiked(m.likedState, libId, item.subtitle, item.title)
 end function
 
 sub toggleLikePlayer()
     item = m.cur
     if item = invalid or item.itemType <> "track" then return
     libId = item.itemId
+    if item.missing then libId = ""
     artist = item.subtitle
     was = muIsLiked(m.likedState, libId, artist, item.title)
     nowLiked = not was
@@ -2665,6 +2677,7 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' what to play: a busy server gets as long as the phone
     ' app gives it, 10 s turned a slow moment into an error
     if tag = "playable" then task.deadlineMs = 30000
+    if tag = "missing" then task.deadlineMs = mzLimits().askMs
     ' a radio analyses its song first when nobody has yet
     if tag = "radio" or tag = "keepon" then task.deadlineMs = 30000
     task.control = "RUN"
@@ -2714,6 +2727,10 @@ sub onApiOutcomeField(event as object)
     end if
     if tag = "subdl" or tag = "subdelay" or tag = "aistart" or tag = "aicancel"
         if seq = m.attempt then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
+    if tag = "missing"
+        onMissing(outcome, data, task.httpCode, seq)
         return
     end if
     onApiResult(tag, outcome, data, seq)
@@ -3279,7 +3296,7 @@ end sub
 ' PlaybackCoordinator.reportPresence.
 sub reportPresence(paused as boolean)
     item = m.cur
-    if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" then return
+    if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" or item.missing then return
     ' at a friend's, their server sees the stream itself
     if vaultVisitId() > 0 then return
     if m.sessionId = "" then return
@@ -3292,7 +3309,7 @@ end sub
 ' no downloads; a failed save is simply lost, where
 ' Android's local-file saves wait for the connection).
 sub saveProgressNow(item as object, positionMs as longinteger, durationMs as longinteger, finished as boolean, markWatched as boolean)
-    if not pbSaveAllowed(m.holds, item, positionMs, finished or markWatched) then return
+    if item.missing or not pbSaveAllowed(m.holds, item, positionMs, finished or markWatched) then return
     body = pbProgressBody(item, positionMs, durationMs, finished, m.baseUrl)
     fireApi("save", "put", "/api/player/progress", body, m.attempt)
     if markWatched then fireApi("watched", "post", "/api/player/watched", vdMarkWatchedBody(item.itemType, item.itemId, true, invalid), m.attempt)
@@ -3399,6 +3416,7 @@ sub onVideoState()
             m.hudTimer.control = "start"
         end if
         m.playing = true
+        m.miss.passed = 0
         refreshTracks()
         if m.pendingSeekMs > 0&
             m.video.seek = m.pendingSeekMs / 1000.0
@@ -3456,6 +3474,10 @@ sub onVideoError()
         end if
         return
     end if
+    if item <> invalid and item.missing
+        passMissing()
+        return
+    end if
     if item <> invalid
         act = pbNodeErrorAction(m.curAddressFromToken, m.retried, m.playKind = "transcode", m.fallbackUrl <> "", m.fallbackUsed)
         if act = "refetch"
@@ -3511,8 +3533,10 @@ sub onTick()
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
     if item.itemType = "track"
-        countPlay(item, now)
+        ' a clip isn't a listen
+        if not item.clip then countPlay(item, now)
         keepOnTick()
+        missingTick(now)
     end if
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
@@ -5359,7 +5383,7 @@ sub paintAudioFace()
     if st <> "" then drawInfoChip(group, cx, 96, st, true)
     ' the title block
     group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
-    group.appendChild(uiLabel(item.subtitle, 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
+    group.appendChild(uiLabel(mzLine(item), 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
     meta = ""
     if m.durMs > 0& then meta = vdClock(m.durMs)
     ' a shuffle over everything has no end to count to
@@ -5570,7 +5594,7 @@ sub paintAudioQueueRows(group as object)
             textW = 720 - tagW - 12
         end if
         rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", "0xFFFFFFFF", "left"))
-        rowG.appendChild(uiLabel(p.subtitle, 104, 42, textW, 28, 11, "regular", m.theme.text_secondary, "left"))
+        rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", m.theme.text_secondary, "left"))
         group.appendChild(rowG)
         m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
@@ -6851,7 +6875,7 @@ sub buildPanelRows()
         isTrack = item <> invalid and item.itemType = "track"
         ' a friend's song stays theirs: no list of yours takes it, and only
         ' their server could build a radio from it
-        if isTrack and vaultVisitId() = 0
+        if isTrack and vaultVisitId() = 0 and not item.missing
             rows.Push({ kind: "more-playlist", label: "Add to a playlist", value: "", icon: "playlist_add", sel: false })
             rows.Push({ kind: "more-radio", label: "Start a radio from this song", value: "Replaces what's queued after it", icon: "radio", sel: false })
             if hmIsIntText(item.itemId)
@@ -6874,7 +6898,7 @@ sub buildPanelRows()
         end if
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
-        if item <> invalid and pbInfoServerType(item.itemType) <> ""
+        if item <> invalid and pbInfoServerType(item.itemType) <> "" and not item.missing
             rows.Push({ kind: "more-info", label: "Song info", value: "File, quality and tags", icon: "info", sel: false })
         end if
         if item <> invalid
@@ -9594,6 +9618,106 @@ sub onKeepOn(outcome as string, data as dynamic, seq as integer)
     else if not m.parked
         paintAudioFace()
     end if
+end sub
+
+' ------------------------------------------------------------ songs that aren't in the library
+'
+' a playlist or a mix can hold songs nobody has here (missinglogic.brs). one
+' is looked up while the song before it plays; when it isn't found, or won't
+' play, the queue goes past it.
+
+sub startMissing(item as object)
+    hit = invalid
+    if m.miss.off
+        hit = mzParse("", invalid, psNowMs())
+    else
+        hit = mzKnown(m.miss.found, item, psNowMs())
+    end if
+    if hit <> invalid
+        playMissing(item, hit)
+        return
+    end if
+    m.pendingStart = { item: item, seq: m.attempt }
+    showLoading(true)
+    askMissing(item)
+end sub
+
+sub askMissing(item as object)
+    for each k in m.miss.asks
+        if m.miss.asks[k] = item.itemId then return
+    end for
+    m.miss.n = m.miss.n + 1
+    m.miss.asks[iplIntStr(m.miss.n)] = item.itemId
+    fireApi("missing", "post", "/api/player/music/missing", mzBody(item), m.miss.n)
+end sub
+
+sub onMissing(outcome as string, data as dynamic, httpCode as integer, seq as integer)
+    k = iplIntStr(seq)
+    id = m.miss.asks[k]
+    if id = invalid then return
+    m.miss.asks.Delete(k)
+    if mzRefused(outcome, httpCode) then m.miss.off = true
+    hit = mzParse(outcome, data, psNowMs())
+    m.miss.found[id] = hit
+    if hit.clip
+        for each p in m.queue
+            if p.itemId = id then p.clip = true
+        end for
+    end if
+    pend = m.pendingStart
+    if pend <> invalid and pend.item.itemId = id and m.cur <> invalid and m.cur.itemId = id
+        playMissing(m.cur, hit)
+    else if hit.clip and not m.parked and m.cur <> invalid and not m.cur.isVideo
+        paintAudioFace()
+    end if
+end sub
+
+sub playMissing(item as object, hit as object)
+    m.pendingStart = invalid
+    if hit.url = ""
+        passMissing()
+        return
+    end if
+    item.clip = hit.clip
+    if hit.durationMs > 0& and (hit.clip or item.durationMs <= 0&) then item.durationMs = hit.durationMs
+    if item.artwork = "" then item.artwork = hmResolveArtwork(m.baseUrl, hit.image)
+    m.durMs = item.durationMs
+    m.curAddressFromToken = false
+    if not m.parked then paintAudioFace()
+    loadPlayableUrl(item, pbResolveStreamUrl(m.baseUrl, hit.url), 0&)
+end sub
+
+sub passMissing()
+    m.pendingStart = invalid
+    hit = m.miss.found[m.cur.itemId]
+    if hit <> invalid then hit.url = ""
+    nxt = mzPass(m.queue, m.order, m.orderPos, m.miss.passed, m.miss.dir, m.repeatMode, m.miss.off, m.miss.found, psNowMs())
+    m.miss.passed = nxt.passed
+    if nxt.at < 0
+        showLoading(false)
+        m.playing = false
+        m.miss.passed = 0
+        paintTransport()
+        ' the next ones may still be on their way
+        if keepOn()
+            m.keep.goOn = true
+        else
+            showCenter("Couldn't find “" + m.cur.title + "”")
+        end if
+        return
+    end if
+    m.orderPos = nxt.at
+    m.qIndex = m.order[m.orderPos]
+    ' a person going back keeps going back
+    via = "auto"
+    if nxt.dir < 0 then via = "prev"
+    startItem(m.queue[m.qIndex], via)
+end sub
+
+sub missingTick(now as longinteger)
+    if m.miss.off or not m.playing or m.posMs < 5000& or m.miss.asks.Count() > 0 then return
+    at = mzAhead(m.queue, m.order, m.orderPos, m.miss.found, now)
+    if at >= 0 then askMissing(m.queue[at])
 end sub
 
 ' AudioQueueEdit.replaceAfter, in the port's queue

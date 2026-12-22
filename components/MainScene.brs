@@ -1420,6 +1420,7 @@ sub pushMusicDetail(kind as string, req as object)
     if req.DoesExist("seedArtist") then det.seedArtist = req.seedArtist
     if req.DoesExist("seedArt") then det.seedArt = req.seedArt
     if req.DoesExist("highlightTrackId") then det.highlightTrackId = req.highlightTrackId
+    if m.shellSettings <> invalid and m.shellSettings.play_missing_songs = true then det.playMissing = true
     det.themeData = m.theme
     msPlaceScreen(det)
     m.contentRoot.appendChild(det)

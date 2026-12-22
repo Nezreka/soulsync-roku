@@ -111,12 +111,16 @@ function pbNormalizePlayable(raw as dynamic) as object
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
         isVideo: false, playlistId: "",
         ' picked by a radio, or after the queue ran out (radiologic.brs)
-        radio: false, similar: false
+        radio: false, similar: false,
+        ' not in the library (missinglogic.brs)
+        missing: false, clip: false, albumName: ""
     }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     out.playlistId = pbStrOf(raw.playlistId)
     out.radio = hmBoolOrDef(raw.radio, false)
     out.similar = hmBoolOrDef(raw.similar, false)
+    out.missing = hmBoolOrDef(raw.missing, false)
+    out.albumName = pbStrOf(raw.albumName)
     out.itemType = pbStrOf(raw.itemType)
     out.itemId = pbStrOf(raw.itemId)
     out.title = pbStrOf(raw.title)
@@ -3332,7 +3336,10 @@ function pbLogPlayBody(item as object, durationMs as longinteger) as string
     artist = item.subtitle
     cut = instr(1, artist, " · ")
     if cut > 0 then artist = left(artist, cut - 1)
-    track = q + "id" + q + ":" + vxEscapeJsonString(item.itemId)
+    ' one that isn't in the library goes by its name
+    trackId = item.itemId
+    if item.missing = true then trackId = ""
+    track = q + "id" + q + ":" + vxEscapeJsonString(trackId)
     track = track + "," + q + "title" + q + ":" + vxEscapeJsonString(item.title)
     track = track + "," + q + "artist" + q + ":" + vxEscapeJsonString(artist)
     if hmIsIntText(item.itemId) then track = track + "," + q + "lib2_track_id" + q + ":" + item.itemId

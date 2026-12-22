@@ -1231,6 +1231,7 @@ function hmParseSettings(data as dynamic) as object
     out.canvas_theme = hmPrimStr(s.canvas_theme)
     ' only from a server that has the setting: without a switch to turn it
     ' off, a queue ends where it always did
+    if s.play_missing_songs <> invalid then out.play_missing_songs = hmBoolOrDef(s.play_missing_songs, true)
     if s.keep_music_going <> invalid then out.keep_music_going = hmBoolOrDef(s.keep_music_going, true)
     ' the sidebar's places in this profile's own order / left out
     ' (PlayerSettings.sidebarOrder / sidebarHidden); the shell
