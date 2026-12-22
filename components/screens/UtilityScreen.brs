@@ -1199,7 +1199,9 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         if outcome = "success"
             g = guideStore()
             g.saved = utParseSavedChannels(data)
+            g.canEditServer = utCanEditServer(data)
         end if
+        m.mkSavedAsked = false
         if m.makeForm <> invalid then rebuildLines()
         settle(tag)
         return
@@ -1217,11 +1219,25 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             g.saved = kept
             m.makeReplaces = ""
             m.guideRefresh = true
+            if m.makeForm <> invalid and m.makeForm.DoesExist("listing")
+                ' deleted from the list: stay on it
+                m.makeForm.confirmId = ""
+                ' the highlight goes to the first one left, or the
+                ' Close button (the deleted row's button is gone)
+                m.stopIdx = 0
+                m.lineIdx = 0
+                if mkMineChannels().Count() > 0 then m.lineIdx = 1
+                buildGuideChannels()
+                rebuildLines()
+                return
+            end if
             m.makeForm = invalid
             if m.mkScrim <> invalid then m.mkScrim.visible = false
             m.top.overlayOpen = false
             m.mkWasOpen = false
             buildGuideChannels()
+            ' back on the guide now, not when the new one lands
+            rebuildLines()
             return
         end if
         if m.makeForm <> invalid
@@ -1260,6 +1276,8 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
                 m.top.overlayOpen = false
                 m.mkWasOpen = false
                 buildGuideChannels()
+                ' back on the guide now, not when the new one lands
+                rebuildLines()
                 return
             end if
         end if
@@ -1712,6 +1730,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.makeForm <> invalid and key = "back"
         ' Back leaves the Make-a-Channel form, like
         ' dismissing Android's dialog
+        ' (one opened from Your Channels goes back to that list)
+        if m.makeForm.DoesExist("fromList") and not m.makeSaving
+            openYourChannels()
+            return true
+        end if
         m.makeForm = invalid
         rebuildLines()
         return true
@@ -2019,13 +2042,19 @@ sub openMakeForm()
     rebuildLines()
 end sub
 
-' your own saved channels, newest last
+' the channels you made, on their own: change one or delete it
+sub openYourChannels()
+    openMakeForm()
+    m.makeForm.listing = true
+    m.makeForm.confirmId = ""
+    m.mkSavedAsked = true
+    rebuildLines()
+end sub
+
+' the saved channels you can change, newest last
 function mkMineChannels() as object
-    out = []
-    for each ch in guideStore().saved
-        if ch.scope = "mine" and ch.id <> "" then out.Push(ch)
-    end for
-    return out
+    g = guideStore()
+    return utEditableChannels(g.saved, g.DoesExist("canEditServer") and g.canEditServer = true)
 end function
 
 ' a saved channel of yours, opened for a change
@@ -2034,6 +2063,7 @@ sub mkOpenSaved(id as string)
     for each ch in mkMineChannels()
         if ch.id = id
             m.makeForm = utMakeFormFromSaved(ch, f.genreOptions, f.ytOptions, f.pickables)
+            if f.DoesExist("listing") then m.makeForm.fromList = true
             m.lineIdx = 0
             m.stopIdx = 0
             m.makePreview = invalid
@@ -2202,6 +2232,24 @@ sub mkAction(a as string, data as dynamic)
     ' delete asks twice: any other press takes the question back
     asking = f.DoesExist("confirmDelete") and f.confirmDelete = true
     f.confirmDelete = false
+    if a = "mkmake"
+        openMakeForm()
+        return
+    end if
+    if a = "mklistdel"
+        ' the first press asks, on the button itself
+        if m.makeSaving then return
+        if f.confirmId = data
+            m.makeSaving = true
+            m.makeReplaces = data
+            fireApi("gmkdel", "delete", "/api/player/guide/channels/" + data, "")
+        else
+            f.confirmId = data
+        end if
+        f.error = ""
+        rebuildLines()
+        return
+    end if
     if a = "mkdelete"
         if f.editing = invalid or m.makeSaving then return
         if asking
@@ -2432,6 +2480,8 @@ sub buildMakeFormLines()
     hg = uiGroup(0, y)
     m.rowsGroup.appendChild(hg)
     title = "Make a Channel"
+    listing = f.DoesExist("listing")
+    if listing then title = "Your Channels"
     if f.editing <> invalid then title = "Change " + f.name
     tl = uiLabel(title, 60, 33, 1600, 46, 19, "extrabold", m.theme.text_primary, "left")
     hg.appendChild(tl)
@@ -2445,6 +2495,10 @@ sub buildMakeFormLines()
     cfx = { kind: "pill", fill: cfill, fillRest: "0x00000000", parts: [{ node: cic, rest: "0xFFFFFFFF" }] }
     stops.Push({ x: 1764, y: y, w: 96, h: 96, fx: cfx, action: "mkcancel", data: "" })
     usPushLineX(stops, 96, 24)
+    if listing
+        buildYourChannelLines()
+        return
+    end if
     ' the name field: the outlined box — the value in
     ' white, the placeholder in the secondary tone
     stops = []
@@ -2665,6 +2719,38 @@ sub buildMakeFormLines()
         if m.makeSaving and m.makeReplaces = f.editing.id and delLabel <> "Delete channel" then delLabel = "Deleting…"
         mkDialogButton(delLabel, "mkdelete", false)
     end if
+end sub
+
+' Your Channels: what each one airs, with Edit and Delete
+sub buildYourChannelLines()
+    f = m.makeForm
+    mine = mkMineChannels()
+    if mine.Count() = 0
+        if m.mkSavedAsked = true
+            mkDialogText("Loading your channels.", m.theme.text_secondary)
+        else
+            mkDialogText("Channels you make show up here, to change or delete.", m.theme.text_secondary)
+        end if
+    end if
+    for each ch in mine
+        nm = ch.spec.name
+        if nm = "" then nm = "Channel"
+        st = ""
+        if ch.spec.hasShow then st = mkTitleOf("show:" + iplIntStr(ch.spec.show))
+        about = utSpecBlurb(ch.spec, st)
+        if ch.scope = "server"
+            if about <> "" then about = " · " + about
+            about = "For everyone" + about
+        end if
+        del = "Delete"
+        if f.confirmId = ch.id
+            del = "Press OK again to delete"
+            if m.makeSaving then del = "Deleting…"
+        end if
+        mkDialogRow(nm, about, [{ label: "Edit", selected: false, action: "mkopen", data: ch.id }, { label: del, selected: f.confirmId = ch.id, action: "mklistdel", data: ch.id }])
+    end for
+    if f.error <> "" then mkDialogError(f.error)
+    mkDialogButton("Make a Channel", "mkmake", true)
 end sub
 
 sub doMakeCreate(asCopy as boolean)
@@ -3012,6 +3098,7 @@ sub renderGuide()
     end for
     chips.Push({ label: "Earlier", selected: false, action: "gearlier", data: "" })
     chips.Push({ label: "Later", selected: false, action: "glater", data: "" })
+    chips.Push({ label: "Your Channels", selected: false, action: "gyours", data: "" })
     chips.Push({ label: "Make a Channel", selected: false, action: "gmake", data: "" })
     usAddChips(chips)
     g = guideStore()
@@ -3080,6 +3167,8 @@ sub activateGuideStop(stp as object)
             m.guideOffsetHours = m.guideOffsetHours + 2
             refetchGuideWindow()
         end if
+    else if a = "gyours"
+        openYourChannels()
     else if a = "gmake"
         openMakeForm()
     else if a = "mkname"
@@ -3487,6 +3576,8 @@ sub gdActivate(desc as object)
         openGuideKeyboard()
     else if k = "makepill"
         openMakeForm()
+    else if k = "yourspill"
+        openYourChannels()
     else if k = "toggle"
         if m.guideViewMode <> desc.data
             m.guideViewMode = desc.data
@@ -3753,7 +3844,9 @@ sub gdBuildHead(result as object)
     toggleW = 12 + gridSegW + onSegW
     toggleX = 1888 - m.gdGutter - toggleW
     makeX = toggleX - 16 - makeW
-    filterX = makeX - 16 - filterW
+    yoursW = uiTextWidth("Your Channels", 11, "bold") + 48
+    yoursX = makeX - 16 - yoursW
+    filterX = yoursX - 16 - filterW
     ' Filter pill (TV search: opens the filter keyboard)
     fShell = gdShell(m.gdHeadGroup, filterX, 36, filterW, 48, 24, 3)
     if m.guideQuery <> ""
@@ -3768,6 +3861,12 @@ sub gdBuildHead(result as object)
     fLbl = gdTextLabel(filterText, 24, 9, filterW - 48, 30, 11, "bold", th.text_primary)
     fShell.group.insertChild(fLbl, 2)
     gdReg(m.gdChromeF, fShell, "filterpill", "filterpill", "chrome", filterX, 36, filterW, 48, invalid)
+    ' Your Channels pill: the ones you made, to change or delete
+    yShell = gdShell(m.gdHeadGroup, yoursX, 36, yoursW, 48, 24, 3)
+    yShell.group.insertChild(uiRound(0, 0, yoursW, 48, 24, "0xFFFFFF14"), 0)
+    yShell.group.insertChild(uiRing(0, 0, yoursW, 48, 24, 2, th.line), 1)
+    yShell.group.insertChild(gdTextLabel("Your Channels", 24, 9, yoursW - 48, 30, 11, "bold", th.text_primary), 2)
+    gdReg(m.gdChromeF, yShell, "yourspill", "yourspill", "chrome", yoursX, 36, yoursW, 48, invalid)
     ' + Make Channel pill
     mkShell = gdShell(m.gdHeadGroup, makeX, 36, makeW, 48, 24, 3)
     mkFill = uiRound(0, 0, makeW, 48, 24, thAlpha(th.accent, "38"))

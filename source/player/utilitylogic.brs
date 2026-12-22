@@ -653,6 +653,21 @@ function utParsePicks(raw as dynamic) as object
     return out
 end function
 
+' the saved channels this profile can change: its own,
+' and everyone's when it's an admin's
+function utEditableChannels(saved as object, canServer as boolean) as object
+    out = []
+    for each ch in saved
+        if ch.id <> "" and (ch.scope = "mine" or (canServer and ch.scope = "server")) then out.Push(ch)
+    end for
+    return out
+end function
+
+function utCanEditServer(data as dynamic) as boolean
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return false
+    return hmBoolOrDef(data["can_edit_server"], false)
+end function
+
 function utParseSavedChannels(data as dynamic) as object
     ' fetchSavedGuideChannels' manual parse: root keys
     ' "server" and "mine"; an element without an id or
