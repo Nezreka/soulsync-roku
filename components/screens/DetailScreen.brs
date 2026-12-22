@@ -1901,7 +1901,7 @@ function dtBuildSeasonsSection(y as integer) as integer
     dtSectionTitle(g, y, vdSeasonsHeading(m.detail.seasons), "", "")
     y = y + 42 + 20
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 426]
+    clip.clippingRect = [0, -14, 1920, 454]
     g.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)
@@ -1946,7 +1946,7 @@ function dtBuildCastSection(y as integer) as integer
     dtSectionTitle(g, y, "Cast", "", "")
     y = y + 42 + 24
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 242]
+    clip.clippingRect = [0, -14, 1920, 270]
     g.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)
@@ -1986,7 +1986,7 @@ end function
 function dtBuildStripRow(y as integer) as integer
     s = currentSeason()
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 234]
+    clip.clippingRect = [0, -14, 1920, 262]
     m.contentGroup.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)
@@ -2350,7 +2350,7 @@ function dtBuildTmdbRail(y as integer) as integer
     dtSectionTitle(g, y, "Reviews", "", "")
     y = y + 42 + 20
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 300]
+    clip.clippingRect = [0, -14, 1920, 328]
     g.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)
@@ -2403,7 +2403,7 @@ function dtBuildExtrasRail(y as integer) as integer
     dtSectionTitle(g, y, "Trailers & Extras", "", "")
     y = y + 42 + 20
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 326]
+    clip.clippingRect = [0, -14, 1920, 354]
     g.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)
@@ -2455,7 +2455,7 @@ function dtBuildPosterRail(y as integer, rail as object, flavor as string) as in
     dtSectionTitle(g, y, rail.title, caption, captionColor)
     y = y + 42 + 20
     clip = uiGroup(0, y)
-    clip.clippingRect = [0, 0, 1920, 416]
+    clip.clippingRect = [0, -14, 1920, 444]
     g.appendChild(clip)
     inner = uiGroup(0, 0)
     clip.appendChild(inner)

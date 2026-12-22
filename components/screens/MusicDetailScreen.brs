@@ -215,6 +215,9 @@ sub fireApi(tag as string, operation as string, path as string, body as string)
     task.path = path
     task.body = body
     task.epoch = m.attempt
+    ' an album nobody has opened yet looks its songs up first: longer than
+    ' the usual ten seconds when the server is busy
+    if tag = "detail" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 
@@ -383,6 +386,9 @@ sub onDetailResult(outcome as string, data as dynamic)
         if m.kind = "artist" then m.errorLabel.text = "Artist not found."
         if m.kind = "album" then m.errorLabel.text = "Album not found."
         if m.kind = "playlist" or m.kind = "discover" then m.errorLabel.text = "Playlist not found."
+        if outcome = "unreachable" then m.errorLabel.text = "The server took too long to answer."
+        ' under the cover and title drawn from what the last page knew
+        m.errorGroup.translation = [0, m.rowsClip.translation[1] - 280]
         buildRetry()
         return
     end if
