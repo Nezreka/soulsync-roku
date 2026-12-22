@@ -553,7 +553,7 @@ sub startPlayer()
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
@@ -3223,6 +3223,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         ' fire-and-forget (the pill flips first)
         return
     end if
+    if tag = "logplay"
+        ' the server's number for this play; none when it wasn't kept
+        if outcome = "success" and m.listen <> invalid and m.listen.seq = seq and data <> invalid
+            id = hmIntOrInvalid(data.play_id)
+            if id <> invalid then m.listen.playId = id
+        end if
+        return
+    end if
     if tag = "reportsubmit"
         onReportSubmitResult(outcome)
         return
@@ -3253,6 +3261,8 @@ end sub
 sub reportPresence(paused as boolean)
     item = m.cur
     if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" then return
+    ' at a friend's, their server sees the stream itself
+    if vaultVisitId() > 0 then return
     if m.sessionId = "" then return
     body = pbPresenceBody(m.sessionId, item, m.posMs, m.durMs, paused, m.baseUrl)
     fireApi("presence", "post", "/api/player/presence", body, m.attempt)
@@ -3267,6 +3277,21 @@ sub saveProgressNow(item as object, positionMs as longinteger, durationMs as lon
     body = pbProgressBody(item, positionMs, durationMs, finished, m.baseUrl)
     fireApi("save", "put", "/api/player/progress", body, m.attempt)
     if markWatched then fireApi("watched", "post", "/api/player/watched", vdMarkWatchedBody(item.itemType, item.itemId, true, invalid), m.attempt)
+end sub
+
+' a song counts by the web player's two marks (pbListen): ten seconds heard
+' puts it in the listening history, half of it or four minutes scrobbles it
+sub countPlay(item as object, now as longinteger)
+    if m.listen = invalid or m.listen.seq <> m.attempt then m.listen = pbListenNew(m.attempt)
+    stepMs = 0&
+    if m.playing and m.listenAt <> invalid then stepMs = now - m.listenAt
+    m.listenAt = now
+    mark = pbListenHear(m.listen, stepMs, m.durMs)
+    if mark = "log"
+        fireApi("logplay", "post", "/api/library/log-play", pbLogPlayBody(item, m.durMs), m.attempt)
+    else if mark = "count"
+        fireApi("logcount", "post", "/api/library/log-play/eligible", "{" + chr(34) + "play_id" + chr(34) + ":" + m.listen.playId.toStr() + "}", m.attempt)
+    end if
 end sub
 
 sub markWatchedNow(item as object)
@@ -3466,6 +3491,7 @@ sub onTick()
     if item.isVideo then rateTick(now)
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
+    if item.itemType = "track" then countPlay(item, now)
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
         m.waveRetried = true
@@ -5016,7 +5042,7 @@ function currentButtons() as object
         ' Info and Report, as Android's TV pills (Info for the
         ' kinds the info route knows, Report always)
         if pbInfoServerType(item.itemType) <> "" then out.Push({ id: "info", kind: "pill", icon: "info_outlined", label: "Info", side: "right" })
-        out.Push({ id: "report", kind: "pill", icon: "flag", label: "Report", side: "right" })
+        if vaultVisitId() = 0 then out.Push({ id: "report", kind: "pill", icon: "flag", label: "Report", side: "right" })
         return out
     end if
     out = []
@@ -5027,7 +5053,7 @@ function currentButtons() as object
         likeIcon = "favorite"
         likeLabel = "Liked"
     end if
-    out.Push({ id: "like", kind: "pill", icon: likeIcon, label: likeLabel })
+    if vaultVisitId() = 0 then out.Push({ id: "like", kind: "pill", icon: likeIcon, label: likeLabel })
     out.Push({ id: "shuffle", kind: "circle", icon: "shuffle", on: m.shuffleOn })
     out.Push({ id: "prev", kind: "bigcircle", icon: "skip_previous" })
     if m.playing
@@ -6789,7 +6815,9 @@ sub buildPanelRows()
         if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
         item = m.cur
         isTrack = item <> invalid and item.itemType = "track"
-        if isTrack
+        ' a friend's song stays theirs: no list of yours takes it, and only
+        ' their server could build a radio from it
+        if isTrack and vaultVisitId() = 0
             rows.Push({ kind: "more-playlist", label: "Add to a playlist", value: "", icon: "playlist_add", sel: false })
             rows.Push({ kind: "more-radio", label: "Start a radio from this song", value: "Replaces what's queued after it", icon: "radio", sel: false })
             if hmIsIntText(item.itemId)
@@ -8495,7 +8523,7 @@ function vmSections() as object
     end if
     if vm.discBuilt
         for each rail in vm.rails
-            secs.Push({ kind: "ownedrail", key: "rail-" + rail.key, header: rail.title, caption: "· In Your Library", captionColor: "0xFFFFFF85", captionSize: 12, cards: pbVmRailCards(rail), cardW: 252, cardH: 416, gap: 28 })
+            secs.Push({ kind: "ownedrail", key: "rail-" + rail.key, header: rail.title, caption: vaultLibraryCaption(), captionColor: "0xFFFFFF85", captionSize: 12, cards: pbVmRailCards(rail), cardW: 252, cardH: 416, gap: 28 })
         end for
         if vm.similarCards.Count() > 0
             secs.Push({ kind: "similar", key: "similar", header: "More Like This", caption: "· Recommended & similar", captionColor: "0xFFFFFF8C", captionSize: 12.5, cards: vm.similarCards, cardW: 252, cardH: 416, gap: 28 })

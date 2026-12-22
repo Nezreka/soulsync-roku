@@ -215,3 +215,81 @@ function vaultScreenId() as string
     end if
     return id
 end function
+
+' ------------------------------------------------------------ a friend's place
+
+' Visiting a friend's server (soulsync core/friends/place.py): while
+' MainScene's m.global.visit names one, a page's address is
+' <server>/api/friends/<id>, so every title, song and picture it asks for
+' is the friend's, under an address of its own. It lasts as long as the
+' channel is open: a fresh start is always your own server. It is never
+' part of the saved pairing.
+
+' the friend this component is at, 0 at home
+function vaultVisitId() as integer
+    if m.global = invalid then return 0
+    if not m.global.hasField("visit") then return 0
+    v = m.global.visit
+    if v = invalid or type(v) <> "roAssociativeArray" then return 0
+    if v.id = invalid then return 0
+    return v.id
+end function
+
+' the paired server's address, with no slash at its end
+function vaultHomeBase(record as object) as string
+    base = record.last_working_base_url
+    while right(base, 1) = "/"
+        base = left(base, len(base) - 1)
+    end while
+    return base
+end function
+
+' where the pages ask: the paired server, or the friend being visited
+function vaultPlaceBase(record as object) as string
+    return vtBase(vaultHomeBase(record), vaultVisitId())
+end function
+
+function vtBase(home as string, friendId as integer) as string
+    if home = "" or friendId <= 0 then return home
+    return home + "/api/friends/" + friendId.toStr()
+end function
+
+' the server a base belongs to: itself, or without its visit
+function vtHomeOf(base as string) as string
+    at = instr(1, base, "/api/friends/")
+    if at = 0 then return base
+    return left(base, at - 1)
+end function
+
+' the base to ask for one path from: your own things (settings, alerts,
+' home layout, the weather, your account) go home from a visit. anything
+' else stays the friend's to answer, and what they don't share is a 404:
+' your own podcasts or listening stats sent home would come back as if they
+' were theirs, and play by the wrong numbers. the app keeps the same list in
+' VisitPaths.kt
+function vtBaseFor(base as string, path as string) as string
+    home = vtHomeOf(base)
+    if home = base or not vtIsOwn(path) then return base
+    return home
+end function
+
+function vtIsOwn(path as string) as boolean
+    p = path
+    q = instr(1, p, "?")
+    if q > 0 then p = left(p, q - 1)
+    ' a play kept at home has counted
+    if p = "/api/library/log-play/eligible" then return true
+    for each own in ["/api/player/settings", "/api/player/setup", "/api/player/notifications", "/api/player/home-layout", "/api/player/page-layout", "/api/devices", "/api/profiles", "/api/weather", "/api/sides", "/api/friends", "/api/image-proxy", "/api/games"]
+        if p = own or left(p, len(own) + 1) = own + "/" then return true
+    end for
+    return false
+end function
+
+' beside a row of titles: whose library they are in
+function vaultLibraryCaption() as string
+    if vaultVisitId() = 0 then return "· In Your Library"
+    who = ""
+    if m.global.visit.name <> invalid then who = m.global.visit.name.Trim()
+    if who = "" then return "· In Their Library"
+    return "· On " + who
+end function

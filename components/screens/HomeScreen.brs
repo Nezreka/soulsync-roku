@@ -315,7 +315,7 @@ sub beginLoad()
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
@@ -413,7 +413,9 @@ end sub
 ' or leaves it be when nothing changed.
 sub drawSnapshot(record as object)
     m.snapDrawn = false
-    m.snapPath = hmSnapPath(record, m.baseUrl)
+    m.snapPath = ""
+    ' a friend's home is asked for fresh: a visit lasts as long as the channel
+    if vaultVisitId() = 0 then m.snapPath = hmSnapPath(record, m.baseUrl)
     if m.snapPath = "" then return
     raw = ReadAsciiFile(m.snapPath)
     if raw = "" then return
@@ -465,7 +467,7 @@ end function
 
 sub fireLoadCall(tag as string)
     if tag = "continue"
-        fireApi(tag, "get", "/api/player/continue?limit=50", "")
+        fireApi(tag, "get", "/api/player/continue?limit=50&friends=1", "")
     else if tag = "catalog"
         fireApi(tag, "get", "/api/player/video-catalog", "")
     else if tag = "layout"
@@ -1978,7 +1980,9 @@ sub activateCard(card as object)
     act = card.action
     if act = invalid or act.kind = "none" then return
     heroLeave()
-    if act.kind = "navigate"
+    if act.kind = "friend"
+        m.top.navigateRequest = { destination: "FriendTitle", friend: act.friend, page: sbFriendPage(act.href) }
+    else if act.kind = "navigate"
         out = { destination: act.destination, id: act.id, season: act.season, episode: act.episode, highlightTrackId: act.highlightTrackId, channelName: act.channelName }
         m.top.navigateRequest = out
     else if act.kind = "play"

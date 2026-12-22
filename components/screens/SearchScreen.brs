@@ -198,7 +198,7 @@ sub startSearch(handedQuery as string)
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while

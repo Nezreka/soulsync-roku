@@ -218,7 +218,7 @@ sub startMusic()
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
@@ -900,6 +900,15 @@ end sub
 ' ------------------------------------------------------------ tabs + utility bar
 
 function tabDefs() as object
+    ' a friend's playlists are theirs alone
+    if vaultVisitId() > 0
+        return [
+            { id: "foryou", label: "Music" },
+            { id: "artists", label: "Artists" },
+            { id: "albums", label: "Albums" },
+            { id: "songs", label: "Tracks" }
+        ]
+    end if
     return [
         { id: "foryou", label: "For you" },
         { id: "artists", label: "Artists" },
@@ -1456,6 +1465,9 @@ function buildTrackRowNode(item as object) as object
         heartColor = "0xF43F5EFF"
     end if
     heart = uiIcon(heartName, 1726, 50, 32, heartColor)
+    ' likes are kept by song number, and this one is the friend's
+    heart.visible = (vaultVisitId() = 0)
+    heartBg.visible = heart.visible
     g.appendChild(heart)
     g.appendChild(uiRect(228, 130, 1536, 2, "0xFFFFFF14"))
     return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, heart: heart, heartIcon: heart, heartBg: heartBg, heartBorder: invalid, bgRect: bgRect, liked: liked, w: w, h: h }
@@ -2267,6 +2279,8 @@ end sub
 
 function rowMaxFocus(row as object) as integer
     n = row.items.Count() - 1
+    ' a friend's song has no heart to step onto
+    if row.kind = "track" and vaultVisitId() > 0 then return 0
     if row.actionIdx > n then n = row.actionIdx
     return n
 end function

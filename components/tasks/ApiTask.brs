@@ -4,6 +4,9 @@
 
 sub init()
     m.top.functionName = "runTask"
+    ' where the page was when it asked: a save on its way out of a friend's
+    ' place still belongs there
+    m.visitId = vaultVisitId()
 end sub
 
 ' the outcome is published last, once, after every other output field:
@@ -31,7 +34,10 @@ sub runTaskBody()
             m.pendingOutcome = "unreachable"
             return
         end if
-        if base = "" then base = record.last_working_base_url
+        if base = ""
+            base = vaultHomeBase(record)
+            if not m.top.home then base = vtBase(base, m.visitId)
+        end if
         if token = "" then token = record.device_token
     end if
     if m.top.anonymous then token = ""
@@ -43,6 +49,7 @@ sub runTaskBody()
 
     path = m.top.path
     if left(path, 1) <> "/" then path = "/" + path
+    base = vtBaseFor(base, path)
     clock = CreateObject("roTimespan")
     deadline = apiDeadlineMs(m.top.deadlineMs)
     result = apiHttp(op, base + path, m.top.body, token, deadline)

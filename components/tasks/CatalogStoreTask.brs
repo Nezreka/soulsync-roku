@@ -55,7 +55,7 @@ end sub
 function storeEnsure(maxAge as integer) as object
     record = vaultLoad()
     if record = invalid then return { outcome: "unreachable", changed: false }
-    base = record.last_working_base_url
+    base = vaultPlaceBase(record)
     while right(base, 1) = "/"
         base = left(base, len(base) - 1)
     end while

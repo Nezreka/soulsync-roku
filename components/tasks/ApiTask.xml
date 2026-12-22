@@ -46,6 +46,8 @@
          url authorizes (token-transcode /start): the server refuses a
          device token on any route not marked @device_playback -->
     <field id="anonymous" type="boolean" value="false" />
+    <!-- the shell's own calls: the paired server, wherever the pages are visiting -->
+    <field id="home" type="boolean" value="false" />
     <field id="tag" type="string" value="" />
     <!-- this call's deadline in ms; 0: the usual 10 s (a live tune waits longer, #2698) -->
     <field id="deadlineMs" type="integer" value="0" />

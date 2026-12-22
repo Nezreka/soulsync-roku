@@ -168,7 +168,7 @@ sub startDetail()
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
@@ -581,6 +581,12 @@ end sub
 
 sub playPlayables(playables as object)
     if playables.Count() = 0 then return
+    ' a playlist set to "don't count plays" is known by its number
+    if m.kind = "playlist"
+        for each p in playables
+            p.playlistId = m.itemId
+        end for
+    end if
     rest = []
     for i = 1 to playables.Count() - 1
         rest.Push(playables[i])
@@ -1271,6 +1277,7 @@ function buildTopTrackRowNode(item as object) as object
     durLab = uiLabel(muFormatDuration(t.durationMs), 1390, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
     ref = topTrackRef(t)
+    if vaultVisitId() > 0 then return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: invalid, heartIcon: invalid, heartBg: invalid, heartBorder: invalid, liked: false, bgRect: bgRect, w: w, h: h, stops: 1 }
     hn = buildHeartNodes(g, refLiked(ref), 1616, 42)
     return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: hn.heart, heartIcon: hn.heartIcon, heartBg: hn.heartBg, heartBorder: invalid, liked: hn.liked, bgRect: bgRect, w: w, h: h, stops: 2 }
 end function
@@ -1363,14 +1370,17 @@ function buildAlbumTrackRowNode(item as object) as object
             end if
             formatPill = mdMiniPill(g, fx, (h - 24) / 2, fmtTxt, fBgColor, fFgColor)
         end if
-        ref = albumTrackRef(t)
-        hn = buildHeartNodes(g, refLiked(ref), 1616, (h - 48) / 2)
-        heart = hn.heart
-        heartIcon = hn.heartIcon
-        heartBg = hn.heartBg
-        liked = hn.liked
-        stops = 2
-    else if muTrackIsRequestable(t)
+        ' (likes are kept by song number: none for a friend's)
+        if vaultVisitId() = 0
+            ref = albumTrackRef(t)
+            hn = buildHeartNodes(g, refLiked(ref), 1616, (h - 48) / 2)
+            heart = hn.heart
+            heartIcon = hn.heartIcon
+            heartBg = hn.heartBg
+            liked = hn.liked
+            stops = 2
+        end if
+    else if vaultVisitId() = 0 and muTrackIsRequestable(t)
         lbl = reqBadgeLabel(st)
         bw = uiTextWidth(lbl, 11, "semibold") + 40
         bx = 1700 - 36 - bw
@@ -1718,7 +1728,7 @@ sub buildArtistRows()
             if ttl = "" then ttl = a.title
             items.Push({ kind: "fansAlbum", data: a, title: ttl, subtitle: a.title, art: muAlbumCoverUrl(m.baseUrl, a), badge: "", tiles: [] })
         end for
-        addDetailRailRow("Fans Also Like · In Your Library", items, 324)
+        addDetailRailRow("Fans Also Like " + vaultLibraryCaption(), items, 324)
     end if
     addAboutArtistRow()
 end sub

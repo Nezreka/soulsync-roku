@@ -1058,12 +1058,47 @@ function hmParseContinueItems(data as dynamic) as object
                     ' episode's show banner (else its still) / a
                     ' movie's backdrop, else a poster
                     landscapeUrl: hmPrimStr(raw.landscape_url),
-                    posterPick: hmPrimStr(raw.poster_url)
+                    posterPick: hmPrimStr(raw.poster_url),
+                    friend: hmParseRowFriend(raw.friend)
                 })
             end if
         end if
     end for
     return out
+end function
+
+' where a continue row is, when it's a friend's title: {id, name}, else invalid
+function hmParseRowFriend(raw as dynamic) as dynamic
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    id = hmIntOrInvalid(raw.id)
+    if id = invalid or id <= 0 then return invalid
+    return { id: id, name: hmPrimStr(raw.name) }
+end function
+
+function hmMetaArt(meta as dynamic, which as string) as string
+    if meta = invalid then return ""
+    return hmPrimStr(meta[which])
+end function
+
+' a friend's title on your own Continue Watching: drawn from what was kept
+' with its place, opened at theirs
+function hmFriendContinueCard(base as string, item as object, prefix as string, frac as float) as object
+    card = hmSpotCard()
+    card.key = prefix + "-friend-" + item.itemType + "-" + item.itemId
+    card.title = "At " + item.friend.name
+    href = ""
+    if item.meta <> invalid
+        if item.meta.title <> "" then card.title = item.meta.title
+        card.subtitle = item.meta.subtitle
+        card.posterUrl = hmResolveArtwork(base, item.meta.artwork)
+        card.backdropUrl = hmResolveArtwork(base, item.meta.backdrop)
+        if card.backdropUrl = "" then card.backdropUrl = card.posterUrl
+        if card.posterUrl = "" then card.posterUrl = card.backdropUrl
+        href = item.meta.href
+    end if
+    card.progress = frac
+    card.action = { kind: "friend", friend: item.friend, href: href }
+    return card
 end function
 
 function hmParseWatchlistItems(data as dynamic) as object
@@ -2139,6 +2174,7 @@ end function
 function hmTvContinueCard(base as string, catalog as object, copies as object, item as object, prefix as string) as object
     frac = hmProgressFraction(item.positionSeconds, item.durationSeconds)
     if frac <= 0.01 then frac = -1.0
+    if item.DoesExist("friend") and item.friend <> invalid then return hmFriendContinueCard(base, item, prefix, frac)
     meta = item.meta
     metaTitle = ""
     metaSubtitle = ""
@@ -2852,7 +2888,13 @@ function hmBuildShelves(layout as object, ctx as object) as object
             for each item in hmTake(ctx.continueItems, 50)
                 card = hmTvContinueCard(base, catalog, copies, item, "cw")
                 if card <> invalid
-                    if cwWide then hmWideArt(base, card, item.landscapeUrl, item.posterPick, item.itemType = "movie" or item.itemType = "episode")
+                    if cwWide
+                        if card.action <> invalid and card.action.kind = "friend"
+                            hmWideArt(base, card, hmMetaArt(item.meta, "backdrop"), hmMetaArt(item.meta, "artwork"), true)
+                        else
+                            hmWideArt(base, card, item.landscapeUrl, item.posterPick, item.itemType = "movie" or item.itemType = "episode")
+                        end if
+                    end if
                     cards.Push(card)
                 end if
             end for

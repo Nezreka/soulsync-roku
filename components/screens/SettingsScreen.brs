@@ -277,6 +277,7 @@ sub fireApi(tag as string, op as string, path as string, body as string)
     if task = invalid then return
     epoch = m.visitBase + m.tasks.count() + 1
     task.epoch = epoch
+    task.home = true
     task.tag = tag
     task.operation = op
     task.path = path

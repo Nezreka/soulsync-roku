@@ -293,6 +293,7 @@ end function
 ' the fixed items' Icons.Default.*), by its pkg:/images/icons name
 function sbGlyphFor(placeId as string, placeKind as string) as string
     if placeId = "search" then return "search"
+    if placeId = "leavevisit" then return "arrow_back"
     if placeId = "/player" then return "home"
     if placeId = "/player/guide" then return "live_tv"
     if placeId = "/player/calendar" then return "calendar_month"
@@ -340,6 +341,9 @@ end function
 '   current:      {dest, id, mediaType} — where the shell is
 '   sidesOff:     the sides off for the server (sdOffAfter's set):
 '                 their places are left out (soulsync #2783)
+'   visit:        a friend's place you're in, {name, home, movies, tv,
+'                 music}: only what they share is listed, with the way
+'                 back on top (invalid at home)
 '
 ' A row: {kind: "profile" | "item" | "section" | "divider" |
 ' "toggle", id, label, glyph, badge, selected, focusable,
@@ -358,7 +362,9 @@ function sbBuildModel(input as object) as object
     railHidden = false
     current = { dest: "", id: "", mediaType: "" }
     sidesOff = {}
+    visit = invalid
     if input <> invalid
+        if input.DoesExist("visit") and rkType(input.visit) = "roAssociativeArray" then visit = input.visit
         if input.DoesExist("sidesOff") and rkType(input.sidesOff) = "roAssociativeArray" then sidesOff = input.sidesOff
         if input.DoesExist("order") and rkType(input.order) = "roArray" then order = input.order
         if input.DoesExist("hiddenSet") and rkType(input.hiddenSet) = "roAssociativeArray" then hiddenSet = input.hiddenSet
@@ -373,6 +379,11 @@ function sbBuildModel(input as object) as object
         if input.DoesExist("current") and rkType(input.current) = "roAssociativeArray" then current = input.current
     end if
 
+    if visit <> invalid
+        hiddenSet = sbVisitHidden(hiddenSet, visit)
+        watchingCount = 0
+    end if
+
     rows = []
     ' the profile row (TV, expanded): avatar + name + chevron,
     ' opening the profile sheet. The Search row shares its
@@ -382,6 +393,7 @@ function sbBuildModel(input as object) as object
         rows.Push({ kind: "profile", id: "profile", label: profileName, glyph: "", badge: 0, selected: false, focusable: true, dest: "Profile", destId: "", mediaType: "" })
         rows.Push(sbItemRow(sbFixedPlace("search", "Search", "Search"), current, isAdmin, 0))
     end if
+    if visit <> invalid then rows.Push(sbItemRow(sbFixedPlace("leavevisit", "Back to " + hmPrimStr(visit.home), "LeaveVisit"), current, isAdmin, 0))
     rows.Push(sbItemRow(sbFixedPlace("/player", "Home", "Home"), current, isAdmin, 0))
     if sbNavShown("/player/guide", hiddenSet)
         rows.Push(sbItemRow(sbFixedPlace("/player/guide", "Live Guide", "Guide"), current, isAdmin, 0))
@@ -426,12 +438,15 @@ function sbBuildModel(input as object) as object
     if sbNavShown("/player/ratings", hiddenSet) and not isGuest
         rows.Push(sbItemRow(sbFixedPlace("/player/ratings", "Your ratings", "YourRatings"), current, isAdmin, 0))
     end if
-    if isAdmin
+    ' at a friend's, these belong to the server you came from
+    if visit <> invalid
+        ' nothing of theirs to manage or save
+    else if isAdmin
         rows.Push(sbItemRow(sbFixedPlace("admin", "Users & Downloads", "AdminUsers"), current, isAdmin, 0))
     else
         rows.Push(sbItemRow(sbFixedPlace("downloads", "Downloads", "Downloads"), current, isAdmin, 0))
     end if
-    rows.Push(sbItemRow(sbFixedPlace("notifications", "Notifications", "Notifications"), current, isAdmin, notifyCount))
+    if visit = invalid then rows.Push(sbItemRow(sbFixedPlace("notifications", "Notifications", "Notifications"), current, isAdmin, notifyCount))
     rows.Push(sbItemRow(sbFixedPlace("settings", "Player Settings", "Settings"), current, isAdmin, 0))
     toggleLabel = "Hide Sidebar"
     if railHidden then toggleLabel = "Pin Sidebar Rail"
@@ -460,6 +475,83 @@ function sbBuildModel(input as object) as object
     if focusIndex < 0 and not anySelected then focusIndex = homeIndex
     if focusIndex < 0 then focusIndex = homeIndex
     return { rows: rows, focusIndex: focusIndex, anySelected: anySelected }
+end function
+
+' the places a friend has none of, with what this profile hides anyway
+function sbVisitHidden(mine as object, visit as object) as object
+    out = {}
+    out.Append(mine)
+    for each id in ["/player/guide", "/player/calendar", "/player/watchlist", "/player/watching", "/player/youtube", "/player/video-playlists", "/player/music/playlists", "/player/podcasts", "/player/audiobooks", "/player/ratings"]
+        out[id] = true
+    end for
+    if not hmBoolStrict(visit.movies) then out["/player/movies"] = true
+    if not hmBoolStrict(visit.tv) then out["/player/tv"] = true
+    if not hmBoolStrict(visit.music) then out["/player/music"] = true
+    return out
+end function
+
+' GET /api/friends -> [{id, name, online}]: the friends' servers this
+' profile may visit. an older server has no such route: none
+function sbParseFriends(data as dynamic) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    if rkType(data.friends) <> "roArray" then return out
+    for each f in data.friends
+        if rkType(f) = "roAssociativeArray"
+            id = hmIntOrInvalid(f.id)
+            if id <> invalid and id > 0 then out.Push({ id: id, name: hmPrimStr(f.name), online: hmBoolStrict(f.online) })
+        end if
+    end for
+    return out
+end function
+
+' what a friend shares with you (GET /api/player/shared, asked of them)
+function sbVisitWith(visit as object, data as dynamic) as object
+    out = { id: visit.id, name: visit.name, movies: false, tv: false, music: false }
+    if data <> invalid and rkType(data) = "roAssociativeArray"
+        out.movies = hmBoolStrict(data.movies)
+        out.tv = hmBoolStrict(data.tv)
+        out.music = hmBoolStrict(data.music)
+    end if
+    return out
+end function
+
+' the page a friend's continue card opens, from its link
+' (/player?visit=3&to=%2Fplayer%2Fmovie%2F12): {destination, id} for the
+' detail pages, invalid for anything else (their home)
+function sbFriendPage(href as string) as dynamic
+    at = instr(1, href, "to=")
+    if at = 0 then return invalid
+    toPath = mid(href, at + 3)
+    amp = instr(1, toPath, "&")
+    if amp > 0 then toPath = left(toPath, amp - 1)
+    toPath = sbReplaceAll(sbReplaceAll(toPath, "%2F", "/"), "%2f", "/")
+    for each cut in ["%3F", "%3f", "?"]
+        q = instr(1, toPath, cut)
+        if q > 0 then toPath = left(toPath, q - 1)
+    end for
+    kinds = [["/player/movies/", "MovieDetail"], ["/player/tv/", "ShowDetail"]]
+    for each k in kinds
+        if left(toPath, len(k[0])) = k[0]
+            id = mid(toPath, len(k[0]) + 1)
+            slash = instr(1, id, "/")
+            if slash > 0 then id = left(id, slash - 1)
+            if hmIsIntText(id) then return { destination: k[1], id: id }
+        end if
+    end for
+    return invalid
+end function
+
+function sbReplaceAll(text as string, find as string, put as string) as string
+    out = ""
+    rest = text
+    at = instr(1, rest, find)
+    while at > 0
+        out = out + left(rest, at - 1) + put
+        rest = mid(rest, at + len(find))
+        at = instr(1, rest, find)
+    end while
+    return out + rest
 end function
 
 function sbItemRow(place as object, current as object, isAdmin as boolean, badge as integer) as object

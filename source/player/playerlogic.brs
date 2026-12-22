@@ -109,9 +109,10 @@ function pbNormalizePlayable(raw as dynamic) as object
         parentId: "", partyId: "", isLiveGuide: false,
         channelId: "", channelName: "", channelNumber: -1,
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
-        isVideo: false
+        isVideo: false, playlistId: ""
     }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
+    out.playlistId = pbStrOf(raw.playlistId)
     out.itemType = pbStrOf(raw.itemType)
     out.itemId = pbStrOf(raw.itemId)
     out.title = pbStrOf(raw.title)
@@ -3460,4 +3461,50 @@ end function
 function pbQualityUrl(url as string, quality as string) as string
     if url = "" or quality = "" then return url
     return pbWithUrlArg(pbStripUrlArg(url, "q"), "q", quality)
+end function
+
+' ------------------------------------------------------------ song plays
+
+' when a song counts, by time really heard (a skip ahead isn't a play). the
+' app keeps the same marks in SongPlays.kt, the web player in its engine
+function pbListenNew(seq as integer) as object
+    return { seq: seq, heardMs: 0&, logged: false, counted: false, playId: 0 }
+end function
+
+' stepMs more of the song was heard: "log" once at ten seconds, "count" once
+' at half its length or four minutes (when the server kept the play), else ""
+function pbListenHear(li as object, stepMs as longinteger, durationMs as longinteger) as string
+    if stepMs < 0& then stepMs = 0&
+    if stepMs > 5000& then stepMs = 5000&
+    li.heardMs = li.heardMs + stepMs
+    if not li.logged and li.heardMs >= 10000&
+        li.logged = true
+        return "log"
+    end if
+    at = 240000&
+    if durationMs > 0& and durationMs / 2 < 240000 then at = int(durationMs / 2) * 1&
+    if li.logged and not li.counted and li.playId > 0 and li.heardMs >= at
+        li.counted = true
+        return "count"
+    end if
+    return ""
+end function
+
+' POST /api/library/log-play. a playlist set to "don't count plays" is the
+' server's to honour, once it knows which one this is from
+function pbLogPlayBody(item as object, durationMs as longinteger) as string
+    q = chr(34)
+    artist = item.subtitle
+    cut = instr(1, artist, " · ")
+    if cut > 0 then artist = left(artist, cut - 1)
+    track = q + "id" + q + ":" + vxEscapeJsonString(item.itemId)
+    track = track + "," + q + "title" + q + ":" + vxEscapeJsonString(item.title)
+    track = track + "," + q + "artist" + q + ":" + vxEscapeJsonString(artist)
+    if hmIsIntText(item.itemId) then track = track + "," + q + "lib2_track_id" + q + ":" + item.itemId
+    if durationMs < 0& then durationMs = 0&
+    out = "{" + q + "track" + q + ":{" + track + "}," + q + "duration_ms" + q + ":" + durationMs.toStr()
+    if item.playlistId <> "" and hmIsIntText(item.playlistId)
+        out = out + "," + q + "context" + q + ":{" + q + "type" + q + ":" + q + "playlist" + q + "," + q + "id" + q + ":" + item.playlistId + "}"
+    end if
+    return out + "}"
 end function

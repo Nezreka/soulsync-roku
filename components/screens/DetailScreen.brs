@@ -277,7 +277,7 @@ sub startDetail()
         m.top.deviceRevoked = true
         return
     end if
-    m.baseUrl = record.last_working_base_url
+    m.baseUrl = vaultPlaceBase(record)
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
@@ -1664,7 +1664,7 @@ function dtSeasonButtonDefs() as object
         if m.epResumeMs > 0 then playLabel = vdResumeLabel(m.epResumeMs)
         defs.Push({ id: "play", label: playLabel, icon: "play_arrow", primary: true, active: false, alwaysLabel: true })
         if m.epResumeMs > 0 then defs.Push({ id: "startover", label: "Start over", icon: "replay", primary: false, active: false, alwaysLabel: false })
-    else
+    else if vaultVisitId() = 0
         defs.Push(dtRequestDef(ep))
     end if
     er = invalid
@@ -2426,7 +2426,7 @@ function dtBuildPosterRail(y as integer, rail as object, flavor as string) as in
     caption = ""
     captionColor = "0xFFFFFF8C"
     if flavor = "discovery"
-        caption = "· In Your Library"
+        caption = vaultLibraryCaption()
         captionColor = "0xFFFFFF85"
     else
         caption = rail.caption

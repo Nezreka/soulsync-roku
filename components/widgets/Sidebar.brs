@@ -203,6 +203,8 @@ sub onModelData()
     notifyCount = 0
     current = { dest: "", id: "", mediaType: "" }
     sidesOff = {}
+    visit = invalid
+    if input.DoesExist("visit") and rkType(input.visit) = "roAssociativeArray" then visit = input.visit
     if input.DoesExist("sidesOff") and rkType(input.sidesOff) = "roAssociativeArray" then sidesOff = input.sidesOff
     if input.DoesExist("settings") and rkType(input.settings) = "roAssociativeArray" then settings = input.settings
     if input.DoesExist("theme") and rkType(input.theme) = "roAssociativeArray" then m.theme = input.theme
@@ -239,7 +241,7 @@ sub onModelData()
         watchingCount: watchingCount, notifyCount: notifyCount,
         hasProfile: m.hasProfile, profileName: m.profileName,
         railHidden: m.railHidden, current: current,
-        sidesOff: sidesOff
+        sidesOff: sidesOff, visit: visit
     }
     m.model = sbBuildModel(modelInput)
     rebuildAll()
@@ -306,14 +308,15 @@ sub buildHeader()
     brand.uri = "pkg:/images/logo_mark.png"
     m.headerGroup.appendChild(brand)
     nameX = sbColX() + 12 + 72 + 16
-    m.headerGroup.appendChild(uiLabel(m.serverName, nameX, 44 + 14, 300, 44, 18, "extrabold", "0xFFFFFFFF", "left"))
+    m.headerGroup.appendChild(uiLabel(m.serverName, nameX, 44 + 14, 390, 44, 18, "extrabold", "0xFFFFFFFF", "left"))
     bar = CreateObject("roSGNode", "Group")
     bar.translation = [nameX, 44 + 14 + 44 + 6]
     bar.appendChild(uiRound(0, 0, 30, 4, 2, "0xF43F5EFF"))
     bar.appendChild(uiRound(29, 0, 30, 4, 0, m.theme.accent_light))
     bar.appendChild(uiRound(58, 0, 30, 4, 2, "0x38BDF8FF"))
     m.headerGroup.appendChild(bar)
-    if m.weatherLabel <> ""
+    ' a long name takes the whole line: the sky still says the weather
+    if m.weatherLabel <> "" and uiTextWidth(m.serverName, 18, "extrabold") < 236
         m.headerGroup.appendChild(uiLabel(m.weatherLabel, sbColX() + sbColW() - 12 - 220, 44 + 4, 220, 28, 10.5, "medium", "0xFFFFFF9E", "right"))
     end if
 end sub

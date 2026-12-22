@@ -82,6 +82,11 @@ sub init()
     ' the sides off for the server (soulsync #2783): screens read it to
     ' skip calls into a side that's off (sdGlobalOff)
     if not m.global.hasField("sidesOff") then m.global.addFields({ sidesOff: {} })
+    ' the friend's place being visited (vaultPlaceBase); id 0 is home. never
+    ' saved: the channel always starts on your own server
+    if not m.global.hasField("visit") then m.global.addFields({ visit: { id: 0, name: "" } })
+    m.visit = invalid
+    m.friends = []
     m.sidebar = m.top.findNode("sidebar")
     m.contentRoot = m.top.findNode("contentRoot")
     m.sessionHost = m.top.findNode("sessionHost")
@@ -461,6 +466,8 @@ sub refreshShellState()
     if record = invalid then return
     m.profileName = record.profile_name
     m.profileId = record.profile_id
+    fireShellApi("sbFriends", "/api/friends")
+    if m.visit <> invalid then fireShellApi("sbShared", "/api/friends/" + m.visit.id.toStr() + "/api/player/shared")
     m.baseUrl = record.last_working_base_url
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
@@ -487,6 +494,7 @@ sub fireShellApi(tag as string, path as string)
     task.observeField("outcome", "onShellApiOutcomeField")
     task.tag = tag
     task.epoch = m.shellEpoch
+    task.home = true
     task.operation = "get"
     task.path = path
     task.body = ""
@@ -507,6 +515,7 @@ sub onShellApiOutcomeField(event as object)
         onSidesResult(outcome, code, data, epoch)
         return
     end if
+    m.shellCode = code
     onShellApiResult(tag, outcome, data, epoch)
 end sub
 
@@ -565,6 +574,33 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
             m.settingsRetryTimer.duration = delays[m.settingsAttempt]
             m.settingsAttempt = m.settingsAttempt + 1
             m.settingsRetryTimer.control = "start"
+        end if
+        return
+    end if
+    if tag = "sbFriends"
+        if outcome = "success"
+            m.friends = sbParseFriends(data)
+            ' no longer linked, or not yours to visit any more
+            if m.visit <> invalid and friendById(m.visit.id) = invalid
+                visitPlace(invalid, invalid)
+                return
+            end if
+            if m.sheetOpen and m.sheetLoaded and m.sheetCredFor = invalid then renderSheet()
+        end if
+        return
+    end if
+    if tag = "sbShared"
+        if m.visit = invalid then return
+        if outcome = "success"
+            m.visit = sbVisitWith(m.visit, data)
+            applySidebarModel()
+            if m.visit.movies or m.visit.tv or m.visit.music then return
+            showVisitProblem(m.visit.name + " isn't sharing anything with you right now.")
+        else if outcome = "http_error" and (m.shellCode = 404 or m.shellCode = 403)
+            ' they answered: nothing is shared with this server or this profile
+            showVisitProblem(m.visit.name + " isn't sharing anything with you right now.")
+        else
+            showVisitProblem(m.visit.name + " isn't answering right now.")
         end if
         return
     end if
@@ -688,11 +724,12 @@ sub applySidebarModel()
         libraries: m.libraries,
         isAdmin: m.isAdmin,
         isGuest: m.isGuest,
+        visit: sidebarVisit(),
         watchingCount: m.watchingCount,
         notifyCount: m.notifyCount,
         profileName: m.profileName,
         avatarUrl: m.avatarUrl,
-        serverName: m.serverName,
+        serverName: placeName(),
         weatherLabel: m.weatherLabel,
         weather: m.weather,
         railHidden: m.railHidden,
@@ -706,6 +743,87 @@ sub applySidebarModel()
     for each entry in m.screenStack
         if entry.node.subtype() = "UtilityScreen" then entry.node.railHidden = m.railHidden
     end for
+end sub
+
+' ------------------------------------------------------------ friends' places
+
+function friendById(id as integer) as dynamic
+    for each f in m.friends
+        if f.id = id then return f
+    end for
+    return invalid
+end function
+
+function placeName() as string
+    if m.visit <> invalid then return m.visit.name
+    return m.serverName
+end function
+
+function sidebarVisit() as dynamic
+    if m.visit = invalid then return invalid
+    return { name: m.visit.name, home: m.serverName, movies: m.visit.movies, tv: m.visit.tv, music: m.visit.music }
+end function
+
+' nothing at a friend's can be kept, rated, sent or asked for: their pages
+' show what a guest's do
+function personalOff() as boolean
+    return m.isGuest or m.visit <> invalid
+end function
+
+' go to a friend's place ({id, name}), or home (invalid). what's playing
+' ends first, so its place is saved where it came from; then every page
+' starts over at the new address, as on a profile switch. page: a title to
+' open there ({destination, id}), or invalid
+sub visitPlace(friend as dynamic, page as dynamic)
+    teardownPlayer()
+    clearStack()
+    if friend = invalid
+        m.visit = invalid
+        m.global.visit = { id: 0, name: "" }
+    else
+        m.visit = { id: friend.id, name: friend.name, movies: false, tv: false, music: false }
+        m.global.visit = { id: friend.id, name: friend.name }
+    end if
+    refreshShell()
+    ensureHome()
+    if m.homeScreen <> invalid then m.homeScreen.callFunc("reloadHome")
+    if page <> invalid
+        if page.destination = "MovieDetail"
+            pushDetail("movie", page.id, -1, 0, 0)
+        else
+            pushDetail("show", page.id, -1, 0, 0)
+        end if
+    end if
+    focusContent()
+end sub
+
+' the friend didn't answer, or shares nothing with you: said, with a way on
+sub showVisitProblem(text as string)
+    if m.top.dialog <> invalid then return
+    dlg = CreateObject("roSGNode", "StandardMessageDialog")
+    if dlg = invalid then return
+    dlg.title = m.visit.name
+    dlg.message = [text]
+    dlg.buttons = ["Try again", "Back to " + m.serverName]
+    dlg.observeField("buttonSelected", "onVisitProblemButton")
+    dlg.observeField("wasClosed", "onVisitProblemClosed")
+    m.top.dialog = dlg
+end sub
+
+sub onVisitProblemButton()
+    dlg = m.top.dialog
+    if dlg = invalid then return
+    picked = dlg.buttonSelected
+    dlg.close = true
+    if picked = 1 or m.visit = invalid
+        visitPlace(invalid, invalid)
+    else
+        visitPlace({ id: m.visit.id, name: m.visit.name }, invalid)
+    end if
+end sub
+
+sub onVisitProblemClosed()
+    focusContent()
 end sub
 
 sub onOwnPageLibraries()
@@ -1110,7 +1228,7 @@ sub showListeningBase(kind as string)
     m.baseKind = "listening"
     m.onStub = false
     m.baseListening.kind = kind
-    m.baseListening.guestFlag = m.isGuest
+    m.baseListening.guestFlag = personalOff()
     m.baseListening.themeData = m.theme
     activateNode(m.baseListening)
     m.baseListening.callFunc("startListening")
@@ -1166,7 +1284,7 @@ sub showUtilityBase(mode as string)
     m.baseKind = "utility"
     m.onStub = false
     m.baseUtility.mode = mode
-    m.baseUtility.guestFlag = m.isGuest
+    m.baseUtility.guestFlag = personalOff()
     m.baseUtility.themeData = m.theme
     activateNode(m.baseUtility)
     m.baseUtility.callFunc("startUtility")
@@ -1317,7 +1435,7 @@ sub pushListeningDetail(kind as string, req as object)
         if req.DoesExist("bookData") then det.bookData = req.bookData
     end if
     det.themeData = m.theme
-    det.guestFlag = m.isGuest
+    det.guestFlag = personalOff()
     msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
@@ -1339,7 +1457,7 @@ sub pushDetail(kind as string, itemId as string, initialSeason as integer, highl
     det.highlightEpisodeId = highlightEpisodeId
     det.highlightEpisodeNumber = highlightEpisodeNumber
     det.themeData = m.theme
-    det.guestFlag = m.isGuest
+    det.guestFlag = personalOff()
     det.episodeBadges = m.shellSettings.show_episode_badges
     msPlaceScreen(det)
     m.contentRoot.appendChild(det)
@@ -1738,6 +1856,7 @@ sub fireProfileTask(tag as string, op as string, path as string, body as string)
     if task = invalid then return
     m.top.appendChild(task)
     task.epoch = m.shellEpoch
+    task.home = true
     task.tag = tag
     task.operation = op
     task.path = path
@@ -2544,7 +2663,7 @@ function sheetRowBegin(x as integer, y as integer, w as integer, h as integer, a
     g.appendChild(bg)
     ring = uiRing(0, 0, w, h, radius, 2, ringC)
     g.appendChild(ring)
-    entry = { node: g, bg: bg, ring: ring, lbl: invalid, lead: invalid, trail: invalid, kind: kind, action: action, data: data }
+    entry = { node: g, bg: bg, ring: ring, lbl: invalid, lead: invalid, trail: invalid, kind: kind, action: action, data: data, y: y, h: h }
     g.observeField("focusedChild", "onSheetFocus")
     return entry
 end function
@@ -2596,7 +2715,28 @@ sub focusSheetNode(idx as integer)
     if idx > m.sheetNodes.count() - 1 then idx = m.sheetNodes.count() - 1
     m.sheetIdx = idx
     m.sheetNodes[idx].node.setFocus(true)
+    sheetScrollTo(m.sheetNodes[idx], idx = 0)
     styleSheetNodes()
+end sub
+
+' profiles and servers together can run past the screen: the column moves so
+' the focused row is on it, and back to the top for the first one
+sub sheetScrollTo(entry as object, first as boolean)
+    if not entry.DoesExist("y") then return
+    want = m.sheetScroll
+    bottom = entry.y + entry.h + 56
+    if first
+        want = 0
+    else if bottom - want > 1080 - 56
+        want = bottom - (1080 - 56)
+    else if entry.y - 40 < want
+        want = entry.y - 40
+        if want < 0 then want = 0
+    end if
+    if want = m.sheetScroll then return
+    m.sheetScroll = want
+    m.sheetRows.translation = [1104, 56 - want]
+    m.sheetRows.clippingRect = { x: -64, y: want - 56, width: 880, height: 1080 }
 end sub
 
 sub onSheetFocus()
@@ -2643,12 +2783,14 @@ sub styleSheetNodes()
                 if entry.lbl <> invalid then entry.lbl.color = m.theme.ink
                 if entry.lead <> invalid then uiTint(entry.lead, m.theme.ink)
                 if entry.trail <> invalid then uiTint(entry.trail, "0x475569FF")
+                if entry.DoesExist("word") then entry.word.color = "0x475569FF"
             else
                 uiTint(entry.bg, "0xFFFFFF0A")
                 uiTint(entry.ring, "0xFFFFFF14")
                 if entry.lbl <> invalid then entry.lbl.color = "0xFFFFFFFF"
                 if entry.lead <> invalid then uiTint(entry.lead, "0xFFFFFFCC")
                 if entry.trail <> invalid then uiTint(entry.trail, "0xFFFFFF73")
+                if entry.DoesExist("word") then entry.word.color = "0xFFFFFFA6"
             end if
         else if entry.kind = "pinkey" or entry.kind = "credback"
             if focused
@@ -2896,6 +3038,9 @@ sub openProfileSheet()
     ' 240 ms. The rows ride the same flight on their own
     ' group (they are the panel's content, offset by the
     ' panel's frame padding).
+    m.sheetScroll = 0
+    m.sheetFresh = true
+    m.sheetRows.clippingRect = { x: -64, y: -56, width: 880, height: 1080 }
     m.sheetPanel.translation = [1480, 0]
     m.sheetPanel.opacity = 0.0
     m.sheetRows.translation = [1544, 56]
@@ -3012,6 +3157,24 @@ sub renderSheet()
         focusSheetNode(0)
         return
     end if
+    ' your server and your friends' (nothing with no friends to visit).
+    ' above the profiles: a long list of those would bury them
+    if m.friends.count() > 0 or m.visit <> invalid
+        y = y + 28
+        m.sheetRows.appendChild(uiLabel(msTracked("SERVERS"), 0, y, 752, 26, 10.5, "extrabold", "0xFFFFFF85", "left"))
+        y = y + 26 + 28
+        sheetServerRow(y, m.serverName, "Your server", invalid, m.visit = invalid)
+        for each f in m.friends
+            y = y + 92 + 20
+            word = "Offline"
+            if f.online then word = "Online"
+            sheetServerRow(y, f.name, word, f, m.visit <> invalid and m.visit.id = f.id)
+        end for
+        y = y + 92
+    end if
+    ' the highlight still starts on the first profile
+    if m.sheetFresh then m.sheetIdx = m.sheetNodes.count()
+    m.sheetFresh = false
     others = pfOthers(m.sheetProfiles, m.profileId)
     if others.count() > 0
         y = y + 28
@@ -3071,6 +3234,24 @@ sub renderSheet()
     end for
     sheetAddGlow(y)
     focusSheetNode(m.sheetIdx)
+end sub
+
+' one server to be at: yours (friend invalid) or a friend's
+sub sheetServerRow(y as integer, name as string, word as string, friend as dynamic, here as boolean)
+    entry = sheetRowBegin(0, y, 752, 92, "server", friend, "action")
+    lb = uiLabel(name, 28, 0, 460, 92, 15, "bold", "0xFFFFFFFF", "left")
+    entry.node.appendChild(lb)
+    entry.lbl = lb
+    if here then word = "Here now"
+    if friend <> invalid
+        dot = "0xFFFFFF4D"
+        if friend.online then dot = "0x34D399FF"
+        entry.node.appendChild(uiRound(696, 38, 16, 16, 8, dot))
+    end if
+    entry.word = uiLabel(word, 500, 0, 176, 92, 12, "regular", "0xFFFFFFA6", "right")
+    entry.node.appendChild(entry.word)
+    entry.here = here
+    sheetRowEnd(entry)
 end sub
 
 ' The column's radial accent glow (Android's
@@ -3167,6 +3348,13 @@ sub activateSheetStop(stp as object)
             end if
         else
             fireSwitch("sheet", p, "", "")
+        end if
+    else if a = "server"
+        closeProfileSheet()
+        if stp.here
+            restoreFocusAfterSheet()
+        else
+            visitPlace(stp.data, invalid)
         end if
     else if a = "customize"
         closeProfileSheet()
@@ -3422,6 +3610,11 @@ sub applyProfile(prof as object, ctx as string)
     end if
     closeProfileSheet()
     if changed
+        ' the new profile starts at home, wherever the last one was
+        teardownPlayer()
+        m.visit = invalid
+        m.friends = []
+        m.global.visit = { id: 0, name: "" }
         refreshShell()
         ' PlayerShell.applyProfile on an id change also
         ' forgets the Home warm cache and lands Home at
@@ -3497,6 +3690,9 @@ sub unpairToPairing()
     ' The home-layout screen id is NOT part of the pairing
     ' record and survives (vaultClear leaves it).
     teardownPlayer()
+    m.visit = invalid
+    m.friends = []
+    m.global.visit = { id: 0, name: "" }
     vaultClear()
     ' the epoch bump drops every shell fetch still in
     ' flight from the revoked session
@@ -3576,6 +3772,10 @@ sub onDestinationSelected()
         ' stays where it was, and Back from it returns to
         ' the page the user was on.
         openProfileSheet()
+        return
+    end if
+    if dest = "LeaveVisit"
+        visitPlace(invalid, invalid)
         return
     end if
     if dest = "Home"
@@ -3700,6 +3900,13 @@ sub onNavigateEvent(event as object)
     ' Settings' "Start screensaver" (android's Screensaver.open = true)
     if dest = "Screensaver"
         openSaver()
+        return
+    end if
+    ' who's in it is a page of your own server: a friend's has none to open
+    if dest = "PersonDetail" and vaultVisitId() > 0 then return
+    ' a friend's title on your own Continue Watching: opened at their place
+    if dest = "FriendTitle"
+        visitPlace(req.friend, req.page)
         return
     end if
     idStr = ""
