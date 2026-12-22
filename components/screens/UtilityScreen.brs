@@ -3302,7 +3302,9 @@ function gdWrapLabel(text as string, x as integer, y as integer, w as integer, s
     lbl.text = text
     lbl.translation = [x, y]
     lbl.width = w
-    lbl.height = int(lineSp * 2 * maxLines + 0.5)
+    ' the font's own line is taller than lineSp: a box of exactly the lines
+    ' asked for dropped the last one ("Christmas ..." for two channels)
+    lbl.height = int(sp * 3 * maxLines + 0.5)
     lbl.color = color
     lbl.horizAlign = "left"
     lbl.vertAlign = "top"
