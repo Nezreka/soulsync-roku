@@ -1395,6 +1395,7 @@ sub onSettingsChangedEvent(event as object)
     changed = node.settingsChanged
     if changed = invalid or rkType(changed) <> "roAssociativeArray" then return
     m.shellSettings = changed
+    if m.playerScreen <> invalid then m.playerScreen.settingsData = changed
     applyShellTheme()
     applySidebarModel()
 end sub

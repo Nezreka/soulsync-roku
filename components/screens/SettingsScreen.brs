@@ -1202,6 +1202,10 @@ sub buildPlayback()
         ssDivider()
         ssToggleRow("Ask to resume or start over", "Each time you start something you're partway through, pick Resume or Start over.", s.ask_resume, "profiletoggle", "ask_resume", true)
     end if
+    if s.keep_music_going <> invalid
+        ssDivider()
+        ssToggleRow("Keep the music going", "When your queue runs out, go on with songs like the ones you just heard.", s.keep_music_going, "profiletoggle", "keep_music_going", true)
+    end if
     ssDivider()
     ' intros, recaps and credits: a 15sp title, the
     ' 13sp explainer, and a MomentChoice row per moment

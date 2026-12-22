@@ -81,6 +81,7 @@ sub main()
     trTestAnswer()
     trTestOldServer()
     trTestWants()
+    trTestKeepGoing()
     trTestMore()
     trTestTrim()
     trTestAdventure()
@@ -143,7 +144,7 @@ sub trTestOldServer()
 end sub
 
 function trAsk(queue as object, orderPos as integer, repeatMode as string) as string
-    return rdWants({ item: queue[orderPos], ahead: rdAhead(queue, trPlain(queue.Count()), orderPos), repeatMode: repeatMode })
+    return rdWants({ item: queue[orderPos], ahead: rdAhead(queue, trPlain(queue.Count()), orderPos), repeatMode: repeatMode, keepGoing: false })
 end function
 
 sub trTestWants()
@@ -160,7 +161,42 @@ sub trTestWants()
     pod[1].itemType = "podcast_episode"
     trEq("not in front of a podcast", trAsk(pod, 0, "off"), "")
     trEq("not after one", trAsk(pod, 1, "off"), "")
-    trEq("nothing playing asks nothing", rdWants({ item: invalid, ahead: { n: 0, songs: true }, repeatMode: "off" }), "")
+    trEq("nothing playing asks nothing", rdWants({ item: invalid, ahead: { n: 0, songs: true }, repeatMode: "off", keepGoing: true }), "")
+end sub
+
+' the profile wants the music to go on when its queue runs out
+sub trTestKeepGoing()
+    q = trQueue(["1", "2", "3", "4"])
+    st = { item: q[3], ahead: rdAhead(q, trPlain(4), 3), repeatMode: "off", keepGoing: true }
+    trEq("a plain queue goes on", rdWants(st), "more")
+    trEq("with songs that say why", rdMoreMark(q[3]), "similar")
+    trEq("a radio's stay the radio's", rdMoreMark({ radio: true }), "radio")
+    st.repeatMode = "all"
+    trEq("not while it repeats", rdWants(st), "")
+    st.repeatMode = "off"
+    for each kind in ["podcast_episode", "audiobook", "movie", "music_video"]
+        st.item = { itemType: kind, itemId: "1", partyId: "", radio: false }
+        trEq("not after a " + kind, rdWants(st), "")
+    end for
+    q[3].partyId = "5"
+    st.item = q[3]
+    trEq("not in a watch party's queue", rdWants(st), "")
+    q = trQueue(["1", "2", "3", "4", "5"])
+    q[3].similar = true
+    q[4].similar = true
+    order = trPlain(5)
+    trEq("the head counts what was picked", rdQueueHead(rdNextCounts(q, order, 0)), "Up next · 2")
+    trEq("the first song nobody picked", rdSimilarAt(q, order, 0), 2)
+    trEq("none are picked", rdQueueHead(rdNextCounts(q, order, 2)), "More like this")
+    trEq("the head says it then", rdSimilarAt(q, order, 2), -1)
+    trEq("nothing is next", rdQueueHead(rdNextCounts(q, order, 4)), "Up next · 0")
+    trEq("a queue all picked", rdSimilarAt(trQueue(["1", "2"]), trPlain(2), 0), -1)
+    trEq("its place in the queue", rdTrackOf(q, 1), "Track 2 of 3")
+    trEq("past the end it has none", rdTrackOf(q, 3), "")
+    trEq("nor in a radio", rdTrackOf(rdMark(trQueue(["1", "2"]), "radio"), 0), "")
+    trEq("nor alone", rdTrackOf(trQueue(["1"]), 0), "")
+    carried = rdCarry(trQueue(["8"]), { playlistId: "4" })
+    trEq("they count as the playlist's plays would", carried[0].playlistId, "4")
 end sub
 
 sub trTestMore()

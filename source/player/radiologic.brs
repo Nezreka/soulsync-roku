@@ -133,14 +133,68 @@ function rdAhead(queue as object, order as object, orderPos as integer) as objec
 end function
 
 ' does the queue want more songs now? st: item (the one playing), ahead
-' (rdAhead's), repeatMode. a radio goes on by itself
+' (rdAhead's), repeatMode, keepGoing (the profile's setting). a radio goes on
+' by itself
 function rdWants(st as object) as string
     item = st.item
     if item = invalid or item.itemType <> "track" or item.partyId <> "" then return ""
     if st.ahead.n > rdLimits().ahead or not st.ahead.songs then return ""
     if st.repeatMode <> "off" then return ""
-    if item.radio = true then return "more"
+    if item.radio = true or st.keepGoing then return "more"
     return ""
+end function
+
+' what the songs that follow are marked with: a radio's stay a radio, the
+' ones after a queue somebody made say so in the list
+function rdMoreMark(item as object) as string
+    if item.radio = true then return "radio"
+    return "similar"
+end function
+
+' they go on from a playlist, so they count as its plays would
+function rdCarry(items as object, item as object) as object
+    for each p in items
+        p.playlistId = item.playlistId
+    end for
+    return items
+end function
+
+' what's next, by who picked it: {own, similar}
+function rdNextCounts(queue as object, order as object, orderPos as integer) as object
+    out = { own: 0, similar: 0 }
+    for i = orderPos + 1 to order.Count() - 1
+        if queue[order[i]].similar = true then out.similar = out.similar + 1 else out.own = out.own + 1
+    end for
+    return out
+end function
+
+' where the song is in the queue somebody made. "" past its end and in a
+' radio, which has none
+function rdTrackOf(queue as object, qIndex as integer) as string
+    if qIndex < 0 or qIndex >= queue.Count() or queue.Count() < 2 then return ""
+    if queue[qIndex].similar = true or queue[qIndex].radio = true then return ""
+    n = 0
+    for each p in queue
+        if p.similar <> true then n = n + 1
+    end for
+    return "Track " + iplIntStr(qIndex + 1) + " of " + iplIntStr(n)
+end function
+
+function rdQueueHead(counts as object) as string
+    if counts.own = 0 and counts.similar > 0 then return "More like this"
+    return "Up next · " + iplIntStr(counts.own)
+end function
+
+' the first song nobody picked, by its place in the list of what's next. -1:
+' there's none, or the head says it already
+function rdSimilarAt(queue as object, order as object, orderPos as integer) as integer
+    for i = orderPos + 1 to order.Count() - 1
+        if queue[order[i]].similar = true
+            if i = orderPos + 1 then return -1
+            return i - orderPos - 1
+        end if
+    end for
+    return -1
 end function
 
 ' the songs heard last, newest first, the one playing included

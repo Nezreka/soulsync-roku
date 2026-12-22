@@ -242,6 +242,11 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [x] The music keeps going (Dec 22, 2026): when a queue of songs runs
+      low the player adds songs like the last ones, "More like this" in
+      Up next, never after a podcast, an audiobook or a video and not in
+      a watch party. The switch is in Settings, Playback & profile, and
+      only shows on a server that has the setting
 - [x] Audio Now Playing: queue — Dec 10, 2026, with the
       player milestone above (PlayerScreen's audio face:
       queue + up-next jump, shuffle/repeat, resume chips,

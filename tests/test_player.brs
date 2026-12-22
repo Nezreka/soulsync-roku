@@ -92,7 +92,8 @@ end function
 
 sub tpTestQueues()
     tpCheck("a song a radio picked stays marked", pbQueueFromRequest({ itemType: "track", itemId: "1", radio: true, queue: [{ itemType: "track", itemId: "2", radio: true }] }).queue[1].radio)
-    tpCheck("a plain one isn't", not pbNormalizePlayable({ itemType: "track", itemId: "1" }).radio)
+    plain = pbNormalizePlayable({ itemType: "track", itemId: "1" })
+    tpCheck("a plain one isn't", not plain.radio and not plain.similar)
     ' the Music play shape (muPlayRequest): the first
     ' playable at the top level, the rest as `queue`
     req = {

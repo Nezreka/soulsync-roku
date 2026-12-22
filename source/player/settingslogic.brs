@@ -255,6 +255,7 @@ function stParseSettingsObj(v as dynamic) as object
         b2 = hmBoolOrInvalid(v.show_youtube_titles)
         if b2 <> invalid then out.show_youtube_titles = b2
     end if
+    if v.keep_music_going <> invalid then out.keep_music_going = hmBoolOrDef(v.keep_music_going, true)
     if v.canvas_theme <> invalid
         ct = hmPrimStr(v.canvas_theme)
         out.canvas_theme = ct
@@ -303,6 +304,9 @@ function stSettingsBody(s as object) as string
         parts.Push("""ask_resume"":" + stBoolJson(s.ask_resume))
     end if
     parts.Push("""still_watching_after"":" + iplIntStr(s.still_watching_after))
+    if s.keep_music_going <> invalid
+        parts.Push("""keep_music_going"":" + stBoolJson(s.keep_music_going))
+    end if
     parts.Push("""show_movie_ratings"":" + stBoolJson(s.show_movie_ratings))
     parts.Push("""show_tv_episode_count"":" + stBoolJson(s.show_tv_episode_count))
     parts.Push("""show_year_on_cards"":" + stBoolJson(s.show_year_on_cards))

@@ -110,12 +110,13 @@ function pbNormalizePlayable(raw as dynamic) as object
         channelId: "", channelName: "", channelNumber: -1,
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
         isVideo: false, playlistId: "",
-        ' picked by a radio (radiologic.brs)
-        radio: false
+        ' picked by a radio, or after the queue ran out (radiologic.brs)
+        radio: false, similar: false
     }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     out.playlistId = pbStrOf(raw.playlistId)
     out.radio = hmBoolOrDef(raw.radio, false)
+    out.similar = hmBoolOrDef(raw.similar, false)
     out.itemType = pbStrOf(raw.itemType)
     out.itemId = pbStrOf(raw.itemId)
     out.title = pbStrOf(raw.title)

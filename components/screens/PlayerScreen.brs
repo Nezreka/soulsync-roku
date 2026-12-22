@@ -214,7 +214,7 @@ sub init()
     m.shuffleOn = false
     m.repeatMode = "off"
     m.keep = invalid ' what a queue running low asked for (keepNew)
-    m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid }
+    m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid, keep_music_going: false }
 
     ' per-item state
     m.guideNext = invalid
@@ -582,9 +582,17 @@ sub applySettings()
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
+    applyMusicSettings()
     if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
     if s.DoesExist("skip_credits") then m.skipModes.credits = hmPrimStr(s.skip_credits)
     if s.DoesExist("skip_recap") then m.skipModes.recap = hmPrimStr(s.skip_recap)
+end sub
+
+' these also follow the settings page while a song plays on behind it
+sub applyMusicSettings()
+    s = m.top.settingsData
+    if s = invalid or rkType(s) <> "roAssociativeArray" then return
+    if s.DoesExist("keep_music_going") then m.settings.keep_music_going = hmBoolOrDef(s.keep_music_going, false)
 end sub
 
 function psAskResume() as boolean
@@ -5352,10 +5360,7 @@ sub paintAudioFace()
     group.appendChild(uiLabel(item.subtitle, 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
     meta = ""
     if m.durMs > 0& then meta = vdClock(m.durMs)
-    if m.queue.Count() > 1
-        if meta <> "" then meta = meta + " · "
-        meta = meta + "Track " + iplIntStr(m.qIndex + 1) + " of " + iplIntStr(m.queue.Count())
-    end if
+    meta = hmJoinParts([meta, rdTrackOf(m.queue, m.qIndex)], " · ")
     if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
     paintMiddleInto(group)
     ' the resumed chip, over the queue's foot: a real
@@ -5425,7 +5430,7 @@ sub paintMiddleInto(group as object)
         x = 992
         x = x + drawSegment(group, x, "Lyrics", "lyrics", m.middleShown = "lyrics") + 12
         if hasQueue
-            drawSegment(group, x, "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex), "queue_music", m.middleShown = "queue")
+            drawSegment(group, x, rdQueueHead(rdNextCounts(m.queue, m.order, m.orderPos)), "queue_music", m.middleShown = "queue")
         end if
     end if
     if m.middleShown = "queue"
@@ -5517,7 +5522,7 @@ sub paintAudioQueueInto(group as object)
     if item = invalid or item.isVideo then return
     m.queueNodes = []
     if m.queue.Count() <= 1 then return
-    head = "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex)
+    head = rdQueueHead(rdNextCounts(m.queue, m.order, m.orderPos))
     hw = uiTextWidth(head, 12, "bold") + 40
     group.appendChild(uiRound(992, 430, hw, 44, 22, "0xFFFFFF24"))
     group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", "0xFFFFFFFF", "center"))
@@ -5540,6 +5545,7 @@ sub paintAudioQueueRows(group as object)
         if m.queueIdx < start then start = m.queueIdx
     end if
     shown = 0
+    similarAt = rdSimilarAt(m.queue, m.order, m.orderPos)
     while shown < 3 and start + shown < upcoming
         qi = m.order[m.orderPos + 1 + start + shown]
         p = m.queue[qi]
@@ -5552,8 +5558,16 @@ sub paintAudioQueueRows(group as object)
         rowG.appendChild(ring)
         art = uiArt(p.artwork, 20, 8, 64, 64, 12, m.theme.card)
         rowG.appendChild(art.group)
-        rowG.appendChild(uiLabel(p.title, 104, 10, 640, 32, 13, "medium", "0xFFFFFFFF", "left"))
-        rowG.appendChild(uiLabel(p.subtitle, 104, 42, 640, 28, 11, "regular", m.theme.text_secondary, "left"))
+        textW = 720
+        if start + shown = similarAt
+            ' where the picked ones end
+            tagW = uiTextWidth("More like this", 11, "bold") + 32
+            rowG.appendChild(uiRound(848 - 20 - tagW, 22, tagW, 36, 18, "0xFFFFFF1F"))
+            rowG.appendChild(uiLabel("More like this", 848 - 20 - tagW, 22, tagW, 36, 11, "bold", "0xFFFFFFDB", "center"))
+            textW = 720 - tagW - 12
+        end if
+        rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", "0xFFFFFFFF", "left"))
+        rowG.appendChild(uiLabel(p.subtitle, 104, 42, textW, 28, 11, "regular", m.theme.text_secondary, "left"))
         group.appendChild(rowG)
         m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
@@ -9514,7 +9528,7 @@ function keepOn() as boolean
     if m.qIndex < 0 or m.qIndex >= m.queue.Count() then return false
     kind = rdWants({
         item: m.queue[m.qIndex], ahead: rdAhead(m.queue, m.order, m.orderPos),
-        repeatMode: m.repeatMode
+        repeatMode: m.repeatMode, keepGoing: m.settings.keep_music_going
     })
     if kind = "" then return false
     path = rdMorePath(m.queue, m.order, m.orderPos)
@@ -9531,8 +9545,9 @@ sub onKeepOn(outcome as string, data as dynamic, seq as integer)
     goOn = m.keep.goOn
     m.keep.goOn = false
     if outcome <> "success" or m.queue.Count() = 0 then return
+    from = m.queue[m.qIndex]
     plays = []
-    for each p in rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), "radio")
+    for each p in rdCarry(rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), rdMoreMark(from)), from)
         plays.Push(pbNormalizePlayable(p))
     end for
     plays = rdFresh(m.queue, plays)
