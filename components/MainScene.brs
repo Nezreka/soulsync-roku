@@ -324,17 +324,27 @@ sub showShell()
     m.pairingScreen.visible = false
     ' The "Who's watching?" gate (ProfileGate.shouldShow):
     ' until a profile is picked this launch, a paired
-    ' device whose auto-sign-in pick is not the paired
-    ' profile stands at the gate instead of the shell.
+    ' device stands at the gate instead of the shell,
+    ' unless Settings' "Sign in automatically" is on.
     record = vaultLoad()
     if record <> invalid
-        autoId = dpAutoSignInProfile(record.lookup_id)
-        if pfGateShouldShow(m.gatePicked, autoId, record.profile_id)
+        lid = record.lookup_id
+        how = pfLaunch(m.gatePicked, dpAutoSignIn(lid), record.profile_id, dpPinSkippedFor(lid), dpOpenProfile(lid))
+        if how <> "in"
+            m.gateLast = ""
+            if how = "last" then m.gateLast = record.profile_id
             beginGate(record)
             return
         end if
     end if
     proceedShell()
+end sub
+
+' main.brs, once the scene is on screen. A focus call made in
+' init() does not survive that on a real Roku: a launch that
+' went straight to Home left the remote dead.
+sub shown()
+    if m.focusTarget = "content" then focusContent()
 end sub
 
 sub proceedShell()
@@ -1902,6 +1912,7 @@ sub beginGate(record as object)
     m.gateProfiles = []
     m.gateError = ""
     m.gateRetries = 0
+    if m.gateLast = invalid then m.gateLast = ""
     m.gateTarget = invalid
     m.gatePin = ""
     m.gatePinIdx = 0
@@ -2023,6 +2034,20 @@ sub settleGateList(outcome as string, data as dynamic)
         m.gateMode = "tiles"
         m.gateIdx = pfPickerTarget(profiles)
         if m.gateIdx < 0 then m.gateIdx = 0
+        ' signing in automatically: the last profile, its PIN pad
+        ' first when it has one (Back from there is everyone)
+        last = pfProfileById(profiles, m.gateLast)
+        if last <> invalid
+            if pfNeedsCredential(last)
+                m.gateLast = ""
+                if pfCredentialKind(last) <> "pin" then renderGate()
+            else
+                m.gateMode = "loading"
+            end if
+            gateChoose(last)
+            return
+        end if
+        m.gateLast = ""
         renderGate()
         return
     end if
@@ -2070,7 +2095,7 @@ sub renderGate()
     ' watching?" title is NOT drawn in pin mode. It
     ' was, and the pad's avatar and first key row
     ' rendered on top of it (Boulder's TV, Dec 11).
-    if m.gateMode <> "pin"
+    if m.gateMode <> "pin" and not (m.gateMode = "loading" and m.gateLast <> "")
         title = uiLabel("Who's watching?", 0, 210, 1920, 96, 40, "extrabold", "0xFFFFFFFF", "center")
         m.gateRows.appendChild(title)
         if not m.gateTitleEntered
@@ -3533,6 +3558,11 @@ sub fireSwitch(context as string, p as object, pin as string, password as string
     m.switchBusy = true
     m.switchContext = context
     m.switchProfile = p
+    ' what it took to get in: the server asks on every pick,
+    ' so none means the profile has none
+    m.switchAsked = ""
+    if hmTrim(pin) <> "" then m.switchAsked = "pin"
+    if hmTrim(password) <> "" then m.switchAsked = "password"
     fireProfileTask("pfSwitch", "post", "/api/devices/me/switch-profile", pfSwitchBody(p.id, pin, password))
 end sub
 
@@ -3558,8 +3588,14 @@ sub settleSwitch(outcome as string, data as dynamic, code as integer)
         prof = pfParseSwitchResult(data, target.id)
     end if
     if prof <> invalid
+        prof.needs = m.switchAsked
         applyProfile(prof, ctx)
         return
+    end if
+    ' an automatic sign-in that did not work: everyone, with the reason
+    if ctx = "gate" and m.gateMode = "loading"
+        m.gateMode = "tiles"
+        m.gateLast = ""
     end if
     ' failure: the gate's credential steps show their
     ' fixed texts; everything else shows the server's
@@ -3602,6 +3638,9 @@ sub applyProfile(prof as object, ctx as string)
     record.profile_id = prof.idStr
     record.profile_name = prof.name
     vaultSave(record)
+    openId = ""
+    if prof.needs = "" then openId = prof.idStr
+    dpSetOpenProfile(record.lookup_id, openId)
     m.profileName = prof.name
     m.profileId = prof.idStr
     if m.credOpen then closeCred()

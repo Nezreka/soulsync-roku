@@ -100,6 +100,8 @@ sub init()
     m.saveError = ""
     ' identity (from the vault record)
     m.profileName = ""
+    ' whether this profile has a PIN or a password to skip ("" = no, or not known yet)
+    m.profileNeeds = ""
     m.profileId = ""
     m.lookupId = ""
     m.serverName = ""
@@ -186,6 +188,7 @@ sub buildRailHeader()
     m.railHeader.appendChild(t)
     m.railProfile = uiLabel(m.profileName, 0, 64, 340, 30, 12.5, "semibold", m.theme.accent_light, "left")
     m.railHeader.appendChild(m.railProfile)
+    m.railHeader.appendChild(uiLabel("Version " + CreateObject("roAppInfo").GetVersion(), 0, 96, 340, 28, 11.5, "regular", m.theme.text_secondary, "left"))
     bw = 20 + 26 + 8 + uiTextWidth("Saved", 11, "bold") + 20
     bx = 496 - bw
     g = uiGroup(0, 0)
@@ -242,6 +245,8 @@ sub startSettings()
     applyTheme()
     buildRail()
     fireApi("settings", "get", "/api/player/settings", "")
+    m.profileNeeds = ""
+    fireApi("signinprofiles", "get", "/api/devices/me/switch-profiles", "")
     ensureCategoryLoads()
     rebuildLines()
 end sub
@@ -293,6 +298,7 @@ sub onTaskState(event as object)
     if task.epoch < m.visitBase or task.epoch = -1 then return
     tag = task.tag
     if tag = "settings" then settleSettings(task)
+    if tag = "signinprofiles" then settleSignInProfiles(task)
     if tag = "settingssave" then settleSettingsSave(task)
     if tag = "commercials" then settleCommercials(task)
     if tag = "commsave" then settleCommSave(task)
@@ -1134,8 +1140,37 @@ end function
 
 ' ------------------------------------------------------------ PLAYBACK
 
+' SignInSettings.kt: how the app opens on this Roku
+sub buildSignIn()
+    auto = dpAutoSignIn(m.lookupId)
+    noPin = m.profileId <> "" and dpPinSkippedFor(m.lookupId) = m.profileId
+    ssCardStart("person", "Opening the app", "THIS SCREEN", "Who the app opens as on this device.")
+    ssToggleRow("Sign in automatically", "Opens as the last profile used here instead of asking who's watching. A profile with a PIN still asks for it.", auto, "autosignin", invalid, true)
+    if auto and (m.profileNeeds <> "" or noPin)
+        code = "PIN"
+        if m.profileNeeds = "password" then code = "password"
+        ssDivider()
+        ssToggleRow("Don't ask for " + m.profileName + "'s " + code + " here", "Anyone who opens the app on this device gets in as " + m.profileName + ".", noPin, "skippin", invalid, true)
+    end if
+    ssCardEnd()
+end sub
+
+sub settleSignInProfiles(task as object)
+    if task.outcome <> "success" then return
+    me = pfProfileById(pfParseSwitchProfiles(task.data), m.profileId)
+    if me = invalid then return
+    m.profileNeeds = me.needs
+    ' one set or taken off since the last sign-in: the next launch knows
+    openId = ""
+    if me.needs = "" then openId = me.idStr
+    dpSetOpenProfile(m.lookupId, openId)
+    if m.category = "playback" and me.needs <> "" then rebuildLines()
+end sub
+
 sub buildPlayback()
     s = m.settings
+    buildSignIn()
+    ssLine(32)
     ssCardStart("play_arrow", "Playback & profile", "ALL SCREENS", "Synced with your SoulSync profile.")
     ' the accent picker (Playback & profile's first
     ' section): the swatches, then the canvases beside
@@ -1719,10 +1754,9 @@ sub buildServer()
     ssMetaRow("Profile", m.profileName, false)
     ssLine(16)
     ssMetaRow("Fingerprint", plFormatFingerprint(left(m.lookupId, 12)), true)
+    ssLine(16)
+    ssMetaRow("App version", CreateObject("roAppInfo").GetVersion(), false)
     ssLine(28)
-    ssDivider()
-    autoOn = dpAutoSignInProfile(m.lookupId) = m.profileId and m.profileId <> ""
-    ssToggleRow("Sign in automatically as " + m.profileName, "Opens straight into this profile instead of asking who's watching. Off, the app shows every profile when it starts and asks for the PIN on one that has it.", autoOn, "autosignin", invalid, true)
     ssDivider()
     ' the unpair button: danger at 0.18 with a danger
     ' 0.45 ring, its text in the light danger tint
@@ -2085,12 +2119,13 @@ sub activateStop(stp as object)
         after = { present: true, enabled: true, prefs: newPrefs }
         saveSocialPref(changes, after)
     else if a = "autosignin"
-        ' the toggle only writes the device pref — the
-        ' saved badge does NOT flash for it
-        if dpAutoSignInProfile(m.lookupId) = m.profileId
-            dpSetAutoSignInProfile(m.lookupId, "")
+        dpSetAutoSignIn(m.lookupId, not dpAutoSignIn(m.lookupId))
+        rebuildLines()
+    else if a = "skippin"
+        if dpPinSkippedFor(m.lookupId) = m.profileId
+            dpSetPinSkippedFor(m.lookupId, "")
         else
-            dpSetAutoSignInProfile(m.lookupId, m.profileId)
+            dpSetPinSkippedFor(m.lookupId, m.profileId)
         end if
         rebuildLines()
     else if a = "unpair"

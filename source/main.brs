@@ -8,6 +8,9 @@ sub Main(args as dynamic)
 
     scene = screen.CreateScene("MainScene")
     screen.show()
+    ' focus set before this is lost: the page that opened by itself
+    ' (Settings' "Sign in automatically") gets it now
+    scene.callFunc("shown")
     ' The exit-confirm dialog's Exit App choice (Android's
     ' Activity.finish()): the scene raises exitApp and the
     ' channel ends.

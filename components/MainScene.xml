@@ -2,6 +2,7 @@
 <component name="MainScene" extends="Scene">
   <interface>
     <function name="handleDeepLink" />
+    <function name="shown" />
     <!-- re-derive every profile-scoped shell value (the
          profile-switch epoch reset; see MainScene.brs) -->
     <function name="refreshShell" />

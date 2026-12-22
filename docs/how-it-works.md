@@ -80,9 +80,11 @@ of the device.**
   Player variant too. A guest keeps nothing: no watchlist, no ratings.
 - **"Who's watching?" gate.** Once per launch the shell stands a profile
   picker in front of the whole shell (`WhoIsWatching` in `PlayerShell.kt`)
-  unless this install has a per-device auto-sign-in pref naming the
-  profile it is already on (`PlayerDevicePrefs.autoSignInProfile`,
-  per-server, set from Settings' "Sign in automatically"). Picking a
+  unless Settings' "Sign in automatically" is on (per device, per server).
+  Then `ProfileGate.launch` answers how to open: straight in when the last
+  profile had no PIN or password, or chose not to be asked for it here;
+  otherwise that profile is signed in first, its PIN pad shown when it has
+  one (Back from the pad is the picker). Picking a
   profile ends in the same `applyProfile` path as a switch; skipping keeps
   the current profile. The gate is per-launch (`ProfileGate.pickedThisLaunch`),
   not per pairing.
@@ -188,7 +190,9 @@ are browser-scoped — they are **not synced anywhere**:
 | `hide_lyric_translation` | bool, default `false` |
 | EQ keys (`eq_enabled` / `eq_preset` / `eq_custom`) | `EqCurves` keys in the same prefs file: enabled bool default `false`, preset default `"flat"`, custom curve default `"0,0,0,0,0"` |
 | `layout_device_id` | this install's layout screen id (§3.2), made once and kept in this same prefs file |
-| `auto_sign_in_<server>` | per-server profile id for the "Who's watching?" gate (§1) |
+| `auto_last_<server>` | "1" / "0": open as the last profile used here (§1). Unset counts as on when `auto_sign_in_` is set, the older per-profile switch |
+| `auto_sign_in_<server>` | the one profile whose PIN this install doesn't ask for (§1) |
+| `open_profile_<server>` | the last profile when it had no PIN or password: it opens without asking the server first |
 
 **Roku rule:** these live and die on the device. Never send them to the
 server, never read them from a server response. (Several have no Roku

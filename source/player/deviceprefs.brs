@@ -167,28 +167,61 @@ function dpSave(prefs as object) as boolean
 end function
 
 ' ------------------------------------------------------------ auto sign-in
-' PlayerDevicePrefs.autoSignInProfile / setAutoSignInProfile:
-' the profile this install opens as without asking, per
-' paired server (keyed by the server's lookup id). "" here
-' is Android's null: no auto sign-in for that server.
+' PlayerDevicePrefs' sign-in prefs, per paired server (keyed
+' by the server's lookup id):
+' - autoSignIn: open as the last profile used here. The
+'   switch used to belong to one profile (pinSkippedFor);
+'   having set that one counts as on.
+' - pinSkippedFor: the one profile whose PIN this Roku does
+'   not ask for, turned on from inside that profile.
+' - openProfile: the last profile, when it has no PIN or
+'   password: it opens without asking the server first.
+' "" is Android's null.
 
-function dpAutoSignInProfile(lookupId as string) as string
-    sec = dpSection()
-    if sec = invalid or lookupId = "" then return ""
-    return dpReadStr(sec, "auto_sign_in_" + lookupId)
+function dpAutoSignIn(lookupId as string) as boolean
+    v = dpSignInRead("auto_last_" + lookupId, lookupId)
+    if v = "" then return dpPinSkippedFor(lookupId) <> ""
+    return v = "1"
 end function
 
-function dpSetAutoSignInProfile(lookupId as string, profileId as string) as boolean
+function dpSetAutoSignIn(lookupId as string, on as boolean) as boolean
+    if on then return dpSignInWrite("auto_last_" + lookupId, lookupId, "1")
+    dpSetPinSkippedFor(lookupId, "")
+    return dpSignInWrite("auto_last_" + lookupId, lookupId, "0")
+end function
+
+function dpPinSkippedFor(lookupId as string) as string
+    return dpSignInRead("auto_sign_in_" + lookupId, lookupId)
+end function
+
+function dpSetPinSkippedFor(lookupId as string, profileId as string) as boolean
+    return dpSignInWrite("auto_sign_in_" + lookupId, lookupId, profileId)
+end function
+
+function dpOpenProfile(lookupId as string) as string
+    return dpSignInRead("open_profile_" + lookupId, lookupId)
+end function
+
+function dpSetOpenProfile(lookupId as string, profileId as string) as boolean
+    return dpSignInWrite("open_profile_" + lookupId, lookupId, profileId)
+end function
+
+function dpSignInRead(key as string, lookupId as string) as string
+    sec = dpSection()
+    if sec = invalid or lookupId = "" then return ""
+    return dpReadStr(sec, key)
+end function
+
+function dpSignInWrite(key as string, lookupId as string, value as string) as boolean
     sec = dpSection()
     if sec = invalid or lookupId = "" then return false
-    key = "auto_sign_in_" + lookupId
     ok = true
-    if profileId = ""
+    if value = ""
         if sec.Exists(key)
             if not sec.Delete(key) then ok = false
         end if
     else
-        if not sec.Write(key, profileId) then ok = false
+        if not sec.Write(key, value) then ok = false
     end if
     if not sec.Flush() then ok = false
     return ok

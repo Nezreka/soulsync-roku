@@ -116,15 +116,27 @@ function pfPickerTarget(profiles as object) as integer
     return 0
 end function
 
-' ProfileGate.shouldShow, Roku-shaped: the shell passes
-' its process-lifetime picked flag, the device pref's
-' auto-sign-in id for this server ("" = none), and the
-' paired record's profile id. Android compares the pref
-' (null when unset) against the record id — an unset pref
-' never equals it, so the gate shows.
-function pfGateShouldShow(pickedThisLaunch as boolean, autoSignInId as string, currentProfileId as string) as boolean
-    if pickedThisLaunch then return false
-    return autoSignInId <> currentProfileId
+' ProfileGate.launch: how a launch begins. "in": straight to
+' Home as the profile this Roku is on. "last": sign in as
+' it, its PIN asked for when it has one. "ask": the
+' "Who's watching?" picker. auto is Settings' "Sign in
+' automatically"; pinSkippedFor the profile that chose not
+' to be asked for its PIN here; openProfile the last
+' profile, if it had no PIN when it was picked.
+function pfLaunch(pickedThisLaunch as boolean, auto as boolean, last as string, pinSkippedFor as string, openProfile as string) as string
+    if pickedThisLaunch then return "in"
+    if not auto then return "ask"
+    if last <> "" and (last = pinSkippedFor or last = openProfile) then return "in"
+    return "last"
+end function
+
+' the profile a "last" launch signs in as, or invalid
+function pfProfileById(profiles as object, idStr as string) as dynamic
+    if idStr = "" then return invalid
+    for each p in profiles
+        if p.idStr = idStr then return p
+    end for
+    return invalid
 end function
 
 ' switchProfile's hand-built body: profile_id always;

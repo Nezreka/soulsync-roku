@@ -114,10 +114,17 @@ sub main()
     tpEq("admin cred kind pin", pfCredentialKind(adminP), "pin")
 
     ' ---------------- gate decision
-    tpCheck("gate picked -> no", not pfGateShouldShow(true, "", "1"))
-    tpCheck("gate auto matches -> no", not pfGateShouldShow(false, "1", "1"))
-    tpCheck("gate no auto -> yes", pfGateShouldShow(false, "", "1"))
-    tpCheck("gate auto other -> yes", pfGateShouldShow(false, "2", "1"))
+    tpEq("launch picked already", pfLaunch(true, false, "1", "", ""), "in")
+    tpEq("launch auto off asks", pfLaunch(false, false, "1", "1", "1"), "ask")
+    tpEq("launch auto, no pin", pfLaunch(false, true, "1", "", "1"), "in")
+    tpEq("launch auto, pin skipped", pfLaunch(false, true, "1", "1", ""), "in")
+    tpEq("launch auto, pin or unknown", pfLaunch(false, true, "1", "", ""), "last")
+    tpEq("launch auto, another's pin skipped", pfLaunch(false, true, "3", "1", "2"), "last")
+    tpEq("launch auto, no last profile", pfLaunch(false, true, "", "", ""), "last")
+    two = [{ idStr: "1", needs: "pin" }, { idStr: "2", needs: "" }]
+    tpEq("profile by id", pfProfileById(two, "2").idStr, "2")
+    tpCheck("profile gone", pfProfileById(two, "9") = invalid)
+    tpCheck("no last profile", pfProfileById(two, "") = invalid)
 
     ' ---------------- switch body
     tpEq("body plain", pfSwitchBody(5, "", ""), "{""profile_id"":5}")
