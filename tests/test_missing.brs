@@ -100,8 +100,8 @@ sub tzTestAsk()
 end sub
 
 sub tzTestAnswer()
-    hit = mzParse("success", ParseJson("{""success"":true,""key"":""k"",""url"":""/api/player/music/missing/k"",""stream_url"":""/api/player/music/missing/k?ct=1"",""clip"":true,""seconds"":30,""image_url"":""http://i""}"), 10&)
-    tzCheck("found", hit.url = "/api/player/music/missing/k?ct=1" and hit.clip and hit.durationMs = 30000& and hit.image = "http://i")
+    hit = mzParse("success", ParseJson("{""success"":true,""key"":""k"",""url"":""/api/player/music/missing/k"",""stream_url"":""/api/player/music/missing/k?ct=1"",""clip"":true,""seconds"":30,""mime"":""audio/mpeg"",""image_url"":""http://i""}"), 10&)
+    tzCheck("found", hit.url = "/api/player/music/missing/k?ct=1" and hit.mime = "audio/mpeg" and hit.clip and hit.durationMs = 30000& and hit.image = "http://i")
     hit = mzParse("success", ParseJson("{""success"":true,""url"":""/api/player/music/missing/k"",""clip"":false,""seconds"":200}"), 10&)
     tzEq("an address without a signature can't be played here", hit.url, "")
     tzEq("nobody has it", mzParse("http_error", invalid, 10&).url, "")

@@ -46,12 +46,13 @@ function mzBody(item as object) as string
     return out + "}"
 end function
 
-' what the server found: {url, clip, durationMs, image, atMs}. url "" when
+' what the server found: {url, mime, clip, durationMs, image, atMs}. url "" when
 ' there's nothing this device can play
 function mzParse(outcome as string, data as dynamic, nowMs as longinteger) as object
-    out = { url: "", clip: false, durationMs: 0&, image: "", atMs: nowMs }
+    out = { url: "", mime: "", clip: false, durationMs: 0&, image: "", atMs: nowMs }
     if outcome <> "success" or data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.url = hmStrOrNull(data.stream_url)
+    out.mime = hmStrOrNull(data.mime)
     out.clip = hmBoolOrDef(data.clip, false)
     secs = hmIntOrDef(data.seconds, 0)
     if secs > 0 then out.durationMs = secs * 1000&

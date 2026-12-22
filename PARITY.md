@@ -246,21 +246,21 @@ rejected — it resets the whole profile. Full mechanism in
       and in Now Playing's More, one sheet for both. Pick where it
       ends, see the way before it plays, change its length, ask for
       another way
-- [ ] Don't learn my taste from this (Dec 22, 2026): built, and waits
-      on the server. On a song, an artist, a playlist or a mix, in its
-      menu, and it turns into the way back
-      (source/player/tastelogic.brs). It shows only once GET, POST and
-      DELETE /api/discover/left-out answer a paired device. A play
-      says which playlist or mix it came from, and that waits on
-      POST /api/library/log-play answering one too
-- [ ] Songs you don't have (Dec 22, 2026): built, and waits on the
-      server. A playlist or a mix plays its missing songs too, each
+- [x] Don't learn my taste from this (Dec 22, 2026): on a song, an
+      artist, a playlist or a mix, in its menu, and it turns into the
+      way back (source/player/tastelogic.brs). It shows only where the
+      server lets a paired device use /api/discover/left-out. A play
+      says which playlist or mix it came from, on a server that lets
+      one use POST /api/library/log-play (an older one refused every
+      play this TV logged). Not seen on a TV yet
+- [x] Songs you don't have (Dec 22, 2026): a playlist or a mix plays
+      its missing songs too, each
       looked up while the one before plays and passed over when nobody
       has it, marked "Not in your library" or "30 s clip"
       (source/player/missinglogic.brs). It shows only once a paired
       device may use POST /api/player/music/missing and GET
       /api/player/music/missing/<key>, and the first answers with a
-      signed `stream_url` as playable does
+      signed `stream_url` as playable does. Not heard on a TV yet
 - [x] Your playlists in your order (Dec 22, 2026): pinned ones first,
       Pin to the top / Move earlier / Move later in a playlist's menu
       (options on its card, More on its page), smart playlists among

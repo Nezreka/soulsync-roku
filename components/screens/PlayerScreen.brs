@@ -9583,6 +9583,7 @@ sub playMissing(item as object, hit as object)
     if item.artwork = "" then item.artwork = hmResolveArtwork(m.baseUrl, hit.image)
     m.durMs = item.durationMs
     m.curAddressFromToken = false
+    m.streamMime = hit.mime
     if not m.parked then paintAudioFace()
     loadPlayableUrl(item, pbResolveStreamUrl(m.baseUrl, hit.url), 0&)
 end sub
