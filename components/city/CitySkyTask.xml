@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  CitySkyTask: soul city's sky as one picture.
+
+  the sky is a colour, a tinted fade over it, the stars and up to three
+  washes: six things as big as the screen, blended over each other every
+  frame. they only change with the hour, so this draws them once into a
+  480 px wide piece (the stars repeat every 480) that four posters set side
+  by side across the screen. with this and the light masks' lit parts the
+  coast at night went from 15 frames a second to 30 (streaming stick 4k,
+  dec 2026).
+
+  SoulCity runs one at a time and keeps the layers it replaces: with no
+  picture (file = "") they go on being drawn.
+-->
+<component name="CitySkyTask" extends="Task">
+  <interface>
+    <!-- { bottom, top: 0xRRGGBBAA integers, day, cloud: the washes' 0..1 } -->
+    <field id="look" type="assocarray" />
+    <!-- where to write it, and the one before it to delete -->
+    <field id="path" type="string" value="" />
+    <field id="stale" type="string" value="" />
+    <!-- out: the path once it's there, "" when it couldn't be made -->
+    <field id="file" type="string" value="" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/city/CitySkyTask.brs" />
+</component>

@@ -25,7 +25,10 @@ sub scBuild()
 
     ' the sky: the engine's two-colour gradient (a rectangle of the bottom
     ' colour under a white fade tinted with the top one), the stars, then
-    ' city()'s three washes and the sun or the moon
+    ' city()'s three washes and the sun or the moon. five layers as big as
+    ' the screen: CitySkyTask draws them into one picture, and all but the
+    ' rectangle only show until it's there. the rectangle stays: a roku
+    ' skips everything under a solid one, and that is the whole app
     m.skyBottom = scRect(m.top, 0, 0, 1920, 1080, "0x43257EFF")
     m.skyTop = scPoster(m.top, "pkg:/images/city/fade.png", 0, 0, 1920, 1080, 1)
     m.stars = createObject("roSGNode", "Group")
@@ -36,9 +39,28 @@ sub scBuild()
             scPoster(m.stars, "pkg:/images/city/stars.png", sx * 480, sy * 336, 480, 336, 1)
         end for
     end for
-    scPoster(m.top, "pkg:/images/city/wash-base.png", 0, 0, 1920, 965, 1)
+    m.washBase = scPoster(m.top, "pkg:/images/city/wash-base.png", 0, 0, 1920, 965, 1)
     m.washDay = scPoster(m.top, "pkg:/images/city/wash-day.png", 0, 0, 1920, 965, 0)
     m.washCloud = scPoster(m.top, "pkg:/images/city/wash-cloud.png", 0, 0, 1920, 965, 0.16)
+    m.skyLayers = [m.skyTop, m.stars, m.washBase, m.washDay, m.washCloud]
+    ' the picture, repeated across like the stars in it. two sets: the next
+    ' hour's loads behind while the last one shows
+    m.skyFlat = []
+    for i = 0 to 1
+        flat = createObject("roSGNode", "Group")
+        flat.visible = false
+        m.top.appendChild(flat)
+        for sx = 0 to 3
+            p = scPoster(flat, "", sx * 480, 0, 480, 1080, 1)
+            p.observeField("loadStatus", "onSkyLoaded")
+        end for
+        m.skyFlat.Push(flat)
+    end for
+    m.skyShown = -1
+    m.skyNext = -1
+    m.skyKey = ""
+    m.skyMade = 0
+    m.skyTask = invalid
     m.sun = scPoster(m.top, "", 0, 0, 388, 388, 0)
     m.moon = scPoster(m.top, "", 0, 0, 388, 388, 0)
 
@@ -349,9 +371,9 @@ end sub
 sub scIlluminate(parent as object, name as string, x as float, y as float, w as float, h as float)
     m.emitSerial = m.emitSerial + 1
     for i = 0 to 4
-        sp = scSprite("emit-" + name + "-" + i.ToStr())
-        if sp <> invalid
-            p = scPoster(parent, scUrl(sp.file), x, y, w, h, 0)
+        lit = cyLitPart(scSprite("emit-" + name + "-" + i.ToStr()), x, y, w, h)
+        if lit <> invalid
+            p = scPoster(parent, scUrl(lit.file), lit.x, lit.y, lit.w, lit.h, 0)
             p.id = "paint" + m.emitSerial.ToStr() + "_" + i.ToStr()
             if i >= 3
                 period = 3.81
@@ -360,7 +382,7 @@ sub scIlluminate(parent as object, name as string, x as float, y as float, w as 
                 scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.12,0.31,0.88,0.31,0.12])
             else if i = 2
                 anim = scAnim(5.56,true)
-                scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[x,y],[x+6,y],[x,y],[x-6,y],[x,y]])
+                scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[lit.x,lit.y],[lit.x+6,lit.y],[lit.x,lit.y],[lit.x-6,lit.y],[lit.x,lit.y]])
                 scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.86,0.16,0.86,0.16,0.86])
             else
                 period = 31 + i * 6
@@ -550,6 +572,7 @@ sub scSkyUpdate(t as float)
     m.skyTop.blendColor = cyColor(sky.skyFrom)
     m.washDay.opacity = sky.dayWash
     m.washCloud.opacity = sky.cloudWash
+    scFlattenSky(sky)
     body = m.moon
     other = m.sun
     if sky.day
@@ -567,6 +590,58 @@ sub scSkyUpdate(t as float)
     variant = "night"
     if sky.daylight > 0.4 then variant = "day"
     m.variant = variant
+end sub
+
+' the sky's layers into one picture, again each time the hour has changed
+' them by a step anyone could see
+sub scFlattenSky(sky as object)
+    key = cySkyKey(sky)
+    if key = m.skyKey or m.skyTask <> invalid then return
+    task = createObject("roSGNode", "CitySkyTask")
+    if task = invalid then return
+    m.skyKey = key
+    ' a new name each time: a poster keeps the picture it knows by its address
+    m.skyMade = m.skyMade + 1
+    task.path = "tmp:/city-sky-" + m.skyMade.ToStr() + ".png"
+    if m.skyMade > 2 then task.stale = "tmp:/city-sky-" + (m.skyMade - 2).ToStr() + ".png"
+    task.look = { bottom: cyColorInt(sky.skyTo), top: cyColorInt(sky.skyFrom), day: sky.dayWash, cloud: sky.cloudWash }
+    task.observeField("file", "onSkyDrawn")
+    m.skyTask = task
+    task.control = "run"
+end sub
+
+sub onSkyDrawn()
+    task = m.skyTask
+    m.skyTask = invalid
+    if task = invalid or task.file = "" then return
+    m.skyNext = 0
+    if m.skyShown = 0 then m.skyNext = 1
+    scSkyUri(m.skyNext, task.file)
+end sub
+
+sub scSkyUri(which as integer, uri as string)
+    for i = 0 to 3
+        m.skyFlat[which].getChild(i).uri = uri
+    end for
+end sub
+
+' the four pieces are one file, but each says for itself when it has it
+sub onSkyLoaded()
+    if m.skyNext < 0 then return
+    for i = 0 to 3
+        if m.skyFlat[m.skyNext].getChild(i).loadStatus <> "ready" then return
+    end for
+    m.skyFlat[m.skyNext].visible = true
+    if m.skyShown >= 0
+        m.skyFlat[m.skyShown].visible = false
+        scSkyUri(m.skyShown, "")
+    else
+        for each layer in m.skyLayers
+            layer.visible = false
+        end for
+    end if
+    m.skyShown = m.skyNext
+    m.skyNext = -1
 end sub
 
 sub scClock()

@@ -236,6 +236,23 @@ function cySky(hour as float, w as float, clouds = 0.28 as float) as object
     return out
 end function
 
+' what the sky's picture is made from, in steps nobody could see between
+function cySkyKey(sky as object) as string
+    return sky.skyFrom + sky.skyTo + " " + Int(sky.dayWash * 128 + 0.5).ToStr() + " " + Int(sky.cloudWash * 128 + 0.5).ToStr()
+end function
+
+' a light mask covers its parent's whole box and is nearly all empty. the
+' pack says which part has light in it (sprites[key].lit, as 0..1 of the
+' box): draw that alone. invalid: nothing to draw. a pack from before
+' dec 2026 doesn't say, and gets the whole mask
+function cyLitPart(sp as dynamic, x as float, y as float, w as float, h as float) as object
+    if sp = invalid then return invalid
+    lit = sp.lit
+    if lit = invalid then return { file: sp.file, x: x, y: y, w: w, h: h }
+    if lit.w <= 0 or lit.h <= 0 then return invalid
+    return { file: lit.file, x: x + lit.x * w, y: y + lit.y * h, w: lit.w * w, h: lit.h * h }
+end function
+
 function cyMin(a as float, b as float) as float
     if a < b then return a
     return b
@@ -285,6 +302,11 @@ end function
 function cyColor(hex as string, alpha = 1.0 as float) as string
     a = Int(cyClamp(alpha, 0, 1) * 255 + 0.5)
     return "0x" + UCase(Mid(hex, 2, 6) + cyHex2(a))
+end function
+
+' "#rrggbb" as the solid 0xRRGGBBAA integer a bitmap draws with
+function cyColorInt(hex as string) as integer
+    return (Val(Mid(hex, 2, 2), 16) << 24) + (Val(Mid(hex, 4, 2), 16) << 16) + (Val(Mid(hex, 6, 2), 16) << 8) + 255
 end function
 
 ' ------------------------------------------------------------ far planes
