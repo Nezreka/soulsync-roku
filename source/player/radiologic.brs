@@ -347,7 +347,7 @@ end function
 ' ------------------------------------------------------------ a sonic adventure
 
 ' PlayerApiClient.parseSonicAdventure: {kind (default
-' "none"), reason, tracks} — both ends included.
+' "none"), reason, tracks}, both ends included.
 function rdParseAdventure(data as dynamic) as object
     out = { kind: "none", reason: "", tracks: [] }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
