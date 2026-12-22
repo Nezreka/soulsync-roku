@@ -342,12 +342,17 @@ end sub
 ' its landmark, so camera motion, tunnel clipping and coach visibility agree.
 sub scIlluminate(parent as object, name as string, x as float, y as float, w as float, h as float)
     m.emitSerial = m.emitSerial + 1
-    for i = 0 to 2
+    for i = 0 to 4
         sp = scSprite("emit-" + name + "-" + i.ToStr())
         if sp <> invalid
             p = scPoster(parent, scUrl(sp.file), x, y, w, h, 0)
             p.id = "paint" + m.emitSerial.ToStr() + "_" + i.ToStr()
-            if i = 2
+            if i >= 3
+                period = 3.81
+                if i = 4 then period = 2.87
+                anim = scAnim(period,true)
+                scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.12,0.31,0.88,0.31,0.12])
+            else if i = 2
                 anim = scAnim(5.56,true)
                 scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[x,y],[x+6,y],[x,y],[x-6,y],[x,y]])
                 scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.86,0.16,0.86,0.16,0.86])
@@ -420,6 +425,11 @@ function scUrl(file as string) as string
     version = invalid
     if m.pack <> invalid then version = m.pack.version
     return cyPackUrl(m.packBase + m.top.art + "/", file, version)
+end function
+
+function scLandmark(key as string) as string
+    if m.season = "christmas" and scSprite("winter-"+key) <> invalid then return "winter-"+key
+    return key
 end function
 
 function scSprite(key as string) as dynamic
@@ -762,9 +772,12 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
     m.planes["mid"].node.appendChild(g)
     extra = []
     if beacon
-        sp = scSprite("light")
-        if sp <> invalid then scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
-        if sp <> invalid then scIlluminate(g,"light",-134,712-sp.h,sp.w,sp.h)
+        lamp = scLandmark("light")
+        sp = scSprite(lamp)
+        leftEdge = -134.0
+        if lamp = "winter-light" then leftEdge = -96.5
+        if sp <> invalid then scPoster(g, scUrl(sp.file), leftEdge, 712 - sp.h, sp.w, sp.h, 1)
+        if sp <> invalid then scIlluminate(g,lamp,leftEdge,712-sp.h,sp.w,sp.h)
         beam = scPoster(g, "pkg:/images/city/beam.png", 0, 465, 512, 160, 0.85)
         beam.id = "beam_" + key
         beam.scaleRotateCenter = [0,80]
@@ -775,7 +788,7 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
         scInterp(sweep,"Float",beam.id + ".opacity",lp.key,lp.opacity)
         ' Mask the beam with the tower only on the far half of its rotation.
         if sp <> invalid
-            mask = scPoster(g, scUrl(sp.file), -134, 712 - sp.h, sp.w, sp.h, 1)
+            mask = scPoster(g, scUrl(sp.file), leftEdge, 712 - sp.h, sp.w, sp.h, 1)
             mask.id = "tower_" + key
             scInterp(sweep,"Float",mask.id + ".opacity",[0,0.24,0.26,0.74,0.76,1],[1,1,0,0,1,1])
         end if
@@ -807,11 +820,25 @@ sub scBay(i as integer, xw as float, beacon as boolean, t as float, t1 as float)
         sweep.control = "start"
         extra.Push(sweep)
     else
-        sp = scSprite("harbor")
+        hull = scLandmark("harbor")
+        sp = scSprite(hull)
         if sp <> invalid
-            scPoster(g, scUrl(sp.file), -398, 738 - sp.h, sp.w, sp.h, 1)
-            scIlluminate(g,"harbor",-398,738-sp.h,sp.w,sp.h)
-            scSmoke("stack"+key,-198,521,0.64,g)
+            lineY = 738
+            if hull = "winter-harbor" then lineY = 726
+            scPoster(g, scUrl(sp.file), -398, lineY - sp.h, sp.w, sp.h, 1)
+            scIlluminate(g,hull,-398,lineY-sp.h,sp.w,sp.h)
+            if hull = "harbor" then scSmoke("stack"+key,-198,521,0.64,g)
+            for band = 0 to 1
+                strip = scSprite("wake-"+hull+"-"+band.ToStr())
+                if strip <> invalid
+                    wake = scPoster(g,scUrl(strip.file),-398,lineY,strip.w,strip.h,1)
+                    wake.id = "wake"+key+"_"+band.ToStr()
+                    drift = scAnim(3.7+band*0.9,true)
+                    scInterp(drift,"Vector2D",wake.id+".translation",[0,0.5,1],[[-405,lineY],[-391,lineY+1],[-405,lineY]])
+                    g.appendChild(drift)
+                    drift.control = "start"
+                end if
+            end for
         end if
     end if
     fr = cyAnchorFrames("bay", xw, t, t1, m.plan, m.w, 2)
@@ -841,11 +868,11 @@ sub scCastle(i as integer, xw as float, t as float, t1 as float)
         g = createObject("roSGNode", "Group")
         g.id = "lm_" + key
         m.planes["mid"].node.appendChild(g)
-        sp = scSprite(kind)
+        sp = scSprite(scLandmark(kind))
         if kind = "castle"
             if sp <> invalid
                 scPoster(g, scUrl(sp.file), -sp.w / 2, sp.top, sp.w, sp.h, 1)
-                scIlluminate(g,"castle",-695,sp.top,1390,1390*341/1738)
+                scIlluminate(g,scLandmark("castle"),-695,sp.top,1390,1390*341/1738)
             end if
         else
             if sp <> invalid
@@ -879,19 +906,19 @@ sub scTrain(i as integer, xw as float, t as float)
     scSteam(g,key,track)
     coaches = []
     bar = scRect(g, 320, track - 14, 5 * 384, 5, "0x100D29FF")
-    cs = scSprite("coach")
+    cs = scSprite(scLandmark("coach"))
     for c = 0 to 4
         if cs <> invalid
             coach = createObject("roSGNode","Group")
             g.appendChild(coach)
             coaches.Push(coach)
             scPoster(coach,scUrl(cs.file),361+c*384,track-cs.h,cs.w,cs.h,1)
-            scIlluminate(coach,"coach",361+c*384,track-cs.h,cs.w,cs.h)
+            scIlluminate(coach,scLandmark("coach"),361+c*384,track-cs.h,cs.w,cs.h)
         end if
     end for
-    es = scSprite("engine")
+    es = scSprite(scLandmark("engine"))
     if es <> invalid then scPoster(g, scUrl(es.file), 0, track - es.h, es.w, es.h, 1)
-    if es <> invalid then scIlluminate(g,"engine",0,track-es.h,es.w,es.h)
+    if es <> invalid then scIlluminate(g,scLandmark("engine"),0,track-es.h,es.w,es.h)
     lampGlow = scPoster(g, "pkg:/images/city/glow.png", 34 - 44, track - 59 - 44, 88, 88, 0.6)
     lampGlow.blendColor = "0xFFCE70FF"
     it = { node: clip, anim: invalid, landmark: true, train: true, xw: xw, g: g, coaches: coaches, bar: bar, cycleEnd: 0.0 }
@@ -1412,7 +1439,7 @@ sub scStreetLife(scroll as float,t as float)
             m.items.cyclist = {node:bike,anim:ride,street:true}
         end if
     end if
-    for section = Int(scroll / m.plan.spacing)-1 to Int((scroll + m.w) / m.plan.spacing)
+    for section = Int(scroll / m.plan.spacing)-1 to Int((scroll + m.w + 2400) / m.plan.spacing)
         zone = cyDistrict(m.plan,section)
         origin = section * m.plan.spacing
         if zone = "neighborhood" and m.season = "normal" and origin + 650 > scroll and scSprite("door-0") <> invalid
@@ -1468,6 +1495,20 @@ sub scStreetLife(scroll as float,t as float)
                 live[key] = true
                 pace = m.plan.speed + m.plan.motion.pathPace
                 if m.items[key] = invalid then scWalk(key,x,slot,styles,pace,415,t*pace+slot*8,[[-23,-1,4]],958)
+            end if
+            if zone = "holiday" and m.pack.visitors <> invalid
+                guests = m.pack.visitors[m.season]
+                if guests <> invalid
+                    for n = 0 to guests.Count()-1
+                        v = guests[n]
+                        x = origin + cyVisitorX(v,t)
+                        if x > scroll-360 and x < scroll+m.w+360
+                            key = "guest"+section.ToStr()+"_"+n.ToStr()
+                            live[key] = true
+                            if m.items[key] = invalid then scVisitor(key,v,x,t)
+                        end if
+                    end for
+                end if
             end if
             if zone = "holiday" and m.season = "fireworks"
                 for i = 0 to 8
@@ -1600,6 +1641,43 @@ sub scWalk(key as string, x as float, style as integer, styles as integer, pace 
     m.items[key] = {node:g,anim:anim,street:true}
 end sub
 
+' Keep the artwork anchored at its feet and let the camera plane carry
+' the actor. The scheduler removes offscreen actors before their path wraps.
+sub scVisitor(key as string, v as object, x as float, t as float)
+    g = createObject("roSGNode","Group")
+    g.id = key
+    g.translation = [x,v.y]
+    g.scale = [v.facing,1]
+    m.planes["front"].node.appendChild(g)
+    pose = createObject("roSGNode","Group")
+    pose.id = key+"_pose"
+    g.appendChild(pose)
+    scFrames(pose,key,v.actor+"-",v.period)
+    height = 0
+    if v.actor = "ghost" then height = 42
+    if v.actor = "sleigh" or v.actor = "balloon" then height = 24
+    if height > 0
+        sway = scAnim(v.period,true)
+        times = []
+        points = []
+        for i = 0 to 16
+            times.Push(i/16)
+            points.Push([0,height*Sin((t/v.period+i/16)*6.2831853+v.phase)])
+        end for
+        scInterp(sway,"Vector2D",pose.id+".translation",times,points)
+        g.appendChild(sway)
+        sway.control = "start"
+    end if
+    anim = invalid
+    if v.span > 0 and v.speed > 0
+        anim = scAnim(v.span/v.speed,false)
+        scInterp(anim,"Vector2D",key+".translation",[0,1],[[x,v.y],[x+v.span*v.facing,v.y]])
+        m.planes["front"].node.appendChild(anim)
+        anim.control = "start"
+    end if
+    m.items[key] = {node:g,anim:anim,street:true}
+end sub
+
 sub scParade(key as string, origin as float, i as integer, styles as integer, t as float)
     p = cyParade(m.plan,i)
     g = createObject("roSGNode","Group")
@@ -1658,11 +1736,12 @@ end sub
 sub scSnow(scroll as float)
     mode = ""
     if m.top.forecast <> invalid then mode = m.top.forecast.scene
+    if mode = "wind" and m.season = "christmas" then mode = "snow"
     active = mode = "rain" or mode = "snow" or mode = "wind"
     if not active and m.season <> "christmas" then return
     center = 4 * m.plan.spacing + m.plan.block / 2
     distance = Abs(cyMod(scroll + m.w / 2 - center + m.plan.lap / 2, m.plan.lap) - m.plan.lap / 2)
-    fade = cyEase((4130 + m.w / 2 - distance) / 1950)
+    fade = cyWinterSnow(distance,m.w)
     if active then fade = 1
     if fade <= 0
         if m.items.snow <> invalid then scDropItem("snow")
@@ -1908,12 +1987,12 @@ end sub
 ' Per-tile glass planes share the same world clock, including when a
 ' window spans two tiles. Keep only the visible tiles and a short lead.
 sub scGlass(t as float, scroll as float)
-    if m.season <> "normal" or scSprite("rooms-0-0") = invalid then return
+    if scSprite("rooms-0-0") = invalid then return
     live = {}
     for k = Int((scroll-50)/1080) to Int((scroll+m.w+260)/1080)
         tile = Int(cyMod(k,m.tileCount))
         for each kind in ["rooms","shops"]
-            prefix = kind + "-" + tile.ToStr() + "-"
+            prefix = cyGlassPrefix(m.season,kind,tile)
             if scSprite(prefix+"0") <> invalid
                 key = kind + "_" + k.ToStr()
                 live[key] = true

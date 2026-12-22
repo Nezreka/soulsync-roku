@@ -34,6 +34,17 @@ function ctNear(a as float, b as float, eps as float) as boolean
 end function
 
 sub main()
+    guest = {x:6360,span:8400,speed:46,phase:0,facing:-1}
+    ctCheck("elf walks left",cyVisitorX(guest,1) = 6314)
+    guest.span = 0
+    ctCheck("turkeys stay on their patch",cyVisitorX(guest,721) = 6360)
+    ctCheck("normal panels keep their keys",cyGlassPrefix("normal","rooms",2) = "rooms-2-")
+    for each holiday in ["christmas","halloween","thanksgiving","fireworks"]
+        ctCheck("glass follows " + holiday,cyGlassPrefix(holiday,"rooms",7) = holiday+"-rooms-7-")
+    end for
+    ctCheck("snow continues downtown",ctNear(cyWinterSnow(14000,1920),0.43,0.001))
+    ctCheck("snow peaks at the mill",ctNear(cyWinterSnow(0,1920),1,0.001))
+    ctCheck("both approaches match",cyWinterSnow(-4100,1920)=cyWinterSnow(4100,1920))
     walker = {node:{opacity:0}, remaining:8}
     rooms = {node:{opacity:0}, remaining:2}
     for i = 1 to 7

@@ -858,3 +858,18 @@ sub cyFrameReady(gate as object)
     gate.remaining = gate.remaining - 1
     if gate.remaining = 0 then gate.node.opacity = 1
 end sub
+
+function cyWinterSnow(distance as float, width as float) as float
+    return 0.43 + 0.57 * cyEase((4130 + width/2 - Abs(distance))/1950)
+end function
+
+function cyGlassPrefix(season as string, kind as string, tile as integer) as string
+    prefix = kind + "-" + tile.ToStr() + "-"
+    if season = "normal" then return prefix
+    return season + "-" + prefix
+end function
+
+function cyVisitorX(v as object, t as float) as float
+    if v.span <= 0 then return v.x + 0.0
+    return v.x + v.facing * cyMod(t*v.speed+v.phase,v.span)
+end function
