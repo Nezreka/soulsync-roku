@@ -18,6 +18,7 @@
 '            ~/workspace/soulsync-roku/source/connect/ed25519.brs \
 '            ~/workspace/soulsync-roku/source/connect/pairingcode.brs \
 '            ~/workspace/soulsync-roku/source/connect/pairingmessages.brs \
+'            ~/workspace/soulsync-roku/source/connect/pairpicture.brs \
 '            ~/workspace/soulsync-roku/source/connect/iplabel.brs \
 '            ~/workspace/soulsync-roku/source/connect/verifier.brs \
 '            ~/workspace/soulsync-roku/source/connect/localfind.brs \
@@ -57,6 +58,8 @@ sub main()
     tpTestSealedEmpty()
     print "== error envelope =="
     tpTestErrorEnvelope()
+    print "== pick list pictures =="
+    tpTestPictures()
     print "== canonical numbers =="
     tpTestCanonicalNumbers()
     st = tpState()
@@ -337,6 +340,16 @@ sub tpTestSealedEmpty()
 end sub
 
 ' ---------------------------------------------------- error envelope
+
+sub tpTestPictures()
+    base = "http://192.168.1.4:8008"
+    own = "/api/devices/me/profiles/3/avatar?v=9"
+    tpCheck("picture: on this server", pairPictureUrl(base, { avatar_url: own }) = base + own)
+    tpCheck("picture: a web address as it is", pairPictureUrl(base, { avatar_url: " https://plex.tv/u/a.png " }) = "https://plex.tv/u/a.png")
+    tpCheck("picture: none", pairPictureUrl(base, { avatar_url: invalid }) = "" and pairPictureUrl(base, {}) = "" and pairPictureUrl(base, { avatar_url: "" }) = "")
+    tpCheck("picture: nothing else is opened", pairPictureUrl(base, { avatar_url: "//evil.example/a.png" }) = "" and pairPictureUrl(base, { avatar_url: "file:///x" }) = "")
+    tpCheck("picture: no server, no address", pairPictureUrl("", { avatar_url: own }) = "")
+end sub
 
 sub tpTestErrorEnvelope()
     ' rtMapError writes task fields; stand a plain AA in for the

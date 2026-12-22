@@ -1033,6 +1033,8 @@ sub buildCredDialog()
     m.credGroup.appendChild(m.credAvatar)
     m.credAvatarInitial = uiLabel("S", 320, 180, 124, 124, 26, "extrabold", "0xFFFFFFFF", "center")
     m.credGroup.appendChild(m.credAvatarInitial)
+    m.credPicture = uiGroup(0, 0)
+    m.credGroup.appendChild(m.credPicture)
     m.credTitle = uiLabel("", 320, 328, 640, 48, 20, "bold", "0xFFFFFFFF", "left")
     m.credGroup.appendChild(m.credTitle)
     m.credCaption = uiLabel("", 320, 384, 640, 33, 13, "regular", "0x9AA0AAFF", "left")
@@ -2078,6 +2080,7 @@ sub buildProfileRows()
     end while
     m.rowNodes = []
     m.rowParts = []
+    m.pictures = {}
     m.profileFocus = 0
     m.rowWindow = 0
     m.profileRows.translation = [0, 0]
@@ -2127,7 +2130,9 @@ sub buildProfileRows()
         initial = "S"
         t = trimSpaces(nm)
         if t <> "" then initial = ucase(left(t, 1))
-        col.appendChild(uiLabel(initial, 28, 20, 216, 216, 40, "extrabold", "0xFFFFFFFF", "center"))
+        letter = uiLabel(initial, 28, 20, 216, 216, 40, "extrabold", "0xFFFFFFFF", "center")
+        col.appendChild(letter)
+        col.appendChild(pairPicture(profile, "p" + i.toStr(), 28, 20, 216, [disc, letter]))
 
         if profile.needs <> invalid and profile.needs <> ""
             ' the lock badge at the disc's bottom end: a dark
@@ -2148,6 +2153,42 @@ sub buildProfileRows()
         m.rowParts.push({ rimIdle: rimIdle, rimFocus: rimFocus, name: nameLbl })
     end for
     refreshRowStyles()
+end sub
+
+' a profile's own picture over its letter. The letter and its
+' disc stay until the picture has loaded, then step aside: a
+' picture that never comes (an older server refuses it here)
+' leaves the tile as it was
+function pairPicture(profile as object, key as string, x as integer, y as integer, size as integer, behind as object) as object
+    art = uiArt("", x, y, size, size, size \ 2, "")
+    ' clear, not hidden: a hidden poster need not load at all
+    art.group.opacity = 0
+    url = pairPictureUrl(m.baseUrl, profile)
+    if url = "" then return art.group
+    art.poster.id = "pic_" + key
+    m.pictures[art.poster.id] = { group: art.group, behind: behind }
+    if left(url, len(m.baseUrl) + 1) = m.baseUrl + "/"
+        ' only this server is shown the token
+        agent = CreateObject("roHttpAgent")
+        agent.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        agent.InitClientCertificates()
+        agent.AddHeader("Authorization", "Bearer " + m.unprofiledToken)
+        art.poster.setHttpAgent(agent)
+    end if
+    art.poster.observeField("loadStatus", "onPairPicture")
+    art.poster.uri = url
+    return art.group
+end function
+
+sub onPairPicture(event as object)
+    if event.getData() <> "ready" then return
+    it = m.pictures[event.getNode()]
+    if it = invalid then return
+    ' 0.99: see uiArt
+    it.group.opacity = 0.99
+    for each n in it.behind
+        n.visible = false
+    end for
 end sub
 
 sub returnToFingerprintFromEmpty()
@@ -2243,6 +2284,12 @@ sub openCredPrompt(profile as object)
     if m.credAvatarInitial <> invalid
         t = trimSpaces(nm)
         if t <> "" then m.credAvatarInitial.text = ucase(left(t, 1)) else m.credAvatarInitial.text = "S"
+        m.credAvatar.visible = true
+        m.credAvatarInitial.visible = true
+        while m.credPicture.getChildCount() > 0
+            m.credPicture.removeChildIndex(0)
+        end while
+        m.credPicture.appendChild(pairPicture(profile, "cred", 320, 180, 124, [m.credAvatar, m.credAvatarInitial]))
     end if
     m.credTitle.text = nm
     if profile.needs = "pin"

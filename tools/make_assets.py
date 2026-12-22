@@ -215,6 +215,8 @@ MASKS = (
     # dialog's avatar ring disc (124 dp avatar, 2 dp ring) — true
     # discs via MaskGroup, the gate's ring-disc mechanism
     (222, 222, 111), (230, 230, 115), (132, 132, 66),
+    # the pairing credential dialog's profile picture (62 dp)
+    (124, 124, 62),
     # the utility chrome pass: the watchlist grid poster (160x240 dp
     # cell, r 10), the watchlist list art (52x74 dp, r 8), the
     # notification art (44x62 dp, r 8), the ratings art (52x76 dp
