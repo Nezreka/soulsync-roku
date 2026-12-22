@@ -109,11 +109,12 @@ function cyParade(plan as object, i as integer) as object
     return {pace:pace, facing:1, startX:-950}
 end function
 
-' Keep the baked eight frames in a 46-second loop, with 4-10 seconds between changes.
+' how far across its window a guest has walked: it waits for the light, then takes 3 seconds
 function cyGuestProgress(elapsed as float) as float
     return cyClamp((elapsed-0.45)/3,0,1)
 end function
 
+' Keep the baked eight frames in a 46-second loop, with 4-10 seconds between changes.
 function cyRoomClock(motion as object, t as float) as object
     lo = motion.roomMin
     hi = motion.roomMax

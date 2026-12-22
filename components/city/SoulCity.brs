@@ -176,6 +176,7 @@ sub scStart()
     m.clockSpan = createObject("roTimespan")
     m.t0 = 0.0
     m.sceneryStart = invalid
+    m.streetAsked = invalid
     m.lastSky = -99.0
     m.variant = ""
     m.note.text = ""
@@ -286,6 +287,7 @@ sub scSwapPack(data as object)
     scDropArt()
     m.pack = data
     m.sceneryStart = invalid
+    m.streetAsked = invalid
     scSelectSeason(data)
     onAmbient()
 end sub
@@ -495,7 +497,9 @@ sub onTick()
         ' On cold launch wait for the visible street before lighting it.
         ' Once underway never blank a scene for an incoming network tile.
         if m.sceneryStart = invalid
-            ready = scStreetReady(scroll)
+            ' a picture that never comes must not keep the whole city dark
+            if m.streetAsked = invalid then m.streetAsked = t
+            ready = scStreetReady(scroll) or t - m.streetAsked > 12
             m.ground.visible = not ready
             if not ready
                 m.planes["world"].node.opacity = 0
@@ -641,7 +645,6 @@ sub scTowers(scroll as float)
     scSyncPlane("towers", want)
 end sub
 
-' the street: one tile on and off screen at a time, one tile ahead loading
 ' Only visible tiles block the reveal. The scheduler also preloads the
 ' next tile. Its pending download must not hide a complete street.
 function scStreetReady(scroll as float) as boolean
@@ -659,6 +662,7 @@ function scStreetReady(scroll as float) as boolean
     return true
 end function
 
+' the street: one tile on and off screen at a time, one tile ahead loading
 sub scTiles(scroll as float)
     tile = Int(m.pack.tile)
     tiles = m.tileCount
