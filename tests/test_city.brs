@@ -75,6 +75,13 @@ sub main()
     ctCheck("guest waits for light",cyGuestProgress(0.4)=0)
     ctCheck("guest passes center",Abs(cyGuestProgress(1.95)-0.5)<0.001)
     ctCheck("guest clears before shortest hold",cyGuestProgress(3.9)=1)
+    samples = []
+    for n = 0 to 24
+        samples.Push([n,n*2,n/24])
+    end for
+    framePath = cyAccentPath({frames:samples,period:12,phase:0.25},0.25,0)
+    ctCheck("accent seek interpolates the first sample",Abs(framePath.points[0][0] - 6.5) < .0001)
+    ctCheck("accent loop returns to the seek pose",Abs(framePath.points[25][0] - 6.5) < .0001 and framePath.times[25] = 1)
     room = cyRoomClock(plan.motion,0)
     ctCheck("hotel loop wraps", room.duration = 46 and cyRoomClock(plan.motion,46).frame = 0)
     for each hold in room.holds
@@ -224,6 +231,20 @@ sub ctSky()
     ctCheck("base sky at midnight", cySkyAt(0).from = "#0d0621")
     ctCheck("mixHex halfway", cyMixHex("#000000", "#ffffff", 0.5) = "#808080")
     ctCheck("colour with alpha", cyColor("#ff8000", 0.5) = "0xFF800080")
+    ctCheck("a bitmap's colour is solid", cyColorInt("#0d0621") = &h0D0621FF)
+    bright = cyColorInt("#8a4470")
+    ctCheck("a bright one too", ((bright >> 24) and 255) = 138 and (bright and &hFFFFFF) = &h4470FF)
+    ' the sky's one picture
+    ctCheck("the same sky is drawn once", cySkyKey(cySky(1.0, 1920)) = cySkyKey(cySky(1.2, 1920)))
+    ctCheck("dawn is another sky", cySkyKey(cySky(6.25, 1920)) <> cySkyKey(cySky(5.5, 1920)))
+    ctCheck("clouds are another sky", cySkyKey(cySky(1.0, 1920, 0.9)) <> cySkyKey(cySky(1.0, 1920, 0.1)))
+    ' the light masks' lit parts
+    whole = cyLitPart({ file: "sprites/emit-a-0.png", w: 360, h: 360 }, 2160, 0, 1080, 1080)
+    ctCheck("an older pack's mask is drawn whole", whole.file = "sprites/emit-a-0.png" and whole.x = 2160 and whole.y = 0 and whole.w = 1080 and whole.h = 1080)
+    part = cyLitPart({ file: "a.png", w: 360, h: 360, lit: { file: "lit.png", x: 0.25, y: 0.5, w: 0.5, h: 0.1 } }, 2160, 0, 1080, 1080)
+    ctCheck("the lit part sits where it was in the mask", part.file = "lit.png" and part.x = 2430 and part.y = 540 and part.w = 540 and ctNear(part.h, 108, 0.01))
+    ctCheck("a mask with no light draws nothing", cyLitPart({ file: "a.png", lit: { w: 0, h: 0 } }, 0, 0, 10, 10) = invalid)
+    ctCheck("no mask draws nothing", cyLitPart(invalid, 0, 0, 10, 10) = invalid)
 end sub
 
 sub ctLamps(plan as object)

@@ -109,6 +109,36 @@ function cyParade(plan as object, i as integer) as object
     return {pace:pace, facing:1, startX:-950}
 end function
 
+' Rotate a sampled loop to the current journey time when a tile comes into
+' range. Interpolate both ends so a seek never restarts the animation.
+function cyAccentPath(track as object, t as float, leftX as float) as object
+    start = 24 * cyMod(t/track.period + track.phase,1)
+    base = Int(start)
+    fraction = start - base
+    a = track.frames[base]
+    b = track.frames[base+1]
+    first = []
+    for ch = 0 to 2
+        first.Push(a[ch] + fraction*(b[ch]-a[ch]))
+    end for
+    times = [0.0]
+    values = [first[2]]
+    points = [[leftX+first[0],first[1]]]
+    for n = 1 to 24
+        at = (n-fraction)/24
+        if at >= 1 then exit for
+        idx = (base+n) mod 24
+        v = track.frames[idx]
+        times.Push(at)
+        values.Push(v[2])
+        points.Push([leftX+v[0],v[1]])
+    end for
+    times.Push(1.0)
+    values.Push(first[2])
+    points.Push(points[0])
+    return {times:times,points:points,values:values}
+end function
+
 ' how far across its window a guest has walked: it waits for the light, then takes 3 seconds
 function cyGuestProgress(elapsed as float) as float
     return cyClamp((elapsed-0.45)/3,0,1)
@@ -206,6 +236,23 @@ function cySky(hour as float, w as float, clouds = 0.28 as float) as object
     return out
 end function
 
+' what the sky's picture is made from, in steps nobody could see between
+function cySkyKey(sky as object) as string
+    return sky.skyFrom + sky.skyTo + " " + Int(sky.dayWash * 128 + 0.5).ToStr() + " " + Int(sky.cloudWash * 128 + 0.5).ToStr()
+end function
+
+' a light mask covers its parent's whole box and is nearly all empty. the
+' pack says which part has light in it (sprites[key].lit, as 0..1 of the
+' box): draw that alone. invalid: nothing to draw. a pack from before
+' dec 2026 doesn't say, and gets the whole mask
+function cyLitPart(sp as dynamic, x as float, y as float, w as float, h as float) as object
+    if sp = invalid then return invalid
+    lit = sp.lit
+    if lit = invalid then return { file: sp.file, x: x, y: y, w: w, h: h }
+    if lit.w <= 0 or lit.h <= 0 then return invalid
+    return { file: lit.file, x: x + lit.x * w, y: y + lit.y * h, w: lit.w * w, h: lit.h * h }
+end function
+
 function cyMin(a as float, b as float) as float
     if a < b then return a
     return b
@@ -255,6 +302,11 @@ end function
 function cyColor(hex as string, alpha = 1.0 as float) as string
     a = Int(cyClamp(alpha, 0, 1) * 255 + 0.5)
     return "0x" + UCase(Mid(hex, 2, 6) + cyHex2(a))
+end function
+
+' "#rrggbb" as the solid 0xRRGGBBAA integer a bitmap draws with
+function cyColorInt(hex as string) as integer
+    return (Val(Mid(hex, 2, 2), 16) << 24) + (Val(Mid(hex, 4, 2), 16) << 16) + (Val(Mid(hex, 6, 2), 16) << 8) + 255
 end function
 
 ' ------------------------------------------------------------ far planes

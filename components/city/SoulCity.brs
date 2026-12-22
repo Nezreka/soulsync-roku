@@ -25,7 +25,10 @@ sub scBuild()
 
     ' the sky: the engine's two-colour gradient (a rectangle of the bottom
     ' colour under a white fade tinted with the top one), the stars, then
-    ' city()'s three washes and the sun or the moon
+    ' city()'s three washes and the sun or the moon. five layers as big as
+    ' the screen: CitySkyTask draws them into one picture, and all but the
+    ' rectangle only show until it's there. the rectangle stays: a roku
+    ' skips everything under a solid one, and that is the whole app
     m.skyBottom = scRect(m.top, 0, 0, 1920, 1080, "0x43257EFF")
     m.skyTop = scPoster(m.top, "pkg:/images/city/fade.png", 0, 0, 1920, 1080, 1)
     m.stars = createObject("roSGNode", "Group")
@@ -36,13 +39,34 @@ sub scBuild()
             scPoster(m.stars, "pkg:/images/city/stars.png", sx * 480, sy * 336, 480, 336, 1)
         end for
     end for
-    scPoster(m.top, "pkg:/images/city/wash-base.png", 0, 0, 1920, 965, 1)
+    m.washBase = scPoster(m.top, "pkg:/images/city/wash-base.png", 0, 0, 1920, 965, 1)
     m.washDay = scPoster(m.top, "pkg:/images/city/wash-day.png", 0, 0, 1920, 965, 0)
     m.washCloud = scPoster(m.top, "pkg:/images/city/wash-cloud.png", 0, 0, 1920, 965, 0.16)
+    m.skyLayers = [m.skyTop, m.stars, m.washBase, m.washDay, m.washCloud]
+    ' the picture, repeated across like the stars in it. two sets: the next
+    ' hour's loads behind while the last one shows
+    m.skyFlat = []
+    for i = 0 to 1
+        flat = createObject("roSGNode", "Group")
+        flat.visible = false
+        m.top.appendChild(flat)
+        for sx = 0 to 3
+            p = scPoster(flat, "", sx * 480, 0, 480, 1080, 1)
+            p.observeField("loadStatus", "onSkyLoaded")
+        end for
+        m.skyFlat.Push(flat)
+    end for
+    m.skyShown = -1
+    m.skyNext = -1
+    m.skyKey = ""
+    m.skyMade = 0
+    m.skyTask = invalid
     m.sun = scPoster(m.top, "", 0, 0, 388, 388, 0)
     m.moon = scPoster(m.top, "", 0, 0, 388, 388, 0)
 
     ' the planes, far to near, in the web's draw order
+    m.atmosphere = createObject("roSGNode","Group")
+    m.top.appendChild(m.atmosphere)
     m.planes = {}
     m.planeOrder = []
     scPlane("cirrus0", cyCirrusSpeed(0))
@@ -56,6 +80,8 @@ sub scBuild()
     m.top.appendChild(m.skyActors)
     scPlane("towers", 36 * 0.56)
     scPlane("water", 36)
+    ' Keep moving highlights above tiles even when a new tile arrives late.
+    scPlane("ripples", 36)
     scPlane("mid", 36)
     scPlane("world", 36)
     ' city()'s road in daylight, a grey wash over the street plane
@@ -345,9 +371,9 @@ end sub
 sub scIlluminate(parent as object, name as string, x as float, y as float, w as float, h as float)
     m.emitSerial = m.emitSerial + 1
     for i = 0 to 4
-        sp = scSprite("emit-" + name + "-" + i.ToStr())
-        if sp <> invalid
-            p = scPoster(parent, scUrl(sp.file), x, y, w, h, 0)
+        lit = cyLitPart(scSprite("emit-" + name + "-" + i.ToStr()), x, y, w, h)
+        if lit <> invalid
+            p = scPoster(parent, scUrl(lit.file), lit.x, lit.y, lit.w, lit.h, 0)
             p.id = "paint" + m.emitSerial.ToStr() + "_" + i.ToStr()
             if i >= 3
                 period = 3.81
@@ -356,7 +382,7 @@ sub scIlluminate(parent as object, name as string, x as float, y as float, w as 
                 scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.12,0.31,0.88,0.31,0.12])
             else if i = 2
                 anim = scAnim(5.56,true)
-                scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[x,y],[x+6,y],[x,y],[x-6,y],[x,y]])
+                scInterp(anim,"Vector2D",p.id+".translation",[0,0.25,0.5,0.75,1],[[lit.x,lit.y],[lit.x+6,lit.y],[lit.x,lit.y],[lit.x-6,lit.y],[lit.x,lit.y]])
                 scInterp(anim,"Float",p.id+".opacity",[0,0.25,0.5,0.75,1],[0.86,0.16,0.86,0.16,0.86])
             else
                 period = 31 + i * 6
@@ -515,6 +541,7 @@ sub onTick()
         scCirrus(t)
         scRidges(t)
         scTowers(scroll)
+        scAccents(t,scroll)
         scLamps(t, scroll)
         scLandmarks(t, scroll)
         scHerd(t, scroll)
@@ -539,10 +566,13 @@ sub scSkyUpdate(t as float)
     if m.top.forecast <> invalid then clouds = m.top.forecast.clouds
     sky = cySky(cyHourOf(dt), m.w, clouds)
     m.sky = sky
+    m.nightLight = cyClamp(1-clouds*.85,0,1)
+    if sky.day then m.nightLight = 0
     m.skyBottom.color = cyColor(sky.skyTo)
     m.skyTop.blendColor = cyColor(sky.skyFrom)
     m.washDay.opacity = sky.dayWash
     m.washCloud.opacity = sky.cloudWash
+    scFlattenSky(sky)
     body = m.moon
     other = m.sun
     if sky.day
@@ -560,6 +590,58 @@ sub scSkyUpdate(t as float)
     variant = "night"
     if sky.daylight > 0.4 then variant = "day"
     m.variant = variant
+end sub
+
+' the sky's layers into one picture, again each time the hour has changed
+' them by a step anyone could see
+sub scFlattenSky(sky as object)
+    key = cySkyKey(sky)
+    if key = m.skyKey or m.skyTask <> invalid then return
+    task = createObject("roSGNode", "CitySkyTask")
+    if task = invalid then return
+    m.skyKey = key
+    ' a new name each time: a poster keeps the picture it knows by its address
+    m.skyMade = m.skyMade + 1
+    task.path = "tmp:/city-sky-" + m.skyMade.ToStr() + ".png"
+    if m.skyMade > 2 then task.stale = "tmp:/city-sky-" + (m.skyMade - 2).ToStr() + ".png"
+    task.look = { bottom: cyColorInt(sky.skyTo), top: cyColorInt(sky.skyFrom), day: sky.dayWash, cloud: sky.cloudWash }
+    task.observeField("file", "onSkyDrawn")
+    m.skyTask = task
+    task.control = "run"
+end sub
+
+sub onSkyDrawn()
+    task = m.skyTask
+    m.skyTask = invalid
+    if task = invalid or task.file = "" then return
+    m.skyNext = 0
+    if m.skyShown = 0 then m.skyNext = 1
+    scSkyUri(m.skyNext, task.file)
+end sub
+
+sub scSkyUri(which as integer, uri as string)
+    for i = 0 to 3
+        m.skyFlat[which].getChild(i).uri = uri
+    end for
+end sub
+
+' the four pieces are one file, but each says for itself when it has it
+sub onSkyLoaded()
+    if m.skyNext < 0 then return
+    for i = 0 to 3
+        if m.skyFlat[m.skyNext].getChild(i).loadStatus <> "ready" then return
+    end for
+    m.skyFlat[m.skyNext].visible = true
+    if m.skyShown >= 0
+        m.skyFlat[m.skyShown].visible = false
+        scSkyUri(m.skyShown, "")
+    else
+        for each layer in m.skyLayers
+            layer.visible = false
+        end for
+    end if
+    m.skyShown = m.skyNext
+    m.skyNext = -1
 end sub
 
 sub scClock()
@@ -679,6 +761,60 @@ sub scTiles(scroll as float)
     end for
     scSyncPlane("world", world)
     scSyncPlane("water", water)
+end sub
+
+' One animation per visible path. SceneGraph handles in-between frames,
+' and the half-second tick only adds and removes paths near the camera.
+sub scAccents(t as float, scroll as float)
+    if m.paths = invalid then return
+    live = {}
+    scAccentGroup("sky",0,"sky",0,t,scroll,live)
+    for i = Int(scroll/m.plan.spacing)-1 to Int((scroll+m.w)/m.plan.spacing)
+        origin = i*m.plan.spacing
+        if origin+m.plan.spacing > scroll-300
+            scAccentGroup(cyDistrict(m.plan,i),i,"world",origin,t,scroll,live)
+            scAccentGroup("all",i,"world",origin,t,scroll,live)
+        end if
+    end for
+    gone = []
+    for each key in m.items
+        if m.items[key].accent = true and live[key] = invalid then gone.Push(key)
+    end for
+    for each key in gone
+        scDropItem(key)
+    end for
+end sub
+
+sub scAccentGroup(zone as string, i as integer, layer as string, origin as float, t as float, scroll as float, live as object)
+    list = m.paths[zone]
+    if list = invalid then return
+    for each path in list
+        v = path.track
+        x = origin + v.x
+        reach = v.width + 240
+        if (not v.night or m.nightLight > 0) and (layer = "sky" or (x > scroll-reach and x < scroll+m.w+reach))
+            key = "accent" + i.ToStr() + "_" + path.index.ToStr()
+            live[key] = true
+            if m.items[key] = invalid
+                parent = m.planes["front"].node
+                if layer = "sky" then parent = m.atmosphere
+                if v.plane = "water" then parent = m.planes["ripples"].node
+                g = createObject("roSGNode","Group")
+                g.translation = [x-v.width/2,v.y-v.height/2]
+                parent.appendChild(g)
+                seq = cyAccentPath(v,t,0)
+                p = scPoster(g,scUrl(path.file),0,0,v.width,v.height,0)
+                p.id = key
+                anim = scAnim(v.period,true)
+                scInterp(anim,"Vector2D",key+".translation",seq.times,seq.points)
+                scInterp(anim,"Float",key+".opacity",seq.times,seq.values)
+                g.appendChild(anim)
+                anim.control = "start"
+                m.items[key] = {node:g,anim:anim,accent:true}
+            end if
+            if v.night then m.items[key].node.opacity = m.nightLight
+        end if
+    end for
 end sub
 
 ' street lamps' light (road()): the roku lights the baked poles itself.
@@ -1426,6 +1562,20 @@ sub scSelectSeason(data as object)
             m.plan.route = ["downtown","neighborhood","beacon","valley","holiday","highway","cruise"]
             m.plan = cyPlanDerived(m.plan)
         end if
+    end if
+    m.paths = invalid
+    if data.motion <> invalid
+        m.paths = {}
+        for n = 0 to data.motion.Count()-1
+            v = data.motion[n]
+            if (not v.winter or m.season = "christmas") and v.period > 0 and v.frames.Count() = 25
+                art = data.sprites["emit-motion-"+v.ink]
+                if art <> invalid
+                    if m.paths[v.zone] = invalid then m.paths[v.zone] = []
+                    m.paths[v.zone].Push({track:v,file:art.file,index:n})
+                end if
+            end if
+        end for
     end if
     m.vents = []
     if data.chimneys <> invalid
