@@ -43,6 +43,8 @@ sub scBuild()
     m.moon = scPoster(m.top, "", 0, 0, 388, 388, 0)
 
     ' the planes, far to near, in the web's draw order
+    m.atmosphere = createObject("roSGNode","Group")
+    m.top.appendChild(m.atmosphere)
     m.planes = {}
     m.planeOrder = []
     scPlane("cirrus0", cyCirrusSpeed(0))
@@ -56,6 +58,8 @@ sub scBuild()
     m.top.appendChild(m.skyActors)
     scPlane("towers", 36 * 0.56)
     scPlane("water", 36)
+    ' Keep moving highlights above tiles even when a new tile arrives late.
+    scPlane("ripples", 36)
     scPlane("mid", 36)
     scPlane("world", 36)
     ' city()'s road in daylight, a grey wash over the street plane
@@ -515,6 +519,7 @@ sub onTick()
         scCirrus(t)
         scRidges(t)
         scTowers(scroll)
+        scAccents(t,scroll)
         scLamps(t, scroll)
         scLandmarks(t, scroll)
         scHerd(t, scroll)
@@ -539,6 +544,8 @@ sub scSkyUpdate(t as float)
     if m.top.forecast <> invalid then clouds = m.top.forecast.clouds
     sky = cySky(cyHourOf(dt), m.w, clouds)
     m.sky = sky
+    m.nightLight = cyClamp(1-clouds*.85,0,1)
+    if sky.day then m.nightLight = 0
     m.skyBottom.color = cyColor(sky.skyTo)
     m.skyTop.blendColor = cyColor(sky.skyFrom)
     m.washDay.opacity = sky.dayWash
@@ -679,6 +686,60 @@ sub scTiles(scroll as float)
     end for
     scSyncPlane("world", world)
     scSyncPlane("water", water)
+end sub
+
+' One animation per visible path. SceneGraph handles in-between frames,
+' and the half-second tick only adds and removes paths near the camera.
+sub scAccents(t as float, scroll as float)
+    if m.paths = invalid then return
+    live = {}
+    scAccentGroup("sky",0,"sky",0,t,scroll,live)
+    for i = Int(scroll/m.plan.spacing)-1 to Int((scroll+m.w)/m.plan.spacing)
+        origin = i*m.plan.spacing
+        if origin+m.plan.spacing > scroll-300
+            scAccentGroup(cyDistrict(m.plan,i),i,"world",origin,t,scroll,live)
+            scAccentGroup("all",i,"world",origin,t,scroll,live)
+        end if
+    end for
+    gone = []
+    for each key in m.items
+        if m.items[key].accent = true and live[key] = invalid then gone.Push(key)
+    end for
+    for each key in gone
+        scDropItem(key)
+    end for
+end sub
+
+sub scAccentGroup(zone as string, i as integer, layer as string, origin as float, t as float, scroll as float, live as object)
+    list = m.paths[zone]
+    if list = invalid then return
+    for each path in list
+        v = path.track
+        x = origin + v.x
+        reach = v.width + 240
+        if (not v.night or m.nightLight > 0) and (layer = "sky" or (x > scroll-reach and x < scroll+m.w+reach))
+            key = "accent" + i.ToStr() + "_" + path.index.ToStr()
+            live[key] = true
+            if m.items[key] = invalid
+                parent = m.planes["front"].node
+                if layer = "sky" then parent = m.atmosphere
+                if v.plane = "water" then parent = m.planes["ripples"].node
+                g = createObject("roSGNode","Group")
+                g.translation = [x-v.width/2,v.y-v.height/2]
+                parent.appendChild(g)
+                seq = cyAccentPath(v,t,0)
+                p = scPoster(g,scUrl(path.file),0,0,v.width,v.height,0)
+                p.id = key
+                anim = scAnim(v.period,true)
+                scInterp(anim,"Vector2D",key+".translation",seq.times,seq.points)
+                scInterp(anim,"Float",key+".opacity",seq.times,seq.values)
+                g.appendChild(anim)
+                anim.control = "start"
+                m.items[key] = {node:g,anim:anim,accent:true}
+            end if
+            if v.night then m.items[key].node.opacity = m.nightLight
+        end if
+    end for
 end sub
 
 ' street lamps' light (road()): the roku lights the baked poles itself.
@@ -1426,6 +1487,20 @@ sub scSelectSeason(data as object)
             m.plan.route = ["downtown","neighborhood","beacon","valley","holiday","highway","cruise"]
             m.plan = cyPlanDerived(m.plan)
         end if
+    end if
+    m.paths = invalid
+    if data.motion <> invalid
+        m.paths = {}
+        for n = 0 to data.motion.Count()-1
+            v = data.motion[n]
+            if (not v.winter or m.season = "christmas") and v.period > 0 and v.frames.Count() = 25
+                art = data.sprites["emit-motion-"+v.ink]
+                if art <> invalid
+                    if m.paths[v.zone] = invalid then m.paths[v.zone] = []
+                    m.paths[v.zone].Push({track:v,file:art.file,index:n})
+                end if
+            end if
+        end for
     end if
     m.vents = []
     if data.chimneys <> invalid

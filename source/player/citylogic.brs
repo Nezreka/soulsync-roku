@@ -109,6 +109,36 @@ function cyParade(plan as object, i as integer) as object
     return {pace:pace, facing:1, startX:-950}
 end function
 
+' Rotate a sampled loop to the current journey time when a tile comes into
+' range. Interpolate both ends so a seek never restarts the animation.
+function cyAccentPath(track as object, t as float, leftX as float) as object
+    start = 24 * cyMod(t/track.period + track.phase,1)
+    base = Int(start)
+    fraction = start - base
+    a = track.frames[base]
+    b = track.frames[base+1]
+    first = []
+    for ch = 0 to 2
+        first.Push(a[ch] + fraction*(b[ch]-a[ch]))
+    end for
+    times = [0.0]
+    values = [first[2]]
+    points = [[leftX+first[0],first[1]]]
+    for n = 1 to 24
+        at = (n-fraction)/24
+        if at >= 1 then exit for
+        idx = (base+n) mod 24
+        v = track.frames[idx]
+        times.Push(at)
+        values.Push(v[2])
+        points.Push([leftX+v[0],v[1]])
+    end for
+    times.Push(1.0)
+    values.Push(first[2])
+    points.Push(points[0])
+    return {times:times,points:points,values:values}
+end function
+
 ' how far across its window a guest has walked: it waits for the light, then takes 3 seconds
 function cyGuestProgress(elapsed as float) as float
     return cyClamp((elapsed-0.45)/3,0,1)
