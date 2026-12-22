@@ -157,6 +157,7 @@ end function
 function rdCarry(items as object, item as object) as object
     for each p in items
         p.playlistId = item.playlistId
+        p.mixKey = item.mixKey
     end for
     return items
 end function

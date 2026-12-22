@@ -17,6 +17,14 @@ sub init()
     m.scrollY = 0
     m.radio = invalid
     m.adv = invalid
+    ' what's left out of your taste: invalid until the server said, and "no"
+    ' where it won't
+    m.taste = invalid
+    m.tasteNo = false
+    m.tasteAsking = false
+    m.tasteSaves = {}
+    m.tasteN = 0
+    m.wanted = invalid
     ' a radio asked for after another one: the first answer lands nowhere
     m.asked = 0
 end sub
@@ -31,9 +39,13 @@ end sub
 sub openMenu(spec as object)
     m.spec = spec
     m.mode = "menu"
-    m.rows = rdMenuRows(spec, vaultVisitId() > 0)
+    m.wanted = invalid
+    askTaste()
+    m.rows = menuRows()
     if m.rows.Count() = 0
+        ' the one thing it could offer isn't known yet
         m.mode = ""
+        if m.tasteAsking and taThing(spec) <> invalid then m.wanted = spec
         return
     end if
     m.idx = 0
@@ -43,6 +55,14 @@ sub openMenu(spec as object)
     m.sheetGroup.visible = true
     m.top.setFocus(true)
 end sub
+
+function menuRows() as object
+    visiting = vaultVisitId() > 0
+    rows = rdMenuRows(m.spec, visiting)
+    thing = taThing(m.spec)
+    if m.taste <> invalid and thing <> invalid and not visiting then rows.Push(taRow(taFind(m.taste, thing) <> invalid))
+    return rows
+end function
 
 sub closeSheet()
     if m.mode = "adventure" then m.asked = m.asked + 1
@@ -188,10 +208,70 @@ sub pickRow()
         return
     end if
     closeSheet()
-    if r.id = "radio"
+    if r.id = "keepout" or r.id = "letin"
+        saveTaste(spec)
+    else if r.id = "radio"
         startRadio(spec)
     else
         m.top.picked = { id: r.id, spec: spec }
+    end if
+end sub
+
+' ------------------------------------------------------------ out of your taste
+
+' what's left out, asked for once the first menu opens
+sub askTaste()
+    if m.taste <> invalid or m.tasteNo or m.tasteAsking or vaultVisitId() > 0 then return
+    m.tasteAsking = true
+    askTo("taste", "get", taPath(), "", 0)
+end sub
+
+sub onTaste(outcome as string, data as dynamic)
+    m.tasteAsking = false
+    m.taste = taParse(outcome, data)
+    wanted = m.wanted
+    m.wanted = invalid
+    if m.taste = invalid
+        ' refused, or an older server. no answer at all is asked again
+        if outcome <> "unreachable" then m.tasteNo = true
+        return
+    end if
+    if not m.top.tasteOpen then m.top.tasteOpen = true
+    if wanted <> invalid
+        ' only on a page that's still the one in front
+        page = m.top.getParent()
+        if page <> invalid and page.isInFocusChain() and m.mode = "" then openMenu(wanted)
+    else if m.mode = "menu"
+        ' its row comes last, so nothing moves under the focus
+        m.rows = menuRows()
+        paintRows()
+    end if
+end sub
+
+sub saveTaste(spec as object)
+    thing = taThing(spec)
+    if m.taste = invalid or thing = invalid then return
+    held = taFind(m.taste, thing)
+    m.tasteN = m.tasteN + 1
+    m.tasteSaves[iplIntStr(m.tasteN)] = { name: thing.name, keepOut: held = invalid }
+    if held = invalid
+        askTo("tastesave", "post", taPath(), taBody(thing), m.tasteN)
+    else
+        askTo("tastesave", "delete", taPath() + "/" + iplIntStr(held.id), "", m.tasteN)
+    end if
+end sub
+
+sub onTasteSaved(outcome as string, data as dynamic, seq as integer)
+    saved = m.tasteSaves[iplIntStr(seq)]
+    if saved = invalid then return
+    m.tasteSaves.Delete(iplIntStr(seq))
+    plays = 0
+    if outcome = "success" and rkType(data) = "roAssociativeArray" then plays = hmIntOrDef(data.plays, 0)
+    showToast(taWords(saved.name, saved.keepOut, outcome = "success", plays), false)
+    ' its new number is the server's to give
+    if outcome = "success" and not m.tasteAsking
+        m.tasteAsking = true
+        askTo("taste", "get", taPath(), "", 0)
     end if
 end sub
 
@@ -436,16 +516,23 @@ end sub
 ' ------------------------------------------------------------ the server
 
 sub ask(tag as string, path as string)
+    askTo(tag, "get", path, "", m.asked)
+end sub
+
+sub askTo(tag as string, operation as string, path as string, body as string, stamp as integer)
     task = CreateObject("roSGNode", "ApiTask")
     if task = invalid then return
     m.top.appendChild(task)
     task.observeField("outcome", "onAnswer")
     task.tag = tag
-    task.epoch = m.asked
+    task.epoch = stamp
+    task.operation = operation
     task.path = path
+    task.body = body
     ' a song nobody analysed yet is analysed on the spot
     task.deadlineMs = 30000
     if tag = "shuffle" then task.deadlineMs = 12000
+    if tag = "taste" then task.deadlineMs = 5000
     task.control = "RUN"
 end sub
 
@@ -460,6 +547,14 @@ sub onAnswer(event as object)
     m.top.removeChild(task)
     if outcome = "unauthorized"
         m.top.deviceRevoked = true
+        return
+    end if
+    if tag = "taste"
+        onTaste(outcome, data)
+        return
+    end if
+    if tag = "tastesave"
+        onTasteSaved(outcome, data, stamp)
         return
     end if
     if stamp <> m.asked then return

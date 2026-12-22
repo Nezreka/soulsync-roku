@@ -246,6 +246,13 @@ rejected — it resets the whole profile. Full mechanism in
       and in Now Playing's More, one sheet for both. Pick where it
       ends, see the way before it plays, change its length, ask for
       another way
+- [ ] Don't learn my taste from this (Dec 22, 2026): built, and waits
+      on the server. On a song, an artist, a playlist or a mix, in its
+      menu, and it turns into the way back
+      (source/player/tastelogic.brs). It shows only once GET, POST and
+      DELETE /api/discover/left-out answer a paired device. A play
+      says which playlist or mix it came from, and that waits on
+      POST /api/library/log-play answering one too
 - [ ] Songs you don't have (Dec 22, 2026): built, and waits on the
       server. A playlist or a mix plays its missing songs too, each
       looked up while the one before plays and passed over when nobody

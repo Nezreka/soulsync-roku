@@ -16,10 +16,13 @@
     <!-- the sheet let go of the remote -->
     <field id="closed" type="boolean" alwaysNotify="true" />
     <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- things can be left out of your taste here (askTaste) -->
+    <field id="tasteOpen" type="boolean" value="false" />
     <!-- spec: {kind: song|album|artist|playlist|mix, id, title, subtitle,
          playable (a song's own), rows (the page's own)} -->
     <function name="openMenu" />
     <function name="startRadio" />
+    <function name="askTaste" />
     <function name="startShuffle" />
     <!-- a path from this song to one that's picked in the sheet -->
     <function name="openAdventure" />
@@ -49,6 +52,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/tastelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/textdialog.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />

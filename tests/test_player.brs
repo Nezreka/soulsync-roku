@@ -91,6 +91,11 @@ function tpItem(t as string, id as string) as object
 end function
 
 sub tpTestQueues()
+    mixed = pbNormalizePlayable({ itemType: "track", itemId: "1", title: "a", subtitle: "b", mixKey: "daily_mix_1" })
+    tpCheck("a play says which mix it came from", instr(1, pbLogPlayBody(mixed, 1000&), """context"":{""type"":""mix"",""id"":""daily_mix_1""}") > 0)
+    mixed.playlistId = "4"
+    tpCheck("or which playlist", instr(1, pbLogPlayBody(mixed, 1000&), """context"":{""type"":""playlist"",""id"":4}") > 0)
+    tpCheck("or nothing", instr(1, pbLogPlayBody(pbNormalizePlayable({ itemType: "track", itemId: "1" }), 1000&), "context") = 0)
     tpCheck("a song a radio picked stays marked", pbQueueFromRequest({ itemType: "track", itemId: "1", radio: true, queue: [{ itemType: "track", itemId: "2", radio: true }] }).queue[1].radio)
     plain = pbNormalizePlayable({ itemType: "track", itemId: "1" })
     tpCheck("a plain one isn't", not plain.radio and not plain.similar)

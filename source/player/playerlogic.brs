@@ -109,7 +109,7 @@ function pbNormalizePlayable(raw as dynamic) as object
         parentId: "", partyId: "", isLiveGuide: false,
         channelId: "", channelName: "", channelNumber: -1,
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
-        isVideo: false, playlistId: "",
+        isVideo: false, playlistId: "", mixKey: "",
         ' picked by a radio, or after the queue ran out (radiologic.brs)
         radio: false, similar: false,
         ' not in the library (missinglogic.brs)
@@ -117,6 +117,7 @@ function pbNormalizePlayable(raw as dynamic) as object
     }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     out.playlistId = pbStrOf(raw.playlistId)
+    out.mixKey = pbStrOf(raw.mixKey)
     out.radio = hmBoolOrDef(raw.radio, false)
     out.similar = hmBoolOrDef(raw.similar, false)
     out.missing = hmBoolOrDef(raw.missing, false)
@@ -3347,6 +3348,9 @@ function pbLogPlayBody(item as object, durationMs as longinteger) as string
     out = "{" + q + "track" + q + ":{" + track + "}," + q + "duration_ms" + q + ":" + durationMs.toStr()
     if item.playlistId <> "" and hmIsIntText(item.playlistId)
         out = out + "," + q + "context" + q + ":{" + q + "type" + q + ":" + q + "playlist" + q + "," + q + "id" + q + ":" + item.playlistId + "}"
+    else if hmPrimStr(item.mixKey) <> ""
+        ' and a mix somebody doesn't want their taste judged by
+        out = out + "," + q + "context" + q + ":{" + q + "type" + q + ":" + q + "mix" + q + "," + q + "id" + q + ":" + vxEscapeJsonString(item.mixKey) + "}"
     end if
     return out + "}"
 end function

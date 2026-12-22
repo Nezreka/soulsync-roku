@@ -139,7 +139,9 @@ sub resetMusicState()
         end for
         m.taskNodes = []
     end if
-    if m.sheet <> invalid then m.sheet.callFunc("dropRadio")
+    ' what it knows is the last visit's, or another profile's
+    if m.sheet <> invalid then m.top.removeChild(m.sheet)
+    m.sheet = invalid
     m.loaded = false
     m.loading = false
     m.revoked = false
@@ -2501,7 +2503,6 @@ end function
 
 sub openMusicMenu(spec as dynamic)
     if spec = invalid then return
-    if rdMenuRows(spec, vaultVisitId() > 0).Count() = 0 then return
     ensureSheet().callFunc("openMenu", spec)
 end sub
 

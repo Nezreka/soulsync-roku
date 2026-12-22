@@ -427,6 +427,7 @@ sub onDetailResult(outcome as string, data as dynamic)
     buildHero()
     rebuildRows()
     if firstLoad then askMissingOpen()
+    if firstLoad and m.kind = "discover" and vaultVisitId() = 0 then ensureSheet().callFunc("askTaste")
     if m.kind = "artist"
         genre = muGenreSeed(m.detail)
         if genre <> ""
@@ -621,6 +622,10 @@ sub playPlayables(playables as object)
     if m.kind = "playlist"
         for each p in playables
             p.playlistId = m.itemId
+        end for
+    else if m.kind = "discover"
+        for each p in playables
+            p.mixKey = m.itemId
         end for
     end if
     rest = []
@@ -2335,6 +2340,7 @@ function ensureSheet() as object
         m.sheet.observeField("picked", "onSheetPicked")
         m.sheet.observeField("closed", "onSheetClosed")
         m.sheet.observeField("deviceRevoked", "onSheetRevoked")
+        m.sheet.observeField("tasteOpen", "onTasteOpen")
         m.top.appendChild(m.sheet)
     end if
     m.sheet.themeData = m.theme
@@ -2344,8 +2350,12 @@ end function
 
 sub openMusicMenu(spec as dynamic)
     if spec = invalid then return
-    if rdMenuRows(spec, vaultVisitId() > 0).Count() = 0 then return
     ensureSheet().callFunc("openMenu", spec)
+end sub
+
+' a mix's page has a menu once there's something in it
+sub onTasteOpen()
+    if m.kind = "discover" and m.detail <> invalid then buildHero()
 end sub
 
 sub onSheetClosed()
@@ -2370,7 +2380,9 @@ sub onSheetPicked()
 end sub
 
 sub addMoreAction()
-    if rdMenuRows(setSpec(), vaultVisitId() > 0).Count() > 0 then m.actions.Push({ id: "more", label: "More", primary: false })
+    has = rdMenuRows(setSpec(), vaultVisitId() > 0).Count() > 0
+    if m.kind = "discover" and m.sheet <> invalid and m.sheet.tasteOpen then has = true
+    if has then m.actions.Push({ id: "more", label: "More", primary: false })
 end sub
 
 ' this page's artist, album, playlist or mix, as the sheet wants it
