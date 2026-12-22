@@ -75,6 +75,13 @@ sub main()
     ctCheck("guest waits for light",cyGuestProgress(0.4)=0)
     ctCheck("guest passes center",Abs(cyGuestProgress(1.95)-0.5)<0.001)
     ctCheck("guest clears before shortest hold",cyGuestProgress(3.9)=1)
+    samples = []
+    for n = 0 to 24
+        samples.Push([n,n*2,n/24])
+    end for
+    framePath = cyAccentPath({frames:samples,period:12,phase:0.25},0.25,0)
+    ctCheck("accent seek interpolates the first sample",Abs(framePath.points[0][0] - 6.5) < .0001)
+    ctCheck("accent loop returns to the seek pose",Abs(framePath.points[25][0] - 6.5) < .0001 and framePath.times[25] = 1)
     room = cyRoomClock(plan.motion,0)
     ctCheck("hotel loop wraps", room.duration = 46 and cyRoomClock(plan.motion,46).frame = 0)
     for each hold in room.holds
