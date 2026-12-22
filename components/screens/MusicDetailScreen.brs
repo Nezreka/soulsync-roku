@@ -148,6 +148,7 @@ sub resetDetailState()
     m.radioCtx = invalid
     m.fallbackPending = false
     m.fallbackShuffled = false
+    m.pinTo = false
     ' hero + rows focus
     m.actions = []
     m.actionNodes = []
@@ -326,6 +327,15 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     end if
     if tag = "radioAlbum"
         onRadioAlbumResult(outcome, data)
+        return
+    end if
+    if tag = "pin"
+        ok = (outcome = "success")
+        name = ""
+        if m.detail <> invalid then name = m.detail.name
+        if ok and m.detail <> invalid then m.detail.pinned = m.pinTo
+        ensureSheet().callFunc("say", poPinWords(name, m.pinTo, ok))
+        if ok then m.top.playlistChanged = true
         return
     end if
     if tag = "copy"
@@ -975,8 +985,20 @@ sub buildPlaylistHero()
         y = y + descLines * 36
     end if
     y = y + 10
-    mdLabel(156, y, 1700, 30, 12, "regular", m.theme.text_secondary, muPlural(d.songs.Count(), "track"))
+    meta = muPlural(d.songs.Count(), "track")
+    if d.smart then meta = "Smart playlist · " + meta
+    mdLabel(156, y, 1700, 30, 12, "regular", m.theme.text_secondary, meta)
     y = y + 52
+    if d.problem <> invalid
+        ' why its service won't hand it over any more
+        mdLabel(156, y - 8, 1700, 30, 13, "semibold", m.theme.warning, d.problem.text)
+        y = y + 28
+        if d.problem.detail <> ""
+            mdPara(156, y, 1700, 12, 16, 2, "regular", m.theme.text_secondary, d.problem.detail)
+            y = y + mdWrapCount(d.problem.detail, 12, "regular", 1700) * 32
+        end if
+        y = y + 16
+    end if
     m.actions = []
     if playlistPlayableItems().Count() > 0
         m.actions.Push({ id: "play", label: "Play", primary: true })
@@ -2298,6 +2320,10 @@ end sub
 sub onSheetPicked()
     id = m.sheet.picked.id
     if id = "shufflelocal" then playArtistTop(true)
+    if (id = "pin" or id = "unpin") and m.kind = "playlist" and m.detail <> invalid
+        m.pinTo = (id = "pin")
+        fireApi("pin", "post", poPinPath(m.itemId), poPinBody(m.pinTo))
+    end if
 end sub
 
 sub addMoreAction()
@@ -2319,7 +2345,10 @@ function setSpec() as object
             title = d.name
         end if
     end if
-    return { kind: kind, id: m.itemId, title: title, subtitle: subTxt }
+    spec = { kind: kind, id: m.itemId, title: title, subtitle: subTxt }
+    ' its place in the list is the playlists page's to change
+    if m.kind = "playlist" and d <> invalid and d.canPin and not d.liked then spec.rows = [poPinRow(d.pinned)]
+    return spec
 end function
 
 ' the song or the card a row's focus is on, or invalid

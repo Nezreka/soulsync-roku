@@ -21,6 +21,7 @@
     <function name="openMenu" />
     <function name="startRadio" />
     <function name="startShuffle" />
+    <function name="say" />
     <function name="dropRadio" />
   </interface>
   <children>

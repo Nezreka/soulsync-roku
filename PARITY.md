@@ -242,6 +242,13 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [x] Your playlists in your order (Dec 22, 2026): pinned ones first,
+      Pin to the top / Move earlier / Move later in a playlist's menu
+      (options on its card, More on its page), smart playlists among
+      your own and marked, a playlist whose source is gone says so on
+      its card and its page, another service's picks after the
+      mirrored ones (source/player/shelflogic.brs). An older server
+      shows its lists as they come, with no menu for it
 - [x] Shuffle over everything (Dec 22, 2026): Shuffle on the Tracks
       tab and the Library Shuffle card play the whole library, an
       artist's Shuffle all they have, a batch at a time and every song

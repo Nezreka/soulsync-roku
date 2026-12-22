@@ -306,6 +306,11 @@ end sub
 
 ' ------------------------------------------------------------ a line at the bottom
 
+' the page's own words, once something was done
+sub say(text as string)
+    showToast(text, false)
+end sub
+
 sub showToast(text as string, stays as boolean)
     while m.toastGroup.getChildCount() > 0
         m.toastGroup.removeChildIndex(0)

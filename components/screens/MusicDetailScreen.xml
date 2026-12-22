@@ -26,6 +26,8 @@
     <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
     <!-- play hand-off for the shell (same shape as MusicScreen's) -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- it was pinned or unpinned: the page behind shows it -->
+    <field id="playlistChanged" type="boolean" alwaysNotify="true" />
     <function name="startDetail" />
   </interface>
   <children>
@@ -57,6 +59,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/shelflogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />

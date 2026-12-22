@@ -1426,9 +1426,15 @@ sub pushMusicDetail(kind as string, req as object)
     det.observeField("deviceRevoked", "onScreenRevoked")
     det.observeField("navigateRequest", "onNavigateEvent")
     det.observeField("playRequest", "onPlayEvent")
+    det.observeField("playlistChanged", "onPlaylistChanged")
     pushScreen(det, "musicdetail")
     det.callFunc("startDetail")
     focusContent()
+end sub
+
+' one was pinned on its own page: the playlists behind it show it
+sub onPlaylistChanged()
+    if m.baseMusic <> invalid and m.baseKind = "music" then m.baseMusic.callFunc("refreshPlaylists")
 end sub
 
 ' A ListeningDetailScreen pushed over the current screen

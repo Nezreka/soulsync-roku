@@ -1044,8 +1044,23 @@ function muParsePlaylist(raw as dynamic) as object
         liked: hmBoolOrDef(raw.liked, false),
         trackCount: hmIntOrDef(raw.track_count, 0),
         imageUrl: hmStrOrNull(raw.image_url),
-        coverTiles: tiles
+        coverTiles: tiles,
+        ' newer servers: its place (shelflogic.brs), whether rules fill it,
+        ' and why its service won't hand it over any more
+        smart: hmBoolOrDef(raw.smart, false),
+        canPin: raw.DoesExist("pinned"),
+        pinned: hmBoolOrDef(raw.pinned, false),
+        position: hmIntOrDef(raw.position, -1),
+        problem: muSourceProblem(raw.source_problem)
     }
+end function
+
+' {text, detail}, invalid when it reads fine
+function muSourceProblem(raw as dynamic) as dynamic
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    text = hmStrOrNull(raw.text)
+    if text = "" then return invalid
+    return { text: text, detail: hmStrOrNull(raw.detail) }
 end function
 
 function muParsePlaylists(data as dynamic) as object
@@ -1130,6 +1145,10 @@ function muParsePlaylistDetail(data as dynamic) as object
         kind: kind,
         liked: hmBoolOrDef(raw.liked, false),
         imageUrl: hmStrOrNull(raw.image_url),
+        smart: hmBoolOrDef(raw.smart, false),
+        canPin: raw.DoesExist("pinned"),
+        pinned: hmBoolOrDef(raw.pinned, false),
+        problem: muSourceProblem(raw.source_problem),
         songs: muParsePlaylistSongs(raw.songs)
     }
 end function
@@ -1179,6 +1198,7 @@ function muParseDiscoverItem(raw as dynamic, sectionLabel as string) as object
         trackCount: hmIntOrDef(raw.track_count, 0),
         coverUrl: cover,
         coverTiles: tiles,
+        section: "",
         sectionLabel: sectionLabel
     }
 end function
@@ -1196,7 +1216,10 @@ function muParseDiscoverPlaylists(data as dynamic) as object
                 if sec.DoesExist("playlists") and rkType(sec.playlists) = "roArray"
                     for each raw in sec.playlists
                         it = muParseDiscoverItem(raw, label)
-                        if it <> invalid then out.Push(it)
+                        if it <> invalid
+                            it.section = hmStrOrNull(sec.id)
+                            out.Push(it)
+                        end if
                     end for
                 end if
             end if
@@ -1223,7 +1246,7 @@ function muGroupDiscover(list as object) as object
         if label = "" then label = "Made for you"
         if not index.DoesExist(label)
             index[label] = groups.Count()
-            groups.Push({ label: label, items: [] })
+            groups.Push({ label: label, section: d.section, items: [] })
         end if
         groups[index[label]].items.Push(d)
     end for
@@ -2026,6 +2049,8 @@ function muHeroSubtitle(hero as object) as string
 end function
 
 function muPlaylistCardSubtitle(p as object) as string
+    if p.problem <> invalid then return p.problem.text
+    if p.smart then return "Smart playlist · " + muPlural(p.trackCount, "track")
     return muPlural(p.trackCount, "track")
 end function
 

@@ -23,6 +23,8 @@
          playRequest shape plus the queue (see musiclogic) -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
     <function name="startMusic" />
+    <!-- one was pinned on its own page -->
+    <function name="refreshPlaylists" />
   </interface>
   <children>
     <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
@@ -53,6 +55,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/shelflogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />

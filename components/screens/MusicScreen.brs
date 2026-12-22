@@ -11,7 +11,8 @@
 ' Android main dece11d (0.8.4). All data shaping lives in
 ' source/player/musiclogic.brs as pure functions; this file
 ' owns load orchestration, rendering and the focus model.
-' Study: docs/pages/music.md (+ playlists.md for the hub).
+' Study: docs/pages/music.md (+ playlists.md for the hub). the order your
+' playlists stand in is source/player/shelflogic.brs.
 '
 ' DIVERGENCE (marked): the warm cache (HomeWarmCache) has no
 ' Roku counterpart — the shell keeps no cross-screen cache,
@@ -186,6 +187,10 @@ sub resetMusicState()
     m.settledHeld = invalid
     ' playlists
     m.playlists = { yours: [], mirrored: [], all: [] }
+    m.pinSaves = {}
+    m.orderSaving = false
+    m.orderStale = false
+    m.orderNext = invalid
     m.playlistsLoaded = false
     m.discover = []
     m.discoverLoaded = false
@@ -440,12 +445,25 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         return
     end if
     if tag = "playlists"
+        ' an answer from before the move that's being saved
+        if m.orderSaving
+            m.orderStale = true
+            return
+        end if
         if outcome = "success" and data <> invalid
-            m.playlists = muParsePlaylists(data)
+            m.playlists = poShelves(muParsePlaylists(data).all)
             m.playlistsLoaded = true
         end if
         finishLoad()
-        if m.tab = "foryou" or m.tab = "playlists" then rebuildAll()
+        if m.tab = "foryou" or m.tab = "playlists" then rebuildKeepingCard()
+        return
+    end if
+    if left(tag, 4) = "pin:"
+        onPinned(mid(tag, 5), outcome, data)
+        return
+    end if
+    if tag = "plorder"
+        onOrderSaved(outcome)
         return
     end if
     if tag = "discover"
@@ -1252,8 +1270,13 @@ function playlistCardItem(p as object) as object
     if art = "" and tiles.Count() > 0 then art = tiles[0]
     return {
         kind: "playlist", data: p, title: p.name,
-        subtitle: muPlaylistCardSubtitle(p), art: art, badge: "", tiles: tiles, liked: p.liked
+        subtitle: muPlaylistCardSubtitle(p), art: art, badge: pinBadge(p), tiles: tiles, liked: p.liked
     }
+end function
+
+function pinBadge(p as object) as string
+    if p.pinned then return "Pinned"
+    return ""
 end function
 
 function discoverCardItem(d as object) as object
@@ -2006,19 +2029,10 @@ end sub
 
 sub buildPlaylistsRows()
     groups = muGroupDiscover(m.discover)
-    ' PlaylistsHubContent buckets the CONCATENATED list
-    ' by kind: kind == "mirrored" goes to mirrored, every
-    ' other kind to yours (the envelope's own split is not
-    ' what the hub reads)
-    yours = []
-    mirrored = []
-    for each p in m.playlists.all
-        if p.kind = "mirrored"
-            mirrored.Push(p)
-        else
-            yours.Push(p)
-        end if
-    end for
+    ' by what they are, not by the list the server had them
+    ' in, and in the order you gave them (poShelves)
+    yours = m.playlists.yours
+    mirrored = m.playlists.mirrored
     if m.plFilter <> "all"
         chips = muFilterChips(groups, yours, mirrored)
         addChipsRow(chips)
@@ -2063,19 +2077,7 @@ sub buildPlaylistsRows()
     chips = muFilterChips(groups, yours, mirrored)
     if chips.Count() > 2 then addChipsRow(chips)
     for each gr in groups
-        if gr.items.Count() > 0
-            items = []
-            for each d in gr.items
-                items.Push(discoverCardItem(d))
-            end for
-            act = ""
-            actId = ""
-            if gr.items.Count() > 6
-                act = "See all (" + iplIntStr(gr.items.Count()) + ")"
-                actId = "filter:disc:" + gr.label
-            end if
-            addRailRow(gr.label, act, actId, items, 256)
-        end if
+        if gr.section <> "listenbrainz" then addDiscoverRail(gr)
     end for
     if yours.Count() > 0
         items = []
@@ -2103,6 +2105,25 @@ sub buildPlaylistsRows()
         end if
         addRailRow("Mirrored Playlists", act, actId, items, 256)
     end if
+    ' another service's own picks come last
+    for each gr in groups
+        if gr.section = "listenbrainz" then addDiscoverRail(gr)
+    end for
+end sub
+
+sub addDiscoverRail(gr as object)
+    if gr.items.Count() = 0 then return
+    items = []
+    for each d in gr.items
+        items.Push(discoverCardItem(d))
+    end for
+    act = ""
+    actId = ""
+    if gr.items.Count() > 6
+        act = "See all (" + iplIntStr(gr.items.Count()) + ")"
+        actId = "filter:disc:" + gr.label
+    end if
+    addRailRow(gr.label, act, actId, items, 256)
 end sub
 
 sub addChipsRow(chips as object)
@@ -2497,8 +2518,12 @@ sub onSheetRevoked()
 end sub
 
 sub onSheetPicked()
-    id = m.sheet.picked.id
+    picked = m.sheet.picked
+    id = picked.id
     if id = "shufflelocal" then shuffleLoaded()
+    if id = "pin" or id = "unpin" then pinPlaylist(picked.spec, id = "pin")
+    if id = "earlier" then movePlaylist(picked.spec, -1)
+    if id = "later" then movePlaylist(picked.spec, 1)
 end sub
 
 ' the song or the card a row's focus is on, or invalid
@@ -2510,8 +2535,104 @@ function rowSpec(row as object) as dynamic
         p = muSongPlayable(m.baseUrl, row.items[0].data)
         return { kind: "song", id: p.itemId, title: p.title, subtitle: p.subtitle, playable: p }
     end if
-    return rdCardSpec(row.items[row.focusIdx])
+    item = row.items[row.focusIdx]
+    spec = rdCardSpec(item)
+    if spec <> invalid and item.kind = "playlist" then spec.rows = poMenuRows(item.data, poListOf(m.playlists, item.data.idStr))
+    return spec
 end function
+
+' ------------------------------------------------------------ your own order
+'
+' a playlist moves on the page at once and is saved behind it. when that
+' fails the page shows the server's order again and says so.
+
+sub pinPlaylist(spec as object, pinned as boolean)
+    p = poFind(m.playlists.all, spec.id)
+    if p = invalid then return
+    m.pinSaves[p.idStr] = { name: p.name, pinned: pinned }
+    poPin(m.playlists.all, p.idStr, pinned)
+    m.playlists = poShelves(m.playlists.all)
+    rebuildKeepingCard()
+    fireApi("pin:" + p.idStr, "post", poPinPath(p.idStr), poPinBody(pinned))
+end sub
+
+sub onPinned(idStr as string, outcome as string, data as dynamic)
+    saved = m.pinSaves[idStr]
+    if saved = invalid then return
+    m.pinSaves.Delete(idStr)
+    ok = (outcome = "success")
+    ensureSheet().callFunc("say", poPinWords(saved.name, saved.pinned, ok))
+    ' where it stands now is the server's to say: it kept its place
+    refreshPlaylists()
+end sub
+
+sub movePlaylist(spec as object, dir as integer)
+    ids = poStepped(poListOf(m.playlists, spec.id), spec.id, dir)
+    if ids = invalid then return
+    poPlace(m.playlists.all, ids)
+    m.playlists = poShelves(m.playlists.all)
+    rebuildKeepingCard()
+    ' one at a time, so an older order never lands last
+    m.orderNext = ids
+    saveOrder()
+end sub
+
+sub saveOrder()
+    if m.orderSaving or m.orderNext = invalid then return
+    m.orderSaving = true
+    body = poOrderBody(m.orderNext)
+    m.orderNext = invalid
+    fireApi("plorder", "put", "/api/player/playlists/order", body)
+end sub
+
+sub onOrderSaved(outcome as string)
+    m.orderSaving = false
+    if outcome = "success"
+        saveOrder()
+        if m.orderStale and not m.orderSaving then refreshPlaylists()
+        return
+    end if
+    m.orderNext = invalid
+    ensureSheet().callFunc("say", "Couldn't save that order. Try again.")
+    refreshPlaylists()
+end sub
+
+sub refreshPlaylists()
+    m.orderStale = false
+    if m.playlistsLoaded then fireApi("playlists", "get", "/api/player/playlists", "")
+end sub
+
+' the rows again, on the card that had the focus wherever it went
+sub rebuildKeepingCard()
+    kind = ""
+    held = invalid
+    inRail = false
+    if m.focusZone = "rows" and m.rowIdx >= 0 and m.rowIdx < m.rows.Count()
+        row = m.rows[m.rowIdx]
+        if row.focusIdx >= 0 and row.focusIdx < row.items.Count() and row.items[row.focusIdx].kind = "playlist"
+            kind = row.kind
+            held = row.items[row.focusIdx].data.idStr
+            inRail = row.inner <> invalid
+        end if
+    end if
+    rebuildAll()
+    if held = invalid then return
+    for r = 0 to m.rows.Count() - 1
+        row = m.rows[r]
+        if row.kind = kind and (row.inner <> invalid) = inRail
+            for i = 0 to row.items.Count() - 1
+                if row.items[i].kind = "playlist" and row.items[i].data.idStr = held
+                    was = m.rows[m.rowIdx]
+                    styleRowFocus(was, false)
+                    m.rowIdx = r
+                    row.focusIdx = i
+                    applyRowFocus(invalid)
+                    return
+                end if
+            end for
+        end if
+    end for
+end sub
 
 ' ------------------------------------------------------------ activation
 
