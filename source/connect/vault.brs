@@ -279,10 +279,102 @@ function vtIsOwn(path as string) as boolean
     if q > 0 then p = left(p, q - 1)
     ' a play kept at home has counted
     if p = "/api/library/log-play/eligible" then return true
-    for each own in ["/api/player/settings", "/api/player/setup", "/api/player/notifications", "/api/player/home-layout", "/api/player/page-layout", "/api/devices", "/api/profiles", "/api/weather", "/api/sides", "/api/friends", "/api/image-proxy", "/api/games"]
+    for each own in ["/api/player/settings", "/api/player/setup", "/api/player/notifications", "/api/player/home-layout", "/api/player/page-layout", "/api/devices", "/api/profiles", "/api/weather", "/api/sides", "/api/friends", "/api/friend-servers", "/api/image-proxy", "/api/games"]
         if p = own or left(p, len(own) + 1) = own + "/" then return true
     end for
     return false
+end function
+
+' ------------------------------------------------------ copies from a friend
+
+' "Copy to our server" on a friend's titles (soulsync
+' api/friend_copies.py): an admin's, while the friend allows it.
+' MainScene asks your own server on arriving and keeps the answer in
+' m.global.visit.copies, {movie, episode, track: true}
+
+function vtCopyPath(friendId as integer) as string
+    return "/api/friend-servers/" + friendId.toStr() + "/copies"
+end function
+
+' the answer as {movie: true, ...}: empty while the friend allows none, and
+' for anyone but an admin (a 403 has no data)
+function vtCopyKinds(data as dynamic) as object
+    out = {}
+    if data = invalid or type(data) <> "roAssociativeArray" then return out
+    if data.copies <> "ask" and data.copies <> "auto" then return out
+    if data.kinds = invalid or type(data.kinds) <> "roArray" then return out
+    for each kind in data.kinds
+        out[kind] = true
+    end for
+    return out
+end function
+
+' a show comes as its episodes, an album as its songs
+function vtCopyOffers(kinds as dynamic, kind as string) as boolean
+    if kinds = invalid then return false
+    want = kind
+    if kind = "show" then want = "episode"
+    if kind = "album" then want = "track"
+    return kinds.DoesExist(want)
+end function
+
+' what to call the friend being visited
+function vaultFriendName() as string
+    if vaultVisitId() = 0 then return "Your friend"
+    if m.global.visit.name = invalid or m.global.visit.name.Trim() = "" then return "Your friend"
+    return m.global.visit.name.Trim()
+end function
+
+function vaultCanCopy(kind as string) as boolean
+    if vaultVisitId() = 0 then return false
+    return vtCopyOffers(m.global.visit.copies, kind)
+end function
+
+' season: -1 for all of it
+function vtCopyBody(kind as string, id as string, season as integer) as string
+    out = "{" + chr(34) + "kind" + chr(34) + ":" + chr(34) + kind + chr(34) + "," + chr(34) + "id" + chr(34) + ":" + chr(34) + id + chr(34)
+    if season >= 0 then out = out + "," + chr(34) + "season" + chr(34) + ":" + season.toStr()
+    return out + "}"
+end function
+
+function vtCopyKey(kind as string, id as string, season as integer) as string
+    return kind + ":" + id + ":" + season.toStr()
+end function
+
+' what the button says once your server has answered
+function vtCopyWord(outcome as string, data as dynamic, friend as string) as string
+    if outcome <> "success" or data = invalid then return "Couldn't ask · try again"
+    if data.started <> invalid and data.started > 0 then return "Copying to our server"
+    if data.asked <> invalid and data.asked > 0 then return "Asked " + friend
+    if data.refused <> invalid and data.refused > 0 then return friend + " said no"
+    return "On your server already"
+end function
+
+' the button for one thing: words is the page's own {key: state}. a whole
+' show asks twice, so one stray press never asks for all of it
+function vtCopyDef(words as object, kind as string, id as string, season as integer, label as string) as object
+    key = vtCopyKey(kind, id, season)
+    st = ""
+    if words.DoesExist(key) then st = words[key]
+    if st = "" then return { label: label, icon: "download", active: false }
+    if st = "sure" then return { label: "Copy every episode?", icon: "download", active: false }
+    if st = "asking" then return { label: "Asking…", icon: "download", active: false }
+    if vtCopyAgain(st) then return { label: st, icon: "download", active: false }
+    return { label: st, icon: "check", active: true }
+end function
+
+function vtCopyAgain(st as string) as boolean
+    return st = "" or st = "sure" or left(st, 11) = "Couldn't as"
+end function
+
+' a press: the state to show next, and whether to send
+function vtCopyPress(words as object, kind as string, id as string, season as integer) as object
+    key = vtCopyKey(kind, id, season)
+    st = ""
+    if words.DoesExist(key) then st = words[key]
+    if not vtCopyAgain(st) then return { state: st, send: false }
+    if kind = "show" and season < 0 and st = "" then return { state: "sure", send: false }
+    return { state: "asking", send: true }
 end function
 
 ' beside a row of titles: whose library they are in

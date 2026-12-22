@@ -467,7 +467,10 @@ sub refreshShellState()
     m.profileName = record.profile_name
     m.profileId = record.profile_id
     fireShellApi("sbFriends", "/api/friends")
-    if m.visit <> invalid then fireShellApi("sbShared", "/api/friends/" + m.visit.id.toStr() + "/api/player/shared")
+    if m.visit <> invalid
+        fireShellApi("sbShared", "/api/friends/" + m.visit.id.toStr() + "/api/player/shared")
+        fireShellApi("sbCopies" + m.visit.id.toStr(), vtCopyPath(m.visit.id))
+    end if
     m.baseUrl = record.last_working_base_url
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
@@ -587,6 +590,12 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
             end if
             if m.sheetOpen and m.sheetLoaded and m.sheetCredFor = invalid then renderSheet()
         end if
+        return
+    end if
+    ' what this friend lets an admin copy: only for the visit that asked
+    if left(tag, 8) = "sbCopies"
+        if m.visit = invalid or tag <> "sbCopies" + m.visit.id.toStr() then return
+        if outcome = "success" then m.global.visit = { id: m.visit.id, name: m.visit.name, copies: vtCopyKinds(data) }
         return
     end if
     if tag = "sbShared"

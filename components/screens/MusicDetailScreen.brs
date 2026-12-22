@@ -137,6 +137,7 @@ sub resetDetailState()
     m.albumMore = invalid
     m.moreByArtist = []
     m.reqStates = {}
+    m.copyWords = {}
     m.reqQueue = []
     m.pollCount = 0
     m.aboutExpanded = false
@@ -324,6 +325,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         onRadioAlbumResult(outcome, data)
         return
     end if
+    if tag = "copy"
+        m.copyWords[vtCopyKey("album", m.itemId, -1)] = vtCopyWord(outcome, data, vaultFriendName())
+        buildHero()
+        return
+    end if
     if tag = "request"
         onRequestResult(outcome, data)
         return
@@ -501,6 +507,7 @@ function buildActionPill(act as object) as object
     if act.id = "getmissing" then iconName = "download"
     if act.id = "playnext" then iconName = "playlist_play"
     if act.id = "queue" then iconName = "queue_music"
+    if act.id = "copy" then iconName = act.icon
     return buildDetailPill(act.label, act.primary, iconName)
 end function
 
@@ -854,6 +861,10 @@ sub buildAlbumHero()
     end if
     if d.primaryArtistId >= 0
         m.actions.Push({ id: "artist", label: "Artist", primary: false })
+    end if
+    if playable.Count() > 0 and vaultCanCopy("album")
+        c = vtCopyDef(m.copyWords, "album", m.itemId, -1, "Copy to our server")
+        m.actions.Push({ id: "copy", label: c.label, icon: c.icon, primary: false })
     end if
     missing = unrequestedMissing()
     if missing.Count() > 0
@@ -2063,6 +2074,11 @@ sub onActionOK()
             m.top.navigateRequest = { destination: "ArtistDetail", id: iplIntStr(m.detail.primaryArtistId), season: -1, episode: -1, highlightTrackId: -1, channelName: "", seedTitle: m.detail.primaryArtistName, seedArtist: "", seedArt: "" }
         else if id = "getmissing"
             requestAllMissing()
+        else if id = "copy"
+            p = vtCopyPress(m.copyWords, "album", m.itemId, -1)
+            m.copyWords[vtCopyKey("album", m.itemId, -1)] = p.state
+            if p.send then fireApi("copy", "post", vtCopyPath(vaultVisitId()), vtCopyBody("album", m.itemId, -1))
+            buildHero()
         end if
     else
         ' playlist + discover share their buttons

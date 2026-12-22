@@ -118,10 +118,17 @@ sub init()
     m.sheetPanelNode = invalid
     m.sheetPanelW = 0
     m.sheetPanelH = 1080
+    m.global.observeField("visit", "onVisitCopies")
     resetDetailState()
     dtBuildClock()
     updateClock()
     m.clockTimer.control = "start"
+end sub
+
+' what the friend lets us copy can land after the page: a title opened
+' straight from your own home
+sub onVisitCopies()
+    if m.loaded and vaultCanCopy(m.top.kind) then dtBuildPage()
 end sub
 
 sub anTimerFired()
@@ -191,6 +198,7 @@ sub resetDetailState()
     m.detail = invalid
     m.inWatchlist = false
     m.movieWatched = false
+    m.copyWords = {}
     m.overrides = {}
     m.progressCache = {}
     m.progressInFlight = ""
@@ -363,6 +371,11 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             end for
             if m.loaded then dtBuildPage()
         end if
+        return
+    end if
+    if left(tag, 5) = "copy:"
+        m.copyWords[mid(tag, 6)] = vtCopyWord(outcome, data, vaultFriendName())
+        dtBuildPage()
         return
     end if
     if tag = "watchlistToggle"
@@ -1616,6 +1629,10 @@ function dtButtonDefs() as object
     if m.top.kind = "movie" and m.versions.Count() > 1
         defs.Push({ id: "versions", label: iplIntStr(m.versions.Count()) + " versions", icon: "layers", primary: false, active: false, alwaysLabel: false })
     end if
+    if vaultCanCopy(m.top.kind) and (m.top.kind = "movie" or hasPlay)
+        c = vtCopyDef(m.copyWords, m.top.kind, m.top.itemId, -1, "Copy to our server")
+        defs.Push({ id: "copy", label: c.label, icon: c.icon, primary: false, active: c.active, alwaysLabel: c.active })
+    end if
     if not guest
         wlLabel = "Watchlist"
         wlIcon = "bookmark_add"
@@ -1666,6 +1683,10 @@ function dtSeasonButtonDefs() as object
         if m.epResumeMs > 0 then defs.Push({ id: "startover", label: "Start over", icon: "replay", primary: false, active: false, alwaysLabel: false })
     else if vaultVisitId() = 0
         defs.Push(dtRequestDef(ep))
+    end if
+    if ep.owned and vaultCanCopy("episode")
+        c = vtCopyDef(m.copyWords, "episode", ep.idStr, -1, "Copy to our server")
+        defs.Push({ id: "copy", label: c.label, icon: c.icon, primary: false, active: c.active, alwaysLabel: c.active })
     end if
     er = invalid
     if m.epRatings.DoesExist(ep.idStr) then er = m.epRatings[ep.idStr]
@@ -2840,9 +2861,27 @@ sub pressButton(def as object)
         ep = focusedEpisode()
         if ep <> invalid then dtOpenRate({ kind: "episode", id: ep.idStr, title: epTitle(ep), subtitle: m.detail.title, artwork: hmShowPoster(m.baseUrl, m.detail.id) })
     end if
+    if def.id = "copy"
+        if m.view = "season"
+            ep = focusedEpisode()
+            if ep <> invalid then dtCopy("episode", ep.idStr, -1)
+        else
+            dtCopy(m.top.kind, m.top.itemId, -1)
+        end if
+    end if
     if def.id = "more" then dtOpenMore()
     if def.id = "eprequest" then dtRequestEpisode()
     if def.id = "missing" then dtRequestMissing()
+end sub
+
+' your own server copies this from the friend being visited: asked there,
+' never of the friend (vtIsOwn), and the button says what came of it
+sub dtCopy(kind as string, id as string, season as integer)
+    p = vtCopyPress(m.copyWords, kind, id, season)
+    key = vtCopyKey(kind, id, season)
+    m.copyWords[key] = p.state
+    if p.send then fireApi("copy:" + key, "post", vtCopyPath(vaultVisitId()), vtCopyBody(kind, id, season))
+    dtBuildPage()
 end sub
 
 function dtTargetSubtitle(kind as string) as string
@@ -3618,6 +3657,10 @@ function dtMoreSheetData() as object
             items.Push({ id: "party", label: "Start a watch party for this episode", icon: "tv" })
             items.Push({ id: "reportseason", label: "Report an issue with " + LCase(vdSeasonLabel(s)), icon: "flag" })
         end if
+        if vaultCanCopy("show")
+            c = vtCopyDef(m.copyWords, "show", m.top.itemId, s.seasonNumber, "Copy " + LCase(vdSeasonLabel(s)) + " to our server")
+            items.Push({ id: "copyseason", label: c.label, icon: c.icon })
+        end if
         if s.id > 0 and m.seasonRating <> invalid and m.seasonRating.can.rate
             items.Push({ id: "seasonrate", label: "Rate " + LCase(vdSeasonLabel(s)), icon: "star_border" })
         end if
@@ -3874,6 +3917,10 @@ sub dtPressMoreItem(id as string)
     else if id = "watched"
         dtCloseSheet()
         toggleWatched()
+    else if id = "copyseason"
+        s = currentSeason()
+        dtCloseSheet()
+        if s <> invalid then dtCopy("show", m.top.itemId, s.seasonNumber)
     else if id = "seasonwatched"
         dtCloseSheet()
         toggleSeasonWatched()
