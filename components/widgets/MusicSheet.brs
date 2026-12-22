@@ -71,6 +71,16 @@ sub closeSheet()
     m.top.closed = true
 end sub
 
+' the page has something more urgent to show
+sub dismiss()
+    if m.textDialog <> invalid
+        m.textDialog.unobserveField("wasClosed")
+        m.textDialog.close = true
+        m.textDialog = invalid
+    end if
+    if m.mode <> "" then closeSheet()
+end sub
+
 ' where the sheet sits and where its rows run, sheet coordinates
 function frameOf() as object
     if m.mode = "adventure" then return { left: 1040, x: 1076, w: 808, top: 176, bottom: 1024, gap: 8 }

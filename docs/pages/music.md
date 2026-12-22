@@ -268,3 +268,23 @@ the ⋯ is not built; marked as a divergence in the screens.
   appends the next page.
 - Detail-opening cards are plain stops; the shell's Left at a
   row's start opens the sidebar (the shell owns that shuttle).
+
+## Since the study (Dec 22, 2026)
+
+- The ⋯ is built: a stop after the heart on a song row, and the
+  options key on any song or card. It opens `MusicSheet`, one menu
+  for the music pages and the player, over `radiologic.brs`.
+- `GET /api/player/music/radio/<song>` starts a radio from a song,
+  and `/radio/<album|artist|playlist>/<id>` from one of those. An
+  older server only has the first, so there the radio starts from
+  one of the set's own songs.
+- `GET /api/library/v2/songs/shuffle?after&count&seed&artist` plays
+  the whole library, or all an artist has, a batch at a time: the
+  answer's `next` and `seed` ask for the one after. An older server
+  sends no `next` and gives some songs at random each time.
+- `GET /api/player/music/adventure?from&to&steps&avoid` is the way
+  between two songs. `avoid` is what another way goes around, at
+  most 200 ids.
+- `GET`, `POST` and `DELETE /api/discover/left-out` keep something
+  out of the profile's taste (`tastelogic.brs`). Asked once a menu
+  opens. No answer means no row.

@@ -27,6 +27,7 @@
     <!-- a path from this song to one that's picked in the sheet -->
     <function name="openAdventure" />
     <function name="say" />
+    <function name="dismiss" />
     <function name="dropRadio" />
   </interface>
   <children>

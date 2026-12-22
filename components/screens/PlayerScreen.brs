@@ -6253,7 +6253,10 @@ sub paintErrorCard()
     styleErrorPills()
     ' parked: showErrorCard hides the group again and asks
     ' the shell for the full player — no focus steal here
-    if not m.parked then focusErrorPill(ec.idx)
+    if not m.parked
+        dropSheet()
+        focusErrorPill(ec.idx)
+    end if
 end sub
 
 ' the error pills' paint: each pill group repainted with
@@ -6454,6 +6457,7 @@ sub paintStillButtons()
         x = x + widths[i] + 24
     end for
     styleStillRows()
+    dropSheet()
     focusStillRow(m.stillIdx)
 end sub
 
@@ -9677,6 +9681,11 @@ sub openAdventure()
     m.sheet.baseUrl = m.baseUrl
     m.sheetUp = true
     m.sheet.callFunc("openAdventure", { kind: "song", id: item.itemId, title: item.title, subtitle: item.subtitle })
+end sub
+
+' a card that needs an answer comes before the sheet
+sub dropSheet()
+    if m.sheetUp then m.sheet.callFunc("dismiss")
 end sub
 
 sub onSheetClosed()
