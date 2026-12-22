@@ -1541,11 +1541,12 @@ end function
 ' --------------------------------------------- channels
 
 function utKindOrder() as object
-    return ["livetv", "network", "pick", "server", "rule", "type", "genre", "studio", "collection", "decade", "kids", "playlist", "vibe", "music"]
+    return ["livetv", "season", "network", "pick", "server", "rule", "type", "genre", "studio", "collection", "decade", "kids", "playlist", "vibe", "music"]
 end function
 
 function utKindLabel(kind as string) as string
     if kind = "livetv" then return "Live TV"
+    if kind = "season" then return "In season"
     if kind = "network" then return "Networks"
     if kind = "pick" then return "Picks"
     if kind = "server" then return "Channels for everyone"
@@ -3151,6 +3152,8 @@ function utIsKidsChannel(channel as object) as boolean
     ' is Hallmark as often as cartoons, so it doesn't count
     kind = channel.kind
     if kind = "kids" then return true
+    ' "Christmas for kids", not every Christmas film
+    if kind = "season" then return Right(channel.id, 5) = "-kids"
     if kind = "rule" then return instr(1, LCase(channel.blurb), "kids") > 0
     if kind = "genre" then return LCase(channel.name.Trim()) = "kids"
     if kind <> "livetv" and kind <> "network" then return false
