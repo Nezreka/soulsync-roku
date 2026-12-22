@@ -242,6 +242,10 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [x] Sonic adventure from any song (Dec 22, 2026): in a song's menu
+      and in Now Playing's More, one sheet for both. Pick where it
+      ends, see the way before it plays, change its length, ask for
+      another way
 - [ ] Songs you don't have (Dec 22, 2026): built, and waits on the
       server. A playlist or a mix plays its missing songs too, each
       looked up while the one before plays and passed over when nobody

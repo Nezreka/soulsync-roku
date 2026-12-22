@@ -21,6 +21,8 @@
     <function name="openMenu" />
     <function name="startRadio" />
     <function name="startShuffle" />
+    <!-- a path from this song to one that's picked in the sheet -->
+    <function name="openAdventure" />
     <function name="say" />
     <function name="dropRadio" />
   </interface>
@@ -47,6 +49,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/textdialog.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />

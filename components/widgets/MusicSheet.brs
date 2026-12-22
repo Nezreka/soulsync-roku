@@ -16,6 +16,7 @@ sub init()
     m.idx = 0
     m.scrollY = 0
     m.radio = invalid
+    m.adv = invalid
     ' a radio asked for after another one: the first answer lands nowhere
     m.asked = 0
 end sub
@@ -44,6 +45,7 @@ sub openMenu(spec as object)
 end sub
 
 sub closeSheet()
+    if m.mode = "adventure" then m.asked = m.asked + 1
     m.mode = ""
     m.sheetGroup.visible = false
     m.top.closed = true
@@ -51,6 +53,7 @@ end sub
 
 ' where the sheet sits and where its rows run, sheet coordinates
 function frameOf() as object
+    if m.mode = "adventure" then return { left: 1040, x: 1076, w: 808, top: 176, bottom: 1024, gap: 8 }
     return { left: 1240, x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
 end function
 
@@ -66,6 +69,7 @@ sub paintFrame()
 end sub
 
 function rowHeight(r as object) as integer
+    if r.note = true then return 56
     if r.detail <> "" then return 96
     return 80
 end function
@@ -98,6 +102,11 @@ end sub
 
 function paintRow(r as object, i as integer, x as integer, y as integer, w as integer) as object
     g = uiGroup(x, y)
+    if r.note = true
+        g.appendChild(uiLabel(r.label, 24, 0, w - 48, r.h, 13.5, "regular", m.theme.text_secondary, "left"))
+        m.sheetRows.appendChild(g)
+        return { i: i, bg: invalid, icon: invalid, label: invalid, detail: invalid }
+    end if
     n = { i: i, bg: uiRound(0, 0, w, r.h, 24, "0xFFFFFF00"), icon: invalid, label: invalid, detail: invalid }
     g.appendChild(n.bg)
     n.icon = uiIcon(r.icon, 24, (r.h - 40) \ 2, 40, "0xFFFFFFE6")
@@ -127,7 +136,7 @@ sub styleRows()
             soft = fg
             glyph = fg
         end if
-        uiTint(n.bg, bg)
+        if n.bg <> invalid then uiTint(n.bg, bg)
         if n.icon <> invalid then uiTint(n.icon, glyph)
         if n.label <> invalid then n.label.color = fg
         if n.detail <> invalid then n.detail.color = soft
@@ -137,7 +146,9 @@ end sub
 function onKeyEvent(key as string, press as boolean) as boolean
     if m.mode = "" then return false
     if not press then return true
-    if key = "back" or key = "options" or key = "left"
+    if key = "back" and m.mode = "adventure" and m.adv.dest <> invalid
+        pickAnother()
+    else if key = "back" or key = "options" or (key = "left" and m.mode = "menu")
         closeSheet()
     else if key = "up"
         moveTo(m.idx - 1)
@@ -150,6 +161,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
 end function
 
 sub moveTo(i as integer)
+    ' past a line that's only there to read
+    if i > m.idx then stp = 1 else stp = -1
+    while i >= 0 and i < m.rows.Count() and m.rows[i].note = true
+        i = i + stp
+    end while
     if i < 0 or i >= m.rows.Count() then return
     m.idx = i
     shown = false
@@ -160,14 +176,161 @@ sub moveTo(i as integer)
 end sub
 
 sub pickRow()
+    if m.idx >= m.rows.Count() then return
     r = m.rows[m.idx]
+    if m.mode = "adventure"
+        pickAdventureRow(r)
+        return
+    end if
     spec = m.spec
+    if r.id = "adventure"
+        openAdventure(spec)
+        return
+    end if
     closeSheet()
     if r.id = "radio"
         startRadio(spec)
     else
         m.top.picked = { id: r.id, spec: spec }
     end if
+end sub
+
+' ------------------------------------------------------------ a sonic adventure
+'
+' from one song to another through the songs that sound like the way there:
+' pick where it ends, look at the way, change it, play it.
+
+sub openAdventure(spec as object)
+    dropRadio()
+    m.adv = {
+        from: { id: spec.id, title: spec.title }, dest: invalid, query: "", songs: [],
+        steps: 12, avoid: [], tracks: [], busy: false, note: "", land: ""
+    }
+    m.mode = "adventure"
+    showAdventure("find")
+    m.sheetGroup.visible = true
+    m.top.setFocus(true)
+end sub
+
+' the sheet as the adventure stands, on the row with that id
+sub showAdventure(id as string)
+    m.spec = { title: "Sonic adventure", subtitle: "From “" + m.adv.from.title + "”" }
+    if m.adv.dest <> invalid then m.spec.subtitle = m.spec.subtitle + " to “" + m.adv.dest.title + "”"
+    m.rows = rdAdventureRows(m.adv)
+    m.idx = -1
+    for i = 0 to m.rows.Count() - 1
+        if m.rows[i].id = id and m.idx < 0 then m.idx = i
+    end for
+    if m.idx < 0 then m.idx = 0
+    if m.rows[m.idx].note = true then moveTo(m.idx + 1)
+    m.scrollY = 0
+    paintFrame()
+    paintRows()
+end sub
+
+sub pickAdventureRow(r as object)
+    adv = m.adv
+    if r.id = "find"
+        uiOpenTextDialog("Find the song to end on", adv.query, ["Search", "Cancel"])
+    else if r.id = "dest"
+        s = adv.songs[r.n]
+        adv.dest = { id: iplIntStr(s.id), title: s.title }
+        adv.land = "play"
+        planAdventure()
+    else if r.id = "other"
+        adv.avoid = rdAvoid(adv.avoid, adv.tracks)
+        adv.land = "other"
+        planAdventure()
+    else if r.id = "steps"
+        adv.steps = rdNextSteps(adv.steps)
+        adv.avoid = []
+        adv.land = "steps"
+        planAdventure()
+    else if r.id = "again"
+        pickAnother()
+    else if r.id = "play"
+        playAdventure(0)
+    else if r.id = "song"
+        playAdventure(r.n)
+    end if
+end sub
+
+sub onTextDialogClosed()
+    draft = m.textDialog.text
+    if uiFinishTextDialog() <> 0 or m.mode <> "adventure" then return
+    q = hmTrim(draft)
+    if len(q) < 2 then return
+    m.adv.query = q
+    m.adv.songs = []
+    m.adv.note = ""
+    m.adv.busy = true
+    showAdventure("find")
+    m.asked = m.asked + 1
+    ask("advsearch", "/api/library/v2/quick-search?q=" + hmUrlEncode(q) + "&artists=0&albums=0&songs=15")
+end sub
+
+sub onAdventureSearch(outcome as string, data as dynamic)
+    m.adv.busy = false
+    if outcome = "success"
+        m.adv.songs = rdAdventureSearch(data, int(val(m.adv.from.id)))
+        if m.adv.songs.Count() = 0 then m.adv.note = "No songs found for “" + m.adv.query + "”"
+    else
+        m.adv.note = "Couldn't search. Try again."
+    end if
+    showAdventure("dest")
+end sub
+
+sub planAdventure()
+    m.adv.busy = true
+    m.adv.note = ""
+    showAdventure(m.adv.land)
+    m.asked = m.asked + 1
+    ask("advplan", rdAdventurePath(m.adv.from.id, m.adv.dest.id, m.adv.steps, m.adv.avoid))
+end sub
+
+sub onAdventurePlan(outcome as string, data as dynamic)
+    adv = m.adv
+    adv.busy = false
+    plan = invalid
+    if outcome = "success" then plan = rdParseAdventure(data)
+    if rdAdventurePlayable(plan)
+        if adv.land = "other" and rdSameWay(adv.tracks, plan.tracks) then showToast("No other way between those two songs", false)
+        adv.tracks = plan.tracks
+    else if adv.tracks.Count() > 0
+        ' the way that's shown still stands
+        words = "Couldn't plan that journey"
+        if outcome = "success" then words = "No other way between those two songs"
+        adv.avoid = []
+        showToast(words, false)
+    else
+        adv.note = rdAdventureText(plan, adv.dest.title)
+    end if
+    showAdventure(adv.land)
+end sub
+
+sub pickAnother()
+    m.asked = m.asked + 1
+    m.adv.dest = invalid
+    m.adv.tracks = []
+    m.adv.avoid = []
+    m.adv.note = ""
+    m.adv.busy = false
+    if m.adv.songs.Count() > 0 then showAdventure("dest") else showAdventure("find")
+end sub
+
+sub playAdventure(fromIdx as integer)
+    items = []
+    for i = fromIdx to m.adv.tracks.Count() - 1
+        items.Push(muTopTrackPlayable(m.top.baseUrl, m.adv.tracks[i], "", ""))
+    end for
+    if items.Count() = 0 then return
+    title = m.adv.dest.title
+    n = items.Count()
+    lead = items.Shift()
+    req = muPlayRequest(lead, items, "AUTO")
+    req.note = "Sonic adventure to “" + title + "”: " + muPlural(n, "song")
+    closeSheet()
+    m.top.playRequest = req
 end sub
 
 ' ------------------------------------------------------------ a radio
@@ -302,6 +465,8 @@ sub onAnswer(event as object)
     if stamp <> m.asked then return
     if left(tag, 5) = "radio" then onRadioAnswer(tag, outcome, code, data)
     if tag = "shuffle" then onShuffleAnswer(outcome, data)
+    if tag = "advsearch" and m.mode = "adventure" then onAdventureSearch(outcome, data)
+    if tag = "advplan" and m.mode = "adventure" then onAdventurePlan(outcome, data)
 end sub
 
 ' ------------------------------------------------------------ a line at the bottom

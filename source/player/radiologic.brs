@@ -357,6 +357,108 @@ function rdParseAdventure(data as dynamic) as object
     return out
 end function
 
+' how many songs a journey can have
+function rdAdventureSteps() as object
+    return [8, 12, 20, 30]
+end function
+
+function rdNextSteps(steps as integer) as integer
+    all = rdAdventureSteps()
+    for i = 0 to all.Count() - 2
+        if all[i] = steps then return all[i + 1]
+    end for
+    return all[0]
+end function
+
+function rdAdventurePath(fromId as string, toId as string, steps as integer, avoid as object) as string
+    p = "/api/player/music/adventure?from=" + fromId + "&to=" + toId + "&steps=" + iplIntStr(steps)
+    if avoid.Count() > 0 then p = p + "&avoid=" + hmJoinParts(avoid, ",")
+    return p
+end function
+
+' another way: around the songs in between of the ways seen so far, the last
+' two hundred of them
+function rdAvoid(avoid as object, tracks as object) as object
+    all = []
+    for each id in avoid
+        all.Push(id)
+    end for
+    for i = 1 to tracks.Count() - 2
+        all.Push(tracks[i].idStr)
+    end for
+    out = []
+    from = all.Count() - 200
+    if from < 0 then from = 0
+    for i = from to all.Count() - 1
+        out.Push(all[i])
+    end for
+    return out
+end function
+
+' a server that doesn't know what to go around gives the same way again
+function rdSameWay(a as object, b as object) as boolean
+    if a.Count() <> b.Count() then return false
+    for i = 0 to a.Count() - 1
+        if a[i].idStr <> b[i].idStr then return false
+    end for
+    return true
+end function
+
+' the sheet's rows. st: from, dest ({id, title}, dest invalid while it's being
+' picked), query, songs, steps, tracks, busy, note
+function rdAdventureRows(st as object) as object
+    rows = []
+    if st.dest = invalid
+        words = st.query
+        if words = "" then words = "Find the song to end on"
+        rows.Push(rdRow("find", words, "", "search"))
+        if st.busy then rows.Push(rdNote("Searching…"))
+        if st.note <> "" then rows.Push(rdNote(st.note))
+        for i = 0 to st.songs.Count() - 1
+            s = st.songs[i]
+            row = rdRow("dest", s.title, rdAdventureSongSub(s), "music_note")
+            row.n = i
+            rows.Push(row)
+        end for
+        return rows
+    end if
+    if st.busy
+        rows.Push(rdNote("Planning the journey…"))
+    else if st.note <> ""
+        rows.Push(rdNote(st.note))
+    end if
+    if st.tracks.Count() >= 2
+        rows.Push(rdRow("play", "Play", rdSongsAndTime(st.tracks), "play_arrow"))
+        rows.Push(rdRow("other", "Another way", "The same two songs, around these", "shuffle"))
+    end if
+    if st.tracks.Count() >= 2 or st.busy then rows.Push(rdRow("steps", "Length", iplIntStr(st.steps) + " songs", "tune"))
+    rows.Push(rdRow("again", "Another song", "", "search"))
+    for i = 0 to st.tracks.Count() - 1
+        t = st.tracks[i]
+        row = rdRow("song", t.title, t.artist, "music_note")
+        row.n = i
+        rows.Push(row)
+    end for
+    return rows
+end function
+
+' a line between the rows, the focus goes past it
+function rdNote(words as string) as object
+    row = rdRow("", words, "", "")
+    row.note = true
+    return row
+end function
+
+function rdSongsAndTime(tracks as object) as string
+    total = 0&
+    for each t in tracks
+        if t.durationMs > 0& then total = total + t.durationMs
+    end for
+    out = muPlural(tracks.Count(), "song")
+    if total > 0& then out = out + " · " + iplIntStr(int(total / 60000&)) + " min"
+    return out
+end function
+
 ' SonicAdventureText.result: the journey's answer, in
 ' its words. A failed fetch (adv invalid) reads as the
 ' couldn't-plan line.
@@ -427,6 +529,7 @@ function rdMenuRows(spec as object, visiting as boolean) as object
         if song then detail = "Songs like this one, and it never ends"
         out.Push(rdRow("radio", "Start radio", detail, "radio"))
     end if
+    if song then out.Push(rdRow("adventure", "Sonic adventure", "A path from this song to another", "explore"))
     return out
 end function
 

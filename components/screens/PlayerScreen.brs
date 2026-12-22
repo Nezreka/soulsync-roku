@@ -360,14 +360,15 @@ sub init()
     ' visualizer, song info, report)
     m.plist = invalid ' the picker { phase, playlists } while its panel is up
     m.plistAdded = {} ' playlist ids added this picker session (the sheet's addedIds)
-    m.adv = invalid ' the adventure sheet { fromId, fromTitle, query, songs, busy, note, searchSeq, planSeq, pendingQuery, pendingAtMs }
+    m.sheet = invalid ' the music pages' sheet, for the adventure (openAdventure)
+    m.sheetUp = false
     m.infoPanel = invalid ' the info sheet { phase, info, errorText, watched } while its panel is up
     m.report = invalid ' the report dialog's state while it is up (see openReport)
     m.repItems = [] ' report dialog focus items { node, kind, cx, cy, parts }
     m.repIdx = 0
     m.repDoneAtMs = 0& ' the sent state's auto-dismiss deadline
-    m.kbOpen = false ' the text keyboard (adventure query / report note)
-    m.kbField = "" ' "advquery" or "reportnote"
+    m.kbOpen = false ' the text keyboard (the report's note)
+    m.kbField = "" ' "reportnote"
     m.lastHttpCode = 0 ' the last API answer's status (the info sheet's error text reads it)
     m.lastResponseBody = ""
     ' the visualizer (see pbVizState's divergence note):
@@ -943,7 +944,6 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.kbField = ""
     m.kbGroup.visible = false
     m.plist = invalid
-    m.adv = invalid
     m.infoPanel = invalid
     m.chipShown = false
     m.audioChipShown = false
@@ -3243,14 +3243,6 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onKeepOn(outcome, data, seq)
         return
     end if
-    if tag = "advsearch"
-        onAdvSearchResult(outcome, data, seq)
-        return
-    end if
-    if tag = "advplan"
-        onAdvPlanResult(outcome, data, seq)
-        return
-    end if
     if tag = "info"
         onInfoResult(outcome, data)
         return
@@ -3657,14 +3649,7 @@ sub onTick()
         m.centerLabel.visible = false
         m.centerUntilMs = 0&
     end if
-    ' the adventure sheet's debounced search (its 300 ms
-    ' delay rides this tick) and the report dialog's
-    ' sent-state auto-dismiss (900 ms)
-    advNow = m.adv
-    if advNow <> invalid and advNow.pendingAtMs > 0& and now >= advNow.pendingAtMs
-        advNow.pendingAtMs = 0&
-        fireAdvSearch()
-    end if
+    ' the report dialog's sent-state auto-dismiss (900 ms)
     if m.report <> invalid and m.repDoneAtMs > 0& and now >= m.repDoneAtMs
         m.repDoneAtMs = 0&
         closeReport()
@@ -5418,7 +5403,7 @@ sub paintAudioFace()
     ' focus restore (the gate's rule: a repaint rebuilds the
     ' rows, then focus goes back to the zone's node) — only
     ' while no sheet or modal is up over the face
-    if m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
+    if m.panel = "" and not m.sheetUp and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
         if m.zone = "queue" and m.middleShown = "queue"
             focusQueueRow()
         else if m.zone = "chip" and m.chipNode <> invalid
@@ -6919,24 +6904,6 @@ sub buildPanelRows()
                 rows.Push({ kind: "plist-item", pid: p.idStr, label: p.name, value: iplIntStr(p.trackCount) + " tracks", sel: added, added: added })
             end for
         end if
-    else if m.panel = "adv"
-        ' SonicAdventureSheet's body: the search field,
-        ' the busy row, the note, then the songs
-        adv = m.adv
-        if adv <> invalid
-            q = adv.query
-            if q = "" then q = "Where to? Search your songs"
-            rows.Push({ kind: "adv-field", label: q, value: "", sel: false, placeholder: (adv.query = "") })
-            if adv.busy
-                rows.Push({ kind: "adv-msg", label: "Planning the journey…", value: "", sel: false })
-            end if
-            if adv.note <> ""
-                rows.Push({ kind: "adv-msg", label: adv.note, value: "", sel: false, accent: true })
-            end if
-            for each s in adv.songs
-                rows.Push({ kind: "adv-song", songId: s.id, label: s.title, value: rdAdventureSongSub(s), sel: false })
-            end for
-        end if
     else if m.panel = "info"
         ' ItemInfoSheet's body: the watched pill (its
         ' kinds only), then the states / sections
@@ -7100,7 +7067,7 @@ end sub
 ' paint but never take focus.
 function panelSelectable(kind as string) as boolean
     if kind = "header" or kind = "note" or kind = "suboff" then return false
-    if kind = "infoheader" or kind = "info-msg" or kind = "plist-msg" or kind = "adv-msg" then return false
+    if kind = "infoheader" or kind = "info-msg" or kind = "plist-msg" then return false
     if kind = "substatus" or kind = "delayhead" or kind = "tabs" then return false
     return true
 end function
@@ -7117,11 +7084,6 @@ function panelMetrics() as object
         ' song's name), its rows sit 8 dp apart
         return { x: 1096, w: 768, top: 148, bottom: 1024, gap: 16 }
     end if
-    if m.panel = "adv"
-        ' the adventure head is the title plus its
-        ' two-line brief; the rows sit 4 dp apart
-        return { x: 1096, w: 768, top: 208, bottom: 1024, gap: 8 }
-    end if
     if m.panel = "info"
         ' the info sheet is wider (520 dp) and its head
         ' is the artwork block; rows sit 6 dp apart
@@ -7137,9 +7099,6 @@ function panelItemHeight(r as object) as integer
     if r.kind = "eqreset" then return 56
     if r.kind = "plist-item" then return 104
     if r.kind = "plist-msg" then return 76
-    if r.kind = "adv-field" then return 88
-    if r.kind = "adv-song" then return 96
-    if r.kind = "adv-msg" then return 64
     if r.kind = "infoheader" then return 44
     if r.kind = "info-row" then return 68
     if r.kind = "info-watched" then return 76
@@ -7294,14 +7253,6 @@ sub paintPanelHead(group as object)
             if cut > 0 then artist = left(artist, cut - 1)
             group.appendChild(uiLabel(m.cur.title + " · " + artist, 1096, 92, 768, 30, 13, "regular", m.theme.text_secondary, "left"))
         end if
-    else if m.panel = "adv"
-        ' SonicAdventureSheet's head: the explore glyph
-        ' in AccentLight, the title, then the brief
-        group.appendChild(uiIcon("explore", 1096, 44, 44, m.theme.accent_light))
-        group.appendChild(uiLabel("Sonic adventure", 1156, 44, 700, 44, 20, "bold", "0xFFFFFFFF", "left"))
-        if m.adv <> invalid
-            group.appendChild(uiParagraph("From “" + m.adv.fromTitle + "” to a song you pick, through the songs that sound like the way there.", 1096, 100, 768, 12.5, 17, 2, "regular", m.theme.text_secondary))
-        end if
     else if m.panel = "info"
         ' ItemInfoSheet's head: the 52 dp artwork box,
         ' the title and subtitle from the answer (the
@@ -7382,12 +7333,6 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     end if
     if kind = "info-msg" or kind = "plist-msg"
         group.appendChild(uiLabel(r.label, x, y + 8, r.w, 30, 13.5, "regular", m.theme.text_soft, "left"))
-        return
-    end if
-    if kind = "adv-msg"
-        c = m.theme.text_secondary
-        if r.accent = true then c = m.theme.accent_light
-        group.appendChild(uiLabel(r.label, x, y + 6, r.w, 28, 13, "regular", c, "left"))
         return
     end if
     rg = uiGroup(x, y)
@@ -7521,32 +7466,6 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
             rg.appendChild(parts.circle)
             parts.icon = uiIcon("add", circX + 10, circY + 10, 36, "0xFFFFFFFF")
             rg.appendChild(parts.icon)
-        end if
-    else if kind = "adv-field"
-        ' the adventure's search field: a transparent
-        ' box with the Line ring; the query or its
-        ' placeholder sits inside
-        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
-        rg.appendChild(parts.bg)
-        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF24")
-        rg.appendChild(parts.ring)
-        lc = "0xFFFFFFFF"
-        if r.placeholder = true then lc = m.theme.text_secondary
-        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14.5, "regular", lc, "left")
-        rg.appendChild(parts.label)
-        parts.detail = invalid
-    else if kind = "adv-song"
-        ' a search song: the title, its artist · album
-        ' line under it, on the white 0.04 wash
-        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
-        rg.appendChild(parts.bg)
-        parts.ring = invalid
-        parts.label = uiLabel(r.label, 24, 14, r.w - 48, 34, 15, "semibold", "0xFFFFFFFF", "left")
-        rg.appendChild(parts.label)
-        parts.detail = invalid
-        if r.value <> ""
-            parts.detail = uiLabel(r.value, 24, 52, r.w - 48, 28, 12.5, "regular", m.theme.text_secondary, "left")
-            rg.appendChild(parts.detail)
         end if
     else if kind = "info-row"
         ' an info row (ItemInfoSheet's InfoRow): the
@@ -7769,24 +7688,6 @@ sub stylePanelNodes()
                 uiTint(p.ring, "0xFFFFFF14")
                 p.label.color = "0xFFFFFFFF"
                 p.detail.color = m.theme.text_secondary
-            end if
-        else if r.kind = "adv-field"
-            if focused
-                uiTint(p.ring, "0xFFFFFFFF")
-                uiTint(p.bg, "0xFFFFFF0F")
-            else
-                uiTint(p.ring, "0xFFFFFF24")
-                uiTint(p.bg, "0xFFFFFF00")
-            end if
-        else if r.kind = "adv-song"
-            if focused
-                uiTint(p.bg, "0xFFFFFFFF")
-                p.label.color = "0x0B0D14FF"
-                if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
-            else
-                uiTint(p.bg, "0xFFFFFF0A")
-                p.label.color = "0xFFFFFFFF"
-                if p.detail <> invalid then p.detail.color = m.theme.text_secondary
             end if
         else if r.kind = "info-row"
             if focused
@@ -9294,8 +9195,7 @@ sub panelActivate()
     else if r.kind = "more-radio"
         startRadio()
     else if r.kind = "more-adventure"
-        m.panelReturnIdx = m.panelIdx
-        openAdvPanel()
+        openAdventure()
     else if r.kind = "more-viz"
         ' the visualizer toggle (keepOpen): the face
         ' swaps its cover for the visualizer surface and
@@ -9324,10 +9224,6 @@ sub panelActivate()
         openReport()
     else if r.kind = "plist-item"
         addCurToPlaylist(r.pid)
-    else if r.kind = "adv-field"
-        psOpenKeyboard("advquery")
-    else if r.kind = "adv-song"
-        pickAdventureSong(r.songId)
     else if r.kind = "info-watched"
         toggleInfoWatched()
     else if r.kind = "info-retry"
@@ -9765,126 +9661,37 @@ sub replaceUpNext(plays as object)
     paintAudioFace()
 end sub
 
-' The sonic adventure sheet (SonicAdventureSheet):
-' search the library for a destination, then plan
-' the journey and play it whole.
-sub openAdvPanel()
+' the music pages' own sheet, over the player (MusicSheet)
+sub openAdventure()
     item = m.cur
     if item = invalid or not hmIsIntText(item.itemId) then return
-    m.adv = {
-        fromId: int(val(item.itemId)), fromTitle: item.title,
-        query: "", songs: [], busy: false, note: "",
-        searchSeq: 0, planSeq: 0, pendingQuery: "", pendingAtMs: 0&,
-        planToId: -1, planToTitle: ""
-    }
-    openPanel("adv")
-end sub
-
-' The keyboard committed a query: the sheet's own
-' rules (a trimmed query under 2 chars clears the
-' list; otherwise the search fires after its 300 ms
-' debounce, which the tick works off).
-sub advCommitQuery(text as string)
-    adv = m.adv
-    if adv = invalid then return
-    adv.query = text
-    adv.note = ""
-    q = hmTrim(text)
-    if len(q) < 2
-        adv.songs = []
-        adv.pendingAtMs = 0&
-        adv.pendingQuery = ""
-    else
-        adv.pendingQuery = q
-        adv.pendingAtMs = psNowMs() + 300&
+    closePanel()
+    if m.sheet = invalid
+        m.sheet = CreateObject("roSGNode", "MusicSheet")
+        m.sheet.observeField("playRequest", "onSheetPlay")
+        m.sheet.observeField("closed", "onSheetClosed")
+        m.sheet.observeField("deviceRevoked", "onSheetRevoked")
+        m.top.appendChild(m.sheet)
     end if
-    buildPanelRows()
-    paintPanel()
-    focusPanelRow(0)
+    m.sheet.themeData = m.theme
+    m.sheet.baseUrl = m.baseUrl
+    m.sheetUp = true
+    m.sheet.callFunc("openAdventure", { kind: "song", id: item.itemId, title: item.title, subtitle: item.subtitle })
 end sub
 
-sub fireAdvSearch()
-    adv = m.adv
-    if adv = invalid then return
-    adv.searchSeq = adv.searchSeq + 1
-    path = "/api/library/v2/quick-search?q=" + hmUrlEncode(adv.pendingQuery) + "&artists=0&albums=0&songs=15"
-    fireApi("advsearch", "get", path, "", adv.searchSeq)
+sub onSheetClosed()
+    m.sheetUp = false
+    m.top.setFocus(true)
 end sub
 
-sub onAdvSearchResult(outcome as string, data as dynamic, seq as integer)
-    adv = m.adv
-    if adv = invalid or m.panel <> "adv" then return
-    if seq <> adv.searchSeq then return
-    if outcome = "success"
-        adv.songs = rdAdventureSearch(data, adv.fromId)
-    else
-        adv.songs = []
-    end if
-    buildPanelRows()
-    paintPanel()
-    focusPanelRow(0)
+sub onSheetPlay()
+    beginRequest(m.sheet.playRequest)
 end sub
 
-sub pickAdventureSong(songId as integer)
-    adv = m.adv
-    if adv = invalid or adv.busy then return
-    adv.busy = true
-    adv.note = ""
-    adv.planSeq = adv.planSeq + 1
-    adv.planToId = songId
-    adv.planToTitle = ""
-    for each s in adv.songs
-        if s.id = songId then adv.planToTitle = s.title
-    end for
-    buildPanelRows()
-    paintPanel()
-    path = "/api/player/music/adventure?from=" + iplIntStr(adv.fromId) + "&to=" + iplIntStr(songId) + "&steps=12"
-    fireApi("advplan", "get", path, "", adv.planSeq)
-end sub
-
-sub onAdvPlanResult(outcome as string, data as dynamic, seq as integer)
-    adv = m.adv
-    if adv = invalid then return
-    if seq <> adv.planSeq then return
-    if m.panel <> "adv"
-        ' the sheet is gone (backed out, or another
-        ' flow took the panel): Android's plan
-        ' coroutine dies with the sheet, so the
-        ' answer lands nowhere
-        adv.busy = false
-        return
-    end if
-    adv.busy = false
-    toTitle = adv.planToTitle
-    parsed = invalid
-    if outcome = "success" then parsed = rdParseAdventure(data)
-    line = rdAdventureText(parsed, toTitle)
-    if rdAdventurePlayable(parsed)
-        plays = []
-        for each t in parsed.tracks
-            plays.Push(muTopTrackPlayable(m.baseUrl, t, "", ""))
-        end for
-        first = plays[0]
-        req = {}
-        for each k in first
-            req[k] = first[k]
-        end for
-        rest = []
-        for i = 1 to plays.Count() - 1
-            rest.Push(plays[i])
-        end for
-        req.queue = rest
-        m.adv = invalid
-        closePanel()
-        beginRequest(req)
-        showCenter(line)
-    else
-        adv.note = line
-        if m.panel = "adv"
-            buildPanelRows()
-            paintPanel()
-        end if
-    end if
+sub onSheetRevoked()
+    if m.revoked then return
+    m.revoked = true
+    m.top.deviceRevoked = true
 end sub
 
 ' Song info (ItemInfoSheet): the info fetch for the
@@ -10354,26 +10161,14 @@ sub psOpenKeyboard(field as string)
     m.kbField = field
     m.kbOpen = true
     tb = psTextBox()
-    if field = "advquery"
-        m.kbTitle.text = "Sonic adventure"
-        m.kbTitle.font = uiFont(20, "bold")
-        m.kbTitle.color = "0xFFFFFFFF"
-        if tb <> invalid
-            startText = ""
-            if m.adv <> invalid then startText = m.adv.query
-            tb.text = startText
-            tb.hintText = "Where to? Search your songs"
-        end if
-    else
-        m.kbTitle.text = "Details (optional)"
-        m.kbTitle.font = uiFont(20, "bold")
-        m.kbTitle.color = "0xFFFFFFFF"
-        if tb <> invalid
-            startText = ""
-            if m.report <> invalid then startText = m.report.note
-            tb.text = startText
-            tb.hintText = "Timestamp, language, or what went wrong…"
-        end if
+    m.kbTitle.text = "Details (optional)"
+    m.kbTitle.font = uiFont(20, "bold")
+    m.kbTitle.color = "0xFFFFFFFF"
+    if tb <> invalid
+        startText = ""
+        if m.report <> invalid then startText = m.report.note
+        tb.text = startText
+        tb.hintText = "Timestamp, language, or what went wrong…"
     end if
     psStyleKbDone(false)
     m.kbGroup.visible = true
@@ -10389,9 +10184,7 @@ sub psCloseKeyboard(commit as boolean)
     field = m.kbField
     m.kbField = ""
     if commit
-        if field = "advquery"
-            advCommitQuery(text)
-        else if field = "reportnote"
+        if field = "reportnote"
             if m.report <> invalid
                 m.report.note = text
                 paintReport()
@@ -10697,7 +10490,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if key = "back"
-            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "adv" or m.panel = "info")
+            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info")
                 ' a sheet opened from the More panel
                 ' dismisses back onto it (the sub-sheets
                 ' stack over the still-open panel)

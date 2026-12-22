@@ -283,6 +283,34 @@ sub trTestAdventure()
     songs = rdAdventureSearch({ songs: [{ id: 10, title: "Hit", artist_name: "A", album_title: "B" }, { id: 11, title: "Skip me" }, { id: 12, title: "Bare" }] }, 11)
     trCheck("search leaves the start out", songs.Count() = 2 and songs[0].id = 10 and songs[1].id = 12)
     trCheck("search song's second line", rdAdventureSongSub(songs[0]) = "A · B" and rdAdventureSongSub(songs[1]) = "")
+    trEq("the way asked for", rdAdventurePath("4", "9", 12, []), "/api/player/music/adventure?from=4&to=9&steps=12")
+    trEq("another way", rdAdventurePath("4", "9", 20, rdAvoid(["7"], muParseTopTracks({ tracks: [{ id: 4, title: "a" }, { id: 5, title: "b" }, { id: 6, title: "c" }, { id: 9, title: "d" }] }))), "/api/player/music/adventure?from=4&to=9&steps=20&avoid=7,5,6")
+    a = muParseTopTracks({ tracks: [{ id: 4, title: "a" }, { id: 5, title: "b" }] })
+    b = muParseTopTracks({ tracks: [{ id: 4, title: "a" }, { id: 6, title: "c" }] })
+    trCheck("the same way twice isn't another one", rdSameWay(a, a) and not rdSameWay(a, b) and not rdSameWay(a, []))
+    long = []
+    for i = 1 to 210
+        long.Push(iplIntStr(i))
+    end for
+    trCheck("no more than the server reads", rdAvoid(long, []).Count() = 200 and rdAvoid(long, [])[0] = "11")
+    trCheck("lengths go round", rdNextSteps(8) = 12 and rdNextSteps(30) = 8 and rdNextSteps(5) = 8)
+    st2 = { from: { id: "4", title: "From" }, dest: invalid, query: "", songs: [], steps: 12, tracks: [], busy: false, note: "" }
+    trEq("first where it ends", rdAdventureRows(st2)[0].label, "Find the song to end on")
+    st2.query = "hit"
+    st2.songs = songs
+    trEq("the songs found", trRows(rdAdventureRows(st2)), "find,dest,dest")
+    st2.dest = { id: "9", title: "To" }
+    st2.busy = true
+    rows = rdAdventureRows(st2)
+    trCheck("while it's planned", rows[0].note and rows[0].label = "Planning the journey…" and trRows(rows) = "-,steps,again")
+    st2.busy = false
+    st2.tracks = muParseTopTracks({ tracks: [{ id: 4, title: "a", duration_ms: 90000 }, { id: 5, title: "b", duration_ms: 90000 }] })
+    rows = rdAdventureRows(st2)
+    trEq("the way there, before it plays", trRows(rows), "play,other,steps,again,song,song")
+    trEq("how long it is", rows[0].detail, "2 songs · 3 min")
+    st2.tracks = []
+    st2.note = "No journey between these two yet"
+    trEq("no way", trRows(rdAdventureRows(st2)), "-,again")
     trCheck("search with no answer", rdAdventureSearch(invalid, 1).Count() = 0 and rdAdventureSearch({}, 1).Count() = 0)
 end sub
 
@@ -290,13 +318,13 @@ function trRows(rows as object) as string
     out = ""
     for each r in rows
         if out <> "" then out = out + ","
-        out = out + r.id
+        if r.note = true then out = out + "-" else out = out + r.id
     end for
     return out
 end function
 
 sub trTestMenu()
-    trEq("a song", trRows(rdMenuRows({ kind: "song", id: "4" }, false)), "radio")
+    trEq("a song", trRows(rdMenuRows({ kind: "song", id: "4" }, false)), "radio,adventure")
     trEq("an album", trRows(rdMenuRows({ kind: "album", id: "4" }, false)), "radio")
     trEq("a song that isn't in the library", trRows(rdMenuRows({ kind: "song", id: "" }, false)), "")
     trEq("a mix", trRows(rdMenuRows({ kind: "mix", id: "daily_mix_1" }, false)), "")
