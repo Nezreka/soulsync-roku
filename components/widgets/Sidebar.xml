@@ -40,8 +40,11 @@
       <Poster id="drawerBg" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/r44.9.png" blendColor="0x0B0D18FF" opacity="0.965" />
       <!-- the ambient sky (Sidebar.brs' sky section): built
            sprites behind the drawer content, clipped to the
-           drawer box; the border ring stays over it -->
-      <Group id="skyGroup" />
+           drawer box and its round corners (skyMask); the
+           border ring stays over it -->
+      <MaskGroup id="skyMask" translation="[28,28]">
+        <Group id="skyGroup" translation="[-28,-28]" />
+      </MaskGroup>
       <Poster id="drawerBorder" translation="[28,28]" width="528" height="1024" uri="pkg:/images/ui/ring44_2.9.png" blendColor="0xFFFFFFFF" opacity="0.14" />
       <Group id="headerGroup" />
       <Group id="profileGroup" />
@@ -50,7 +53,9 @@
            pooling at the drawer's bottom edge, over the
            rows as Android's overlays sit over its column -->
       <Group id="dividerPropsGroup" />
-      <Group id="cardPropsGroup" />
+      <MaskGroup id="cardPropsMask" translation="[28,28]">
+        <Group id="cardPropsGroup" translation="[-28,-28]" />
+      </MaskGroup>
     </Group>
   </children>
   <script type="text/brightscript" uri="pkg:/components/widgets/Sidebar.brs" />

@@ -150,6 +150,14 @@ sub init()
     m.skyGroup = m.top.findNode("skyGroup")
     m.dividerPropsGroup = m.top.findNode("dividerPropsGroup")
     m.cardPropsGroup = m.top.findNode("cardPropsGroup")
+    ' the sky and the props at the drawer's foot stop at its round corners.
+    ' maskSize and 0.99: uiArt's reasons (ui.brs)
+    for each id in ["skyMask", "cardPropsMask"]
+        mask = m.top.findNode(id)
+        mask.maskUri = "pkg:/images/ui/mask_528x1024_r44.png"
+        mask.maskSize = [uiMaskDim(528), uiMaskDim(1024)]
+        mask.opacity = 0.99
+    end for
     skyInitState()
     ' the sky's frame tick (MainScene's timer idiom): runs
     ' only while the drawer is expanded, as Android's
@@ -1676,10 +1684,11 @@ sub buildDividerProps(cond as object)
         g.appendChild(spider)
         p.spider = spider
     else if hm.id = "christmas"
-        h1 = skyHanging(110, 24, 36, 44, "pkg:/images/ui/prop_ornament_red.png", [255, 236, 200])
+        ' at the row's right end: on the left they hung over its icon and words
+        h1 = skyHanging(500, 24, 36, 44, "pkg:/images/ui/prop_ornament_red.png", [255, 236, 200])
         g.appendChild(h1.grp)
         p.hang1 = h1
-        h2 = skyHanging(159, 10, 30, 37, "pkg:/images/ui/prop_ornament_blue.png", [255, 236, 200])
+        h2 = skyHanging(451, 10, 30, 37, "pkg:/images/ui/prop_ornament_blue.png", [255, 236, 200])
         g.appendChild(h2.grp)
         p.hang2 = h2
     else if hm.id = "new_year"
@@ -1704,7 +1713,7 @@ sub buildDividerProps(cond as object)
         end for
         p.bulbs = bulbs
     else if hm.id = "lunar_new_year"
-        h1 = skyHanging(114, 18, 44, 75, "pkg:/images/ui/prop_lantern_1.png", [255, 92, 60])
+        h1 = skyHanging(412, 18, 44, 75, "pkg:/images/ui/prop_lantern_1.png", [255, 92, 60])
         g.appendChild(h1.grp)
         p.hang1 = h1
         h2 = skyHanging(472, 18, 40, 89, "pkg:/images/ui/prop_lantern_2.png", [255, 92, 60])
