@@ -492,8 +492,22 @@ sub onTick()
     if m.pack <> invalid
         scTiles(scroll)
         scRetryArt(t)
-        if m.sceneryStart = invalid then m.sceneryStart = t
-        if t - m.sceneryStart < 0.45 then return
+        ' On cold launch wait for the visible street before lighting it.
+        ' Once underway never blank a scene for an incoming network tile.
+        if m.sceneryStart = invalid
+            ready = scStreetReady(scroll)
+            m.ground.visible = not ready
+            if not ready
+                m.planes["world"].node.opacity = 0
+                m.planes["water"].node.opacity = 0
+                m.roadTint.opacity = 0
+                return
+            end if
+            m.planes["world"].node.opacity = 1
+            m.planes["water"].node.opacity = 1
+            m.sceneryStart = t
+            scSkyUpdate(t)
+        end if
         scCirrus(t)
         scRidges(t)
         scTowers(scroll)
@@ -628,6 +642,23 @@ sub scTowers(scroll as float)
 end sub
 
 ' the street: one tile on and off screen at a time, one tile ahead loading
+' Only visible tiles block the reveal. The scheduler also preloads the
+' next tile. Its pending download must not hide a complete street.
+function scStreetReady(scroll as float) as boolean
+    for k = Int(scroll/m.pack.tile) to Int((scroll+m.w-1)/m.pack.tile)
+        for each layer in ["world","water"]
+            key = k.ToStr()
+            if layer = "water" then key = key + m.variant
+            tile = m.planes[layer].items[key]
+            if tile <> invalid
+                ' scSyncPlane puts the base poster before the light masks.
+                if tile.getChild(0).loadStatus <> "ready" then return false
+            end if
+        end for
+    end for
+    return true
+end function
+
 sub scTiles(scroll as float)
     tile = Int(m.pack.tile)
     tiles = m.tileCount
@@ -877,7 +908,7 @@ sub scCastle(i as integer, xw as float, t as float, t1 as float)
         else
             if sp <> invalid
                 scPoster(g, scUrl(sp.file), -192, track + 6 - sp.h, sp.w, sp.h, 1)
-                scIlluminate(g,"cove",-192,track+6-sp.h,sp.w,sp.h)
+                scIlluminate(g,scLandmark("cove"),-192,track+6-sp.h,sp.w,sp.h)
                 scSmoke("cabin"+key,-39,track-203,0.78,g)
             end if
             glow = scPoster(g, "pkg:/images/city/glow.png", -31, track - 194 - 31, 62, 62, 0.33)
@@ -1738,6 +1769,10 @@ sub scSnow(scroll as float)
     if m.top.forecast <> invalid then mode = m.top.forecast.scene
     if mode = "wind" and m.season = "christmas" then mode = "snow"
     active = mode = "rain" or mode = "snow" or mode = "wind"
+    if not active and m.season = "christmas" then mode = "snow"
+    if m.items.snow <> invalid
+        if m.items.snow.mode <> mode then scDropItem("snow")
+    end if
     if not active and m.season <> "christmas" then return
     center = 4 * m.plan.spacing + m.plan.block / 2
     distance = Abs(cyMod(scroll + m.w / 2 - center + m.plan.lap / 2, m.plan.lap) - m.plan.lap / 2)
@@ -1754,8 +1789,10 @@ sub scSnow(scroll as float)
             band = createObject("roSGNode","Group")
             band.id = "snowBand" + depth.ToStr()
             g.appendChild(band)
-            for i = 0 to 32
-                x = cyHash(i + depth * 43) * 2140
+            count = 33
+            if mode = "snow" then count = 72
+            for i = 0 to count - 1
+                x = cyHash(i + depth * 79) * 2140
                 y = cyHash(i + depth * 73 + 94) * 1080
                 size = 2 + depth * 2
                 for row = -1 to 0
@@ -1780,7 +1817,7 @@ sub scSnow(scroll as float)
             g.appendChild(anim)
             anim.control = "start"
         end for
-        m.items.snow = {node:g,anim:invalid}
+        m.items.snow = {node:g,anim:invalid,mode:mode}
     end if
     m.items.snow.node.opacity = fade
 end sub
@@ -1989,6 +2026,7 @@ end sub
 sub scGlass(t as float, scroll as float)
     if scSprite("rooms-0-0") = invalid then return
     live = {}
+    clock = cyRoomClock(m.plan.motion,t)
     for k = Int((scroll-50)/1080) to Int((scroll+m.w+260)/1080)
         tile = Int(cyMod(k,m.tileCount))
         for each kind in ["rooms","shops"]
@@ -1997,6 +2035,21 @@ sub scGlass(t as float, scroll as float)
                 key = kind + "_" + k.ToStr()
                 live[key] = true
                 if m.items[key] = invalid then scPanel(key,prefix,k*1080,t,kind="shops")
+                if kind = "rooms" and (clock.frame mod 2) = 0 and m.items[key].node.opacity > 0
+                    guest = scSprite(cyGlassPrefix(m.season,"guests",tile)+clock.frame.ToStr())
+                    if guest <> invalid
+                        name = "occupant_" + k.ToStr() + "_" + clock.frame.ToStr()
+                        live[name] = true
+                        if m.items[name] = invalid
+                            pic = scPoster(m.planes["front"].node,scUrl(guest.file),0,0,guest.w*2,guest.h*2,0)
+                            m.items[name] = {node:pic,anim:invalid,glass:true}
+                        end if
+                        pic = m.items[name].node
+                        progress = cyGuestProgress(clock.elapsed)
+                        pic.translation = [k*1080-guest.ax*2+4*progress-2,-guest.ay*2]
+                        pic.opacity = cyClamp(5*progress,0,1)*cyClamp(5*(1-progress),0,1)
+                    end if
+                end if
             end if
         end for
     end for

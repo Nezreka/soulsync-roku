@@ -72,6 +72,9 @@ sub main()
         ctCheck("gull faces travel", dx*cyGullFacing(plan,angle) > 0)
     end for
     ctCheck("holiday walkers face both ways", cyParade(plan,0).facing = -1 and cyParade(plan,1).facing = 1)
+    ctCheck("guest waits for light",cyGuestProgress(0.4)=0)
+    ctCheck("guest passes center",Abs(cyGuestProgress(1.95)-0.5)<0.001)
+    ctCheck("guest clears before shortest hold",cyGuestProgress(3.9)=1)
     room = cyRoomClock(plan.motion,0)
     ctCheck("hotel loop wraps", room.duration = 46 and cyRoomClock(plan.motion,46).frame = 0)
     for each hold in room.holds
