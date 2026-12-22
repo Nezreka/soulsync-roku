@@ -187,6 +187,35 @@ sub startRadio(spec as object)
     ask(m.radio.ask, path)
 end sub
 
+' the whole library, or an artist's songs (spec.kind "artist"), a batch at a
+' time. a server that can't: the page plays what it has ("shufflelocal")
+sub startShuffle(spec as object)
+    m.asked = m.asked + 1
+    artist = ""
+    if spec.kind = "artist" then artist = spec.id
+    m.radio = { spec: spec, source: rdShuffleSource(artist) }
+    showToast("Shuffling…", true)
+    ask("shuffle", rdShufflePath(m.radio.source, rdLimits().first))
+end sub
+
+sub onShuffleAnswer(outcome as string, data as dynamic)
+    if m.radio = invalid then return
+    spec = m.radio.spec
+    batch = invalid
+    if outcome = "success" then batch = rdParseShuffle(m.top.baseUrl, data, m.radio.source)
+    m.radio = invalid
+    hideToast()
+    if batch = invalid or batch.items.Count() = 0
+        m.top.picked = { id: "shufflelocal", spec: spec }
+        return
+    end if
+    items = batch.items
+    lead = items.Shift()
+    req = muPlayRequest(lead, items, "AUTO")
+    req.songSource = batch.source
+    m.top.playRequest = req
+end sub
+
 ' something else was played meanwhile
 sub dropRadio()
     if m.radio = invalid then return
@@ -253,6 +282,7 @@ sub ask(tag as string, path as string)
     task.path = path
     ' a song nobody analysed yet is analysed on the spot
     task.deadlineMs = 30000
+    if tag = "shuffle" then task.deadlineMs = 12000
     task.control = "RUN"
 end sub
 
@@ -271,6 +301,7 @@ sub onAnswer(event as object)
     end if
     if stamp <> m.asked then return
     if left(tag, 5) = "radio" then onRadioAnswer(tag, outcome, code, data)
+    if tag = "shuffle" then onShuffleAnswer(outcome, data)
 end sub
 
 ' ------------------------------------------------------------ a line at the bottom

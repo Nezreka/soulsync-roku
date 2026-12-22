@@ -2115,7 +2115,14 @@ sub onActionOK()
     end if
     if m.kind = "artist"
         if id = "playtop" then playArtistTop(false)
-        if id = "shuffle" then playArtistTop(true)
+        if id = "shuffle"
+            ' all they have here, not only the top songs
+            if vaultVisitId() > 0
+                playArtistTop(true)
+            else
+                ensureSheet().callFunc("startShuffle", setSpec())
+            end if
+        end if
         if id = "radio" then startRadio()
     else if m.kind = "album"
         if id = "play"
@@ -2289,7 +2296,8 @@ sub onSheetRevoked()
 end sub
 
 sub onSheetPicked()
-    ' nothing on this page is the page's own to do yet
+    id = m.sheet.picked.id
+    if id = "shufflelocal" then playArtistTop(true)
 end sub
 
 sub addMoreAction()

@@ -242,6 +242,11 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [x] Shuffle over everything (Dec 22, 2026): Shuffle on the Tracks
+      tab and the Library Shuffle card play the whole library, an
+      artist's Shuffle all they have, a batch at a time and every song
+      once a round (GET /api/library/v2/songs/shuffle). On a server
+      without it, or at a friend's, the songs the page has read
 - [x] The music keeps going (Dec 22, 2026): when a queue of songs runs
       low the player adds songs like the last ones, "More like this" in
       Up next, never after a podcast, an audiobook or a video and not in

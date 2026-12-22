@@ -7,7 +7,7 @@
 ' time. seeds and known: what a request says was just heard and is in the
 ' queue already. kept: played songs a long queue holds on to
 function rdLimits() as object
-    return { ahead: 2, more: 10, seeds: 5, known: 250, radio: 50, kept: 50, trimAt: 150 }
+    return { ahead: 2, more: 10, seeds: 5, known: 250, radio: 50, kept: 50, trimAt: 150, first: 100, batch: 50, apart: 20 }
 end function
 
 ' ------------------------------------------------------------ asking for a radio
@@ -133,12 +133,14 @@ function rdAhead(queue as object, order as object, orderPos as integer) as objec
 end function
 
 ' does the queue want more songs now? st: item (the one playing), ahead
-' (rdAhead's), repeatMode, keepGoing (the profile's setting). a radio goes on
-' by itself
+' (rdAhead's), repeatMode, keepGoing (the profile's setting), source (it's a
+' shuffle over everything). "batch": the shuffle's next ones, "more": songs
+' like the last ones, "": no. a radio goes on by itself
 function rdWants(st as object) as string
     item = st.item
     if item = invalid or item.itemType <> "track" or item.partyId <> "" then return ""
     if st.ahead.n > rdLimits().ahead or not st.ahead.songs then return ""
+    if st.source and st.repeatMode <> "one" then return "batch"
     if st.repeatMode <> "off" then return ""
     if item.radio = true or st.keepGoing then return "more"
     return ""
@@ -288,6 +290,57 @@ function rdTrimPlayed(queue as object, order as object, orderPos as integer) as 
         outOrder.Push(moved[iplIntStr(order[i])])
     end for
     return { queue: outQueue, order: outOrder, orderPos: orderPos - cut }
+end function
+
+' ------------------------------------------------------------ a shuffle over everything
+'
+' the whole library, or all an artist has, in an order the server makes and
+' hands out a batch at a time. source: {artist, seed, after}. every song
+' comes once, then another round starts ("0"). an older server gives some
+' songs at random each time, which goes on just as well.
+
+function rdShuffleSource(artistId as string) as object
+    return { artist: artistId, seed: "", after: "0" }
+end function
+
+function rdShufflePath(source as object, count as integer) as string
+    p = "/api/library/v2/songs/shuffle?after=" + hmUrlEncode(source.after) + "&count=" + iplIntStr(count)
+    if source.seed <> "" then p = p + "&seed=" + hmUrlEncode(source.seed)
+    if source.artist <> "" then p = p + "&artist=" + source.artist
+    return p
+end function
+
+' {items, source}: a batch and where the next one starts. invalid when it
+' isn't one: an older server doesn't know the artist and shuffles everybody
+function rdParseShuffle(base as string, data as dynamic, source as object) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" or rkType(data.songs) <> "roArray" then return invalid
+    paged = data.DoesExist("next")
+    if not paged and source.artist <> "" then return invalid
+    out = { items: muSongsPlayables(base, muParseSongsPage(data).items), source: rdShuffleSource(source.artist) }
+    if paged and hmPrimStr(data["next"]) <> ""
+        out.source.after = hmPrimStr(data["next"])
+        out.source.seed = hmPrimStr(data.seed)
+    end if
+    return out
+end function
+
+' a new round may open with what was just heard: those go to its end
+function rdNewRound(queue as object, order as object, orderPos as integer, items as object) as object
+    near = {}
+    from = orderPos - rdLimits().apart + 1
+    if from < 0 then from = 0
+    for i = from to order.Count() - 1
+        near[queue[order[i]].itemId] = true
+    end for
+    out = []
+    late = []
+    for each p in items
+        if near.DoesExist(p.itemId) then late.Push(p) else out.Push(p)
+    end for
+    for each p in late
+        out.Push(p)
+    end for
+    return out
 end function
 
 ' ------------------------------------------------------------ a sonic adventure

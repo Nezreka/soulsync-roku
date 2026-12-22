@@ -715,6 +715,8 @@ sub beginRequest(req as object)
     m.stillGroup.visible = false
     first = built.first
     keepNew()
+    ' a shuffle over more songs than a queue holds
+    if rkType(req.songSource) = "roAssociativeArray" then m.keep.source = req.songSource
     pbHoldClear(m.holds, pbHoldKey(first))
     if first.isVideo
         m.order = []
@@ -5360,7 +5362,8 @@ sub paintAudioFace()
     group.appendChild(uiLabel(item.subtitle, 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
     meta = ""
     if m.durMs > 0& then meta = vdClock(m.durMs)
-    meta = hmJoinParts([meta, rdTrackOf(m.queue, m.qIndex)], " · ")
+    ' a shuffle over everything has no end to count to
+    if m.keep = invalid or m.keep.source = invalid then meta = hmJoinParts([meta, rdTrackOf(m.queue, m.qIndex)], " · ")
     if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
     paintMiddleInto(group)
     ' the resumed chip, over the queue's foot: a real
@@ -9511,7 +9514,7 @@ end sub
 sub keepNew()
     n = 1
     if m.keep <> invalid then n = m.keep.n + 1
-    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false }
+    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false, source: invalid }
 end sub
 
 sub keepOnTick()
@@ -9528,10 +9531,15 @@ function keepOn() as boolean
     if m.qIndex < 0 or m.qIndex >= m.queue.Count() then return false
     kind = rdWants({
         item: m.queue[m.qIndex], ahead: rdAhead(m.queue, m.order, m.orderPos),
-        repeatMode: m.repeatMode, keepGoing: m.settings.keep_music_going
+        repeatMode: m.repeatMode, keepGoing: m.settings.keep_music_going,
+        source: m.keep.source <> invalid
     })
     if kind = "" then return false
-    path = rdMorePath(m.queue, m.order, m.orderPos)
+    if kind = "batch"
+        path = rdShufflePath(m.keep.source, rdLimits().batch)
+    else
+        path = rdMorePath(m.queue, m.order, m.orderPos)
+    end if
     if path = "" then return false
     m.keep.askedFor = m.attempt
     m.keep.waiting = true
@@ -9545,15 +9553,34 @@ sub onKeepOn(outcome as string, data as dynamic, seq as integer)
     goOn = m.keep.goOn
     m.keep.goOn = false
     if outcome <> "success" or m.queue.Count() = 0 then return
-    from = m.queue[m.qIndex]
+    source = m.keep.source
+    if source <> invalid
+        batch = rdParseShuffle(m.baseUrl, data, source)
+        if batch = invalid then return
+        m.keep.source = batch.source
+        if batch.items.Count() = 0
+            ' the round ended on the last song it gave: the next one starts
+            if source.after = "0"
+                m.keep.source = invalid
+            else
+                m.keep.askedFor = 0
+                if keepOn() then m.keep.goOn = goOn
+            end if
+            return
+        end if
+        more = batch.items
+        if source.after = "0" then more = rdNewRound(m.queue, m.order, m.orderPos, more)
+    else
+        from = m.queue[m.qIndex]
+        more = rdFresh(m.queue, rdCarry(rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), rdMoreMark(from)), from))
+    end if
+    if more.Count() = 0 then return
     plays = []
-    for each p in rdCarry(rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), rdMoreMark(from)), from)
+    for each p in more
         plays.Push(pbNormalizePlayable(p))
     end for
-    plays = rdFresh(m.queue, plays)
-    if plays.Count() = 0 then return
     rdAppend(m.queue, m.order, plays)
-    if m.repeatMode <> "all"
+    if m.repeatMode <> "all" or source <> invalid
         cut = rdTrimPlayed(m.queue, m.order, m.orderPos)
         if cut <> invalid
             m.queue = cut.queue

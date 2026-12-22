@@ -83,6 +83,7 @@ sub main()
     trTestWants()
     trTestKeepGoing()
     trTestMore()
+    trTestShuffle()
     trTestTrim()
     trTestAdventure()
     trTestMenu()
@@ -144,7 +145,7 @@ sub trTestOldServer()
 end sub
 
 function trAsk(queue as object, orderPos as integer, repeatMode as string) as string
-    return rdWants({ item: queue[orderPos], ahead: rdAhead(queue, trPlain(queue.Count()), orderPos), repeatMode: repeatMode, keepGoing: false })
+    return rdWants({ item: queue[orderPos], ahead: rdAhead(queue, trPlain(queue.Count()), orderPos), repeatMode: repeatMode, keepGoing: false, source: false })
 end function
 
 sub trTestWants()
@@ -161,13 +162,13 @@ sub trTestWants()
     pod[1].itemType = "podcast_episode"
     trEq("not in front of a podcast", trAsk(pod, 0, "off"), "")
     trEq("not after one", trAsk(pod, 1, "off"), "")
-    trEq("nothing playing asks nothing", rdWants({ item: invalid, ahead: { n: 0, songs: true }, repeatMode: "off", keepGoing: true }), "")
+    trEq("nothing playing asks nothing", rdWants({ item: invalid, ahead: { n: 0, songs: true }, repeatMode: "off", keepGoing: true, source: true }), "")
 end sub
 
 ' the profile wants the music to go on when its queue runs out
 sub trTestKeepGoing()
     q = trQueue(["1", "2", "3", "4"])
-    st = { item: q[3], ahead: rdAhead(q, trPlain(4), 3), repeatMode: "off", keepGoing: true }
+    st = { item: q[3], ahead: rdAhead(q, trPlain(4), 3), repeatMode: "off", keepGoing: true, source: false }
     trEq("a plain queue goes on", rdWants(st), "more")
     trEq("with songs that say why", rdMoreMark(q[3]), "similar")
     trEq("a radio's stay the radio's", rdMoreMark({ radio: true }), "radio")
@@ -214,6 +215,39 @@ sub trTestMore()
     rdAppend(q, order, fresh)
     trEq("they go at the end of the queue", trIds(q), "10,missing:a|b,12,13,14,15,16,20,21")
     trEq("and of the order", trOrder(order), "6,5,4,3,2,1,0,7,8")
+end sub
+
+' shuffle the whole library, or all an artist has
+sub trTestShuffle()
+    base = "http://s"
+    lib = rdShuffleSource("")
+    trEq("it starts at the start", rdShufflePath(lib, 100), "/api/library/v2/songs/shuffle?after=0&count=100")
+    trEq("an artist's", rdShufflePath(rdShuffleSource("9"), 100), "/api/library/v2/songs/shuffle?after=0&count=100&artist=9")
+    got = rdParseShuffle(base, ParseJson("{""success"":true,""songs"":[{""id"":4,""title"":""A"",""artist_name"":""X"",""album_id"":3},{""id"":5,""title"":""B""}],""seed"":""ab12"",""next"":""9.1234""}"), lib)
+    trEq("a batch", trIds(got.items), "4,5")
+    trEq("ready to play", got.items[0].streamUrl, "http://s/api/player/stream/track/4")
+    trEq("goes on from its place", rdShufflePath(got.source, 50), "/api/library/v2/songs/shuffle?after=9.1234&count=50&seed=ab12")
+    trEq("and stays with its artist", rdParseShuffle(base, ParseJson("{""songs"":[],""seed"":""a"",""next"":""1.2""}"), rdShuffleSource("9")).source.artist, "9")
+    done = rdParseShuffle(base, ParseJson("{""songs"":[{""id"":4,""title"":""A""}],""seed"":""ab12"",""next"":null}"), got.source)
+    trCheck("every song came: another round, in another order", done.source.after = "0" and done.source.seed = "")
+    old = rdParseShuffle(base, ParseJson("{""success"":true,""songs"":[{""id"":4,""title"":""A""}]}"), lib)
+    trCheck("an older server gives some at random each time", old.items.Count() = 1 and old.source.after = "0" and old.source.seed = "")
+    trCheck("but can't keep to an artist", rdParseShuffle(base, ParseJson("{""songs"":[{""id"":4,""title"":""A""}]}"), rdShuffleSource("9")) = invalid)
+    trCheck("no answer is no shuffle", rdParseShuffle(base, invalid, lib) = invalid and rdParseShuffle(base, {}, lib) = invalid)
+    q = trQueue(["1", "2", "3", "4"])
+    trEq("a new round doesn't open with what was just heard", trIds(rdNewRound(q, trPlain(4), 3, trQueue(["4", "9", "1", "8"]))), "9,8,4,1")
+    ids = []
+    for i = 1 to 40
+        ids.Push(iplIntStr(i))
+    end for
+    trEq("what was heard a while ago may come again", trIds(rdNewRound(trQueue(ids), trPlain(40), 39, trQueue(["40", "5", "21"]))), "5,40,21")
+    q = trQueue(["1", "2", "3", "4"])
+    st = { item: q[1], ahead: rdAhead(q, trPlain(4), 1), repeatMode: "off", keepGoing: true, source: true }
+    trEq("a shuffle asks for its own next ones", rdWants(st), "batch")
+    st.repeatMode = "all"
+    trEq("repeating it changes nothing", rdWants(st), "batch")
+    st.repeatMode = "one"
+    trEq("one song on repeat needs none", rdWants(st), "")
 end sub
 
 sub trTestTrim()

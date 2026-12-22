@@ -20,6 +20,7 @@
          playable (a song's own), rows (the page's own)} -->
     <function name="openMenu" />
     <function name="startRadio" />
+    <function name="startShuffle" />
     <function name="dropRadio" />
   </interface>
   <children>

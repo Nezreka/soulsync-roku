@@ -1177,8 +1177,21 @@ sub onUtilityOK()
     else if id = "play"
         playPlayables(muSongsPlayables(m.baseUrl, m.songs))
     else if id = "shuffle"
-        playPlayables(muShuffle(muSongsPlayables(m.baseUrl, m.songs), shuffleSeed()))
+        shuffleLibrary()
     end if
+end sub
+
+' every song there is, not only the ones this page has read
+sub shuffleLibrary()
+    if vaultVisitId() > 0
+        shuffleLoaded()
+    else
+        ensureSheet().callFunc("startShuffle", { kind: "library", id: "", title: "" })
+    end if
+end sub
+
+sub shuffleLoaded()
+    playPlayables(muShuffle(muSongsPlayables(m.baseUrl, m.songs), shuffleSeed()))
 end sub
 
 function shuffleSeed() as longinteger
@@ -2484,7 +2497,8 @@ sub onSheetRevoked()
 end sub
 
 sub onSheetPicked()
-    ' nothing on this page is the page's own to do yet
+    id = m.sheet.picked.id
+    if id = "shufflelocal" then shuffleLoaded()
 end sub
 
 ' the song or the card a row's focus is on, or invalid
@@ -2627,6 +2641,6 @@ sub activateItem(item as object, row as object)
         end for
         playPlayables(hmTake(muShuffle(playables, shuffleSeed()), 100))
     else if item.kind = "shuffle"
-        playPlayables(muShuffle(muSongsPlayables(m.baseUrl, m.songs), shuffleSeed()))
+        shuffleLibrary()
     end if
 end sub
