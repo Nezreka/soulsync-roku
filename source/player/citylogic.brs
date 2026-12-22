@@ -110,6 +110,10 @@ function cyParade(plan as object, i as integer) as object
 end function
 
 ' Keep the baked eight frames in a 46-second loop, with 4-10 seconds between changes.
+function cyGuestProgress(elapsed as float) as float
+    return cyClamp((elapsed-0.45)/3,0,1)
+end function
+
 function cyRoomClock(motion as object, t as float) as object
     lo = motion.roomMin
     hi = motion.roomMax
