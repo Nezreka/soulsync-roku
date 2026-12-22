@@ -213,6 +213,7 @@ sub init()
     m.autoRun = 0
     m.shuffleOn = false
     m.repeatMode = "off"
+    m.keep = invalid ' what a queue running low asked for (keepNew)
     m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid }
 
     ' per-item state
@@ -705,6 +706,7 @@ sub beginRequest(req as object)
     m.stillWatching = false
     m.stillGroup.visible = false
     first = built.first
+    keepNew()
     pbHoldClear(m.holds, pbHoldKey(first))
     if first.isVideo
         m.order = []
@@ -713,6 +715,7 @@ sub beginRequest(req as object)
         buildAudioOrder(0)
     end if
     startItem(first, "fresh")
+    if hmPrimStr(req.note) <> "" then showCenter(req.note)
 end sub
 
 sub buildAudioOrder(currentIdx as integer)
@@ -2652,6 +2655,8 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' what to play: a busy server gets as long as the phone
     ' app gives it, 10 s turned a slow moment into an error
     if tag = "playable" then task.deadlineMs = 30000
+    ' a radio analyses its song first when nobody has yet
+    if tag = "radio" or tag = "keepon" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 
@@ -3207,6 +3212,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onRadioResult(outcome, data, seq)
         return
     end if
+    if tag = "keepon"
+        onKeepOn(outcome, data, seq)
+        return
+    end if
     if tag = "advsearch"
         onAdvSearchResult(outcome, data, seq)
         return
@@ -3491,7 +3500,10 @@ sub onTick()
     if item.isVideo then rateTick(now)
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
-    if item.itemType = "track" then countPlay(item, now)
+    if item.itemType = "track"
+        countPlay(item, now)
+        keepOnTick()
+    end if
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
         m.waveRetried = true
@@ -3757,6 +3769,8 @@ sub audioAdvance(auto as boolean)
     if pos2 < 0
         m.playing = false
         paintTransport()
+        ' the next ones may still be on their way
+        if keepOn() then m.keep.goOn = true
         return
     end if
     if auto and pos2 = m.orderPos and m.repeatMode = "one"
@@ -3773,7 +3787,10 @@ end sub
 
 sub audioNext()
     pos2 = pbManualNextPos(m.orderPos, m.order.Count(), m.repeatMode)
-    if pos2 < 0 then return
+    if pos2 < 0
+        if keepOn() then m.keep.goOn = true
+        return
+    end if
     m.orderPos = pos2
     m.qIndex = m.order[pos2]
     startItem(m.queue[m.qIndex], "next")
@@ -6876,7 +6893,7 @@ sub buildPanelRows()
                 rows.Push({ kind: "adv-msg", label: adv.note, value: "", sel: false, accent: true })
             end if
             for each s in adv.songs
-                rows.Push({ kind: "adv-song", songId: s.id, label: s.title, value: pbAdventureSongSub(s), sel: false })
+                rows.Push({ kind: "adv-song", songId: s.id, label: s.title, value: rdAdventureSongSub(s), sel: false })
             end for
         end if
     else if m.panel = "info"
@@ -9442,7 +9459,7 @@ sub startRadio()
     if item = invalid or item.itemType <> "track" then return
     if not hmIsIntText(item.itemId) then return
     closePanel()
-    fireApi("radio", "get", "/api/player/music/radio/" + item.itemId + "?count=50", "", m.attempt)
+    fireApi("radio", "get", rdSongPath(item.itemId, rdLimits().radio, [], []), "", m.attempt)
 end sub
 
 sub onRadioResult(outcome as string, data as dynamic, seq as integer)
@@ -9450,21 +9467,91 @@ sub onRadioResult(outcome as string, data as dynamic, seq as integer)
     item = m.cur
     if item = invalid or item.itemType <> "track" then return
     if outcome <> "success"
-        showCenter("Couldn't start a radio from this song")
+        showCenter(rdRadioFailed(""))
         return
     end if
-    radio = pbParseTrackRadio(data)
-    seedTitle = pbRadioSeedTitle(radio.seed, item.title)
+    radio = rdParseRadio(data)
     if radio.tracks.Count() = 0
-        showCenter(pbRadioMessage("none", seedTitle))
+        showCenter(rdRadioWords("song", "none", item.title))
         return
     end if
+    ' the song playing is the radio's first one, marked like the rest
+    item.radio = true
+    m.queue[m.qIndex].radio = true
     plays = []
-    for each t in radio.tracks
-        plays.Push(pbTopTrackPlayable(t, m.base))
+    for each p in rdRadioQueue(m.baseUrl, invalid, { seed: invalid, tracks: radio.tracks })
+        if p.itemId <> item.itemId then plays.Push(pbNormalizePlayable(p))
     end for
     replaceUpNext(plays)
-    showCenter(pbRadioMessage(radio.kind, seedTitle))
+    showCenter(rdRadioWords("song", radio.kind, item.title))
+end sub
+
+' ------------------------------------------------------------ the queue goes on
+'
+' a queue that runs low asks for its next songs (rdWants says when), once a
+' song and a few seconds in, so it never competes with the song's own start.
+' when they come late the music picks up as they land. a server that can't
+' say leaves the queue to end as it always did.
+
+' a new queue: an answer still on its way belongs to the old one
+sub keepNew()
+    n = 1
+    if m.keep <> invalid then n = m.keep.n + 1
+    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false }
+end sub
+
+sub keepOnTick()
+    if m.keep = invalid or m.keep.askedFor = m.attempt then return
+    if m.order.Count() - 1 - m.orderPos > rdLimits().ahead then return
+    if m.playing and m.posMs >= 5000& then keepOn()
+end sub
+
+' true while more songs are coming
+function keepOn() as boolean
+    if m.keep = invalid or vaultVisitId() > 0 then return false
+    if m.keep.waiting then return true
+    if m.keep.askedFor = m.attempt then return false
+    if m.qIndex < 0 or m.qIndex >= m.queue.Count() then return false
+    kind = rdWants({
+        item: m.queue[m.qIndex], ahead: rdAhead(m.queue, m.order, m.orderPos),
+        repeatMode: m.repeatMode
+    })
+    if kind = "" then return false
+    path = rdMorePath(m.queue, m.order, m.orderPos)
+    if path = "" then return false
+    m.keep.askedFor = m.attempt
+    m.keep.waiting = true
+    fireApi("keepon", "get", path, "", m.keep.n)
+    return true
+end function
+
+sub onKeepOn(outcome as string, data as dynamic, seq as integer)
+    if m.keep = invalid or seq <> m.keep.n then return
+    m.keep.waiting = false
+    goOn = m.keep.goOn
+    m.keep.goOn = false
+    if outcome <> "success" or m.queue.Count() = 0 then return
+    plays = []
+    for each p in rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), "radio")
+        plays.Push(pbNormalizePlayable(p))
+    end for
+    plays = rdFresh(m.queue, plays)
+    if plays.Count() = 0 then return
+    rdAppend(m.queue, m.order, plays)
+    if m.repeatMode <> "all"
+        cut = rdTrimPlayed(m.queue, m.order, m.orderPos)
+        if cut <> invalid
+            m.queue = cut.queue
+            m.order = cut.order
+            m.orderPos = cut.orderPos
+            m.qIndex = m.order[m.orderPos]
+        end if
+    end if
+    if goOn
+        audioNext()
+    else if not m.parked
+        paintAudioFace()
+    end if
 end sub
 
 ' AudioQueueEdit.replaceAfter, in the port's queue
@@ -9490,6 +9577,7 @@ sub replaceUpNext(plays as object)
     end for
     m.queue = newQueue
     m.qIndex = curPos
+    keepNew()
     if m.shuffleOn and plays.Count() > 1
         tail = pbShuffledOrder(plays.Count(), -1, int(psNowMs() mod 2147483647&))
         ord = []
@@ -9562,7 +9650,7 @@ sub onAdvSearchResult(outcome as string, data as dynamic, seq as integer)
     if adv = invalid or m.panel <> "adv" then return
     if seq <> adv.searchSeq then return
     if outcome = "success"
-        adv.songs = pbAdventureSearchSongs(data, adv.fromId)
+        adv.songs = rdAdventureSearch(data, adv.fromId)
     else
         adv.songs = []
     end if
@@ -9603,12 +9691,12 @@ sub onAdvPlanResult(outcome as string, data as dynamic, seq as integer)
     adv.busy = false
     toTitle = adv.planToTitle
     parsed = invalid
-    if outcome = "success" then parsed = pbParseSonicAdventure(data)
-    line = pbAdventureResultText(parsed, toTitle)
-    if pbAdventurePlayable(parsed)
+    if outcome = "success" then parsed = rdParseAdventure(data)
+    line = rdAdventureText(parsed, toTitle)
+    if rdAdventurePlayable(parsed)
         plays = []
         for each t in parsed.tracks
-            plays.Push(pbTopTrackPlayable(t, m.base))
+            plays.Push(muTopTrackPlayable(m.baseUrl, t, "", ""))
         end for
         first = plays[0]
         req = {}

@@ -1,0 +1,339 @@
+' radiologic.brs: what plays when nobody picked the next song. a radio from
+' a song, an album, an artist or a playlist, and the songs that follow when
+' the queue runs low. pure: MusicSheet starts a radio, PlayerScreen keeps the
+' queue going.
+
+' ahead: songs left when the next ones are asked for. more: how many at a
+' time. seeds and known: what a request says was just heard and is in the
+' queue already. kept: played songs a long queue holds on to
+function rdLimits() as object
+    return { ahead: 2, more: 10, seeds: 5, known: 250, radio: 50, kept: 50, trimAt: 150 }
+end function
+
+' ------------------------------------------------------------ asking for a radio
+
+function rdSongPath(idStr as string, count as integer, recent as object, known as object) as string
+    p = "/api/player/music/radio/" + idStr + "?count=" + iplIntStr(count)
+    if recent.Count() > 0 then p = p + "&recent=" + hmJoinParts(recent, ",")
+    if known.Count() > 0 then p = p + "&exclude=" + hmJoinParts(known, ",")
+    return p
+end function
+
+' an album, an artist or a playlist. "" for anything else
+function rdSetPath(kind as string, idStr as string, count as integer) as string
+    if kind <> "album" and kind <> "artist" and kind <> "playlist" then return ""
+    if not hmIsIntText(idStr) then return ""
+    return "/api/player/music/radio/" + kind + "/" + idStr + "?count=" + iplIntStr(count)
+end function
+
+' an older server has a radio from one song only: where the songs of a set
+' come from, to start from one of them
+function rdSetSongsPath(kind as string, idStr as string) as string
+    if kind = "album" then return "/api/library/v2/albums/" + idStr
+    if kind = "artist" then return "/api/player/music/artist/" + idStr + "/top"
+    if kind = "playlist" then return "/api/player/playlists/" + idStr
+    return ""
+end function
+
+' the library ids in that answer
+function rdSetSongIds(kind as string, data as dynamic) as object
+    out = []
+    if kind = "album"
+        d = muParseAlbumDetail(data)
+        if d = invalid then return out
+        for each t in d.tracks
+            if muTrackIsOwned(t) then out.Push(t.idStr)
+        end for
+    else if kind = "artist"
+        for each t in muParseTopTracks(data)
+            out.Push(t.idStr)
+        end for
+    else if kind = "playlist"
+        d = muParsePlaylistDetail(data)
+        if d = invalid then return out
+        for each s in d.songs
+            if s.trackId > 0 then out.Push(s.trackIdStr)
+        end for
+    end if
+    return out
+end function
+
+' {kind: "sonic" | "artist" | "none", seed, tracks}
+function rdParseRadio(data as dynamic) as object
+    out = { kind: "none", seed: invalid, tracks: muParseTopTracks(data) }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    k = hmPrimStr(data.kind)
+    if k <> "" then out.kind = k
+    seeds = muParseTopTracks({ tracks: [data.seed] })
+    if seeds.Count() > 0 then out.seed = seeds[0]
+    return out
+end function
+
+function rdPlayables(base as string, tracks as object) as object
+    out = []
+    for each t in tracks
+        out.Push(muTopTrackPlayable(base, t, "", ""))
+    end for
+    return out
+end function
+
+' the queue a radio plays: the song it starts from first and never twice.
+' marked, so the player keeps it going
+function rdRadioQueue(base as string, first as dynamic, radio as object) as object
+    lead = first
+    if lead = invalid and radio.seed <> invalid then lead = muTopTrackPlayable(base, radio.seed, "", "")
+    out = []
+    leadId = ""
+    if lead <> invalid
+        out.Push(lead)
+        leadId = lead.itemId
+    end if
+    for each p in rdPlayables(base, radio.tracks)
+        if p.itemId <> leadId then out.Push(p)
+    end for
+    return rdMark(out, "radio")
+end function
+
+function rdMark(items as object, mark as string) as object
+    for each p in items
+        p[mark] = true
+    end for
+    return items
+end function
+
+' the line a radio starts with
+function rdRadioWords(kind as string, radioKind as string, title as string) as string
+    name = "this song"
+    if kind <> "song" then name = "this " + kind
+    if hmTrim(title) <> "" then name = "“" + title + "”"
+    if radioKind <> "sonic" and radioKind <> "artist" then return "No songs to make a radio from " + name
+    if kind <> "song" then return "Radio from " + name
+    if radioKind = "sonic" then return "Sonic radio from " + name
+    return "Artist radio from " + name
+end function
+
+function rdRadioFailed(title as string) as string
+    if hmTrim(title) = "" then return "Couldn't start a radio from this song"
+    return "Couldn't start a radio from “" + title + "”"
+end function
+
+' ------------------------------------------------------------ a queue running low
+
+' what's still to come: how many, and whether it's all songs
+function rdAhead(queue as object, order as object, orderPos as integer) as object
+    out = { n: 0, songs: true }
+    for i = orderPos + 1 to order.Count() - 1
+        qi = order[i]
+        if qi >= 0 and qi < queue.Count()
+            out.n = out.n + 1
+            if queue[qi].itemType <> "track" then out.songs = false
+        end if
+    end for
+    return out
+end function
+
+' does the queue want more songs now? st: item (the one playing), ahead
+' (rdAhead's), repeatMode. a radio goes on by itself
+function rdWants(st as object) as string
+    item = st.item
+    if item = invalid or item.itemType <> "track" or item.partyId <> "" then return ""
+    if st.ahead.n > rdLimits().ahead or not st.ahead.songs then return ""
+    if st.repeatMode <> "off" then return ""
+    if item.radio = true then return "more"
+    return ""
+end function
+
+' the songs heard last, newest first, the one playing included
+function rdHeard(queue as object, order as object, orderPos as integer, most as integer) as object
+    out = []
+    seen = {}
+    i = orderPos
+    while i >= 0 and out.Count() < most
+        if i < order.Count()
+            qi = order[i]
+            if qi >= 0 and qi < queue.Count()
+                p = queue[qi]
+                if p.itemType = "track" and hmIsIntText(p.itemId) and not seen.DoesExist(p.itemId)
+                    seen[p.itemId] = true
+                    out.Push(p.itemId)
+                end if
+            end if
+        end if
+        i = i - 1
+    end while
+    return out
+end function
+
+' the library songs already in the queue, the last ones of a long one
+function rdKnown(queue as object, most as integer) as object
+    out = []
+    i = queue.Count() - 1
+    while i >= 0 and out.Count() < most
+        p = queue[i]
+        if p.itemType = "track" and hmIsIntText(p.itemId) then out.Push(p.itemId)
+        i = i - 1
+    end while
+    return out
+end function
+
+' where the next songs come from: "" when nothing in the queue can lead there
+function rdMorePath(queue as object, order as object, orderPos as integer) as string
+    lim = rdLimits()
+    heard = rdHeard(queue, order, orderPos, lim.seeds)
+    if heard.Count() = 0 then return ""
+    from = heard.Shift()
+    return rdSongPath(from, lim.more, heard, rdKnown(queue, lim.known))
+end function
+
+' the ones not in the queue yet. an older server doesn't know what is
+function rdFresh(queue as object, items as object) as object
+    have = {}
+    for each p in queue
+        have[p.itemType + ":" + p.itemId] = true
+    end for
+    out = []
+    for each p in items
+        k = p.itemType + ":" + p.itemId
+        if not have.DoesExist(k)
+            have[k] = true
+            out.Push(p)
+        end if
+    end for
+    return out
+end function
+
+' after everything that's in the queue, whatever order it plays in
+sub rdAppend(queue as object, order as object, items as object)
+    for each p in items
+        order.Push(queue.Count())
+        queue.Push(p)
+    end for
+end sub
+
+' a queue that never ends lets go of what played long ago: {queue, order,
+' orderPos}, or invalid while it's short enough
+function rdTrimPlayed(queue as object, order as object, orderPos as integer) as dynamic
+    lim = rdLimits()
+    cut = orderPos - lim.kept
+    if queue.Count() <= lim.trimAt or cut <= 0 then return invalid
+    gone = {}
+    for i = 0 to cut - 1
+        gone[iplIntStr(order[i])] = true
+    end for
+    outQueue = []
+    moved = {}
+    for i = 0 to queue.Count() - 1
+        k = iplIntStr(i)
+        if not gone.DoesExist(k)
+            moved[k] = outQueue.Count()
+            outQueue.Push(queue[i])
+        end if
+    end for
+    outOrder = []
+    for i = cut to order.Count() - 1
+        outOrder.Push(moved[iplIntStr(order[i])])
+    end for
+    return { queue: outQueue, order: outOrder, orderPos: orderPos - cut }
+end function
+
+' ------------------------------------------------------------ a sonic adventure
+
+' PlayerApiClient.parseSonicAdventure: {kind (default
+' "none"), reason, tracks} — both ends included.
+function rdParseAdventure(data as dynamic) as object
+    out = { kind: "none", reason: "", tracks: [] }
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    k = hmPrimStr(data.kind)
+    if k <> "" then out.kind = k
+    out.reason = hmStrOrNull(data.reason)
+    out.tracks = muParseTopTracks(data)
+    return out
+end function
+
+' SonicAdventureText.result: the journey's answer, in
+' its words. A failed fetch (adv invalid) reads as the
+' couldn't-plan line.
+function rdAdventureText(adv as dynamic, toTitle as string) as string
+    if adv = invalid then return "Couldn't plan that journey"
+    if adv.tracks.Count() >= 2 then return "A journey of " + iplIntStr(adv.tracks.Count()) + " songs to “" + toTitle + "”"
+    if adv.reason = "not_analysed" then return "The sound analysis hasn't reached one of these songs yet. Try another."
+    if adv.reason = "not_playable" then return "That song isn't one this profile can play"
+    return "No journey between these two yet"
+end function
+
+' SonicAdventureText.playable: at least the two ends.
+function rdAdventurePlayable(adv as dynamic) as boolean
+    if adv = invalid then return false
+    return adv.tracks.Count() >= 2
+end function
+
+' The adventure sheet's search (quickSearchMusic with
+' artists = 0, albums = 0, songs = 15): the songs of a
+' MusicQuickSearch answer, LibSong-shaped, with the
+' sheet's own filter (the journey's start is not a
+' destination).
+function rdAdventureSearch(data as dynamic, fromId as integer) as object
+    out = []
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
+    songs = data.songs
+    if songs = invalid or rkType(songs) <> "roArray" then return out
+    for each raw in songs
+        if rkType(raw) = "roAssociativeArray"
+            idv = hmIntOrInvalid(raw.id)
+            if idv <> invalid and idv <> fromId
+                out.Push({
+                    id: idv, idStr: iplIntStr(idv),
+                    title: hmPrimStr(raw.title),
+                    artistName: hmStrOrNull(raw.artist_name),
+                    albumTitle: hmStrOrNull(raw.album_title)
+                })
+            end if
+        end if
+    end for
+    return out
+end function
+
+' A search song's second line (SonicAdventureUi): the
+' artist and album that exist, joined " · ".
+function rdAdventureSongSub(song as object) as string
+    parts = []
+    if song.artistName <> "" then parts.Push(song.artistName)
+    if song.albumTitle <> "" then parts.Push(song.albumTitle)
+    return hmJoinParts(parts, " · ")
+end function
+
+' ------------------------------------------------------------ the sheet's menu
+
+' what the sheet offers: {id, label, detail, icon}. spec.rows are the page's
+' own, first. a friend's music stays theirs: no radio from it here
+function rdMenuRows(spec as object, visiting as boolean) as object
+    out = []
+    if spec.rows <> invalid
+        for each r in spec.rows
+            out.Push(r)
+        end for
+    end if
+    if visiting then return out
+    song = (spec.kind = "song" and hmIsIntText(spec.id))
+    if song or rdSetPath(spec.kind, spec.id, 1) <> ""
+        detail = "Songs that go with it, and it never ends"
+        if song then detail = "Songs like this one, and it never ends"
+        out.Push(rdRow("radio", "Start radio", detail, "radio"))
+    end if
+    return out
+end function
+
+function rdRow(id as string, label as string, detail as string, icon as string) as object
+    return { id: id, label: label, detail: detail, icon: icon }
+end function
+
+' a card on the music pages as the sheet's spec, or invalid
+function rdCardSpec(item as object) as dynamic
+    d = item.data
+    if d = invalid then return invalid
+    if item.kind = "album" or item.kind = "albumSim" or item.kind = "fansAlbum" then return { kind: "album", id: d.idStr, title: d.title, subtitle: d.artistName }
+    if item.kind = "artist" then return { kind: "artist", id: d.idStr, title: d.name, subtitle: "" }
+    if item.kind = "playlist" or item.kind = "featuredPl" then return { kind: "playlist", id: d.idStr, title: d.name, subtitle: "" }
+    if item.kind = "discover" then return { kind: "mix", id: d.key, title: d.title, subtitle: "" }
+    return invalid
+end function

@@ -513,6 +513,7 @@ function buildActionPill(act as object) as object
     if act.id = "getmissing" then iconName = "download"
     if act.id = "playnext" then iconName = "playlist_play"
     if act.id = "queue" then iconName = "queue_music"
+    if act.id = "more" then iconName = "more_horiz"
     if act.id = "copy" then iconName = act.icon
     return buildDetailPill(act.label, act.primary, iconName)
 end function
@@ -589,6 +590,7 @@ end function
 ' ------------------------------------------------------------ play
 
 sub emitPlay(first as object, rest as object)
+    if m.sheet <> invalid then m.sheet.callFunc("dropRadio")
     m.top.playRequest = muPlayRequest(first, rest, "AUTO")
 end sub
 
@@ -819,6 +821,7 @@ sub buildArtistHero()
         { id: "shuffle", label: "Shuffle", primary: false },
         { id: "radio", label: "Artist Radio", primary: false }
     ]
+    addMoreAction()
     layoutActions(492, y)
     setDetailClip(m.actionsBottom + 28)
 end sub
@@ -864,6 +867,7 @@ sub buildAlbumHero()
     if playable.Count() > 0
         m.actions.Push({ id: "play", label: "Play Album", primary: true })
         m.actions.Push({ id: "shuffle", label: "Shuffle", primary: false })
+        if vaultVisitId() = 0 then m.actions.Push({ id: "radio", label: "Radio", primary: false })
     end if
     if d.primaryArtistId >= 0
         m.actions.Push({ id: "artist", label: "Artist", primary: false })
@@ -882,6 +886,7 @@ sub buildAlbumHero()
         if sending then lbl = "Requesting…"
         m.actions.Push({ id: "getmissing", label: lbl, primary: false })
     end if
+    addMoreAction()
     layoutActions(544, y)
     clipY = m.actionsBottom + 28
     if clipY < 408 then clipY = 408
@@ -910,6 +915,8 @@ function buildSplitPill(act as object, x as integer, y as integer, w as integer)
     g.appendChild(ring)
     iconName = "play_arrow"
     if act.id = "shuffle" then iconName = "shuffle"
+    if act.id = "radio" then iconName = "radio"
+    if act.id = "more" then iconName = "more_horiz"
     textW = uiTextWidth(act.label, 12, "bold")
     contentW = 30 + 10 + textW
     icon = uiIcon(iconName, (w - contentW) / 2, 29, 30, "0xFFFFFFFF")
@@ -928,14 +935,26 @@ sub layoutSplitActions(y as integer)
         m.actionsBottom = y
         return
     end if
-    w = (1700 - 20) \ 2
+    ' anything after them is as wide as its words
+    widths = []
+    room = 1700 - 20 * (m.actions.Count() - 1)
+    wide = 0
+    for each act in m.actions
+        w = 0
+        if act.id <> "play" and act.id <> "shuffle" then w = uiTextWidth(act.label, 12, "bold") + 112
+        if w = 0 then wide = wide + 1
+        room = room - w
+        widths.Push(w)
+    end for
+    x = 156
     for i = 0 to m.actions.Count() - 1
-        x = 156
-        if i = 1 then x = 156 + w + 20
+        w = widths[i]
+        if w = 0 then w = room \ wide
         node = buildSplitPill(m.actions[i], x, y, w)
         m.heroGroup.appendChild(node.group)
         m.actionNodes.Push(node)
         m.actionPos.Push({ x: x, y: y, w: w, h: 88 })
+        x = x + w + 20
     end for
     m.actionsBottom = y + 88
 end sub
@@ -970,7 +989,9 @@ sub buildPlaylistHero()
             m.actions.Push({ id: "playnext", label: "Play next", primary: false })
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
+        m.actions.Push({ id: "radio", label: "Radio", primary: false })
     end if
+    addMoreAction()
     layoutSplitActions(y)
     setDetailClip(m.actionsBottom + 24)
 end sub
@@ -1002,6 +1023,7 @@ sub buildDiscoverHero()
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
     end if
+    addMoreAction()
     layoutSplitActions(y)
     setDetailClip(m.actionsBottom + 24)
 end sub
@@ -1291,12 +1313,13 @@ function buildTopTrackRowNode(item as object) as object
     if t.playCount > 0 then parts.Push(iplIntStr(t.playCount) + " plays")
     subLab = uiLabel(hmJoinParts(parts, " · "), 216, 72, 1000, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    durLab = uiLabel(muFormatDuration(t.durationMs), 1390, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
+    durLab = uiLabel(muFormatDuration(t.durationMs), 1330, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
     ref = topTrackRef(t)
     if vaultVisitId() > 0 then return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: invalid, heartIcon: invalid, heartBg: invalid, heartBorder: invalid, liked: false, bgRect: bgRect, w: w, h: h, stops: 1 }
-    hn = buildHeartNodes(g, refLiked(ref), 1616, 42)
-    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: hn.heart, heartIcon: hn.heartIcon, heartBg: hn.heartBg, heartBorder: invalid, liked: hn.liked, bgRect: bgRect, w: w, h: h, stops: 2 }
+    hn = buildHeartNodes(g, refLiked(ref), 1556, 42)
+    dots = uiDots(g, 1616, 42, m.theme.text_secondary)
+    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, rank: rank, heart: hn.heart, heartIcon: hn.heartIcon, heartBg: hn.heartBg, heartBorder: invalid, liked: hn.liked, dots: dots, bgRect: bgRect, w: w, h: h, stops: 3 }
 end function
 
 function topTrackRef(t as object) as object
@@ -1361,8 +1384,9 @@ function buildAlbumTrackRowNode(item as object) as object
         statusLab = uiLabel(statusTxt, 96, titleY + 44, 900, 28, 11.5, "regular", m.theme.text_secondary, "left")
         g.appendChild(statusLab)
     end if
-    durLab = uiLabel(muFormatDuration(t.duration), 1450, (h - 30) / 2, 150, 30, 12, "medium", m.theme.text_secondary, "right")
+    durLab = uiLabel(muFormatDuration(t.duration), 1390, (h - 30) / 2, 150, 30, 12, "medium", m.theme.text_secondary, "right")
     g.appendChild(durLab)
+    dots = invalid
     heart = invalid
     heartIcon = invalid
     heartBg = invalid
@@ -1377,7 +1401,7 @@ function buildAlbumTrackRowNode(item as object) as object
         if t.file <> invalid and t.file.format <> ""
             fmtTxt = ucase(t.file.format)
             fw = uiTextWidth(fmtTxt, 9.5, "bold") + 20
-            fx = 1450 - 12 - fw
+            fx = 1390 - 12 - fw
             fBgColor = m.theme.card_raised
             fFgColor = m.theme.text_primary
             badgeInfo = muAudioBadge([t])
@@ -1390,17 +1414,19 @@ function buildAlbumTrackRowNode(item as object) as object
         ' (likes are kept by song number: none for a friend's)
         if vaultVisitId() = 0
             ref = albumTrackRef(t)
-            hn = buildHeartNodes(g, refLiked(ref), 1616, (h - 48) / 2)
+            hn = buildHeartNodes(g, refLiked(ref), 1556, (h - 48) / 2)
             heart = hn.heart
             heartIcon = hn.heartIcon
             heartBg = hn.heartBg
             liked = hn.liked
-            stops = 2
+            dots = uiDots(g, 1616, (h - 48) / 2, m.theme.text_secondary)
+            stops = 3
         end if
     else if vaultVisitId() = 0 and muTrackIsRequestable(t)
         lbl = reqBadgeLabel(st)
         bw = uiTextWidth(lbl, 11, "semibold") + 40
         bx = 1700 - 36 - bw
+        if bx < 1556 then durLab.translation = [bx - 166, (h - 30) / 2]
         badgeRestBg = thAlpha(m.theme.accent, "24")
         badgeRestLabel = m.theme.accent_light
         if st = "wishlist" or st = "requested" or st = "owned"
@@ -1413,7 +1439,7 @@ function buildAlbumTrackRowNode(item as object) as object
         g.appendChild(badgeLabel)
         stops = 2
     end if
-    return { group: g, border: invalid, title: title, sub: statusLab, num: numLab, dur: durLab, ePill: ePill, missingPill: missingPill, formatPill: formatPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, badgeBg: badgeBg, badgeLabel: badgeLabel, badgeRestBg: badgeRestBg, badgeRestLabel: badgeRestLabel, bgRect: bgRect, w: w, h: h, stops: stops }
+    return { group: g, border: invalid, title: title, sub: statusLab, num: numLab, dur: durLab, ePill: ePill, missingPill: missingPill, formatPill: formatPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, dots: dots, badgeBg: badgeBg, badgeLabel: badgeLabel, badgeRestBg: badgeRestBg, badgeRestLabel: badgeRestLabel, bgRect: bgRect, w: w, h: h, stops: stops }
 end function
 
 function albumTrackRef(t as object) as object
@@ -1460,8 +1486,9 @@ function buildPlaylistTrackRowNode(item as object) as object
     if s.album <> "" then parts.Push(s.album)
     subLab = uiLabel(hmJoinParts(parts, " · "), 152, 72, 1000, 30, 12.5, "regular", m.theme.text_secondary, "left")
     g.appendChild(subLab)
-    durLab = uiLabel(muFormatDuration(s.durationMs), 1390, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
+    durLab = uiLabel(muFormatDuration(s.durationMs), 1330, 51, 180, 30, 12, "regular", m.theme.text_secondary, "right")
     g.appendChild(durLab)
+    dots = invalid
     heart = invalid
     heartIcon = invalid
     heartBg = invalid
@@ -1469,14 +1496,15 @@ function buildPlaylistTrackRowNode(item as object) as object
     stops = 1
     if playable
         ref = playlistItemRef(s)
-        hn = buildHeartNodes(g, refLiked(ref), 1616, 42)
+        hn = buildHeartNodes(g, refLiked(ref), 1556, 42)
         heart = hn.heart
         heartIcon = hn.heartIcon
         heartBg = hn.heartBg
         liked = hn.liked
-        stops = 2
+        dots = uiDots(g, 1616, 42, m.theme.text_secondary)
+        stops = 3
     end if
-    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, missingPill: missingPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, bgRect: bgRect, w: w, h: h, stops: stops }
+    return { group: g, border: invalid, title: title, sub: subLab, dur: durLab, missingPill: missingPill, heart: heart, heartIcon: heartIcon, heartBg: heartBg, heartBorder: invalid, liked: liked, dots: dots, bgRect: bgRect, w: w, h: h, stops: stops }
 end function
 
 function playlistItemRef(s as object) as object
@@ -1876,10 +1904,11 @@ sub styleDetailRow(row as object, focused as boolean)
         node = row.nodes[0]
         mode = 0
         if focused and row.focusIdx = 1 then mode = 2
+        if focused and row.focusIdx = 2 then mode = 3
         if focused and row.focusIdx = 0 then mode = 1
         if mode = 1
             node.bgRect.color = "0xFFFFFFFF"
-        else if mode = 2
+        else if mode >= 2
             node.bgRect.color = "0xFFFFFF1A"
         else
             node.bgRect.color = "0x00000000"
@@ -1898,7 +1927,8 @@ sub styleDetailRow(row as object, focused as boolean)
         if node.DoesExist("ePill") then mdStyleMiniPill(node.ePill, mode = 1)
         if node.DoesExist("missingPill") then mdStyleMiniPill(node.missingPill, mode = 1)
         if node.DoesExist("formatPill") then mdStyleMiniPill(node.formatPill, mode = 1)
-        mdStyleHeart(node, mode)
+        if mode = 3 then mdStyleHeart(node, 0) else mdStyleHeart(node, mode)
+        if node.DoesExist("dots") then uiDotsStyle(node.dots, mode = 1, mode = 3, m.theme.ink)
         if node.DoesExist("badgeBg") and node.badgeBg <> invalid
             if mode = 2
                 uiTint(node.badgeBg, "0xFFFFFFFF")
@@ -1949,6 +1979,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
     if not m.loaded then return false
+    if key = "options"
+        if m.focusZone = "actions"
+            openMusicMenu(setSpec())
+        else if m.rows.Count() > 0
+            openMusicMenu(rowSpec(m.rows[m.rowIdx]))
+        end if
+        return true
+    end if
     if m.focusZone = "actions"
         if key = "left"
             if m.actionIdx = 0 then return false
@@ -2067,6 +2105,14 @@ end function
 sub onActionOK()
     if m.actionIdx < 0 or m.actionIdx >= m.actions.Count() then return
     id = m.actions[m.actionIdx].id
+    if id = "more"
+        openMusicMenu(setSpec())
+        return
+    end if
+    if id = "radio" and m.kind <> "artist"
+        ensureSheet().callFunc("startRadio", setSpec())
+        return
+    end if
     if m.kind = "artist"
         if id = "playtop" then playArtistTop(false)
         if id = "shuffle" then playArtistTop(true)
@@ -2137,9 +2183,13 @@ sub playArtistTop(shuffled as boolean)
 end sub
 
 sub startRadio()
-    ' Artist Radio: the top tracks plus the first 3 owned
-    ' tracks of each of up to 4 Fans Also Like albums,
+    ' at a friend's there's no radio to ask for: the top tracks plus the
+    ' first 3 owned tracks of each of up to 4 Fans Also Like albums,
     ' de-duplicated by item id, shuffled.
+    if vaultVisitId() = 0
+        ensureSheet().callFunc("startRadio", setSpec())
+        return
+    end if
     d = m.detail
     pool = []
     for each t in m.topTracks
@@ -2203,7 +2253,94 @@ sub onRadioAlbumResult(outcome as string, data as dynamic)
     radioNext()
 end sub
 
+' ------------------------------------------------------------ the menu
+
+' made the first time a menu or a radio is asked for
+function ensureSheet() as object
+    if m.sheet = invalid
+        m.sheet = CreateObject("roSGNode", "MusicSheet")
+        m.sheet.observeField("playRequest", "onSheetPlay")
+        m.sheet.observeField("picked", "onSheetPicked")
+        m.sheet.observeField("closed", "onSheetClosed")
+        m.sheet.observeField("deviceRevoked", "onSheetRevoked")
+        m.top.appendChild(m.sheet)
+    end if
+    m.sheet.themeData = m.theme
+    m.sheet.baseUrl = m.baseUrl
+    return m.sheet
+end function
+
+sub openMusicMenu(spec as dynamic)
+    if spec = invalid then return
+    if rdMenuRows(spec, vaultVisitId() > 0).Count() = 0 then return
+    ensureSheet().callFunc("openMenu", spec)
+end sub
+
+sub onSheetClosed()
+    m.top.setFocus(true)
+end sub
+
+sub onSheetPlay()
+    m.top.playRequest = m.sheet.playRequest
+end sub
+
+sub onSheetRevoked()
+    m.top.deviceRevoked = true
+end sub
+
+sub onSheetPicked()
+    ' nothing on this page is the page's own to do yet
+end sub
+
+sub addMoreAction()
+    if rdMenuRows(setSpec(), vaultVisitId() > 0).Count() > 0 then m.actions.Push({ id: "more", label: "More", primary: false })
+end sub
+
+' this page's artist, album, playlist or mix, as the sheet wants it
+function setSpec() as object
+    kind = m.kind
+    if kind = "discover" then kind = "mix"
+    title = m.top.seedTitle
+    subTxt = ""
+    d = m.detail
+    if d <> invalid
+        if m.kind = "album"
+            title = d.title
+            subTxt = d.primaryArtistName
+        else if d.name <> ""
+            title = d.name
+        end if
+    end if
+    return { kind: kind, id: m.itemId, title: title, subtitle: subTxt }
+end function
+
+' the song or the card a row's focus is on, or invalid
+function rowSpec(row as object) as dynamic
+    if row.kind = "track2"
+        item = row.items[0]
+        p = rowPlayable(item)
+        if p = invalid then return invalid
+        return { kind: "song", id: p.itemId, title: p.title, subtitle: p.subtitle, playable: p }
+    end if
+    if row.kind = "rail" and row.focusIdx < row.items.Count()
+        return rdCardSpec(row.items[row.focusIdx])
+    end if
+    return invalid
+end function
+
+' a song's row as something to play: invalid for one that isn't in the library
+function rowPlayable(item as object) as dynamic
+    if item.kind = "toptrack" then return muTopTrackPlayable(m.baseUrl, item.data, m.detail.name, m.heroArt)
+    if item.kind = "albumtrack" and muTrackIsOwned(item.data) then return muAlbumTrackPlayable(m.baseUrl, item.data, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
+    if item.kind = "pltrack" and item.data.trackId >= 0 then return muPlaylistItemPlayable(m.baseUrl, item.data, item.cover)
+    return invalid
+end function
+
 sub onDetailRowOK(row as object)
+    if row.kind = "track2" and row.focusIdx = 2
+        openMusicMenu(rowSpec(row))
+        return
+    end if
     if row.kind = "about"
         m.aboutExpanded = not m.aboutExpanded
         rebuildRows()

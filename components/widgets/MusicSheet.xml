@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- MusicSheet: what the music pages can do with a song, an album, an artist
+     or a playlist, in a sheet at the right edge (the player's More panel,
+     TvMusicNowPlaying.kt). the page makes one the first time it's needed,
+     lays it over itself, and hands the remote over while it's open. it asks
+     the server itself; what the page has to do comes back in `picked`. -->
+<component name="MusicSheet" extends="Group">
+  <interface>
+    <!-- the active profile theme AA (theme.brs) -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <field id="baseUrl" type="string" value="" />
+    <!-- a row that is the page's own to do: {id, spec} -->
+    <field id="picked" type="assocarray" alwaysNotify="true" />
+    <!-- something to play, the screens' own playRequest shape -->
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- the sheet let go of the remote -->
+    <field id="closed" type="boolean" alwaysNotify="true" />
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <!-- spec: {kind: song|album|artist|playlist|mix, id, title, subtitle,
+         playable (a song's own), rows (the page's own)} -->
+    <function name="openMenu" />
+    <function name="startRadio" />
+    <function name="dropRadio" />
+  </interface>
+  <children>
+    <Group id="sheetGroup" visible="false">
+      <Rectangle id="scrim" width="1920" height="1080" color="0x00000073" />
+      <Group id="sheetBg" />
+      <Group id="sheetRows" />
+    </Group>
+    <Group id="toastGroup" visible="false" />
+    <Timer id="toastTimer" duration="3" repeat="false" />
+  </children>
+  <script type="text/brightscript" uri="MusicSheet.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
+</component>

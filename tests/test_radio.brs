@@ -1,0 +1,239 @@
+' test_radio.brs: desktop-harness tests for source/player/radiologic.brs, what
+' plays when nobody picked the next song: a radio from anything, the songs
+' that follow a queue running low, the sheet's menu.
+'
+' Run from the harness directory:
+'   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/player/nodeutil.brs \
+'            ~/workspace/soulsync-roku/source/connect/iplabel.brs \
+'            ~/workspace/soulsync-roku/source/player/homelogic.brs \
+'            ~/workspace/soulsync-roku/source/player/musiclogic.brs \
+'            ~/workspace/soulsync-roku/source/player/radiologic.brs \
+'            ~/workspace/soulsync-roku/tests/test_radio.brs
+' All files share one scope; this file's main() is the entry point.
+
+function trState() as object
+    if m.tr = invalid then m.tr = { passed: 0, failed: 0 }
+    return m.tr
+end function
+
+sub trCheck(name as string, cond as boolean)
+    st = trState()
+    if cond
+        st.passed = st.passed + 1
+        print "PASS "; name
+    else
+        st.failed = st.failed + 1
+        print "FAIL "; name
+    end if
+end sub
+
+sub trEq(name as string, got as dynamic, want as dynamic)
+    ok = false
+    if rkType(got) = rkType(want) or (rkType(got) <> "roAssociativeArray" and rkType(want) <> "roAssociativeArray")
+        if got <> invalid and want <> invalid then ok = (got = want)
+        if got = invalid and want = invalid then ok = true
+    end if
+    trCheck(name, ok)
+    if not ok
+        print "   got:  "; got
+        print "   want: "; want
+    end if
+end sub
+
+' a queue of songs by number, and the order they play in
+function trQueue(ids as object) as object
+    out = []
+    for each id in ids
+        out.Push({ itemType: "track", itemId: id, title: "s" + id, subtitle: "a", partyId: "" })
+    end for
+    return out
+end function
+
+function trIds(items as object) as string
+    out = ""
+    for each p in items
+        if out <> "" then out = out + ","
+        out = out + p.itemId
+    end for
+    return out
+end function
+
+function trPlain(n as integer) as object
+    out = []
+    for i = 0 to n - 1
+        out.Push(i)
+    end for
+    return out
+end function
+
+function trOrder(order as object) as string
+    out = ""
+    for each i in order
+        if out <> "" then out = out + ","
+        out = out + iplIntStr(i)
+    end for
+    return out
+end function
+
+sub main()
+    trTestAsking()
+    trTestAnswer()
+    trTestOldServer()
+    trTestWants()
+    trTestMore()
+    trTestTrim()
+    trTestAdventure()
+    trTestMenu()
+    st = trState()
+    print "RADIO: "; st.passed; " passed, "; st.failed; " failed"
+end sub
+
+sub trTestAsking()
+    trEq("a song's radio", rdSongPath("42", 50, [], []), "/api/player/music/radio/42?count=50")
+    trEq("going on names what was heard and what is queued", rdSongPath("42", 10, ["7", "8"], ["1", "2", "3"]), "/api/player/music/radio/42?count=10&recent=7,8&exclude=1,2,3")
+    trEq("an album's radio", rdSetPath("album", "9", 50), "/api/player/music/radio/album/9?count=50")
+    trEq("an artist's radio", rdSetPath("artist", "9", 50), "/api/player/music/radio/artist/9?count=50")
+    trEq("a playlist's radio", rdSetPath("playlist", "9", 50), "/api/player/music/radio/playlist/9?count=50")
+    trEq("no radio from a mix", rdSetPath("mix", "9", 50), "")
+    trEq("no radio from a name", rdSetPath("album", "abc", 50), "")
+end sub
+
+sub trTestAnswer()
+    base = "http://server:8008"
+    data = ParseJson("{""success"":true,""kind"":""sonic"",""seed"":{""track_id"":1,""title"":""Seed"",""artist"":""A"",""album_id"":7},""tracks"":[{""track_id"":2,""title"":""B"",""artist"":""C"",""duration_ms"":123000,""album_id"":3},{""track_id"":1,""title"":""Seed""},{""title"":""no id""},{""track_id"":5,""title"":""  ""}]}")
+    radio = rdParseRadio(data)
+    trEq("kind", radio.kind, "sonic")
+    trEq("seed", radio.seed.title, "Seed")
+    trEq("songs without an id or a name are dropped", radio.tracks.Count(), 2)
+    q = rdRadioQueue(base, invalid, radio)
+    trEq("the seed opens it and comes once", trIds(q), "1,2")
+    trCheck("every song is marked", q[0].radio = true and q[1].radio = true)
+    trEq("a song is ready to play", q[1].streamUrl, "http://server:8008/api/player/stream/track/2")
+    trEq("its art is its album's", q[1].artwork, "http://server:8008/api/library/v2/artwork/album/3?size=thumb")
+    trEq("its album is its parent", q[1].parentId, "3")
+    own = { itemType: "track", itemId: "2", title: "Mine", subtitle: "x" }
+    q2 = rdRadioQueue(base, own, radio)
+    trEq("the song it was asked from opens it", trIds(q2), "2,1")
+    trEq("as the page knew it", q2[0].title, "Mine")
+    none = rdParseRadio(invalid)
+    trCheck("no answer is no radio", none.kind = "none" and none.tracks.Count() = 0 and none.seed = invalid)
+    trEq("nothing to play from nothing", rdRadioQueue(base, invalid, none).Count(), 0)
+    trEq("words: sonic", rdRadioWords("song", "sonic", "Seed Song"), "Sonic radio from “Seed Song”")
+    trEq("words: its artist's songs", rdRadioWords("song", "artist", "Seed Song"), "Artist radio from “Seed Song”")
+    trEq("words: a set", rdRadioWords("album", "sonic", "LP"), "Radio from “LP”")
+    trEq("words: a set by its artist", rdRadioWords("artist", "artist", "Her"), "Radio from “Her”")
+    trEq("words: none", rdRadioWords("song", "none", "Seed Song"), "No songs to make a radio from “Seed Song”")
+    trEq("words: no name", rdRadioWords("song", "sonic", " "), "Sonic radio from this song")
+    trEq("words: a set with no name", rdRadioWords("playlist", "none", ""), "No songs to make a radio from this playlist")
+    trEq("words: failed", rdRadioFailed("X"), "Couldn't start a radio from “X”")
+end sub
+
+' before there was a radio from a set: one of its songs is asked for
+sub trTestOldServer()
+    trEq("an album's songs", rdSetSongsPath("album", "9"), "/api/library/v2/albums/9")
+    trEq("an artist's songs", rdSetSongsPath("artist", "9"), "/api/player/music/artist/9/top")
+    trEq("a playlist's songs", rdSetSongsPath("playlist", "9"), "/api/player/playlists/9")
+    ids = rdSetSongIds("artist", ParseJson("{""tracks"":[{""track_id"":4,""title"":""A""},{""id"":5,""title"":""B""}]}"))
+    trCheck("ids from top tracks", ids.Count() = 2 and ids[0] = "4" and ids[1] = "5")
+    ids = rdSetSongIds("playlist", ParseJson("{""playlist"":{""id"":1,""name"":""P"",""songs"":[{""title"":""A"",""track_id"":8},{""title"":""gone"",""track_id"":null}]}}"))
+    trCheck("ids from a playlist, only the ones here", ids.Count() = 1 and ids[0] = "8")
+    trEq("no songs from nothing", rdSetSongIds("playlist", invalid).Count(), 0)
+    trEq("no songs from a broken album", rdSetSongIds("album", {}).Count(), 0)
+end sub
+
+function trAsk(queue as object, orderPos as integer, repeatMode as string) as string
+    return rdWants({ item: queue[orderPos], ahead: rdAhead(queue, trPlain(queue.Count()), orderPos), repeatMode: repeatMode })
+end function
+
+sub trTestWants()
+    q = rdMark(trQueue(["1", "2", "3", "4"]), "radio")
+    trEq("three left is enough", trAsk(q, 0, "off"), "")
+    trEq("two left asks", trAsk(q, 1, "off"), "more")
+    trEq("the last one asks", trAsk(q, 3, "off"), "more")
+    trEq("repeat has its songs", trAsk(q, 3, "all"), "")
+    trEq("repeat one has its song", trAsk(q, 3, "one"), "")
+    q[3].partyId = "9"
+    trEq("not in a watch party", trAsk(q, 3, "off"), "")
+    trEq("a plain queue ends", trAsk(trQueue(["1"]), 0, "off"), "")
+    pod = rdMark(trQueue(["1", "2"]), "radio")
+    pod[1].itemType = "podcast_episode"
+    trEq("not in front of a podcast", trAsk(pod, 0, "off"), "")
+    trEq("not after one", trAsk(pod, 1, "off"), "")
+    trEq("nothing playing asks nothing", rdWants({ item: invalid, ahead: { n: 0, songs: true }, repeatMode: "off" }), "")
+end sub
+
+sub trTestMore()
+    q = trQueue(["10", "11", "12", "13", "14", "15", "16"])
+    order = [6, 5, 4, 3, 2, 1, 0]
+    heard = rdHeard(q, order, 5, 5)
+    trEq("heard last first, in the order it played", hmJoinParts(heard, ","), "11,12,13,14,15")
+    q[1].itemId = "missing:a|b"
+    trEq("a song that isn't in the library leads nowhere", hmJoinParts(rdHeard(q, order, 5, 5), ","), "12,13,14,15,16")
+    trEq("the path from there", rdMorePath(q, order, 5), "/api/player/music/radio/12?count=10&recent=13,14,15,16&exclude=16,15,14,13,12,10")
+    trEq("no library song, no path", rdMorePath([{ itemType: "track", itemId: "missing:x" }], [0], 0), "")
+    trEq("only so many are named", rdKnown(q, 2).Count(), 2)
+    fresh = rdFresh(q, trQueue(["12", "20", "20", "21"]))
+    trEq("the same song twice comes once", trIds(fresh), "20,21")
+    rdAppend(q, order, fresh)
+    trEq("they go at the end of the queue", trIds(q), "10,missing:a|b,12,13,14,15,16,20,21")
+    trEq("and of the order", trOrder(order), "6,5,4,3,2,1,0,7,8")
+end sub
+
+sub trTestTrim()
+    ids = []
+    for i = 1 to 160
+        ids.Push(iplIntStr(i))
+    end for
+    q = trQueue(ids)
+    trCheck("a short queue is left alone", rdTrimPlayed(trQueue(["1", "2"]), [0, 1], 1) = invalid)
+    trCheck("so is one that hasn't played much", rdTrimPlayed(q, trPlain(160), 50) = invalid)
+    t = rdTrimPlayed(q, trPlain(160), 150)
+    trEq("what played long ago goes", t.queue.Count(), 60)
+    trEq("the same song plays on", t.queue[t.order[t.orderPos]].itemId, "151")
+    trEq("so does the one after", t.queue[t.order[t.orderPos + 1]].itemId, "152")
+    back = []
+    for i = 159 to 0 step -1
+        back.Push(i)
+    end for
+    t = rdTrimPlayed(q, back, 150)
+    trEq("shuffled: the same song plays on", t.queue[t.order[t.orderPos]].itemId, "10")
+    trEq("shuffled: the last one is still last", t.queue[t.order[t.order.Count() - 1]].itemId, "1")
+    trEq("shuffled: the order is as long as the queue", t.order.Count(), t.queue.Count())
+end sub
+
+sub trTestAdventure()
+    adv = rdParseAdventure({ kind: "path", reason: "", tracks: [{ id: 1, title: "From" }, { id: 2, title: "Mid" }, { id: 3, title: "To" }] })
+    trCheck("adventure parse", adv.tracks.Count() = 3 and rdAdventurePlayable(adv))
+    trEq("adventure journey line", rdAdventureText(adv, "To"), "A journey of 3 songs to “To”")
+    trEq("adventure not analysed", rdAdventureText(rdParseAdventure({ reason: "not_analysed", tracks: [] }), "To"), "The sound analysis hasn't reached one of these songs yet. Try another.")
+    trEq("adventure not playable", rdAdventureText(rdParseAdventure({ reason: "not_playable", tracks: [] }), "To"), "That song isn't one this profile can play")
+    trEq("adventure no journey", rdAdventureText(rdParseAdventure({ reason: "too_far", tracks: [] }), "To"), "No journey between these two yet")
+    trCheck("adventure failed fetch", rdAdventureText(invalid, "To") = "Couldn't plan that journey" and not rdAdventurePlayable(invalid))
+    songs = rdAdventureSearch({ songs: [{ id: 10, title: "Hit", artist_name: "A", album_title: "B" }, { id: 11, title: "Skip me" }, { id: 12, title: "Bare" }] }, 11)
+    trCheck("search leaves the start out", songs.Count() = 2 and songs[0].id = 10 and songs[1].id = 12)
+    trCheck("search song's second line", rdAdventureSongSub(songs[0]) = "A · B" and rdAdventureSongSub(songs[1]) = "")
+    trCheck("search with no answer", rdAdventureSearch(invalid, 1).Count() = 0 and rdAdventureSearch({}, 1).Count() = 0)
+end sub
+
+function trRows(rows as object) as string
+    out = ""
+    for each r in rows
+        if out <> "" then out = out + ","
+        out = out + r.id
+    end for
+    return out
+end function
+
+sub trTestMenu()
+    trEq("a song", trRows(rdMenuRows({ kind: "song", id: "4" }, false)), "radio")
+    trEq("an album", trRows(rdMenuRows({ kind: "album", id: "4" }, false)), "radio")
+    trEq("a song that isn't in the library", trRows(rdMenuRows({ kind: "song", id: "" }, false)), "")
+    trEq("a mix", trRows(rdMenuRows({ kind: "mix", id: "daily_mix_1" }, false)), "")
+    trEq("at a friend's", trRows(rdMenuRows({ kind: "song", id: "4" }, true)), "")
+    trEq("the page's own rows are first", trRows(rdMenuRows({ kind: "playlist", id: "4", rows: [rdRow("pin", "Pin", "", "star")] }, false)), "pin,radio")
+    card = rdCardSpec({ kind: "album", data: { idStr: "7", title: "LP", artistName: "Her" } })
+    trCheck("an album's card", card.kind = "album" and card.id = "7" and card.subtitle = "Her")
+    trEq("a mix's card", rdCardSpec({ kind: "discover", data: { key: "daily_mix_1", title: "Mix" } }).id, "daily_mix_1")
+    trCheck("a card with nothing to do", rdCardSpec({ kind: "hero", hero: {} }) = invalid and rdCardSpec({ kind: "station", data: {} }) = invalid)
+end sub

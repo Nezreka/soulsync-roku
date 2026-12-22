@@ -234,6 +234,14 @@ rejected — it resets the whole profile. Full mechanism in
       playback coordinator, as does playback itself)
 - [x] Discover mixes — the discover playlists ride the Music
       page's For You rail and the Playlists hub (above)
+- [x] Radio from anything (Dec 22, 2026): Start radio on a song, an
+      album, an artist or a playlist, in the row's ... menu (the
+      third stop on a song's row, or the options key on any song or
+      card), as a button on the album, artist and playlist pages, and
+      in Now Playing's More. It never ends: two songs from the end
+      the player asks for the next ones (source/player/radiologic.brs,
+      components/widgets/MusicSheet). A server without a radio from
+      a set starts one from one of its songs.
 - [x] Audio Now Playing: queue — Dec 10, 2026, with the
       player milestone above (PlayerScreen's audio face:
       queue + up-next jump, shuffle/repeat, resume chips,

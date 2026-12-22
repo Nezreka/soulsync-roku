@@ -109,10 +109,13 @@ function pbNormalizePlayable(raw as dynamic) as object
         parentId: "", partyId: "", isLiveGuide: false,
         channelId: "", channelName: "", channelNumber: -1,
         part: "", startIntent: "AUTO", resumedFromMs: 0&,
-        isVideo: false, playlistId: ""
+        isVideo: false, playlistId: "",
+        ' picked by a radio (radiologic.brs)
+        radio: false
     }
     if raw = invalid or rkType(raw) <> "roAssociativeArray" then return out
     out.playlistId = pbStrOf(raw.playlistId)
+    out.radio = hmBoolOrDef(raw.radio, false)
     out.itemType = pbStrOf(raw.itemType)
     out.itemId = pbStrOf(raw.itemId)
     out.title = pbStrOf(raw.title)
@@ -2955,175 +2958,6 @@ end function
 ' Start a radio from this song, Sonic adventure, the
 ' visualizer pair, Song info, Report a problem. The pure
 ' halves live here; PlayerScreen drives them.
-
-' One ArtistTopTrack out of a radio / adventure answer
-' (PlayerApiClient.topTrackFrom): the id is track_id
-' when the entry carries one, else id — a carried
-' track_id that doesn't read as an int drops the entry
-' (no fallback to id); the title is title, else name.
-' An entry with no readable id or a blank title is
-' dropped (topTrackFrom returns null and the lists
-' mapNotNull it away). artist / album / album_id /
-' duration_ms (or duration) / image_url (or artwork /
-' thumb_url) ride along.
-function pbParseTopTrack(raw as dynamic) as object
-    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
-    idv = invalid
-    if raw.DoesExist("track_id")
-        idv = hmIntOrInvalid(raw.track_id)
-    else
-        idv = hmIntOrInvalid(raw.id)
-    end if
-    if idv = invalid then return invalid
-    title = ""
-    if raw.DoesExist("title")
-        title = hmPrimStr(raw.title)
-    else
-        title = hmPrimStr(raw.name)
-    end if
-    if hmTrim(title) = "" then return invalid
-    dur = pbLongOf(raw.duration_ms)
-    if dur = 0& then dur = pbLongOf(raw.duration)
-    img = ""
-    for each k in ["image_url", "artwork", "thumb_url"]
-        if raw.DoesExist(k) and raw[k] <> invalid
-            img = hmPrimStr(raw[k])
-            exit for
-        end if
-    end for
-    albId = hmIntOrInvalid(raw.album_id)
-    albVal = -1
-    if albId <> invalid then albVal = albId
-    return {
-        id: idv, idStr: iplIntStr(idv),
-        title: title, artist: hmPrimStr(raw.artist),
-        album: hmStrOrNull(raw.album), albumId: albVal,
-        durationMs: dur, imageUrl: img
-    }
-end function
-
-function pbParseTopTracks(rawArr as dynamic) as object
-    out = []
-    if rawArr = invalid or rkType(rawArr) <> "roArray" then return out
-    for each raw in rawArr
-        t = pbParseTopTrack(raw)
-        if t <> invalid then out.Push(t)
-    end for
-    return out
-end function
-
-' TrackRadioStarter.playable: a radio / adventure song
-' as a playable — the artwork resolves against the
-' base, the album's art stands in when the song carries
-' none, the stream address is the player's own.
-function pbTopTrackPlayable(t as object, base as string) as object
-    art = pbAbsolutize(base, t.imageUrl)
-    if art = "" and t.albumId >= 0 then art = hmAlbumArtwork(base, t.albumId)
-    parent = ""
-    if t.albumId >= 0 then parent = iplIntStr(t.albumId)
-    return pbNormalizePlayable({
-        itemType: "track", itemId: t.idStr, title: t.title,
-        subtitle: t.artist, artwork: art,
-        streamUrl: hmStreamUrl(base, "track", t.idStr),
-        durationMs: t.durationMs, parentId: parent
-    })
-end function
-
-' TrackRadioStarter.start's seed title: the server's
-' seed when the answer carries one (its title, blank
-' and all — the message's blank check reads it as
-' "this song"), else the caller's song title.
-function pbRadioSeedTitle(seed as dynamic, fallbackTitle as string) as string
-    if seed <> invalid then return seed.title
-    return fallbackTitle
-end function
-
-' PlayerApiClient.parseTrackRadio: {kind (default
-' "none"), seed, tracks}.
-function pbParseTrackRadio(data as dynamic) as object
-    out = { kind: "none", seed: invalid, tracks: [] }
-    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
-    k = hmPrimStr(data.kind)
-    if k <> "" then out.kind = k
-    out.seed = pbParseTopTrack(data.seed)
-    out.tracks = pbParseTopTracks(data.tracks)
-    return out
-end function
-
-' TrackRadioStarter.message: the line the radio answers
-' with. The seed's name wears curly quotes; no seed
-' title reads "this song".
-function pbRadioMessage(kind as string, seedTitle as string) as string
-    name = "this song"
-    if hmTrim(seedTitle) <> "" then name = "“" + seedTitle + "”"
-    if kind = "sonic" then return "Sonic radio from " + name
-    if kind = "artist" then return "Artist radio from " + name
-    return "No songs to make a radio from " + name
-end function
-
-' PlayerApiClient.parseSonicAdventure: {kind (default
-' "none"), reason, tracks} — both ends included.
-function pbParseSonicAdventure(data as dynamic) as object
-    out = { kind: "none", reason: "", tracks: [] }
-    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
-    k = hmPrimStr(data.kind)
-    if k <> "" then out.kind = k
-    out.reason = hmStrOrNull(data.reason)
-    out.tracks = pbParseTopTracks(data.tracks)
-    return out
-end function
-
-' SonicAdventureText.result: the journey's answer, in
-' its words. A failed fetch (adv invalid) reads as the
-' couldn't-plan line.
-function pbAdventureResultText(adv as dynamic, toTitle as string) as string
-    if adv = invalid then return "Couldn't plan that journey"
-    if adv.tracks.Count() >= 2 then return "A journey of " + iplIntStr(adv.tracks.Count()) + " songs to “" + toTitle + "”"
-    if adv.reason = "not_analysed" then return "The sound analysis hasn't reached one of these songs yet. Try another."
-    if adv.reason = "not_playable" then return "That song isn't one this profile can play"
-    return "No journey between these two yet"
-end function
-
-' SonicAdventureText.playable: at least the two ends.
-function pbAdventurePlayable(adv as dynamic) as boolean
-    if adv = invalid then return false
-    return adv.tracks.Count() >= 2
-end function
-
-' The adventure sheet's search (quickSearchMusic with
-' artists = 0, albums = 0, songs = 15): the songs of a
-' MusicQuickSearch answer, LibSong-shaped, with the
-' sheet's own filter (the journey's start is not a
-' destination).
-function pbAdventureSearchSongs(data as dynamic, fromId as integer) as object
-    out = []
-    if data = invalid or rkType(data) <> "roAssociativeArray" then return out
-    songs = data.songs
-    if songs = invalid or rkType(songs) <> "roArray" then return out
-    for each raw in songs
-        if rkType(raw) = "roAssociativeArray"
-            idv = hmIntOrInvalid(raw.id)
-            if idv <> invalid and idv <> fromId
-                out.Push({
-                    id: idv, idStr: iplIntStr(idv),
-                    title: hmPrimStr(raw.title),
-                    artistName: hmStrOrNull(raw.artist_name),
-                    albumTitle: hmStrOrNull(raw.album_title)
-                })
-            end if
-        end if
-    end for
-    return out
-end function
-
-' A search song's second line (SonicAdventureUi): the
-' artist and album that exist, joined " · ".
-function pbAdventureSongSub(song as object) as string
-    parts = []
-    if song.artistName <> "" then parts.Push(song.artistName)
-    if song.albumTitle <> "" then parts.Push(song.albumTitle)
-    return hmJoinParts(parts, " · ")
-end function
 
 ' ItemInfoTypes.serverType: the app's type names to the
 ' info route's; "" when the kind has no info sheet (a
