@@ -392,7 +392,7 @@ rejected — it resets the whole profile. Full mechanism in
       page; a roku has no browser): the street baked from the web's own
       renderer into tiles served by the server, the cast as nodes with
       the web's timing. What's simplified: README "Soul City".
-- [ ] Scene picker: the server's other scenes (Sea, Voyage) are web-only;
+- [ ] Scene picker: the server's other scene (Toybox '98) is web-only;
       the roku draws the city. The Shield's scene setting has no roku row.
 - [x] Now playing on the cinema marquee (the web's renderer.marquee),
       from this roku's own session. [ ] The Continue Watching billboards
