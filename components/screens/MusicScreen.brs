@@ -1439,8 +1439,15 @@ function buildHeroNode(item as object) as object
     g = CreateObject("roSGNode", "Group")
     g.scaleRotateCenter = [866, 108]
     g.opacity = 0.99
-    g.appendChild(uiRound(0, 0, w, h, 36, "0x111320FF"))
-    g.appendChild(uiGradient("grad_h", 0, 0, 1150, h, thAlpha(m.theme.accent, "47")))
+    ' green on the left, running out to the right: grad_h
+    ' only fades in, so the ink fades in over a green card
+    ' (the green itself, fading in, ended in a hard edge)
+    ink = "0x111320FF"
+    g.appendChild(uiRound(0, 0, w, h, 36, ink))
+    g.appendChild(uiRound(0, 0, w, h, 36, thAlpha(m.theme.accent, "47")))
+    g.appendChild(uiGradient("grad_h", 0, 0, 1150, h, ink))
+    g.appendChild(uiRect(1150, 0, w - 1150 - 36, h, ink))
+    g.appendChild(uiRound(w - 90, 0, 90, h, 36, ink))
     border = uiRing(0, 0, w, h, 36, 2, thAlpha(m.theme.accent, "59"))
     g.appendChild(border)
     art = ""
@@ -1596,7 +1603,7 @@ function buildShortcutNode(item as object, w as integer) as object
         ' corners, as the single-art path below already does
         mg = CreateObject("roSGNode", "MaskGroup")
         mg.maskUri = "pkg:/images/ui/mask_108x108_r24.png"
-        mg.maskSize = [(108 * 2) \ 3, (108 * 2) \ 3]
+        mg.maskSize = [uiMaskDim(108), uiMaskDim(108)]
         mg.opacity = 0.99
         for i = 0 to 3
             tile = CreateObject("roSGNode", "Poster")

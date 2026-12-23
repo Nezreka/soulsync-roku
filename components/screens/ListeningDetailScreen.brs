@@ -2399,14 +2399,14 @@ function buildStripCard(ep as object) as object
         ' CardProgressBar: full width, ~3dp, riding the
         ' still's bottom edge. The bar rides INSIDE the
         ' card's r20 mask (hand-built MaskGroup, the
-        ' gdMosaicTile idiom: 2/3 maskSize, 0.99 opacity)
+        ' uiArt idiom: uiMaskDim, 0.99 opacity)
         ' — as bare rects its square ends poked past the
         ' still's rounded bottom corners
         fillW = int(416 * ep.progress)
         if uiHasMask(416, 234, 20)
             barG = CreateObject("roSGNode", "MaskGroup")
             barG.maskUri = "pkg:/images/ui/mask_416x234_r20.png"
-            barG.maskSize = [277, 156]
+            barG.maskSize = [uiMaskDim(416), uiMaskDim(234)]
             barG.opacity = 0.99
             barG.appendChild(uiRect(0, 228, 416, 6, "0xFFFFFF2E"))
             if fillW > 0 then barG.appendChild(uiRect(0, 228, fillW, 6, m.theme.accent))
