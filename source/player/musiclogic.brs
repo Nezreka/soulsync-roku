@@ -785,8 +785,18 @@ function muRecentFromStats(current as object, incoming as object, isAllTime as b
         if current.Count() = 0 and incoming.Count() > 0 then return incoming
         return current
     end if
-    if incoming.Count() > 0 then return incoming
-    return current
+    if incoming.Count() = 0 then return current
+    ' the stats' list has no covers. the one that does stays,
+    ' whichever of them lands last
+    if muAnyArt(current) and not muAnyArt(incoming) then return current
+    return incoming
+end function
+
+function muAnyArt(tracks as object) as boolean
+    for each t in tracks
+        if t.imageUrl <> invalid and t.imageUrl <> "" then return true
+    end for
+    return false
 end function
 
 function muParseResolveTrack(data as dynamic, qTitle as string, qArtist as string) as object
@@ -1044,8 +1054,23 @@ function muParsePlaylist(raw as dynamic) as object
         liked: hmBoolOrDef(raw.liked, false),
         trackCount: hmIntOrDef(raw.track_count, 0),
         imageUrl: hmStrOrNull(raw.image_url),
-        coverTiles: tiles
+        coverTiles: tiles,
+        ' newer servers: its place (shelflogic.brs), whether rules fill it,
+        ' and why its service won't hand it over any more
+        smart: hmBoolOrDef(raw.smart, false),
+        canPin: raw.DoesExist("pinned"),
+        pinned: hmBoolOrDef(raw.pinned, false),
+        position: hmIntOrDef(raw.position, -1),
+        problem: muSourceProblem(raw.source_problem)
     }
+end function
+
+' {text, detail}, invalid when it reads fine
+function muSourceProblem(raw as dynamic) as dynamic
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" then return invalid
+    text = hmStrOrNull(raw.text)
+    if text = "" then return invalid
+    return { text: text, detail: hmStrOrNull(raw.detail) }
 end function
 
 function muParsePlaylists(data as dynamic) as object
@@ -1096,7 +1121,10 @@ function muParsePlaylistTrackItem(raw as dynamic) as object
         trackIdStr: muStatIdStr(tidVal),
         albumId: aidVal,
         albumIdStr: muStatIdStr(aidVal),
-        durationMs: durVal
+        durationMs: durVal,
+        imageUrl: hmStrOrNull(raw.image_url),
+        ' why it can't be played, from newer servers ("missing", "explicit")
+        unplayable: hmStrOrNull(raw.unplayable)
     }
 end function
 
@@ -1130,6 +1158,10 @@ function muParsePlaylistDetail(data as dynamic) as object
         kind: kind,
         liked: hmBoolOrDef(raw.liked, false),
         imageUrl: hmStrOrNull(raw.image_url),
+        smart: hmBoolOrDef(raw.smart, false),
+        canPin: raw.DoesExist("pinned"),
+        pinned: hmBoolOrDef(raw.pinned, false),
+        problem: muSourceProblem(raw.source_problem),
         songs: muParsePlaylistSongs(raw.songs)
     }
 end function
@@ -1179,6 +1211,7 @@ function muParseDiscoverItem(raw as dynamic, sectionLabel as string) as object
         trackCount: hmIntOrDef(raw.track_count, 0),
         coverUrl: cover,
         coverTiles: tiles,
+        section: "",
         sectionLabel: sectionLabel
     }
 end function
@@ -1196,7 +1229,10 @@ function muParseDiscoverPlaylists(data as dynamic) as object
                 if sec.DoesExist("playlists") and rkType(sec.playlists) = "roArray"
                     for each raw in sec.playlists
                         it = muParseDiscoverItem(raw, label)
-                        if it <> invalid then out.Push(it)
+                        if it <> invalid
+                            it.section = hmStrOrNull(sec.id)
+                            out.Push(it)
+                        end if
                     end for
                 end if
             end if
@@ -1223,7 +1259,7 @@ function muGroupDiscover(list as object) as object
         if label = "" then label = "Made for you"
         if not index.DoesExist(label)
             index[label] = groups.Count()
-            groups.Push({ label: label, items: [] })
+            groups.Push({ label: label, section: d.section, items: [] })
         end if
         groups[index[label]].items.Push(d)
     end for
@@ -1543,9 +1579,17 @@ function muAlbumTrackPlayable(base as string, t as object, albumDetail as object
     return muPlayable(base, t.idStr, muTrackDisplayTitle(t, 0), subTxt, coverUrl, albumDetail.idStr, t.duration)
 end function
 
+' a playlist song's own cover: its album here, else the one the playlist
+' brought along, else the playlist's
+function muSongCover(base as string, song as object, listCover as string) as string
+    if song.albumId >= 0 then return hmAlbumArtwork(base, song.albumId)
+    art = hmResolveArtwork(base, song.imageUrl)
+    if art <> "" then return art
+    return listCover
+end function
+
 function muPlaylistItemPlayable(base as string, item as object, coverUrl as string) as object
-    ' PlaylistTrackItem.toPlayable: art is the playlist
-    ' cover; parent = the album id.
+    ' PlaylistTrackItem.toPlayable: parent = the album id.
     return muPlayable(base, item.trackIdStr, item.title, item.artist, coverUrl, item.albumIdStr, item.durationMs)
 end function
 
@@ -2026,6 +2070,8 @@ function muHeroSubtitle(hero as object) as string
 end function
 
 function muPlaylistCardSubtitle(p as object) as string
+    if p.problem <> invalid then return p.problem.text
+    if p.smart then return "Smart playlist · " + muPlural(p.trackCount, "track")
     return muPlural(p.trackCount, "track")
 end function
 

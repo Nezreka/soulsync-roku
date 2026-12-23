@@ -213,7 +213,9 @@ sub init()
     m.autoRun = 0
     m.shuffleOn = false
     m.repeatMode = "off"
-    m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid }
+    m.keep = invalid ' what a queue running low asked for (keepNew)
+    m.miss = { off: false, found: {}, asks: {}, n: 0, passed: 0, dir: 1 } ' songs that aren't in the library (startMissing)
+    m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid, keep_music_going: false }
 
     ' per-item state
     m.guideNext = invalid
@@ -331,6 +333,7 @@ sub init()
     m.deckKey = ""
     m.timelineKey = ""
     m.sleepChipKey = "" ' the audio face's sleep chip text as last painted
+    m.faceFactsKey = "" ' and its quality and length
     m.panelScroll = 0 ' the panel's scroll offset in px (the sheets' layout pass)
     m.chapIdx = 0 ' the chapters sheet's focused card
     ' the design pass's real-focus registries: every rebuilt
@@ -358,14 +361,15 @@ sub init()
     ' visualizer, song info, report)
     m.plist = invalid ' the picker { phase, playlists } while its panel is up
     m.plistAdded = {} ' playlist ids added this picker session (the sheet's addedIds)
-    m.adv = invalid ' the adventure sheet { fromId, fromTitle, query, songs, busy, note, searchSeq, planSeq, pendingQuery, pendingAtMs }
+    m.sheet = invalid ' the music pages' sheet, for the adventure (openAdventure)
+    m.sheetUp = false
     m.infoPanel = invalid ' the info sheet { phase, info, errorText, watched } while its panel is up
     m.report = invalid ' the report dialog's state while it is up (see openReport)
     m.repItems = [] ' report dialog focus items { node, kind, cx, cy, parts }
     m.repIdx = 0
     m.repDoneAtMs = 0& ' the sent state's auto-dismiss deadline
-    m.kbOpen = false ' the text keyboard (adventure query / report note)
-    m.kbField = "" ' "advquery" or "reportnote"
+    m.kbOpen = false ' the text keyboard (the report's note)
+    m.kbField = "" ' "reportnote"
     m.lastHttpCode = 0 ' the last API answer's status (the info sheet's error text reads it)
     m.lastResponseBody = ""
     ' the visualizer (see pbVizState's divergence note):
@@ -420,6 +424,7 @@ sub init()
     m.vmClosedAtMs = 0&
     m.zone = "buttons" ' "seek" or "buttons" or "queue"
     m.btnIdx = 2 ' play/pause
+    m.audioLanded = false
     m.queueIdx = 0
     m.centerUntilMs = 0&
     m.sleepEndsAtMs = 0&
@@ -581,9 +586,17 @@ sub applySettings()
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
+    applyMusicSettings()
     if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
     if s.DoesExist("skip_credits") then m.skipModes.credits = hmPrimStr(s.skip_credits)
     if s.DoesExist("skip_recap") then m.skipModes.recap = hmPrimStr(s.skip_recap)
+end sub
+
+' these also follow the settings page while a song plays on behind it
+sub applyMusicSettings()
+    s = m.top.settingsData
+    if s = invalid or rkType(s) <> "roAssociativeArray" then return
+    if s.DoesExist("keep_music_going") then m.settings.keep_music_going = hmBoolOrDef(s.keep_music_going, false)
 end sub
 
 function psAskResume() as boolean
@@ -705,6 +718,9 @@ sub beginRequest(req as object)
     m.stillWatching = false
     m.stillGroup.visible = false
     first = built.first
+    keepNew()
+    ' a shuffle over more songs than a queue holds
+    if rkType(req.songSource) = "roAssociativeArray" then m.keep.source = req.songSource
     pbHoldClear(m.holds, pbHoldKey(first))
     if first.isVideo
         m.order = []
@@ -713,6 +729,7 @@ sub beginRequest(req as object)
         buildAudioOrder(0)
     end if
     startItem(first, "fresh")
+    if hmPrimStr(req.note) <> "" then showCenter(req.note)
 end sub
 
 sub buildAudioOrder(currentIdx as integer)
@@ -734,6 +751,8 @@ sub startItem(item as object, via as string)
     m.gameRetryAt = 0&
     m.gameRetries = 0
     m.startAuto = (via = "auto")
+    m.miss.dir = 1
+    if via = "prev" then m.miss.dir = -1
     m.ask = invalid
     m.choice = invalid
     m.liveWait = invalid
@@ -927,7 +946,6 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.kbField = ""
     m.kbGroup.visible = false
     m.plist = invalid
-    m.adv = invalid
     m.infoPanel = invalid
     m.chipShown = false
     m.audioChipShown = false
@@ -940,6 +958,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     else if it.itemType = "trailer" or it.itemType = "game_watch"
         ' a live game watched (game_watch): its HLS stream as it is
         setContent(it, it.streamUrl)
+    else if it.missing
+        startMissing(it)
     else
         m.pendingStart = { item: it, seq: m.attempt, autoplay: m.startAuto }
         showLoading(true)
@@ -979,6 +999,10 @@ sub fetchPlayerExtras(it as object)
             m.hlsCapsLoaded = true
             fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
         end if
+    else if it.missing
+        ' nobody has its lyrics or its levels by a number
+        ensureLikedLoaded()
+        resetSongExtras()
     else if it.itemType = "track"
         ensureLikedLoaded()
         ' the song's lyrics and its real levels for the
@@ -2134,13 +2158,16 @@ end sub
 function trackLiked() as boolean
     item = m.cur
     if item = invalid or item.itemType <> "track" then return false
-    return muIsLiked(m.likedState, item.itemId, item.subtitle, item.title)
+    libId = item.itemId
+    if item.missing then libId = ""
+    return muIsLiked(m.likedState, libId, item.subtitle, item.title)
 end function
 
 sub toggleLikePlayer()
     item = m.cur
     if item = invalid or item.itemType <> "track" then return
     libId = item.itemId
+    if item.missing then libId = ""
     artist = item.subtitle
     was = muIsLiked(m.likedState, libId, artist, item.title)
     nowLiked = not was
@@ -2251,6 +2278,15 @@ sub showFace()
         m.audioFace.visible = true
         m.hudGroup.visible = false
         m.audioBg.color = m.theme.bg
+        ' the first time it comes up the focus is on
+        ' play/pause, wherever that stands in the row
+        if not m.audioLanded
+            m.audioLanded = true
+            btns = currentButtons()
+            for i = 0 to btns.Count() - 1
+                if btns[i].id = "playpause" then m.btnIdx = i
+            end for
+        end if
         paintAudioFace()
         paintTransport()
     end if
@@ -2652,6 +2688,9 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     ' what to play: a busy server gets as long as the phone
     ' app gives it, 10 s turned a slow moment into an error
     if tag = "playable" then task.deadlineMs = 30000
+    if tag = "missing" then task.deadlineMs = mzLimits().askMs
+    ' a radio analyses its song first when nobody has yet
+    if tag = "radio" or tag = "keepon" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 
@@ -2699,6 +2738,10 @@ sub onApiOutcomeField(event as object)
     end if
     if tag = "subdl" or tag = "subdelay" or tag = "aistart" or tag = "aicancel"
         if seq = m.attempt then onSubsApiResult(tag, outcome, data, response, task.httpCode)
+        return
+    end if
+    if tag = "missing"
+        onMissing(outcome, data, task.httpCode, seq)
         return
     end if
     onApiResult(tag, outcome, data, seq)
@@ -3207,12 +3250,8 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onRadioResult(outcome, data, seq)
         return
     end if
-    if tag = "advsearch"
-        onAdvSearchResult(outcome, data, seq)
-        return
-    end if
-    if tag = "advplan"
-        onAdvPlanResult(outcome, data, seq)
+    if tag = "keepon"
+        onKeepOn(outcome, data, seq)
         return
     end if
     if tag = "info"
@@ -3260,7 +3299,7 @@ end sub
 ' PlaybackCoordinator.reportPresence.
 sub reportPresence(paused as boolean)
     item = m.cur
-    if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" then return
+    if item = invalid or item.itemType = "trailer" or item.itemType = "game_watch" or item.missing then return
     ' at a friend's, their server sees the stream itself
     if vaultVisitId() > 0 then return
     if m.sessionId = "" then return
@@ -3273,7 +3312,7 @@ end sub
 ' no downloads; a failed save is simply lost, where
 ' Android's local-file saves wait for the connection).
 sub saveProgressNow(item as object, positionMs as longinteger, durationMs as longinteger, finished as boolean, markWatched as boolean)
-    if not pbSaveAllowed(m.holds, item, positionMs, finished or markWatched) then return
+    if item.missing or not pbSaveAllowed(m.holds, item, positionMs, finished or markWatched) then return
     body = pbProgressBody(item, positionMs, durationMs, finished, m.baseUrl)
     fireApi("save", "put", "/api/player/progress", body, m.attempt)
     if markWatched then fireApi("watched", "post", "/api/player/watched", vdMarkWatchedBody(item.itemType, item.itemId, true, invalid), m.attempt)
@@ -3380,6 +3419,7 @@ sub onVideoState()
             m.hudTimer.control = "start"
         end if
         m.playing = true
+        m.miss.passed = 0
         refreshTracks()
         if m.pendingSeekMs > 0&
             m.video.seek = m.pendingSeekMs / 1000.0
@@ -3437,6 +3477,10 @@ sub onVideoError()
         end if
         return
     end if
+    if item <> invalid and item.missing
+        passMissing()
+        return
+    end if
     if item <> invalid
         act = pbNodeErrorAction(m.curAddressFromToken, m.retried, m.playKind = "transcode", m.fallbackUrl <> "", m.fallbackUsed)
         if act = "refetch"
@@ -3491,7 +3535,12 @@ sub onTick()
     if item.isVideo then rateTick(now)
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
-    if item.itemType = "track" then countPlay(item, now)
+    if item.itemType = "track"
+        ' a clip isn't a listen
+        if not item.clip then countPlay(item, now)
+        keepOnTick()
+        missingTick(now)
+    end if
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
         m.waveRetried = true
@@ -3604,21 +3653,16 @@ sub onTick()
             ' the sleep chip's countdown text moves once a
             ' second; the face repaints when it does (the
             ' chip rides paintAudioFace)
-            if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
+            ' the stream's quality and length can land after
+            ' the song's lyrics painted the face
+            if sleepChipText() <> m.sleepChipKey or faceFacts() <> m.faceFactsKey then paintAudioMeta()
         end if
     end if
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
         m.centerLabel.visible = false
         m.centerUntilMs = 0&
     end if
-    ' the adventure sheet's debounced search (its 300 ms
-    ' delay rides this tick) and the report dialog's
-    ' sent-state auto-dismiss (900 ms)
-    advNow = m.adv
-    if advNow <> invalid and advNow.pendingAtMs > 0& and now >= advNow.pendingAtMs
-        advNow.pendingAtMs = 0&
-        fireAdvSearch()
-    end if
+    ' the report dialog's sent-state auto-dismiss (900 ms)
     if m.report <> invalid and m.repDoneAtMs > 0& and now >= m.repDoneAtMs
         m.repDoneAtMs = 0&
         closeReport()
@@ -3757,6 +3801,8 @@ sub audioAdvance(auto as boolean)
     if pos2 < 0
         m.playing = false
         paintTransport()
+        ' the next ones may still be on their way
+        if keepOn() then m.keep.goOn = true
         return
     end if
     if auto and pos2 = m.orderPos and m.repeatMode = "one"
@@ -3773,7 +3819,10 @@ end sub
 
 sub audioNext()
     pos2 = pbManualNextPos(m.orderPos, m.order.Count(), m.repeatMode)
-    if pos2 < 0 then return
+    if pos2 < 0
+        if keepOn() then m.keep.goOn = true
+        return
+    end if
     m.orderPos = pos2
     m.qIndex = m.order[pos2]
     startItem(m.queue[m.qIndex], "next")
@@ -5291,6 +5340,13 @@ function audioQualityChip() as string
     return ucase(subType)
 end function
 
+' what the face says about the stream
+function faceFacts() as string
+    facts = audioQualityChip()
+    if m.durMs > 0& then facts = facts + "|" + vdClock(m.durMs)
+    return facts
+end function
+
 function sleepChipText() as string
     if m.sleepAtEnd then return "Sleep · End"
     if m.sleepEndsAtMs > 0&
@@ -5329,16 +5385,15 @@ sub paintAudioFace()
     cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
     st = sleepChipText()
     m.sleepChipKey = st
+    m.faceFactsKey = faceFacts()
     if st <> "" then drawInfoChip(group, cx, 96, st, true)
     ' the title block
     group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
-    group.appendChild(uiLabel(item.subtitle, 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
+    group.appendChild(uiLabel(mzLine(item), 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
     meta = ""
     if m.durMs > 0& then meta = vdClock(m.durMs)
-    if m.queue.Count() > 1
-        if meta <> "" then meta = meta + " · "
-        meta = meta + "Track " + iplIntStr(m.qIndex + 1) + " of " + iplIntStr(m.queue.Count())
-    end if
+    ' a shuffle over everything has no end to count to
+    if m.keep = invalid or m.keep.source = invalid then meta = hmJoinParts([meta, rdTrackOf(m.queue, m.qIndex)], " · ")
     if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
     paintMiddleInto(group)
     ' the resumed chip, over the queue's foot: a real
@@ -5369,7 +5424,7 @@ sub paintAudioFace()
     ' focus restore (the gate's rule: a repaint rebuilds the
     ' rows, then focus goes back to the zone's node) — only
     ' while no sheet or modal is up over the face
-    if m.panel = "" and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
+    if m.panel = "" and not m.sheetUp and m.ask = invalid and m.choice = invalid and not m.stillWatching and m.errorCard = invalid
         if m.zone = "queue" and m.middleShown = "queue"
             focusQueueRow()
         else if m.zone = "chip" and m.chipNode <> invalid
@@ -5408,7 +5463,7 @@ sub paintMiddleInto(group as object)
         x = 992
         x = x + drawSegment(group, x, "Lyrics", "lyrics", m.middleShown = "lyrics") + 12
         if hasQueue
-            drawSegment(group, x, "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex), "queue_music", m.middleShown = "queue")
+            drawSegment(group, x, rdQueueHead(rdNextCounts(m.queue, m.order, m.orderPos)), "queue_music", m.middleShown = "queue")
         end if
     end if
     if m.middleShown = "queue"
@@ -5500,7 +5555,7 @@ sub paintAudioQueueInto(group as object)
     if item = invalid or item.isVideo then return
     m.queueNodes = []
     if m.queue.Count() <= 1 then return
-    head = "Up next · " + iplIntStr(m.queue.Count() - 1 - m.qIndex)
+    head = rdQueueHead(rdNextCounts(m.queue, m.order, m.orderPos))
     hw = uiTextWidth(head, 12, "bold") + 40
     group.appendChild(uiRound(992, 430, hw, 44, 22, "0xFFFFFF24"))
     group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", "0xFFFFFFFF", "center"))
@@ -5523,6 +5578,7 @@ sub paintAudioQueueRows(group as object)
         if m.queueIdx < start then start = m.queueIdx
     end if
     shown = 0
+    similarAt = rdSimilarAt(m.queue, m.order, m.orderPos)
     while shown < 3 and start + shown < upcoming
         qi = m.order[m.orderPos + 1 + start + shown]
         p = m.queue[qi]
@@ -5535,8 +5591,16 @@ sub paintAudioQueueRows(group as object)
         rowG.appendChild(ring)
         art = uiArt(p.artwork, 20, 8, 64, 64, 12, m.theme.card)
         rowG.appendChild(art.group)
-        rowG.appendChild(uiLabel(p.title, 104, 10, 640, 32, 13, "medium", "0xFFFFFFFF", "left"))
-        rowG.appendChild(uiLabel(p.subtitle, 104, 42, 640, 28, 11, "regular", m.theme.text_secondary, "left"))
+        textW = 720
+        if start + shown = similarAt
+            ' where the picked ones end
+            tagW = uiTextWidth("More like this", 11, "bold") + 32
+            rowG.appendChild(uiRound(848 - 20 - tagW, 22, tagW, 36, 18, "0xFFFFFF1F"))
+            rowG.appendChild(uiLabel("More like this", 848 - 20 - tagW, 22, tagW, 36, 11, "bold", "0xFFFFFFDB", "center"))
+            textW = 720 - tagW - 12
+        end if
+        rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", "0xFFFFFFFF", "left"))
+        rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", m.theme.text_secondary, "left"))
         group.appendChild(rowG)
         m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
@@ -6210,7 +6274,10 @@ sub paintErrorCard()
     styleErrorPills()
     ' parked: showErrorCard hides the group again and asks
     ' the shell for the full player — no focus steal here
-    if not m.parked then focusErrorPill(ec.idx)
+    if not m.parked
+        dropSheet()
+        focusErrorPill(ec.idx)
+    end if
 end sub
 
 ' the error pills' paint: each pill group repainted with
@@ -6411,6 +6478,7 @@ sub paintStillButtons()
         x = x + widths[i] + 24
     end for
     styleStillRows()
+    dropSheet()
     focusStillRow(m.stillIdx)
 end sub
 
@@ -6817,7 +6885,7 @@ sub buildPanelRows()
         isTrack = item <> invalid and item.itemType = "track"
         ' a friend's song stays theirs: no list of yours takes it, and only
         ' their server could build a radio from it
-        if isTrack and vaultVisitId() = 0
+        if isTrack and vaultVisitId() = 0 and not item.missing
             rows.Push({ kind: "more-playlist", label: "Add to a playlist", value: "", icon: "playlist_add", sel: false })
             rows.Push({ kind: "more-radio", label: "Start a radio from this song", value: "Replaces what's queued after it", icon: "radio", sel: false })
             if hmIsIntText(item.itemId)
@@ -6840,7 +6908,7 @@ sub buildPanelRows()
         end if
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
-        if item <> invalid and pbInfoServerType(item.itemType) <> ""
+        if item <> invalid and pbInfoServerType(item.itemType) <> "" and not item.missing
             rows.Push({ kind: "more-info", label: "Song info", value: "File, quality and tags", icon: "info", sel: false })
         end if
         if item <> invalid
@@ -6859,24 +6927,6 @@ sub buildPanelRows()
             for each p in m.plist.playlists
                 added = m.plistAdded.DoesExist(p.idStr)
                 rows.Push({ kind: "plist-item", pid: p.idStr, label: p.name, value: iplIntStr(p.trackCount) + " tracks", sel: added, added: added })
-            end for
-        end if
-    else if m.panel = "adv"
-        ' SonicAdventureSheet's body: the search field,
-        ' the busy row, the note, then the songs
-        adv = m.adv
-        if adv <> invalid
-            q = adv.query
-            if q = "" then q = "Where to? Search your songs"
-            rows.Push({ kind: "adv-field", label: q, value: "", sel: false, placeholder: (adv.query = "") })
-            if adv.busy
-                rows.Push({ kind: "adv-msg", label: "Planning the journey…", value: "", sel: false })
-            end if
-            if adv.note <> ""
-                rows.Push({ kind: "adv-msg", label: adv.note, value: "", sel: false, accent: true })
-            end if
-            for each s in adv.songs
-                rows.Push({ kind: "adv-song", songId: s.id, label: s.title, value: pbAdventureSongSub(s), sel: false })
             end for
         end if
     else if m.panel = "info"
@@ -7042,7 +7092,7 @@ end sub
 ' paint but never take focus.
 function panelSelectable(kind as string) as boolean
     if kind = "header" or kind = "note" or kind = "suboff" then return false
-    if kind = "infoheader" or kind = "info-msg" or kind = "plist-msg" or kind = "adv-msg" then return false
+    if kind = "infoheader" or kind = "info-msg" or kind = "plist-msg" then return false
     if kind = "substatus" or kind = "delayhead" or kind = "tabs" then return false
     return true
 end function
@@ -7059,11 +7109,6 @@ function panelMetrics() as object
         ' song's name), its rows sit 8 dp apart
         return { x: 1096, w: 768, top: 148, bottom: 1024, gap: 16 }
     end if
-    if m.panel = "adv"
-        ' the adventure head is the title plus its
-        ' two-line brief; the rows sit 4 dp apart
-        return { x: 1096, w: 768, top: 208, bottom: 1024, gap: 8 }
-    end if
     if m.panel = "info"
         ' the info sheet is wider (520 dp) and its head
         ' is the artwork block; rows sit 6 dp apart
@@ -7079,9 +7124,6 @@ function panelItemHeight(r as object) as integer
     if r.kind = "eqreset" then return 56
     if r.kind = "plist-item" then return 104
     if r.kind = "plist-msg" then return 76
-    if r.kind = "adv-field" then return 88
-    if r.kind = "adv-song" then return 96
-    if r.kind = "adv-msg" then return 64
     if r.kind = "infoheader" then return 44
     if r.kind = "info-row" then return 68
     if r.kind = "info-watched" then return 76
@@ -7236,14 +7278,6 @@ sub paintPanelHead(group as object)
             if cut > 0 then artist = left(artist, cut - 1)
             group.appendChild(uiLabel(m.cur.title + " · " + artist, 1096, 92, 768, 30, 13, "regular", m.theme.text_secondary, "left"))
         end if
-    else if m.panel = "adv"
-        ' SonicAdventureSheet's head: the explore glyph
-        ' in AccentLight, the title, then the brief
-        group.appendChild(uiIcon("explore", 1096, 44, 44, m.theme.accent_light))
-        group.appendChild(uiLabel("Sonic adventure", 1156, 44, 700, 44, 20, "bold", "0xFFFFFFFF", "left"))
-        if m.adv <> invalid
-            group.appendChild(uiParagraph("From “" + m.adv.fromTitle + "” to a song you pick, through the songs that sound like the way there.", 1096, 100, 768, 12.5, 17, 2, "regular", m.theme.text_secondary))
-        end if
     else if m.panel = "info"
         ' ItemInfoSheet's head: the 52 dp artwork box,
         ' the title and subtitle from the answer (the
@@ -7324,12 +7358,6 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     end if
     if kind = "info-msg" or kind = "plist-msg"
         group.appendChild(uiLabel(r.label, x, y + 8, r.w, 30, 13.5, "regular", m.theme.text_soft, "left"))
-        return
-    end if
-    if kind = "adv-msg"
-        c = m.theme.text_secondary
-        if r.accent = true then c = m.theme.accent_light
-        group.appendChild(uiLabel(r.label, x, y + 6, r.w, 28, 13, "regular", c, "left"))
         return
     end if
     rg = uiGroup(x, y)
@@ -7463,32 +7491,6 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
             rg.appendChild(parts.circle)
             parts.icon = uiIcon("add", circX + 10, circY + 10, 36, "0xFFFFFFFF")
             rg.appendChild(parts.icon)
-        end if
-    else if kind = "adv-field"
-        ' the adventure's search field: a transparent
-        ' box with the Line ring; the query or its
-        ' placeholder sits inside
-        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
-        rg.appendChild(parts.bg)
-        parts.ring = uiRing(0, 0, r.w, r.h, 20, 2, "0xFFFFFF24")
-        rg.appendChild(parts.ring)
-        lc = "0xFFFFFFFF"
-        if r.placeholder = true then lc = m.theme.text_secondary
-        parts.label = uiLabel(r.label, 28, 0, r.w - 56, r.h, 14.5, "regular", lc, "left")
-        rg.appendChild(parts.label)
-        parts.detail = invalid
-    else if kind = "adv-song"
-        ' a search song: the title, its artist · album
-        ' line under it, on the white 0.04 wash
-        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
-        rg.appendChild(parts.bg)
-        parts.ring = invalid
-        parts.label = uiLabel(r.label, 24, 14, r.w - 48, 34, 15, "semibold", "0xFFFFFFFF", "left")
-        rg.appendChild(parts.label)
-        parts.detail = invalid
-        if r.value <> ""
-            parts.detail = uiLabel(r.value, 24, 52, r.w - 48, 28, 12.5, "regular", m.theme.text_secondary, "left")
-            rg.appendChild(parts.detail)
         end if
     else if kind = "info-row"
         ' an info row (ItemInfoSheet's InfoRow): the
@@ -7711,24 +7713,6 @@ sub stylePanelNodes()
                 uiTint(p.ring, "0xFFFFFF14")
                 p.label.color = "0xFFFFFFFF"
                 p.detail.color = m.theme.text_secondary
-            end if
-        else if r.kind = "adv-field"
-            if focused
-                uiTint(p.ring, "0xFFFFFFFF")
-                uiTint(p.bg, "0xFFFFFF0F")
-            else
-                uiTint(p.ring, "0xFFFFFF24")
-                uiTint(p.bg, "0xFFFFFF00")
-            end if
-        else if r.kind = "adv-song"
-            if focused
-                uiTint(p.bg, "0xFFFFFFFF")
-                p.label.color = "0x0B0D14FF"
-                if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
-            else
-                uiTint(p.bg, "0xFFFFFF0A")
-                p.label.color = "0xFFFFFFFF"
-                if p.detail <> invalid then p.detail.color = m.theme.text_secondary
             end if
         else if r.kind = "info-row"
             if focused
@@ -9236,8 +9220,7 @@ sub panelActivate()
     else if r.kind = "more-radio"
         startRadio()
     else if r.kind = "more-adventure"
-        m.panelReturnIdx = m.panelIdx
-        openAdvPanel()
+        openAdventure()
     else if r.kind = "more-viz"
         ' the visualizer toggle (keepOpen): the face
         ' swaps its cover for the visualizer surface and
@@ -9266,10 +9249,6 @@ sub panelActivate()
         openReport()
     else if r.kind = "plist-item"
         addCurToPlaylist(r.pid)
-    else if r.kind = "adv-field"
-        psOpenKeyboard("advquery")
-    else if r.kind = "adv-song"
-        pickAdventureSong(r.songId)
     else if r.kind = "info-watched"
         toggleInfoWatched()
     else if r.kind = "info-retry"
@@ -9442,7 +9421,7 @@ sub startRadio()
     if item = invalid or item.itemType <> "track" then return
     if not hmIsIntText(item.itemId) then return
     closePanel()
-    fireApi("radio", "get", "/api/player/music/radio/" + item.itemId + "?count=50", "", m.attempt)
+    fireApi("radio", "get", rdSongPath(item.itemId, rdLimits().radio, [], []), "", m.attempt)
 end sub
 
 sub onRadioResult(outcome as string, data as dynamic, seq as integer)
@@ -9450,21 +9429,217 @@ sub onRadioResult(outcome as string, data as dynamic, seq as integer)
     item = m.cur
     if item = invalid or item.itemType <> "track" then return
     if outcome <> "success"
-        showCenter("Couldn't start a radio from this song")
+        showCenter(rdRadioFailed(""))
         return
     end if
-    radio = pbParseTrackRadio(data)
-    seedTitle = pbRadioSeedTitle(radio.seed, item.title)
+    radio = rdParseRadio(data)
     if radio.tracks.Count() = 0
-        showCenter(pbRadioMessage("none", seedTitle))
+        showCenter(rdRadioWords("song", "none", item.title))
         return
     end if
+    ' the song playing is the radio's first one, marked like the rest
+    item.radio = true
+    m.queue[m.qIndex].radio = true
     plays = []
-    for each t in radio.tracks
-        plays.Push(pbTopTrackPlayable(t, m.base))
+    for each p in rdRadioQueue(m.baseUrl, invalid, { seed: invalid, tracks: radio.tracks })
+        if p.itemId <> item.itemId then plays.Push(pbNormalizePlayable(p))
     end for
     replaceUpNext(plays)
-    showCenter(pbRadioMessage(radio.kind, seedTitle))
+    showCenter(rdRadioWords("song", radio.kind, item.title))
+end sub
+
+' ------------------------------------------------------------ the queue goes on
+'
+' a queue that runs low asks for its next songs (rdWants says when), once a
+' song and a few seconds in, so it never competes with the song's own start.
+' when they come late the music picks up as they land. a server that can't
+' say leaves the queue to end as it always did.
+
+' a new queue: an answer still on its way belongs to the old one
+sub keepNew()
+    n = 1
+    if m.keep <> invalid then n = m.keep.n + 1
+    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false, source: invalid }
+end sub
+
+sub keepOnTick()
+    if m.keep = invalid or m.keep.askedFor = m.attempt then return
+    if m.order.Count() - 1 - m.orderPos > rdLimits().ahead then return
+    if m.playing and m.posMs >= 5000& then keepOn()
+end sub
+
+' true while more songs are coming
+function keepOn() as boolean
+    if m.keep = invalid or vaultVisitId() > 0 then return false
+    if m.keep.waiting then return true
+    if m.keep.askedFor = m.attempt then return false
+    if m.qIndex < 0 or m.qIndex >= m.queue.Count() then return false
+    kind = rdWants({
+        item: m.queue[m.qIndex], ahead: rdAhead(m.queue, m.order, m.orderPos),
+        repeatMode: m.repeatMode, keepGoing: m.settings.keep_music_going,
+        source: m.keep.source <> invalid
+    })
+    if kind = "" then return false
+    if kind = "batch"
+        path = rdShufflePath(m.keep.source, rdLimits().batch)
+    else
+        path = rdMorePath(m.queue, m.order, m.orderPos)
+    end if
+    if path = "" then return false
+    m.keep.askedFor = m.attempt
+    m.keep.waiting = true
+    fireApi("keepon", "get", path, "", m.keep.n)
+    return true
+end function
+
+sub onKeepOn(outcome as string, data as dynamic, seq as integer)
+    if m.keep = invalid or seq <> m.keep.n then return
+    m.keep.waiting = false
+    goOn = m.keep.goOn
+    m.keep.goOn = false
+    if outcome <> "success" or m.queue.Count() = 0 then return
+    source = m.keep.source
+    if source <> invalid
+        batch = rdParseShuffle(m.baseUrl, data, source)
+        if batch = invalid then return
+        m.keep.source = batch.source
+        if batch.items.Count() = 0
+            ' the round ended on the last song it gave: the next one starts
+            if source.after = "0"
+                m.keep.source = invalid
+            else
+                m.keep.askedFor = 0
+                if keepOn() then m.keep.goOn = goOn
+            end if
+            return
+        end if
+        more = batch.items
+        if source.after = "0" then more = rdNewRound(m.queue, m.order, m.orderPos, more)
+    else
+        from = m.queue[m.qIndex]
+        more = rdFresh(m.queue, rdCarry(rdMark(rdPlayables(m.baseUrl, rdParseRadio(data).tracks), rdMoreMark(from)), from))
+    end if
+    if more.Count() = 0 then return
+    plays = []
+    for each p in more
+        plays.Push(pbNormalizePlayable(p))
+    end for
+    rdAppend(m.queue, m.order, plays)
+    if m.repeatMode <> "all" or source <> invalid
+        cut = rdTrimPlayed(m.queue, m.order, m.orderPos)
+        if cut <> invalid
+            m.queue = cut.queue
+            m.order = cut.order
+            m.orderPos = cut.orderPos
+            m.qIndex = m.order[m.orderPos]
+        end if
+    end if
+    if goOn
+        audioNext()
+    else if not m.parked
+        paintAudioFace()
+    end if
+end sub
+
+' ------------------------------------------------------------ songs that aren't in the library
+'
+' a playlist or a mix can hold songs nobody has here (missinglogic.brs). one
+' is looked up while the song before it plays; when it isn't found, or won't
+' play, the queue goes past it.
+
+sub startMissing(item as object)
+    hit = invalid
+    if m.miss.off
+        hit = mzParse("", invalid, psNowMs())
+    else
+        hit = mzKnown(m.miss.found, item, psNowMs())
+    end if
+    if hit <> invalid
+        playMissing(item, hit)
+        return
+    end if
+    m.pendingStart = { item: item, seq: m.attempt }
+    showLoading(true)
+    askMissing(item)
+end sub
+
+sub askMissing(item as object)
+    for each k in m.miss.asks
+        if m.miss.asks[k] = item.itemId then return
+    end for
+    m.miss.n = m.miss.n + 1
+    m.miss.asks[iplIntStr(m.miss.n)] = item.itemId
+    fireApi("missing", "post", "/api/player/music/missing", mzBody(item), m.miss.n)
+end sub
+
+sub onMissing(outcome as string, data as dynamic, httpCode as integer, seq as integer)
+    k = iplIntStr(seq)
+    id = m.miss.asks[k]
+    if id = invalid then return
+    m.miss.asks.Delete(k)
+    if mzRefused(outcome, httpCode) then m.miss.off = true
+    hit = mzParse(outcome, data, psNowMs())
+    m.miss.found[id] = hit
+    if hit.clip
+        for each p in m.queue
+            if p.itemId = id then p.clip = true
+        end for
+    end if
+    pend = m.pendingStart
+    if pend <> invalid and pend.item.itemId = id and m.cur <> invalid and m.cur.itemId = id
+        playMissing(m.cur, hit)
+    else if hit.clip and not m.parked and m.cur <> invalid and not m.cur.isVideo
+        paintAudioFace()
+    end if
+end sub
+
+sub playMissing(item as object, hit as object)
+    m.pendingStart = invalid
+    if hit.url = ""
+        passMissing()
+        return
+    end if
+    item.clip = hit.clip
+    if hit.durationMs > 0& and (hit.clip or item.durationMs <= 0&) then item.durationMs = hit.durationMs
+    if item.artwork = "" then item.artwork = hmResolveArtwork(m.baseUrl, hit.image)
+    m.durMs = item.durationMs
+    m.curAddressFromToken = false
+    m.streamMime = hit.mime
+    if not m.parked then paintAudioFace()
+    loadPlayableUrl(item, pbResolveStreamUrl(m.baseUrl, hit.url), 0&)
+end sub
+
+sub passMissing()
+    m.pendingStart = invalid
+    hit = m.miss.found[m.cur.itemId]
+    if hit <> invalid then hit.url = ""
+    nxt = mzPass(m.queue, m.order, m.orderPos, m.miss.passed, m.miss.dir, m.repeatMode, m.miss.off, m.miss.found, psNowMs())
+    m.miss.passed = nxt.passed
+    if nxt.at < 0
+        showLoading(false)
+        m.playing = false
+        m.miss.passed = 0
+        paintTransport()
+        ' the next ones may still be on their way
+        if keepOn()
+            m.keep.goOn = true
+        else
+            showCenter("Couldn't find “" + m.cur.title + "”")
+        end if
+        return
+    end if
+    m.orderPos = nxt.at
+    m.qIndex = m.order[m.orderPos]
+    ' a person going back keeps going back
+    via = "auto"
+    if nxt.dir < 0 then via = "prev"
+    startItem(m.queue[m.qIndex], via)
+end sub
+
+sub missingTick(now as longinteger)
+    if m.miss.off or not m.playing or m.posMs < 5000& or m.miss.asks.Count() > 0 then return
+    at = mzAhead(m.queue, m.order, m.orderPos, m.miss.found, now)
+    if at >= 0 then askMissing(m.queue[at])
 end sub
 
 ' AudioQueueEdit.replaceAfter, in the port's queue
@@ -9490,6 +9665,7 @@ sub replaceUpNext(plays as object)
     end for
     m.queue = newQueue
     m.qIndex = curPos
+    keepNew()
     if m.shuffleOn and plays.Count() > 1
         tail = pbShuffledOrder(plays.Count(), -1, int(psNowMs() mod 2147483647&))
         ord = []
@@ -9511,126 +9687,45 @@ sub replaceUpNext(plays as object)
     paintAudioFace()
 end sub
 
-' The sonic adventure sheet (SonicAdventureSheet):
-' search the library for a destination, then plan
-' the journey and play it whole.
-sub openAdvPanel()
+' the music pages' own sheet, over the player (MusicSheet)
+sub openAdventure()
     item = m.cur
     if item = invalid or not hmIsIntText(item.itemId) then return
-    m.adv = {
-        fromId: int(val(item.itemId)), fromTitle: item.title,
-        query: "", songs: [], busy: false, note: "",
-        searchSeq: 0, planSeq: 0, pendingQuery: "", pendingAtMs: 0&,
-        planToId: -1, planToTitle: ""
-    }
-    openPanel("adv")
-end sub
-
-' The keyboard committed a query: the sheet's own
-' rules (a trimmed query under 2 chars clears the
-' list; otherwise the search fires after its 300 ms
-' debounce, which the tick works off).
-sub advCommitQuery(text as string)
-    adv = m.adv
-    if adv = invalid then return
-    adv.query = text
-    adv.note = ""
-    q = hmTrim(text)
-    if len(q) < 2
-        adv.songs = []
-        adv.pendingAtMs = 0&
-        adv.pendingQuery = ""
-    else
-        adv.pendingQuery = q
-        adv.pendingAtMs = psNowMs() + 300&
+    closePanel()
+    if m.sheet = invalid
+        m.sheet = CreateObject("roSGNode", "MusicSheet")
+        ' this screen stands 300 to the right (MainScene), and
+        ' everything it draws is moved back
+        m.sheet.translation = [-300, 0]
+        m.sheet.observeField("playRequest", "onSheetPlay")
+        m.sheet.observeField("closed", "onSheetClosed")
+        m.sheet.observeField("deviceRevoked", "onSheetRevoked")
+        m.top.appendChild(m.sheet)
     end if
-    buildPanelRows()
-    paintPanel()
-    focusPanelRow(0)
+    m.sheet.themeData = m.theme
+    m.sheet.baseUrl = m.baseUrl
+    m.sheetUp = true
+    m.sheet.callFunc("openAdventure", { kind: "song", id: item.itemId, title: item.title, subtitle: item.subtitle })
 end sub
 
-sub fireAdvSearch()
-    adv = m.adv
-    if adv = invalid then return
-    adv.searchSeq = adv.searchSeq + 1
-    path = "/api/library/v2/quick-search?q=" + hmUrlEncode(adv.pendingQuery) + "&artists=0&albums=0&songs=15"
-    fireApi("advsearch", "get", path, "", adv.searchSeq)
+' a card that needs an answer comes before the sheet
+sub dropSheet()
+    if m.sheetUp then m.sheet.callFunc("dismiss")
 end sub
 
-sub onAdvSearchResult(outcome as string, data as dynamic, seq as integer)
-    adv = m.adv
-    if adv = invalid or m.panel <> "adv" then return
-    if seq <> adv.searchSeq then return
-    if outcome = "success"
-        adv.songs = pbAdventureSearchSongs(data, adv.fromId)
-    else
-        adv.songs = []
-    end if
-    buildPanelRows()
-    paintPanel()
-    focusPanelRow(0)
+sub onSheetClosed()
+    m.sheetUp = false
+    m.top.setFocus(true)
 end sub
 
-sub pickAdventureSong(songId as integer)
-    adv = m.adv
-    if adv = invalid or adv.busy then return
-    adv.busy = true
-    adv.note = ""
-    adv.planSeq = adv.planSeq + 1
-    adv.planToId = songId
-    adv.planToTitle = ""
-    for each s in adv.songs
-        if s.id = songId then adv.planToTitle = s.title
-    end for
-    buildPanelRows()
-    paintPanel()
-    path = "/api/player/music/adventure?from=" + iplIntStr(adv.fromId) + "&to=" + iplIntStr(songId) + "&steps=12"
-    fireApi("advplan", "get", path, "", adv.planSeq)
+sub onSheetPlay()
+    beginRequest(m.sheet.playRequest)
 end sub
 
-sub onAdvPlanResult(outcome as string, data as dynamic, seq as integer)
-    adv = m.adv
-    if adv = invalid then return
-    if seq <> adv.planSeq then return
-    if m.panel <> "adv"
-        ' the sheet is gone (backed out, or another
-        ' flow took the panel): Android's plan
-        ' coroutine dies with the sheet, so the
-        ' answer lands nowhere
-        adv.busy = false
-        return
-    end if
-    adv.busy = false
-    toTitle = adv.planToTitle
-    parsed = invalid
-    if outcome = "success" then parsed = pbParseSonicAdventure(data)
-    line = pbAdventureResultText(parsed, toTitle)
-    if pbAdventurePlayable(parsed)
-        plays = []
-        for each t in parsed.tracks
-            plays.Push(pbTopTrackPlayable(t, m.base))
-        end for
-        first = plays[0]
-        req = {}
-        for each k in first
-            req[k] = first[k]
-        end for
-        rest = []
-        for i = 1 to plays.Count() - 1
-            rest.Push(plays[i])
-        end for
-        req.queue = rest
-        m.adv = invalid
-        closePanel()
-        beginRequest(req)
-        showCenter(line)
-    else
-        adv.note = line
-        if m.panel = "adv"
-            buildPanelRows()
-            paintPanel()
-        end if
-    end if
+sub onSheetRevoked()
+    if m.revoked then return
+    m.revoked = true
+    m.top.deviceRevoked = true
 end sub
 
 ' Song info (ItemInfoSheet): the info fetch for the
@@ -10100,26 +10195,14 @@ sub psOpenKeyboard(field as string)
     m.kbField = field
     m.kbOpen = true
     tb = psTextBox()
-    if field = "advquery"
-        m.kbTitle.text = "Sonic adventure"
-        m.kbTitle.font = uiFont(20, "bold")
-        m.kbTitle.color = "0xFFFFFFFF"
-        if tb <> invalid
-            startText = ""
-            if m.adv <> invalid then startText = m.adv.query
-            tb.text = startText
-            tb.hintText = "Where to? Search your songs"
-        end if
-    else
-        m.kbTitle.text = "Details (optional)"
-        m.kbTitle.font = uiFont(20, "bold")
-        m.kbTitle.color = "0xFFFFFFFF"
-        if tb <> invalid
-            startText = ""
-            if m.report <> invalid then startText = m.report.note
-            tb.text = startText
-            tb.hintText = "Timestamp, language, or what went wrong…"
-        end if
+    m.kbTitle.text = "Details (optional)"
+    m.kbTitle.font = uiFont(20, "bold")
+    m.kbTitle.color = "0xFFFFFFFF"
+    if tb <> invalid
+        startText = ""
+        if m.report <> invalid then startText = m.report.note
+        tb.text = startText
+        tb.hintText = "Timestamp, language, or what went wrong…"
     end if
     psStyleKbDone(false)
     m.kbGroup.visible = true
@@ -10135,9 +10218,7 @@ sub psCloseKeyboard(commit as boolean)
     field = m.kbField
     m.kbField = ""
     if commit
-        if field = "advquery"
-            advCommitQuery(text)
-        else if field = "reportnote"
+        if field = "reportnote"
             if m.report <> invalid
                 m.report.note = text
                 paintReport()
@@ -10443,7 +10524,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if key = "back"
-            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "adv" or m.panel = "info")
+            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info")
                 ' a sheet opened from the More panel
                 ' dismisses back onto it (the sub-sheets
                 ' stack over the still-open panel)

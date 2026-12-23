@@ -92,6 +92,19 @@ sub main()
     tseEq("envelope server", env.server.name, "Box")
     tseEq("envelope accent", env.settings.accent_color, "ocean")
 
+    ' keep the music going: a switch only where the server has it
+    tseCheck("keep going absent on an older server", stParseSettingsObj({ autoplay_next: true }).keep_music_going = invalid and instr(1, wantBody, "keep_music_going") = 0)
+    keep = stParseSettingsObj(ParseJSON("{""keep_music_going"":false}"))
+    tseCheck("keep going parsed", keep.keep_music_going = false)
+    tseCheck("keep going saved", instr(1, stSettingsBody(keep), """keep_music_going"":false") > 0)
+    tseCheck("the player hears it", hmParseSettings({ settings: { keep_music_going: true } }).keep_music_going = true)
+    tseCheck("the player hears nothing from an older server", hmParseSettings({ settings: {} }).keep_music_going = invalid)
+
+    ' play songs you don't have: the same
+    tseCheck("missing songs absent on an older server", stParseSettingsObj({ autoplay_next: true }).play_missing_songs = invalid and hmParseSettings({ settings: {} }).play_missing_songs = invalid)
+    keep = stParseSettingsObj(ParseJSON("{""play_missing_songs"":false}"))
+    tseCheck("missing songs saved", instr(1, stSettingsBody(keep), """play_missing_songs"":false") > 0)
+
     ' stWith copies
     changed = stWith(defs, "autoplay_next", false)
     tseCheck("stWith changed", changed.autoplay_next = false)

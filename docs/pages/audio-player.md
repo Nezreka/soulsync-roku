@@ -164,3 +164,12 @@ hidden.
   form: ChaptersUi.kt is hosted by the phone sheet; no TV hosting
   was found in TvMusicNowPlaying. The port does not build a chapter
   list this milestone (flagged, not guessed).
+
+## 7. Since the study (Dec 22, 2026)
+
+- A queue that runs low asks for its next songs, once a song and
+  five seconds in, so it never competes with the song's own start.
+  `rdWants` in `radiologic.brs` says when: a radio, a shuffle over
+  the library, or the profile's `keep_music_going`.
+- The sonic adventure is the music pages' `MusicSheet` over the
+  player. A card that needs an answer closes it.

@@ -1395,6 +1395,7 @@ sub onSettingsChangedEvent(event as object)
     changed = node.settingsChanged
     if changed = invalid or rkType(changed) <> "roAssociativeArray" then return
     m.shellSettings = changed
+    if m.playerScreen <> invalid then m.playerScreen.settingsData = changed
     applyShellTheme()
     applySidebarModel()
 end sub
@@ -1419,15 +1420,22 @@ sub pushMusicDetail(kind as string, req as object)
     if req.DoesExist("seedArtist") then det.seedArtist = req.seedArtist
     if req.DoesExist("seedArt") then det.seedArt = req.seedArt
     if req.DoesExist("highlightTrackId") then det.highlightTrackId = req.highlightTrackId
+    if m.shellSettings <> invalid and m.shellSettings.play_missing_songs = true then det.playMissing = true
     det.themeData = m.theme
     msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
     det.observeField("navigateRequest", "onNavigateEvent")
     det.observeField("playRequest", "onPlayEvent")
+    det.observeField("playlistChanged", "onPlaylistChanged")
     pushScreen(det, "musicdetail")
     det.callFunc("startDetail")
     focusContent()
+end sub
+
+' one was pinned on its own page: the playlists behind it show it
+sub onPlaylistChanged()
+    if m.baseMusic <> invalid and m.baseKind = "music" then m.baseMusic.callFunc("refreshPlaylists")
 end sub
 
 ' A ListeningDetailScreen pushed over the current screen

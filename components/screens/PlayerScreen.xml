@@ -20,7 +20,7 @@
     <!-- the shell's PlayerSettings AA (settingslogic's parse):
          autoplay_next / still_watching_after / ask_resume /
          skip_intro / skip_credits / skip_recap -->
-    <field id="settingsData" type="assocarray" />
+    <field id="settingsData" type="assocarray" onChange="applyMusicSettings" />
     <!-- a 401 with a revocation marker on any call: the shell unpairs -->
     <field id="deviceRevoked" type="boolean" value="false" />
     <!-- the player closed itself (Back at the root, Stop):
@@ -180,16 +180,18 @@
   <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/deviceprefs.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/missinglogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
-  <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
-  <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
-  <script type="text/brightscript" uri="pkg:/source/player/subslogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/subslogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />

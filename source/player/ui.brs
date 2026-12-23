@@ -229,6 +229,22 @@ function uiGradient(name as string, x as integer, y as integer, w as integer, h 
     return p
 end function
 
+' the round "more" button at the end of a song's row, a focus stop of its own
+function uiDots(g as object, x as integer, y as integer, color as string) as object
+    bg = uiRound(x, y, 48, 48, 24, "0x00000000")
+    g.appendChild(bg)
+    icon = uiIcon("more_horiz", x + 8, y + 8, 32, color)
+    g.appendChild(icon)
+    return { bg: bg, icon: icon, rest: color }
+end function
+
+' lit: the row itself has the focus. on: this button does
+sub uiDotsStyle(d as dynamic, lit as boolean, on as boolean, ink as string)
+    if d = invalid then return
+    if on then uiTint(d.bg, "0xFFFFFFFF") else uiTint(d.bg, "0x00000000")
+    if lit or on then uiTint(d.icon, ink) else uiTint(d.icon, d.rest)
+end sub
+
 function uiRect(x as integer, y as integer, w as integer, h as integer, color as string) as object
     r = CreateObject("roSGNode", "Rectangle")
     r.translation = [x, y]

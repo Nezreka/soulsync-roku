@@ -20,8 +20,51 @@ sub rkArt(node as dynamic, url as dynamic)
         agent = rkArtAgent()
         if agent <> invalid then node.setHttpAgent(agent)
     end if
-    node.uri = u
+    node.uri = rkCoverSize(u)
 end sub
+
+' an imported playlist can carry the store's original cover, 3000 px and
+' megabytes of it: a stick gives up on those. the shops that keep smaller
+' copies say the size in the address
+function rkCoverSize(url as string) as string
+    if instr(1, url, "mzstatic.com/") > 0 then return rkSizeIn(url, "/", 600)
+    if instr(1, url, "dzcdn.net/") > 0 then return rkSizeIn(url, "/", 500)
+    if instr(1, url, "beatport.com/image_size/") > 0 then return rkSizeIn(url, "/image_size/", 500)
+    if instr(1, url, "coverartarchive.org/") > 0
+        for each side in ["/front", "/back"]
+            if right(url, len(side)) = side then return url + "-500"
+        end for
+    end if
+    return url
+end function
+
+' the <n>x<n> right after the last `before` brought down to px, when it is
+' bigger. anything else is left as it is
+function rkSizeIn(url as string, before as string, px as integer) as string
+    at = 0
+    seek = instr(1, url, before)
+    while seek > 0
+        at = seek + len(before)
+        seek = instr(at, url, before)
+    end while
+    if at = 0 then return url
+    i = at
+    w = ""
+    while mid(url, i, 1) >= "0" and mid(url, i, 1) <= "9"
+        w = w + mid(url, i, 1)
+        i = i + 1
+    end while
+    if w = "" or mid(url, i, 1) <> "x" then return url
+    i = i + 1
+    h = ""
+    while mid(url, i, 1) >= "0" and mid(url, i, 1) <= "9"
+        h = h + mid(url, i, 1)
+        i = i + 1
+    end while
+    if h <> w or val(w) <= px then return url
+    size = px.toStr()
+    return left(url, at - 1) + size + "x" + size + mid(url, i)
+end function
 
 function rkIsOwnServer(url as string) as boolean
     g = m.global

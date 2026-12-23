@@ -234,6 +234,50 @@ rejected — it resets the whole profile. Full mechanism in
       playback coordinator, as does playback itself)
 - [x] Discover mixes — the discover playlists ride the Music
       page's For You rail and the Playlists hub (above)
+- [x] Radio from anything (Dec 22, 2026): Start radio on a song, an
+      album, an artist or a playlist, in the row's ... menu (the
+      third stop on a song's row, or the options key on any song or
+      card), as a button on the album, artist and playlist pages, and
+      in Now Playing's More. It never ends: two songs from the end
+      the player asks for the next ones (source/player/radiologic.brs,
+      components/widgets/MusicSheet). A server without a radio from
+      a set starts one from one of its songs.
+- [x] Sonic adventure from any song (Dec 22, 2026): in a song's menu
+      and in Now Playing's More, one sheet for both. Pick where it
+      ends, see the way before it plays, change its length, ask for
+      another way
+- [x] Don't learn my taste from this (Dec 22, 2026): on a song, an
+      artist, a playlist or a mix, in its menu, and it turns into the
+      way back (source/player/tastelogic.brs). It shows only where the
+      server lets a paired device use /api/discover/left-out. A play
+      says which playlist or mix it came from, on a server that lets
+      one use POST /api/library/log-play (an older one refused every
+      play this TV logged). Not seen on a TV yet
+- [x] Songs you don't have (Dec 22, 2026): a playlist or a mix plays
+      its missing songs too, each
+      looked up while the one before plays and passed over when nobody
+      has it, marked "Not in your library" or "30 s clip"
+      (source/player/missinglogic.brs). It shows only once a paired
+      device may use POST /api/player/music/missing and GET
+      /api/player/music/missing/<key>, and the first answers with a
+      signed `stream_url` as playable does. Not heard on a TV yet
+- [x] Your playlists in your order (Dec 22, 2026): pinned ones first,
+      Pin to the top / Move earlier / Move later in a playlist's menu
+      (options on its card, More on its page), smart playlists among
+      your own and marked, a playlist whose source is gone says so on
+      its card and its page, another service's picks after the
+      mirrored ones (source/player/shelflogic.brs). An older server
+      shows its lists as they come, with no menu for it
+- [x] Shuffle over everything (Dec 22, 2026): Shuffle on the Tracks
+      tab and the Library Shuffle card play the whole library, an
+      artist's Shuffle all they have, a batch at a time and every song
+      once a round (GET /api/library/v2/songs/shuffle). On a server
+      without it, or at a friend's, the songs the page has read
+- [x] The music keeps going (Dec 22, 2026): when a queue of songs runs
+      low the player adds songs like the last ones, "More like this" in
+      Up next, never after a podcast, an audiobook or a video and not in
+      a watch party. The switch is in Settings, Playback & profile, and
+      only shows on a server that has the setting
 - [x] Audio Now Playing: queue — Dec 10, 2026, with the
       player milestone above (PlayerScreen's audio face:
       queue + up-next jump, shuffle/repeat, resume chips,

@@ -50,6 +50,8 @@ sub tmEq(name as string, got as dynamic, want as dynamic)
 end sub
 
 sub main()
+    mucTestCoverSize()
+    mucTestSongCover()
     print "== lenient numbers =="
     tmTestLenient()
     print "== library pages =="
@@ -228,6 +230,11 @@ sub tmTestStats()
     tmEq("recent all-time blocked by current", muRecentFromStats(cur, [{ title: "N" }], true)[0].title, "C")
     tmEq("recent all-time fills empty", muRecentFromStats([], [{ title: "N" }], true)[0].title, "N")
     tmEq("recent all-time empty keeps empty", muRecentFromStats([], [], true).Count(), 0)
+    withArt = [{ title: "A", imageUrl: "" }, { title: "B", imageUrl: "/i.jpg" }]
+    bare = [{ title: "S", imageUrl: "" }]
+    tmEq("recent with covers stays when the bare stats land last", muRecentFromStats(withArt, bare, false)[0].title, "A")
+    tmEq("recent with covers replaces the bare stats", muRecentFromStats(bare, withArt, false)[0].title, "A")
+    tmEq("recent bare replaces bare", muRecentFromStats([{ title: "O", imageUrl: "" }], bare, false)[0].title, "S")
 end sub
 
 sub tmTestDetailExtras()
@@ -561,4 +568,29 @@ sub tmTestDetailDerivations()
     playables = muPlayableTracks("http://srv:8008", ald, "http://srv:8008/cover.jpg")
     tmEq("playable tracks owned only", playables.Count(), 2)
     tmEq("playable track subtitle artist", playables[0].subtitle, "N")
+end sub
+
+sub mucTestCoverSize()
+    apple = "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/d8/e3/a5/d8e3-26/886448741190.jpg/"
+    tmEq("cover: apple original", rkCoverSize(apple + "3000x3000bb.jpg"), apple + "600x600bb.jpg")
+    tmEq("cover: apple small stays", rkCoverSize(apple + "300x300bb.jpg"), apple + "300x300bb.jpg")
+    tmEq("cover: apple without a size", rkCoverSize("https://is1-ssl.mzstatic.com/a/b.png"), "https://is1-ssl.mzstatic.com/a/b.png")
+    dz = "https://cdn-images.dzcdn.net/images/cover/37788af586/"
+    tmEq("cover: deezer", rkCoverSize(dz + "1000x1000-000000-80-0-0.jpg"), dz + "500x500-000000-80-0-0.jpg")
+    tmEq("cover: beatport", rkCoverSize("https://geo-media.beatport.com/image_size/1400x1400/439d.jpg"), "https://geo-media.beatport.com/image_size/500x500/439d.jpg")
+    caa = "https://coverartarchive.org/release-group/21159e3f/front"
+    tmEq("cover: archive original", rkCoverSize(caa), caa + "-500")
+    tmEq("cover: archive sized", rkCoverSize(caa + "-500"), caa + "-500")
+    tmEq("cover: ours untouched", rkCoverSize("http://192.168.1.2:8008/api/library/v2/artwork/album/5?size=thumb"), "http://192.168.1.2:8008/api/library/v2/artwork/album/5?size=thumb")
+    tmEq("cover: none", rkCoverSize(""), "")
+end sub
+
+sub mucTestSongCover()
+    base = "http://s:8008"
+    here = muParsePlaylistTrackItem({ title: "A", artist: "x", track_id: 4, album_id: 7, image_url: "https://i.scdn.co/image/a" })
+    gone = muParsePlaylistTrackItem({ title: "B", artist: "x", track_id: invalid, image_url: "https://i.scdn.co/image/b" })
+    bare = muParsePlaylistTrackItem({ title: "C", artist: "x" })
+    tmEq("song cover: its album here", muSongCover(base, here, "list"), hmAlbumArtwork(base, 7))
+    tmEq("song cover: the one it came with", muSongCover(base, gone, "list"), "https://i.scdn.co/image/b")
+    tmEq("song cover: else the playlist's", muSongCover(base, bare, "list"), "list")
 end sub

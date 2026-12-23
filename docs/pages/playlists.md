@@ -78,3 +78,18 @@ playlist cover (the detail carries no per-track art), parentId =
   `fetchDiscoverPlaylistDetail` (the key is path-encoded;
   envelope `{playlist}`; `DiscoverPlaylistDetail{key, name,
   blurb, songs}`).
+
+## Since the study (Dec 22, 2026)
+
+- A playlist can say `smart`, `pinned`, `position` and
+  `source_problem` (`{text, detail}`), and a mix's section its `id`
+  (`shelflogic.brs`). A server that sends no `pinned` has no pins,
+  and the page is as it was.
+- Pin (`/api/player/playlists/<id>/pin`), move earlier and move
+  later (`PUT /api/player/playlists/order`) are in the card's menu.
+  A remote has no dragging.
+- A song that isn't in the library is looked up through
+  `POST /api/player/music/missing` while the one before it plays,
+  and passed over when nothing is found (`missinglogic.brs`). The
+  page asks `GET /api/player/music/missing/none` first: a 404 means
+  the route is there, a 403 that this device may not use it.
