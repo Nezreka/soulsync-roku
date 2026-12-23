@@ -333,6 +333,7 @@ sub init()
     m.deckKey = ""
     m.timelineKey = ""
     m.sleepChipKey = "" ' the audio face's sleep chip text as last painted
+    m.faceFactsKey = "" ' and its quality and length
     m.panelScroll = 0 ' the panel's scroll offset in px (the sheets' layout pass)
     m.chapIdx = 0 ' the chapters sheet's focused card
     ' the design pass's real-focus registries: every rebuilt
@@ -423,6 +424,7 @@ sub init()
     m.vmClosedAtMs = 0&
     m.zone = "buttons" ' "seek" or "buttons" or "queue"
     m.btnIdx = 2 ' play/pause
+    m.audioLanded = false
     m.queueIdx = 0
     m.centerUntilMs = 0&
     m.sleepEndsAtMs = 0&
@@ -2276,6 +2278,15 @@ sub showFace()
         m.audioFace.visible = true
         m.hudGroup.visible = false
         m.audioBg.color = m.theme.bg
+        ' the first time it comes up the focus is on
+        ' play/pause, wherever that stands in the row
+        if not m.audioLanded
+            m.audioLanded = true
+            btns = currentButtons()
+            for i = 0 to btns.Count() - 1
+                if btns[i].id = "playpause" then m.btnIdx = i
+            end for
+        end if
         paintAudioFace()
         paintTransport()
     end if
@@ -3642,7 +3653,9 @@ sub onTick()
             ' the sleep chip's countdown text moves once a
             ' second; the face repaints when it does (the
             ' chip rides paintAudioFace)
-            if sleepChipText() <> m.sleepChipKey then paintAudioMeta()
+            ' the stream's quality and length can land after
+            ' the song's lyrics painted the face
+            if sleepChipText() <> m.sleepChipKey or faceFacts() <> m.faceFactsKey then paintAudioMeta()
         end if
     end if
     if m.centerUntilMs > 0& and now >= m.centerUntilMs
@@ -5327,6 +5340,13 @@ function audioQualityChip() as string
     return ucase(subType)
 end function
 
+' what the face says about the stream
+function faceFacts() as string
+    facts = audioQualityChip()
+    if m.durMs > 0& then facts = facts + "|" + vdClock(m.durMs)
+    return facts
+end function
+
 function sleepChipText() as string
     if m.sleepAtEnd then return "Sleep · End"
     if m.sleepEndsAtMs > 0&
@@ -5365,6 +5385,7 @@ sub paintAudioFace()
     cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
     st = sleepChipText()
     m.sleepChipKey = st
+    m.faceFactsKey = faceFacts()
     if st <> "" then drawInfoChip(group, cx, 96, st, true)
     ' the title block
     group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
@@ -9673,6 +9694,9 @@ sub openAdventure()
     closePanel()
     if m.sheet = invalid
         m.sheet = CreateObject("roSGNode", "MusicSheet")
+        ' this screen stands 300 to the right (MainScene), and
+        ' everything it draws is moved back
+        m.sheet.translation = [-300, 0]
         m.sheet.observeField("playRequest", "onSheetPlay")
         m.sheet.observeField("closed", "onSheetClosed")
         m.sheet.observeField("deviceRevoked", "onSheetRevoked")

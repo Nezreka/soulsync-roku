@@ -2178,7 +2178,7 @@ sub applyRowFocus(prevRow as dynamic)
         x = node.group.translation[0]
         w = node.w
         shift = 0
-        if row.inner.translation <> invalid then shift = -row.inner.translation[0]
+        if row.inner.translation <> invalid then shift = 172 - row.inner.translation[0]
         if x - shift < 0
             shift = x
         else if x + w - shift > 1700

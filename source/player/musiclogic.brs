@@ -785,8 +785,18 @@ function muRecentFromStats(current as object, incoming as object, isAllTime as b
         if current.Count() = 0 and incoming.Count() > 0 then return incoming
         return current
     end if
-    if incoming.Count() > 0 then return incoming
-    return current
+    if incoming.Count() = 0 then return current
+    ' the stats' list has no covers. the one that does stays,
+    ' whichever of them lands last
+    if muAnyArt(current) and not muAnyArt(incoming) then return current
+    return incoming
+end function
+
+function muAnyArt(tracks as object) as boolean
+    for each t in tracks
+        if t.imageUrl <> invalid and t.imageUrl <> "" then return true
+    end for
+    return false
 end function
 
 function muParseResolveTrack(data as dynamic, qTitle as string, qArtist as string) as object
@@ -1112,6 +1122,7 @@ function muParsePlaylistTrackItem(raw as dynamic) as object
         albumId: aidVal,
         albumIdStr: muStatIdStr(aidVal),
         durationMs: durVal,
+        imageUrl: hmStrOrNull(raw.image_url),
         ' why it can't be played, from newer servers ("missing", "explicit")
         unplayable: hmStrOrNull(raw.unplayable)
     }
@@ -1568,9 +1579,17 @@ function muAlbumTrackPlayable(base as string, t as object, albumDetail as object
     return muPlayable(base, t.idStr, muTrackDisplayTitle(t, 0), subTxt, coverUrl, albumDetail.idStr, t.duration)
 end function
 
+' a playlist song's own cover: its album here, else the one the playlist
+' brought along, else the playlist's
+function muSongCover(base as string, song as object, listCover as string) as string
+    if song.albumId >= 0 then return hmAlbumArtwork(base, song.albumId)
+    art = hmResolveArtwork(base, song.imageUrl)
+    if art <> "" then return art
+    return listCover
+end function
+
 function muPlaylistItemPlayable(base as string, item as object, coverUrl as string) as object
-    ' PlaylistTrackItem.toPlayable: art is the playlist
-    ' cover; parent = the album id.
+    ' PlaylistTrackItem.toPlayable: parent = the album id.
     return muPlayable(base, item.trackIdStr, item.title, item.artist, coverUrl, item.albumIdStr, item.durationMs)
 end function
 

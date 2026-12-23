@@ -934,7 +934,8 @@ function canPlaySong(s as object) as boolean
     return m.missingOpen and mzCanFind(s)
 end function
 
-function playlistPlayable(s as object, cover as string) as object
+function playlistPlayable(s as object, listCover as string) as object
+    cover = muSongCover(m.baseUrl, s, listCover)
     if s.trackId < 0 then return mzItem(s, cover)
     return muPlaylistItemPlayable(m.baseUrl, s, cover)
 end function
@@ -1533,8 +1534,8 @@ function buildPlaylistTrackRowNode(item as object) as object
     if not playable and not findable then g.opacity = 0.45
     bgRect = uiRect(0, 0, w, h, "0x00000000")
     g.appendChild(bgRect)
-    art = item.cover
-    if art = "" and s.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, s.albumId)
+    art = ""
+    if not hidden then art = muSongCover(m.baseUrl, s, item.cover)
     artNode = uiArt(art, 32, 18, 96, 96, 16, m.theme.panel_solid)
     g.appendChild(artNode.group)
     titleW = uiTextWidth(s.title, 15, "medium")
@@ -2424,7 +2425,7 @@ end function
 function rowPlayable(item as object) as dynamic
     if item.kind = "toptrack" then return muTopTrackPlayable(m.baseUrl, item.data, m.detail.name, m.heroArt)
     if item.kind = "albumtrack" and muTrackIsOwned(item.data) then return muAlbumTrackPlayable(m.baseUrl, item.data, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
-    if item.kind = "pltrack" and item.data.trackId >= 0 then return muPlaylistItemPlayable(m.baseUrl, item.data, item.cover)
+    if item.kind = "pltrack" and item.data.trackId >= 0 then return playlistPlayable(item.data, item.cover)
     return invalid
 end function
 
