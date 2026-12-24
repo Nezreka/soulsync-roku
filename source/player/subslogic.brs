@@ -305,6 +305,127 @@ function pbSsNodeSubRows(subs as object, nodeCount as integer) as object
     return out
 end function
 
+' ------------------------------------------------------------ the node's own tracks
+' A file the node plays itself: it knows its tracks by the
+' file's own numbers ("3", "mkv/6"), never by their place in
+' the list, and a pick has to say that number. Asked for the
+' third of three tracks as "2" a real Roku played the first
+' (Dec 24 2026).
+
+function pbNodeTrackId(t as dynamic) as string
+    if rkType(t) <> "roAssociativeArray" then return ""
+    return hmPrimStr(t.Track)
+end function
+
+function pbNodeSubId(t as dynamic) as string
+    if rkType(t) <> "roAssociativeArray" then return ""
+    return hmPrimStr(t.TrackName)
+end function
+
+' what the file calls a track. the firmware wraps a name:
+' "#uniq:Commentary(2)", "#uniq:(1)" for none
+function pbNodeTrackTitle(t as dynamic) as string
+    if rkType(t) <> "roAssociativeArray" then return ""
+    title = hmPrimStr(t.Name)
+    if title = "" then title = hmPrimStr(t.Description)
+    if left(title, 6) = "#uniq:"
+        title = mid(title, 7)
+        cut = 0
+        for i = 1 to len(title)
+            if mid(title, i, 1) = "(" then cut = i
+        end for
+        if cut > 0 and right(title, 1) = ")" then title = left(title, cut - 1)
+    end if
+    return title.Trim()
+end function
+
+' "English · Commentary": the language in words, then the title
+function pbTrackWords(language as string, title as string, fallback as string) as string
+    name = ""
+    if language <> "" and lcase(language) <> "und" then name = pbSubLangName(language)
+    if name = "" then name = title
+    if name = "" then return fallback
+    if title <> "" and lcase(title) <> lcase(name) then return name + " · " + title
+    return name
+end function
+
+function pbNodeTrackLabel(t as dynamic, n as integer) as string
+    language = ""
+    if rkType(t) = "roAssociativeArray" then language = hmPrimStr(t.Language)
+    return pbTrackWords(language, pbNodeTrackTitle(t), "Track " + iplIntStr(n + 1))
+end function
+
+function pbServerAudioWords(track as object) as string
+    return pbTrackWords(hmPrimStr(track.language), hmPrimStr(track.title), "Audio " + iplIntStr(track.index + 1))
+end function
+
+' the audio rows of a file the node plays: the server knows
+' the channels and the codec too, when both list as many
+function pbNodeAudioRows(nodeTracks as object, serverAudio as object) as object
+    out = []
+    same = (nodeTracks.Count() = serverAudio.Count())
+    for i = 0 to nodeTracks.Count() - 1
+        if same
+            out.Push({ label: pbServerAudioWords(serverAudio[i]), detail: serverAudio[i].detail })
+        else
+            out.Push({ label: pbNodeTrackLabel(nodeTracks[i], i), detail: "" })
+        end if
+    end for
+    return out
+end function
+
+' the same track on the other side: the node's n-th as the
+' server counts them (the converter's &audio=), and back. -1
+' when it can't be told, so the default plays and never a
+' wrong language. a list that leaves some out (a sound this
+' Roku can't play) is matched by language
+function pbServerAudioOf(nodeTracks as object, n as integer, serverAudio as object) as integer
+    if n < 0 or n >= nodeTracks.Count() then return -1
+    if serverAudio.Count() = 0 then return n
+    at = pbSameTrack(nodeTracks, n, serverAudio)
+    if at < 0 then return -1
+    return serverAudio[at].index
+end function
+
+function pbNodeAudioOf(nodeTracks as object, serverAudio as object, index as integer) as integer
+    at = -1
+    for i = 0 to serverAudio.Count() - 1
+        if serverAudio[i].index = index then at = i
+    end for
+    if at < 0
+        if serverAudio.Count() = 0 and index < nodeTracks.Count() then return index
+        return -1
+    end if
+    return pbSameTrack(serverAudio, at, nodeTracks)
+end function
+
+' a picture subtitle the node shows, as the converter burns it
+' in (&burn=), or -1
+function pbBurnOfNodeSub(subs as object, nodeCount as integer, n as integer) as integer
+    embedded = []
+    for each s in subs
+        if not hmBoolOrDef(s.external, false) then embedded.Push(s)
+    end for
+    if embedded.Count() <> nodeCount or n < 0 or n >= nodeCount then return -1
+    return embedded[n].burn
+end function
+
+function pbSameTrack(here as object, n as integer, there as object) as integer
+    if here.Count() = there.Count() then return n
+    language = hmPrimStr(here[n].language)
+    nth = 0
+    for i = 0 to n - 1
+        if pbSubLangSame(hmPrimStr(here[i].language), language) then nth = nth + 1
+    end for
+    for i = 0 to there.Count() - 1
+        if pbSubLangSame(hmPrimStr(there[i].language), language)
+            if nth = 0 then return i
+            nth = nth - 1
+        end if
+    end for
+    return -1
+end function
+
 ' the sidecar a download just saved, picked the way
 ' SubtitleSearch picks it: the LAST text sub that is
 ' external, not AI, in the language asked for
@@ -413,12 +534,19 @@ end function
 
 ' SubtitleApiClient's routes for one subtitle of an
 ' item (the state passes no part — see the header)
-function pbSubtitlePath(itemType as string, itemId as string, subId as string) as string
-    return "/api/player/subtitle/" + itemType + "/" + itemId + "?sub=" + hmUrlEncode(subId)
+function pbSubtitlePath(file as object, subId as string) as string
+    return "/api/player/subtitle/" + pbSubtitleOf(file, subId)
 end function
 
-function pbSubtitleDelayPath(itemType as string, itemId as string, subId as string) as string
-    return "/api/player/subtitle-delay/" + itemType + "/" + itemId + "?sub=" + hmUrlEncode(subId)
+' the same subtitle ids mean something else in another copy
+function pbSubtitleOf(file as object, subId as string) as string
+    q = file.itemType + "/" + file.itemId + "?sub=" + hmUrlEncode(subId)
+    if file.part <> "" then q = q + "&part=" + hmUrlEncode(file.part)
+    return q
+end function
+
+function pbSubtitleDelayPath(file as object, subId as string) as string
+    return "/api/player/subtitle-delay/" + pbSubtitleOf(file, subId)
 end function
 
 ' ------------------------------------------------------------ WebVTT (WebVtt)

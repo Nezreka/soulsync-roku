@@ -3284,6 +3284,11 @@ function gdTextLabel(text as string, x as integer, y as integer, w as integer, h
     lbl.text = text
     lbl.translation = [x, y]
     lbl.width = w
+    ' a wrapping label lower than its line draws nothing at
+    ' all (the picked programme had no title), and a line is
+    ' about 1.25 of the size
+    minH = int(sp * 2 * 1.3 + 0.5)
+    if h < minH then h = minH
     lbl.height = h
     lbl.color = color
     lbl.horizAlign = "left"
@@ -4277,7 +4282,7 @@ sub gdBuildCell(progGroup as object, ch as object, p as object, rowY as integer,
     if cellW >= 52
         titleText = p.title
         if p.premiere then titleText = "NEW · " + titleText
-        if p.startSec < winStart then titleText = "◀ " + titleText
+        if p.startSec < winStart then titleText = "‹ " + titleText
         tWeight = "medium"
         tColor = th.text_soft
         if isNow or isPicked

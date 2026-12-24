@@ -1503,7 +1503,9 @@ function dtFillButtonsGroup(g as object, defs as object, chips as object) as obj
         wLabel = 84 + uiTextWidth(def.label, 12, "bold")
         nodes.Push({ kind: "button", group: btn, bg: bg, ring: ring, ringEdge: ringEdge, icon: icon, label: lab, def: def, x: 0, wRest: 68, wLabel: wLabel })
     end for
-    ' the chips, right-aligned on the row
+    ' the chips, right-aligned on the row, each in a group of
+    ' its own: dtLayoutButtons hides the ones a button reaches
+    m.heroChips = []
     if chips.Count() > 0
         widths = []
         total = 0
@@ -1518,15 +1520,18 @@ function dtFillButtonsGroup(g as object, defs as object, chips as object) as obj
         cx = 1848 - total
         for ci = 0 to chips.Count() - 1
             cw = widths[ci]
-            g.appendChild(uiRound(cx, 14, cw, 40, 12, "0x0000006B"))
-            g.appendChild(uiRing(cx, 14, cw, 40, 12, 2, "0xFFFFFF1A"))
+            chip = uiGroup(0, 0)
+            g.appendChild(chip)
+            m.heroChips.Push({ group: chip, x: cx })
+            chip.appendChild(uiRound(cx, 14, cw, 40, 12, "0x0000006B"))
+            chip.appendChild(uiRing(cx, 14, cw, 40, 12, 2, "0xFFFFFF1A"))
             lx = cx + 16
             iconName = dtChipIcon(chips[ci], ci)
             if iconName <> ""
-                g.appendChild(uiIcon(iconName, lx, 21, 26, "0xFFFFFFCC"))
+                chip.appendChild(uiIcon(iconName, lx, 21, 26, "0xFFFFFFCC"))
                 lx = lx + 34
             end if
-            g.appendChild(uiLabel(chips[ci], lx, 14, cw, 40, 11.5, "semibold", "0xFFFFFFE6", "left"))
+            chip.appendChild(uiLabel(chips[ci], lx, 14, cw, 40, 11.5, "semibold", "0xFFFFFFE6", "left"))
             cx = cx + cw + 16
         end for
     end if
@@ -1591,6 +1596,13 @@ sub dtLayoutButtons(row as object, focusIdx as integer, rowFocused as boolean)
         nd.x = x
         x = x + w + 20
     end for
+    ' a grown label, or Start over beside a long Resume, reaches
+    ' the first chips: they make room
+    if m.heroChips <> invalid
+        for each c in m.heroChips
+            c.group.visible = c.x >= x
+        end for
+    end if
 end sub
 
 ' ------------------------------------------------------------ button defs
@@ -4066,7 +4078,7 @@ sub dtBuildComposerSheet()
         end for
         panel.appendChild(pill)
         if not sh.hasValue
-            panel.appendChild(uiLabel("◀ ▶ to rate", 440, y + 20, 300, 40, 12.5, "regular", "0x9AA0AAFF", "left"))
+            panel.appendChild(uiLabel("Left and right rate", 440, y + 20, 300, 40, 12.5, "regular", "0x9AA0AAFF", "left"))
         else
             panel.appendChild(uiLabel(vdStarText(true, sh.value), 440, y + 18, 300, 44, 15, "bold", "0xFFFFFFFF", "left"))
         end if

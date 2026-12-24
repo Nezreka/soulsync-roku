@@ -344,7 +344,7 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", needsChoice: invalid, quality: invalid }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, gainMax: 0, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", autoItem: "", autoFile: "", needsChoice: invalid, quality: invalid }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
@@ -354,12 +354,19 @@ function pbParsePlayable(data as dynamic) as object
     out.streamTranscodeUrl = hmPrimStr(data.stream_transcode_url)
     ' the server's converter also answers as VOD HLS (/index.m3u8)
     if rkType(data.token_transcode_hls) = "Boolean" then out.tokenHls = data.token_transcode_hls
+    ' how loud that converter goes (&gain=, volumelogic). 0: it can't
+    if out.tokenHls and out.streamTranscodeUrl <> "" then out.gainMax = hmIntOrDef(data.gain_max, 0)
     out.mime = hmPrimStr(data.mime)
     if data.DoesExist("transcode") and data.transcode <> invalid and rkType(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
     if data.DoesExist("needs_choice") and data.needs_choice <> invalid and rkType(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
     durS = hmFloatOrInvalid(data.duration)
     if durS <> invalid then out.durationMs = pbLongOf(durS * 1000.0)
     out.fileId = hmPrimStr(data.file_id)
+    ' of several copies, the one the server picked for this screen
+    if rkType(data.auto) = "roAssociativeArray"
+        out.autoItem = hmPrimStr(data.auto.item_id)
+        out.autoFile = hmPrimStr(data.auto.file_id)
+    end if
     out.quality = pbParseQuality(data)
     return out
 end function
@@ -402,13 +409,13 @@ function pbQualityBadges(q as dynamic, converting as boolean, rung as string) as
     if q <> invalid
         if q.resolution <> "" then out.Push({ text: q.resolution, tone: "plain" })
         if q.hdr <> "" then out.Push({ text: q.hdr, tone: "hdr" })
-        if q.atmos then out.Push({ text: "Atmos", tone: "atmos" })
+        if q.atmos then out.Push({ text: "Atmos", tone: "atmos", sound: true })
         sound = q.audioCodec
         if q.audioChannels <> ""
             if sound <> "" then sound = sound + " "
             sound = sound + q.audioChannels
         end if
-        if sound <> "" then out.Push({ text: sound, tone: "plain" })
+        if sound <> "" then out.Push({ text: sound, tone: "plain", sound: true })
     end if
     if q = invalid and not converting then return out
     if converting
@@ -498,17 +505,16 @@ end function
 ' screen's probes are device-only; this shaping is pure):
 '   { videoMode ("2160p60"), displayW, displayH,
 '     displayType ("4K/UHD"), canH264, canHevc, canAv1,
-'     canVp9, canHevcMain10 }
+'     canVp9, canHevcMain10, decodesH (the tallest any of
+'     them goes; absent: 2160) }
 ' maxH is the screen's height in real pixels: the video
 ' mode's height first (what is actually on the glass),
 ' then the display size, then the display class. decH is
 ' the tallest the device decodes. The display class is a
 ' PANEL property, not a decoder property, so it may raise
-' decH only as far as the decode probes support: every
-' probe is asked at level 5.1, whose frame ceiling is
-' 2160 (h264 and hevc level 5.1 both top out at
-' 4096x2160), so a probe that answers positively supports
-' 2160 and no more. When at least one probe answered, the
+' decH only as far as the decode probes support (decodesH:
+' level 5.x tops out at 4096x2160, level 4.x at 1080).
+' When at least one probe answered, the
 ' class raises decH up to that probe ceiling and no
 ' further. Only when the probes gave nothing at all
 ' (every probe false, e.g. CanDecodeVideo unsupported)
@@ -571,7 +577,8 @@ function pbCapsFromDevice(raw as dynamic) as object
     decH = maxH
     if probed
         raised = classH
-        if raised > 2160 then raised = 2160
+        most = hmIntOrDef(raw.decodesH, 2160)
+        if raised > most then raised = most
         if raised > decH then decH = raised
     else
         if classH > decH then decH = classH
@@ -766,6 +773,17 @@ function pbTokenHlsUrl(url as string) as string
     return path + "/index.m3u8" + query
 end function
 
+' Does a stream begin at its spot (the content's PlayStart),
+' rather than at 0 with a seek after the first picture? The
+' converter's HLS does: asked for the beginning first, the server
+' converted all of the film up to the spot (a minute of waiting
+' four minutes in). A change of volume does too.
+function pbStartsAtSpot(url as string, playKind as string, volumeChange as boolean, atMs as longinteger) as boolean
+    if atMs <= 0& or playKind = "transcode" then return false
+    if volumeChange then return true
+    return instr(1, url, "/token-transcode/") > 0 and pbIsHlsUrl(url)
+end function
+
 ' The cast HLS playlist for a token-transcode address, or ""
 ' when it can't be built (no ?ct=). The Video node rejects the
 ' converter's fragmented mp4 over plain http ("malformed data",
@@ -954,6 +972,25 @@ end function
 ' sub is not external); text and sidecar subtitles cannot
 ' be drawn on a Roku conversion at all.
 
+' Whether the server picks which copy of it plays: a film or
+' an episode nobody picked a copy of.
+function pbServerPicksCopy(item as object) as boolean
+    return (item.itemType = "movie" or item.itemType = "episode") and item.part = ""
+end function
+
+' The file that really plays: what the server picked
+' (AutoPlayback's itemFor / partFor), else what was asked for.
+' Its tracks, subtitles and chapters are asked for with this,
+' not with the item: another copy has other languages, and a
+' subtitle of another cut doesn't fit.
+function pbPlaysOf(item as object, decision as dynamic) as object
+    out = { itemType: item.itemType, itemId: item.itemId, part: item.part }
+    if decision = invalid or decision.autoFile = "" then return out
+    out.part = decision.autoFile
+    if decision.autoItem <> "" then out.itemId = decision.autoItem
+    return out
+end function
+
 ' The tracks route's path for an item (the part rides
 ' when the item carries one).
 function pbTracksPath(item as object) as string
@@ -1072,7 +1109,7 @@ function pbParseServerTracks(data as dynamic) as object
                 idx = hmIntOrDef(t.index, -1)
                 if idx < 0 then idx = apos
                 norm = { index: idx, language: hmPrimStr(t.language), title: hmPrimStr(t.title), channels: hmIntOrDef(t.channels, 0), codec: hmPrimStr(t.codec) }
-                out.audio.Push({ index: idx, label: pbServerAudioLabel(norm), detail: pbServerAudioDetail(norm) })
+                out.audio.Push({ index: idx, label: pbServerAudioLabel(norm), detail: pbServerAudioDetail(norm), language: norm.language, title: norm.title })
             end if
             apos = apos + 1
         end for
@@ -2258,6 +2295,24 @@ function pbVersionDetail(v as object) as string
     end for
     if out = "" then out = v.fileName
     return out
+end function
+
+' the item to start for a copy that's catalogued as an item of its own
+' (the same film in the 4K library): the server knows the file under that
+' item only. invalid: the copy is the playing item's own, which re-asks
+' for another file of itself
+function pbVersionEntry(cur as object, itemId as string, fileId as string, posMs as dynamic) as object
+    if itemId = "" or itemId = cur.itemId then return invalid
+    entry = {}
+    for each k in cur
+        entry[k] = cur[k]
+    end for
+    entry.itemId = itemId
+    entry.part = fileId
+    entry.resumeMs = posMs
+    ' exactly here, also when this one was started with "Start over"
+    entry.startIntent = "AUTO"
+    return entry
 end function
 
 function pbParseVersions(data as dynamic) as object

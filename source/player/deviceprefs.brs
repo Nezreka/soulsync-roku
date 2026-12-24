@@ -275,6 +275,28 @@ function dpSetDownloadsFolded(folded as object) as boolean
     return ok
 end function
 
+' ------------------------------------------------------------ volume
+' how loud this roku plays (volumelogic), one for video and one for music:
+' percent of a file's own sound. on their own, not among dpSave's keys: the
+' player's sheets hold a copy of those and would write an old volume back
+
+function dpVolume(kind as string) as integer
+    sec = dpSection()
+    if sec = invalid then return 100
+    percent = dpStoredInt(sec, "volume_" + kind, 100)
+    ' never a silent tv the next day
+    if percent < 5 or percent > 150 then return 100
+    return percent
+end function
+
+function dpSetVolume(kind as string, percent as integer) as boolean
+    sec = dpSection()
+    if sec = invalid or kind = "" or percent < 5 or percent > 150 then return false
+    ok = sec.Write("volume_" + kind, iplIntStr(percent))
+    if not sec.Flush() then ok = false
+    return ok
+end function
+
 ' ------------------------------------------------------------ option tables
 ' PlayerDevicePrefs' tables, row for row. Each row is an AA
 ' so the settings screen and the tests read one shape.

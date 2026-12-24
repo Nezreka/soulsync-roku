@@ -74,9 +74,11 @@
 ' rides ApiTask's 10 s deadline, not Android's 1.5 s
 ' withTimeoutOrNull shrug; a slow server delays the start
 ' (the loading face shows) where Android starts at 0.
+' The volume (0 to 150 %): the Video node only knows mute, so
+' anything else between 0 and 100, or above, is made by the
+' server while it plays (volumelogic). For the same reason,
 ' DIVERGENCE (marked): the sleep timer's last-10 s volume
-' fade cannot run (the Video node has no volume control);
-' the stop itself is on time. The sleep options cycle in
+' fade doesn't run; the stop itself is on time. The sleep options cycle in
 ' the More list (Off / 15 / 30 / 45 / 60 minutes / End of
 ' this item) — the coordinator's two modes, a port surface
 ' in place of Android's sheet.
@@ -169,6 +171,7 @@ sub init()
     m.tickTimer = m.top.findNode("tickTimer")
     m.hudTimer = m.top.findNode("hudTimer")
     m.vizTimer = m.top.findNode("vizTimer")
+    m.holdTimer = m.top.findNode("holdTimer")
     m.repGroup = m.top.findNode("repGroup")
     m.repCard = m.top.findNode("repCard")
     m.kbGroup = m.top.findNode("kbGroup")
@@ -263,6 +266,11 @@ sub init()
     m.choice = invalid ' the 4K sheet's state while it is up
     m.caps = invalid ' the caps AA behind capsQuery (the 4K default pick reads it)
     m.streamMime = "" ' the playable answer's mime (the node's StreamFormat)
+    m.vol = volState() ' how loud it plays (volumelogic)
+    m.hold = invalid ' a key held down: { what: "volume"|"seek", dir }
+    m.trackAgain = invalid ' tracks to pick again once the file's own list is in (tracksToFile)
+    m.firstTrack = "" ' the audio track the file started with, once another was picked
+    m.trackVia = false ' the audio track picked comes through the converter: the node doesn't list it
     m.durEstimate = false ' durMs is a conversion estimate, not a real duration
     m.serverAudio = [] ' the file's audio tracks, from the server (a conversion's sheet)
     m.serverSubs = [] ' the file's subtitle tracks, from the server
@@ -448,6 +456,8 @@ sub init()
     m.ssCueText = ""
     m.ssCueRaised = false
     m.tracksInFlight = false
+    m.tracksSeq = 0
+    m.plays = invalid ' the file that plays: { itemType, itemId, part } (copyPlays)
     ' the tracks sheet's tab ("tracks" / "search") and
     ' the in-row sub-focus (tab toggle, chips, pills)
     m.panelTab = "tracks"
@@ -494,6 +504,7 @@ sub init()
     m.tickTimer.observeField("fire", "onTick")
     m.hudTimer.observeField("fire", "onHudTimer")
     m.vizTimer.observeField("fire", "onVizTick")
+    m.holdTimer.observeField("fire", "onKeyHold")
     m.repCard.observeField("focusedChild", "onRepFocus")
     m.kbDoneBtn.observeField("focusedChild", "onKbDoneFocus")
     ' the motion engine (animlogic.brs, docs/motion-study.md)
@@ -626,11 +637,22 @@ sub buildCaps()
         end if
         dt = di.GetDisplayType()
         if dt <> invalid and (rkType(dt) = "String" or rkType(dt) = "roString") then raw.displayType = dt
-        raw.canH264 = diCanDecode(di, "h264", "high", "5.1")
-        raw.canHevc = diCanDecode(di, "h265", "main", "5.1")
-        raw.canHevcMain10 = diCanDecode(di, "h265", "main10", "5.1")
-        raw.canAv1 = diCanDecode(di, "av1", "main", "5.1")
-        raw.canVp9 = diCanDecode(di, "vp9", "profile 0", "5.1")
+        ' in Roku's own names: "h264", "h265" and "main10" are
+        ' unknown to it and answer no on every device
+        h264 = diDecodesTo(di, "mpeg4 avc", "high")
+        hevc = diDecodesTo(di, "hevc", "main")
+        ten = diDecodesTo(di, "hevc", "main 10")
+        av1 = diDecodesTo(di, "av1", "main")
+        vp9 = diDecodesTo(di, "vp9", "profile 0")
+        raw.canH264 = h264 > 0
+        raw.canHevc = hevc > 0
+        raw.canHevcMain10 = ten > 0
+        raw.canAv1 = av1 > 0
+        raw.canVp9 = vp9 > 0
+        raw.decodesH = 0
+        for each h in [h264, hevc, ten, av1, vp9]
+            if h > raw.decodesH then raw.decodesH = h
+        end for
         raw.canAc3 = diCanDecodeAudio(di, "ac3")
         raw.canEac3 = diCanDecodeAudio(di, "eac3")
         ' the panel's hdr (Roku OS 9+). no answer: the Main10
@@ -665,6 +687,19 @@ function diCanDecodeAudio(di as object, codec as string) as boolean
     end if
     if rkType(info) = "Boolean" then return info
     return false
+end function
+
+' The tallest picture of this codec the device decodes: level
+' 5.x is 2160 lines, 4.x is 1080 (a stick for a 1080p TV says
+' no to 5.1 and still plays every 1080p file). 0: not at all.
+function diDecodesTo(di as object, codec as string, profile as string) as integer
+    for each level in ["5.1", "5.0"]
+        if diCanDecode(di, codec, profile, level) then return 2160
+    end for
+    for each level in ["4.2", "4.1"]
+        if diCanDecode(di, codec, profile, level) then return 1080
+    end for
+    return 0
 end function
 
 function diCanDecode(di as object, codec as string, profile as string, level as string) as boolean
@@ -718,6 +753,9 @@ sub beginRequest(req as object)
     m.stillWatching = false
     m.stillGroup.visible = false
     first = built.first
+    ' a mute ends with what it was made for
+    volKeep()
+    m.vol.kind = ""
     keepNew()
     ' a shuffle over more songs than a queue holds
     if rkType(req.songSource) = "roAssociativeArray" then m.keep.source = req.songSource
@@ -804,6 +842,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     ' item change disposes it — closePlayer flushes the
     ' same way)
     ssFlushDelay()
+    volItem(item.isVideo)
     it = {}
     for each k in item
         it[k] = item[k]
@@ -837,6 +876,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.serverTracksLoaded = false
     m.tracksKey = ""
     m.tracksInFlight = false
+    m.tracksSeq = m.tracksSeq + 1
+    m.plays = invalid
     ' "End of this item" is spent with the item: left
     ' armed, it would pause the NEXT item at its end
     ' for a choice made about this one, and the sleep
@@ -901,6 +942,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.choice = invalid
     m.choiceGroup.visible = false
     m.streamMime = ""
+    m.trackAgain = invalid
+    m.trackVia = false
     m.durEstimate = false
     ' the design pass's per-item reset: a quality session
     ' belongs to the item that started it (Android
@@ -991,10 +1034,10 @@ sub fetchPlayerExtras(it as object)
             fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
             if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
         end if
-        fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
-        ' the server's subtitle list rides from the start
-        ' (the state fetches tracks when the item does)
-        fetchServerTracks(it)
+        ' the chapters and the server's subtitle list ride from
+        ' the start, unless the server picks the copy: then they
+        ' come with its answer (copyPlays)
+        if not pbServerPicksCopy(it) then copyPlays(it, invalid)
         if not m.hlsCapsLoaded
             m.hlsCapsLoaded = true
             fireApi("hlscaps", "get", pbHlsCapsPath(), "", m.attempt)
@@ -1131,6 +1174,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
             showChoice()
             return
         end if
+        copyPlays(item, decision)
         m.playableFetchedMs = psNowMs()
         m.streamMime = decision.mime
         m.playQuality = decision.quality
@@ -1155,7 +1199,10 @@ sub onPlayableResult(outcome as string, data as dynamic)
         if decision.streamFallbackUrl <> "" then m.fallbackUrl = pbResolveStreamUrl(m.baseUrl, decision.streamFallbackUrl)
         if decision.streamTranscodeUrl <> "" then m.transcodeUrl = pbResolveStreamUrl(m.baseUrl, decision.streamTranscodeUrl)
         m.serverHls = decision.tokenHls
+        m.vol.most = decision.gainMax
     end if
+    ' no answer: what was asked for is all there is to go by
+    if m.plays = invalid then copyPlays(item, invalid)
     if url <> "" and m.tcQuality <> "" and m.serverHls = true and m.transcodeUrl <> ""
         ' a picked quality outlives a fresh answer (a long
         ' pause, a retry, another version): Direct goes
@@ -1187,6 +1234,7 @@ end sub
 ' setContent's pending seek lands the position when the
 ' node starts, as before.
 sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
+    wasFile = not onConversion() and m.playKind <> "hls"
     m.convHls = false
     ' the Direct row's way back: the address as it
     ' arrived, before any converter-HLS rewrite — a
@@ -1194,6 +1242,22 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     ' picked quality isn't it: Direct goes back to what
     ' played before the pick
     if m.tcQuality = "" then m.chosenUrl = url
+    gain = volGain(m.vol)
+    m.vol.loaded = 100
+    m.vol.only = false
+    if m.tcQuality = "" and not pbIsTokenTranscodeUrl(url)
+        aside = gain <> 100 or m.tcBurn >= 0 or (m.trackVia and m.tcAudio >= 0)
+        if wasFile and aside then tracksToConverter()
+        if aside and m.serverHls = true and m.transcodeUrl <> ""
+            ' a file this roku plays as it is, at another volume
+            ' (volumelogic) or in a language it doesn't list: the
+            ' converter copies the picture and makes the sound. a
+            ' subtitle burned in there stays there when the volume
+            ' is back at 100
+            m.vol.only = true
+            url = m.transcodeUrl
+        end if
+    end if
     if pbIsTokenTranscodeUrl(url)
         ' the node can't play the converter's fragmented mp4. a server
         ' that offers it: the converter's own HLS, the standing track
@@ -1201,9 +1265,10 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
         ' older one: the cast HLS twin (pbCastHlsFromTranscode), where
         ' no picks ride, so the track sheet's conversion switch is off
         if m.serverHls = true
-            url = pbTokenHlsUrl(pbQualityUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn), m.tcQuality))
+            url = pbTokenHlsUrl(volUrl(pbQualityUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn), m.tcQuality), gain))
+            m.vol.loaded = gain
             m.convHls = true
-            fetchServerTracks(item)
+            if item.isVideo then fetchServerTracks(item)
         else
             hls = pbCastHlsFromTranscode(url)
             if hls <> ""
@@ -1221,6 +1286,7 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
         url = pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn)
     end if
     m.streamBaseUrl = url
+    if not onConversion() and not pbIsTokenTranscodeUrl(url) then tracksToFile()
     if pbIsTokenTranscodeUrl(url)
         m.playKind = "transcode"
         ' no real duration in hand for this conversion:
@@ -1247,6 +1313,258 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     end if
 end sub
 
+' From the file onto the converter: the tracks picked on
+' the node go along, as the server counts them.
+sub tracksToConverter()
+    a = m.trackAgain
+    m.trackAgain = invalid
+    if a <> invalid
+        ' the file never got to play: the picks wait in there
+        m.audioTracks = a.audio
+        m.subTracks = a.subs
+        if a.server >= 0
+            m.tcAudio = a.server
+            m.audioSel = -1
+        end if
+    end if
+    if m.audioSel >= 0
+        m.tcAudio = pbServerAudioOf(m.audioTracks, m.audioSel, m.serverAudio)
+    end if
+    m.audioSel = m.tcAudio
+    if m.subSel >= 0 and m.ssSel = invalid
+        m.tcBurn = pbBurnOfNodeSub(m.ssSubs, m.subTracks.Count(), m.subSel)
+        m.subSel = m.tcBurn
+    end if
+end sub
+
+' The file itself is loaded (again): the node starts on its
+' default tracks and has no list yet, so what was picked is
+' picked again once it plays (pickTracksAgain).
+sub tracksToFile()
+    if m.trackAgain = invalid
+        subIdx = -1
+        if m.ssSel = invalid then subIdx = m.subSel
+        if m.tcAudio >= 0 or m.audioSel >= 0 or subIdx >= 0
+            m.trackAgain = { server: m.tcAudio, node: m.audioSel, subIdx: subIdx, audio: m.audioTracks, subs: m.subTracks, looks: 0 }
+        end if
+    end if
+    m.tcAudio = -1
+end sub
+
+sub pickTracksAgain()
+    a = m.trackAgain
+    if a = invalid then return
+    refreshTracks()
+    if m.audioTracks.Count() = 0
+        ' a file with one track may never list it, and one
+        ' with several in an mp4 doesn't either: about three
+        ' seconds of looks
+        a.looks = a.looks + 1
+        if a.looks < 8 then return
+        m.trackAgain = invalid
+        m.audioSel = -1
+        m.subSel = -1
+        if a.server >= 0
+            trackFromServer(a.server)
+        else
+            sheetAgain()
+        end if
+        return
+    end if
+    m.trackAgain = invalid
+    n = a.node
+    if a.server >= 0 then n = pbNodeAudioOf(m.audioTracks, m.serverAudio, a.server)
+    if n >= m.audioTracks.Count() then n = -1
+    if n < 0 and a.server >= 0
+        trackFromServer(a.server)
+        return
+    end if
+    m.audioSel = n
+    if n >= 0
+        m.firstTrack = hmPrimStr(m.video.currentAudioTrack)
+        m.video.audioTrack = pbNodeTrackId(m.audioTracks[n])
+        print "[player] track again "; m.audioTracks.Count(); " "; m.firstTrack; " -> "; pbNodeTrackId(m.audioTracks[n])
+    end if
+    if a.subIdx >= 0 and a.subIdx < m.subTracks.Count() then m.video.subtitleTrack = pbNodeSubId(m.subTracks[a.subIdx])
+    sheetAgain()
+end sub
+
+' an audio track the node doesn't offer (it lists none for an
+' mp4 with several): through the converter, the picture copied
+sub trackFromServer(index as integer)
+    if m.cur = invalid or m.serverHls <> true or m.transcodeUrl = "" then return
+    m.trackVia = true
+    m.tcAudio = index
+    m.audioSel = -1
+    m.posMs = volSpot()
+    m.vol.atMs = m.posMs
+    m.vol.busy = true
+    showLoading(true)
+    loadPlayableUrl(m.cur, m.chosenUrl, m.posMs)
+    keepPausedIfPaused()
+    sheetAgain()
+end sub
+
+' the open track sheet after another stream was loaded: the
+' rows are that stream's, the focus stays on its row
+sub sheetAgain()
+    if m.panel <> "tracks" or m.panelTab = "search" then return
+    kind = ""
+    label = ""
+    if m.panelIdx < m.panelRowsData.Count()
+        kind = m.panelRowsData[m.panelIdx].kind
+        label = m.panelRowsData[m.panelIdx].label
+    end if
+    buildPanelRows()
+    m.panelIdx = 0
+    for i = 0 to m.panelRowsData.Count() - 1
+        r = m.panelRowsData[i]
+        if r.kind = kind and r.label = label
+            m.panelIdx = i
+            exit for
+        end if
+        if m.panelIdx = 0 and r.kind = "volume" then m.panelIdx = i
+    end for
+    paintPanel()
+end sub
+
+' ------------------------------------------------------------ volume
+'
+' 0 to 150 percent (volumelogic). The node mutes at once; any
+' other volume is a stream of its own, loaded at the spot
+' reached when the last press has settled.
+
+' another item starts: its kind's volume, or the mute it was
+' reached with
+sub volItem(isVideo as boolean)
+    volKeep()
+    holdRelease()
+    v = m.vol
+    volNewItem(v)
+    kind = "music"
+    if isVideo then kind = "video"
+    if kind = v.kind then return
+    v.kind = kind
+    v.kept = dpVolume(kind)
+    v.want = v.kept
+end sub
+
+' what was settled on is remembered on this roku
+sub volKeep()
+    v = m.vol
+    v.dueMs = 0&
+    if v.want = 0 or v.want = v.kept or not volCan(v) then return
+    v.kept = v.want
+    dpSetVolume(v.kind, v.kept)
+end sub
+
+sub volSet(percent as integer)
+    v = m.vol
+    if percent = v.want then return
+    if v.want = 0 and volCan(v) then v.hush = true
+    v.want = percent
+    v.dueMs = 0&
+    if percent > 0 and volCan(v) then v.dueMs = psNowMs() + 800&
+    volMute()
+    volSay()
+end sub
+
+' the row, and the badge over a video. a song's chip follows
+' on the tick (faceFacts)
+sub volSay()
+    paintVolume()
+    if m.hud and not m.parked then paintHudBase()
+end sub
+
+sub volMute()
+    quiet = volSilent(m.vol)
+    if m.video.mute <> quiet then m.video.mute = quiet
+end sub
+
+' OK on the row: silent, and back to the volume before
+sub volToggle()
+    v = m.vol
+    if v.want = 0
+        volSet(v.kept)
+    else if v.known
+        volKeep()
+        volSet(0)
+    end if
+end sub
+
+' one press left or right. a held key stops at 100: louder
+' than the file is asked for on purpose
+sub volPress(dir as integer)
+    holdRelease()
+    before = m.vol.want
+    volSet(volNext(m.vol, dir))
+    if m.vol.want <> before then holdStart("volume", dir)
+end sub
+
+' on the tick: the last press has settled
+sub volTick(now as longinteger)
+    if m.vol.dueMs = 0& or now < m.vol.dueMs then return
+    volKeep()
+    volApply()
+    volMute()
+    volSay()
+end sub
+
+function volDue() as boolean
+    if m.cur = invalid or m.closing or m.ended or m.vol.dueMs > 0& then return false
+    return m.vol.want > 0 and volCan(m.vol) and volGain(m.vol) <> m.vol.loaded
+end function
+
+' plays on from the stream at the volume asked for. paused it
+' waits: the converter works for nobody then
+sub volApply()
+    if not volDue() or not m.playing or m.pendingStart <> invalid or m.errorCard <> invalid then return
+    m.posMs = volSpot()
+    m.vol.atMs = m.posMs
+    m.vol.busy = true
+    m.vol.triedMs = 0&
+    ssReloadStream()
+    paintVolume()
+    sheetAgain()
+end sub
+
+' where it plays: a stream still starting says nothing true yet
+function volSpot() as longinteger
+    if m.vol.busy then return m.vol.atMs
+    return m.posMs
+end function
+
+' it plays (again)
+sub volPlays()
+    if m.vol.busy
+        m.vol.busy = false
+        sheetAgain()
+    end if
+    volApply()
+    volMute()
+    volSay()
+end sub
+
+' the stream made for its volume failed. a fresh address once,
+' then the file as it is, at 100
+sub volFailed(item as object)
+    v = m.vol
+    m.posMs = volSpot()
+    v.atMs = m.posMs
+    v.busy = true
+    if volGivesUp(v, psNowMs())
+        v.failed = true
+        loadPlayableUrl(item, m.chosenUrl, m.posMs)
+        sheetAgain()
+        showCenterTimed("Couldn't change this one's volume. It plays at 100%.", 5000&)
+        return
+    end if
+    v.triedMs = psNowMs()
+    m.pendingStart = { item: item, seq: m.attempt, resumeAtMs: m.posMs }
+    showLoading(true)
+    fireApi("playable", "get", playableRefetchPath(item), "", m.attempt)
+end sub
+
 ' The track sheet reads the FILE's tracks from the
 ' server (a conversion's own stream carries one audio
 ' stream and no subtitles — player.md §3.2; a direct
@@ -1259,7 +1577,9 @@ end sub
 ' serverTracksLoaded false and the sheet falls back to
 ' the node's own lists, saying so.
 sub fetchServerTracks(item as object)
-    key = pbHoldKey(item)
+    file = m.plays
+    if file = invalid then return ' the server hasn't said yet which copy plays
+    key = pbHoldKey(file) + ":" + file.part
     if m.tracksKey = key and m.serverTracksLoaded then return
     if m.tracksInFlight then return
     m.tracksKey = key
@@ -1267,8 +1587,46 @@ sub fetchServerTracks(item as object)
     m.serverAudio = []
     m.serverSubs = []
     m.tracksInFlight = true
-    fireApi("tracks", "get", pbTracksPath(item), "", m.attempt)
+    m.tracksSeq = m.tracksSeq + 1
+    fireApi("tracks", "get", pbTracksPath(file), "", m.tracksSeq)
 end sub
+
+' It's known which file plays (pbPlaysOf): its tracks and its
+' chapters are asked for. A fresh answer for the same item may
+' have picked another copy; what was picked in the old one is
+' gone then.
+sub copyPlays(item as object, decision as dynamic)
+    was = m.plays
+    file = pbPlaysOf(item, decision)
+    if was <> invalid
+        if was.itemId = file.itemId and was.part = file.part then return
+        forgetTracks()
+    end if
+    m.plays = file
+    if file.part <> "" then m.selVersionFileId = file.part
+    fetchServerTracks(item)
+    m.chapters = []
+    fireApi("chapters", "get", pbChaptersPath(file.itemType, file.itemId, file.part), "", m.attempt)
+end sub
+
+' The picks and the lists were another file's.
+sub forgetTracks()
+    m.audioSel = -1
+    m.subSel = -1
+    m.tcAudio = -1
+    m.tcBurn = -1
+    m.trackAgain = invalid
+    m.trackVia = false
+    ssSelect(invalid)
+    m.serverTracksLoaded = false
+    m.tracksInFlight = false
+end sub
+
+' The file the subtitle requests are about.
+function playingCopy() as object
+    if m.plays <> invalid then return m.plays
+    return pbPlaysOf(m.cur, invalid)
+end function
 
 ' ------------------------------------------------------------ server subtitles
 '
@@ -1306,7 +1664,7 @@ sub ssSelect(sb as dynamic)
     m.video.subtitleTrack = ""
     m.ssLoadingCues = true
     m.ssCueSeq = m.ssCueSeq + 1
-    fireApi("subvtt", "get", pbSubtitlePath(m.cur.itemType, m.cur.itemId, sb.id), "", m.ssCueSeq)
+    fireApi("subvtt", "get", pbSubtitlePath(playingCopy(), sb.id), "", m.ssCueSeq)
 end sub
 
 ' the answers to the subtitle subsystem's own calls
@@ -1384,7 +1742,7 @@ sub ssFireDelaySave()
     if pend = invalid then return
     m.ssDelaySave = invalid
     if m.cur = invalid then return
-    fireApi("subdelay", "put", pbSubtitleDelayPath(m.cur.itemType, m.cur.itemId, pend.subId), pbSsDelayBody(pend.ms), m.attempt)
+    fireApi("subdelay", "put", pbSubtitleDelayPath(playingCopy(), pend.subId), pbSsDelayBody(pend.ms), m.attempt)
 end sub
 
 sub ssFlushDelay()
@@ -1856,7 +2214,7 @@ end sub
 sub resumeLoadedContent()
     showLoading(false)
     if m.launchedKey <> invalid
-        m.video.control = "play"
+        playOn()
         m.playing = true
         m.ended = false
     end if
@@ -1895,7 +2253,11 @@ sub applyTranscodeTracks()
         ' the converter's HLS with the new picks, at the position
         ' reached (a new pick is a new conversion on the server)
         showLoading(true)
-        loadPlayableUrl(m.cur, m.transcodeUrl, m.posMs)
+        if m.vol.only
+            loadPlayableUrl(m.cur, m.chosenUrl, m.posMs)
+        else
+            loadPlayableUrl(m.cur, m.transcodeUrl, m.posMs)
+        end if
         keepPausedIfPaused()
         return
     end if
@@ -2053,10 +2415,11 @@ sub pickQuality(qid as string)
     if item = invalid then return
     if qid = "direct" and m.tcQuality <> ""
         ' back to what playable chose: its own picks stay
-        ' when that is a conversion, a file has none
+        ' when that is a conversion. a file burns nothing in
+        ' (its language is picked again, tracksToFile)
         m.tcQuality = ""
         if not pbIsTokenTranscodeUrl(m.chosenUrl)
-            m.tcAudio = -1
+            if m.tcBurn >= 0 then m.subSel = -1
             m.tcBurn = -1
         end if
         showLoading(true)
@@ -2068,7 +2431,7 @@ sub pickQuality(qid as string)
         ' the audio and burn picks ride. An older server
         ' has the sessions below
         if qid = m.tcQuality then return
-        if not onConversion() and m.audioSel >= 0 then m.tcAudio = m.audioSel
+        if not onConversion() then tracksToConverter()
         stopHlsSession()
         m.tcQuality = qid
         showLoading(true)
@@ -2085,10 +2448,33 @@ sub pickQuality(qid as string)
         loadPlayableUrl(item, m.chosenUrl, m.posMs)
         keepPausedIfPaused()
     else
+        if m.hls = invalid and m.audioSel >= 0 then m.audioSel = pbServerAudioOf(m.audioTracks, m.audioSel, m.serverAudio)
         startHlsAt(m.posMs, qid)
     end if
     buildPanelRows()
     paintPanel()
+end sub
+
+' a VERSIONS row or a version card: a copy that's an item of its own
+' starts as that item, at this position and in this one's place in the
+' queue. (the row asked for it under this item: the server knew no such
+' file, and the old copy started over)
+sub playVersion(itemId as string, fileId as string)
+    if m.cur = invalid or fileId = "" then return
+    entry = pbVersionEntry(m.cur, itemId, fileId, m.posMs)
+    if entry = invalid
+        pickVersion(fileId)
+        return
+    end if
+    closePanel()
+    saveOutgoingItem(m.cur)
+    if m.qIndex >= 0 and m.qIndex < m.queue.Count()
+        m.queue[m.qIndex] = entry
+    else
+        m.queue = [entry]
+        m.qIndex = 0
+    end if
+    startItem(entry, "fresh")
 end sub
 
 ' A VERSIONS row's pick: the same item with the chosen
@@ -2110,16 +2496,15 @@ sub pickVersion(fileId as string)
     fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
     ' the picked copy's own per-item extras replace the
     ' old copy's (launch's fetches, minus the
-    ' once-per-player pieces): its markers, trickplay
-    ' and chapters
+    ' once-per-player pieces): its tracks, chapters,
+    ' markers and trickplay
+    copyPlays(it, invalid)
     m.markers = []
-    m.chapters = []
     m.trickplay = invalid
     if it.itemType = "movie" or it.itemType = "episode"
         fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
         if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
     end if
-    fireApi("chapters", "get", pbChaptersPath(it.itemType, it.itemId, it.part), "", m.attempt)
     closePanel()
 end sub
 
@@ -2250,10 +2635,19 @@ sub setContent(item as object, url as string)
     content.Title = item.title
     fmt = pbStreamFormatFor(url, m.streamMime)
     if fmt <> "" then content.StreamFormat = fmt
+    ' at its spot from the first byte where that matters: the
+    ' seek below comes after a moment of the beginning
+    straight = pbStartsAtSpot(url, m.playKind, m.vol.busy, item.resumeMs)
+    if straight then content.PlayStart = item.resumeMs / 1000.0
+    m.vol.known = true
+    m.firstTrack = ""
+    volMute()
+    m.audioTracks = []
+    m.subTracks = []
     m.video.content = content
     ' a conversion's position rides its &t= load, never a
     ' node seek (the node cannot seek inside it)
-    if m.playKind = "transcode" then m.pendingSeekMs = 0& else m.pendingSeekMs = item.resumeMs
+    if m.playKind = "transcode" or straight then m.pendingSeekMs = 0& else m.pendingSeekMs = item.resumeMs
     m.video.control = "play"
     m.ended = false
 end sub
@@ -2334,6 +2728,7 @@ sub publishSession()
     key = mnSessionKey(info)
     if key = m.sessionKey then return
     m.sessionKey = key
+    if info.active then info.subtitle = volParked(m.vol, info.subtitle)
     m.top.sessionInfo = info
 end sub
 
@@ -2777,12 +3172,12 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         return
     end if
     if tag = "tracks"
-        ' the in-flight flag clears BEFORE the staleness
-        ' drop: a skipped item's answer is always stale,
-        ' and dropping it with the flag still set wedged
-        ' fetchServerTracks shut for the node's life
+        ' its own count: an answer about a skipped item, or
+        ' about the copy that played before, is dropped and
+        ' leaves the flag of the newer request alone (a new
+        ' item clears it itself)
+        if seq <> m.tracksSeq then return
         m.tracksInFlight = false
-        if seq <> m.attempt then return
         refreshed = false
         if outcome = "success"
             parsed = pbParseServerTracks(data)
@@ -3357,7 +3752,7 @@ end sub
 ' ------------------------------------------------------------ the loop
 
 sub onVideoPosition()
-    if m.cur = invalid then return
+    if m.cur = invalid or m.vol.busy then return
     posSec = m.video.position
     if posSec <> invalid
         nodeMs = int(posSec * 1000.0) * 1&
@@ -3426,6 +3821,8 @@ sub onVideoState()
             m.posMs = m.pendingSeekMs
             m.pendingSeekMs = 0&
         end if
+        pickTracksAgain()
+        volPlays()
     else if st = "paused"
         m.playing = false
     else if st = "finished"
@@ -3481,6 +3878,11 @@ sub onVideoError()
         passMissing()
         return
     end if
+    if item <> invalid and m.vol.only and m.vol.loaded <> 100
+        volFailed(item)
+        return
+    end if
+    m.vol.busy = false
     if item <> invalid
         act = pbNodeErrorAction(m.curAddressFromToken, m.retried, m.playKind = "transcode", m.fallbackUrl <> "", m.fallbackUsed)
         if act = "refetch"
@@ -3532,6 +3934,8 @@ sub onTick()
     ' the subtitle delay's debounced save, when its
     ' 600 ms are up (DelaySaveDebouncer on the tick)
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
+    volTick(now)
+    if m.trackAgain <> invalid and m.video.state = "playing" then pickTracksAgain()
     if item.isVideo then rateTick(now)
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
@@ -3988,13 +4392,31 @@ sub togglePlayPause()
             paintTransport()
             return
         end if
-        m.video.control = "play"
+        again = m.ended
         m.playing = true
         m.ended = false
+        if volDue() and not again and m.pendingStart = invalid and m.errorCard = invalid
+            ' turned up or down while it was paused: it plays on at that volume
+            volApply()
+        else if again
+            m.video.control = "play"
+        else
+            playOn()
+        end if
         if m.cur <> invalid and not m.cur.isVideo then reportPresence(false)
     end if
     paintTransport()
     publishSession()
+end sub
+
+' out of a pause. "play" starts the file over from its
+' beginning, "resume" is the one that goes on
+sub playOn()
+    if m.video.state = "paused" or m.video.control = "pause"
+        m.video.control = "resume"
+    else
+        m.video.control = "play"
+    end if
 end sub
 
 sub seekToMs(ms as longinteger)
@@ -4114,6 +4536,8 @@ sub closePlayer()
     ' a delay save still owed goes out with the close
     ' (the debouncer's flush on dispose)
     ssFlushDelay()
+    volKeep()
+    holdRelease()
     m.aiPolling = false
     stopHlsSession()
     m.video.control = "stop"
@@ -4352,7 +4776,7 @@ end sub
 sub showChoice()
     ch = m.choice
     if ch = invalid then return
-    paintSheetCard(m.choiceCardBg, 600, 580, 32)
+    paintSheetCard(m.choiceCardBg, 600, 680, 32)
     asked = ch.asked
     never = hmBoolOrDef(asked.never, false) or hmPrimStr(asked.never) = "true"
     if never
@@ -4694,7 +5118,9 @@ function currentQualityBadges() as object
     rung = ""
     if m.playKind = "hls" and m.hls <> invalid then rung = hmPrimStr(m.hls.quality)
     if m.tcQuality <> "" then rung = m.tcQuality
-    return pbQualityBadges(m.playQuality, onConversion() or m.playKind = "hls", rung)
+    ' the picture is the file's own when only the sound is made
+    converted = onConversion() and not (m.vol.only and m.tcBurn < 0)
+    return volBadges(pbQualityBadges(m.playQuality, converted or m.playKind = "hls", rung), m.vol)
 end function
 
 function qualityBadgeKey() as string
@@ -4945,7 +5371,7 @@ sub paintTimeline()
     centreText = ""
     chIdx = pbChapterIndexAt(m.chapters, shownMs)
     if chIdx >= 0 then centreText = m.chapters[chIdx].title
-    if focused and not previewing then centreText = "◀ ▶ to skip · hold to go faster · OK to pause"
+    if focused and not previewing then centreText = "Left and right skip · hold to go faster · OK pauses"
     if centreText <> "" then group.appendChild(uiLabel(centreText, 460, 884, 1000, 30, 12.5, "medium", "0xFFFFFFBF", "center"))
     group.appendChild(uiLabel(pbRemainingText(dur - shownMs), 1540, 884, 300, 30, 13, "medium", "0xFFFFFF8C", "right"))
 end sub
@@ -5017,6 +5443,46 @@ end sub
 ' seek commits once, 750 ms after the last press (or at
 ' once on OK / Down / focus loss); Back cancels it.
 
+sub previewPress(dir as integer)
+    holdRelease()
+    previewStep(dir)
+    if m.preview <> invalid then holdStart("seek", dir)
+end sub
+
+' a roku says when a key goes down and when it comes up, and
+' nothing in between: what a held key repeats is stepped here
+sub holdStart(what as string, dir as integer)
+    m.hold = { what: what, dir: dir }
+    m.holdTimer.duration = 0.45
+    m.holdTimer.control = "start"
+end sub
+
+sub onKeyHold()
+    h = m.hold
+    if h = invalid then return
+    goOn = false
+    if h.what = "volume" and m.panel <> ""
+        before = m.vol.want
+        volSet(volNext(m.vol, h.dir))
+        goOn = m.vol.want <> before and m.vol.want <> 100
+    else if h.what = "seek" and m.preview <> invalid
+        fromMs = m.preview.targetMs
+        previewStep(h.dir)
+        goOn = m.preview.targetMs <> fromMs
+    end if
+    if not goOn
+        holdRelease()
+        return
+    end if
+    m.holdTimer.duration = 0.12
+    m.holdTimer.control = "start"
+end sub
+
+sub holdRelease()
+    m.hold = invalid
+    m.holdTimer.control = "stop"
+end sub
+
 sub previewStep(dir as integer)
     if m.cur = invalid then return
     if m.cur.isLiveGuide or m.cur.itemType = "live_tv"
@@ -5082,9 +5548,7 @@ function currentButtons() as object
             out.Push({ id: "chup", kind: "pill", label: "CH +" })
         end if
         if canStartOver and not hasPrev then out.Push({ id: "startover", kind: "circle", icon: "restart_alt" })
-        if m.audioTracks.Count() > 0 or m.subTracks.Count() > 0 or (onConversion() and m.serverTracksLoaded) or m.hlsCaps <> invalid or item.itemType = "movie" or item.itemType = "episode"
-            out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio", side: "right" })
-        end if
+        out.Push({ id: "tracks", kind: "pill", icon: "subtitles", label: "Audio", side: "right" })
         ' Video: quality, versions and brightness (android's Video button)
         out.Push({ id: "video", kind: "pill", icon: "tune", label: "Video", side: "right" })
         if m.chapters.Count() > 0 then out.Push({ id: "chapters", kind: "pill", label: "Chapters", side: "right" })
@@ -5326,6 +5790,7 @@ end function
 ' mime (the track's own format).
 function audioQualityChip() as string
     mime = lcase(m.streamMime)
+    if m.vol.loaded <> 100 then mime = "audio/aac"
     if mime = "" then return ""
     slash = instr(1, mime, "/")
     if slash = 0 then return ""
@@ -5342,7 +5807,7 @@ end function
 
 ' what the face says about the stream
 function faceFacts() as string
-    facts = audioQualityChip()
+    facts = audioQualityChip() + "|" + volChip(m.vol)
     if m.durMs > 0& then facts = facts + "|" + vdClock(m.durMs)
     return facts
 end function
@@ -5382,6 +5847,8 @@ sub paintAudioFace()
     cx = 992
     q = audioQualityChip()
     if q <> "" then cx = cx + drawInfoChip(group, cx, 96, q, false) + 12
+    vc = volChip(m.vol)
+    if vc <> "" then cx = cx + drawInfoChip(group, cx, 96, vc, true) + 12
     cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
     st = sleepChipText()
     m.sleepChipKey = st
@@ -6114,7 +6581,7 @@ sub paintBuffering()
     end if
     if m.bufferingSinceMs = 0& then m.bufferingSinceMs = psNowMs()
     elapsed = psNowMs() - m.bufferingSinceMs
-    transcoding = onConversion() or m.playKind = "hls" or m.hlsPending <> invalid
+    transcoding = (onConversion() and not (m.vol.only and m.tcBurn < 0)) or m.playKind = "hls" or m.hlsPending <> invalid
     secs = int(elapsed \ 1000&)
     headline = "Loading stream…"
     if item.itemType = "game_watch" and m.gameRetries > 0 then headline = "Reconnecting to game…"
@@ -6549,15 +7016,6 @@ sub refreshTracks()
     if st <> invalid and rkType(st) = "roArray" then m.subTracks = st
 end sub
 
-function trackLabel(t as dynamic, n as integer) as string
-    if t <> invalid and rkType(t) = "roAssociativeArray"
-        nm = hmPrimStr(t.Name)
-        if nm = "" then nm = hmPrimStr(t.Language)
-        if nm <> "" then return nm
-    end if
-    return "Track " + iplIntStr(n + 1)
-end function
-
 sub openPanel(kind as string)
     m.panel = kind
     m.panelIdx = 0
@@ -6744,6 +7202,7 @@ sub buildPanelRows()
             canTab = pbCanSubsTab(m.cur.itemType, m.cur.itemId)
         end if
         if canTab then rows.Push({ kind: "tabs", label: "", value: "" })
+        if not canTab or m.panelTab <> "search" then rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
         if canTab and m.panelTab = "search"
             ' the Find Subtitles tab (AudioSubsSheet's
             ' search side): the language chips, the AI
@@ -6786,7 +7245,7 @@ sub buildPanelRows()
             rows.Push({ kind: "audio", idx: -1, label: "Default audio stream", value: "", sel: (m.tcAudio = -1) })
             for i = 0 to m.serverAudio.Count() - 1
                 t = m.serverAudio[i]
-                rows.Push({ kind: "audio", idx: t.index, label: t.label, value: t.detail, sel: (m.tcAudio = t.index) })
+                rows.Push({ kind: "audio", idx: t.index, label: pbServerAudioWords(t), value: t.detail, sel: (m.tcAudio = t.index) })
             end for
             rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
             rows.Push({ kind: "sub", idx: -1, label: "Off", value: "", sel: (m.tcBurn = -1 and m.ssSel = invalid) })
@@ -6814,8 +7273,15 @@ sub buildPanelRows()
             end if
             rows.Push({ kind: "header", label: "AUDIO TRACKS", value: "" })
             rows.Push({ kind: "audio", idx: -1, label: "Default audio stream", value: "", sel: (m.audioSel = invalid or m.audioSel = -1) })
-            for i = 0 to m.audioTracks.Count() - 1
-                rows.Push({ kind: "audio", idx: i, label: trackLabel(m.audioTracks[i], i), value: "", sel: (m.audioSel <> invalid and m.audioSel = i) })
+            own = pbNodeAudioRows(m.audioTracks, m.serverAudio)
+            if own.Count() < 2 and m.serverAudio.Count() > 1 and m.serverHls = true and m.transcodeUrl <> "" and m.playKind = "direct"
+                own = []
+                for each t in m.serverAudio
+                    rows.Push({ kind: "audio", idx: t.index, via: true, label: pbServerAudioWords(t), value: t.detail, sel: false })
+                end for
+            end if
+            for i = 0 to own.Count() - 1
+                rows.Push({ kind: "audio", idx: i, label: own[i].label, value: own[i].detail, sel: (m.audioSel <> invalid and m.audioSel = i) })
             end for
             rows.Push({ kind: "header", label: "SUBTITLES", value: "" })
             ' tracksItems' order: the Off row, the
@@ -6827,7 +7293,7 @@ sub buildPanelRows()
                 rows.Push({ kind: "ssub", subId: s.id, label: s.label, value: s.detail, sel: (m.ssSel <> invalid and m.ssSel.id = s.id) })
             end for
             for each ni in pbSsNodeSubRows(m.ssSubs, m.subTracks.Count())
-                rows.Push({ kind: "sub", idx: ni, label: trackLabel(m.subTracks[ni], ni), value: "", sel: (m.ssSel = invalid and m.subSel <> invalid and m.subSel = ni) })
+                rows.Push({ kind: "sub", idx: ni, label: pbNodeTrackLabel(m.subTracks[ni], ni), value: "", sel: (m.ssSel = invalid and m.subSel <> invalid and m.subSel = ni) })
             end for
             ssDelayRows(rows)
         end if
@@ -6847,7 +7313,7 @@ sub buildPanelRows()
                 ' with no session running that is the
                 ' Direct row — unless a conversion is
                 ' playing, which is no row's pick
-                rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and not onConversion()) })
+                rows.Push({ kind: "quality", qid: "direct", label: "Direct Play (Original)", value: "", sel: (m.hls = invalid and (not onConversion() or m.vol.only)) })
                 for each q in m.hlsCaps.qualities
                     rows.Push({ kind: "quality", qid: q.id, label: pbHlsQualityLabel(q), value: "", sel: (m.tcQuality = q.id or (m.hls <> invalid and m.hls.quality = q.id)) })
                 end for
@@ -6863,7 +7329,7 @@ sub buildPanelRows()
             if m.versionsLoaded and m.versions.Count() > 1
                 rows.Push({ kind: "header", label: "VERSIONS", value: "" })
                 for each v in m.versions
-                    rows.Push({ kind: "version", fileId: v.fileId, label: v.headline, value: v.detail, sel: (v.fileId = m.selVersionFileId) })
+                    rows.Push({ kind: "version", fileId: v.fileId, itemId: v.itemId, label: v.headline, value: v.detail, sel: (v.fileId = m.selVersionFileId) })
                 end for
             end if
         end if
@@ -6892,6 +7358,7 @@ sub buildPanelRows()
                 rows.Push({ kind: "more-adventure", label: "Sonic adventure", value: "A path from this song to another", icon: "explore", sel: false })
             end if
         end if
+        rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
         eqOnOff = "Off"
         if m.eqPrefs.eq_enabled then eqOnOff = "On"
         rows.Push({ kind: "more-eq", label: "Equalizer", value: eqOnOff, icon: "equalizer", sel: false })
@@ -7118,6 +7585,7 @@ function panelMetrics() as object
 end function
 
 function panelItemHeight(r as object) as integer
+    if r.kind = "volume" then return 100
     if r.kind = "header" then return 38
     if r.kind = "note" then return 58
     if r.kind = "eqpreset" then return 48
@@ -7437,6 +7905,34 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         if m.eqPrefs.eq_enabled then valCol = "0xFFFFFFFF"
         parts.detail = uiLabel(r.value, r.w - 124, 0, 112, r.h, 12, "regular", valCol, "right")
         rg.appendChild(parts.detail)
+    else if kind = "volume"
+        ' the slider with its mark at 100, a line of words
+        ' under it. what moves is painted by paintVolumeParts,
+        ' a press never rebuilds the sheet
+        parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF00")
+        rg.appendChild(parts.bg)
+        parts.ring = uiRing(0, 0, r.w, r.h, 20, 3, "0xFFFFFFE0")
+        parts.ring.visible = false
+        rg.appendChild(parts.ring)
+        parts.icon = uiIcon("volume_up", 24, 14, 40, "0xFFFFFFE6")
+        rg.appendChild(parts.icon)
+        parts.label = uiLabel(r.label, 88, 14, 126, 40, 14.5, "semibold", "0xFFFFFFFF", "left")
+        rg.appendChild(parts.label)
+        parts.trackX = 216
+        parts.trackW = r.w - 216 - 148
+        rg.appendChild(uiRound(parts.trackX, 30, parts.trackW, 8, 4, "0xFFFFFF29"))
+        parts.fill = uiRound(parts.trackX, 30, parts.trackW, 8, 4, m.theme.accent_light)
+        rg.appendChild(parts.fill)
+        parts.over = uiRound(parts.trackX, 30, parts.trackW, 8, 4, "0xF5B942FF")
+        rg.appendChild(parts.over)
+        rg.appendChild(uiRect(parts.trackX + (parts.trackW * 2) \ 3 - 1, 22, 2, 24, "0xFFFFFF66"))
+        parts.thumb = uiRound(0, 20, 28, 28, 14, "0xFFFFFFFF")
+        rg.appendChild(parts.thumb)
+        parts.detail = uiLabel("", r.w - 136, 14, 112, 40, 14.5, "bold", "0xFFFFFFFF", "right")
+        rg.appendChild(parts.detail)
+        parts.words = uiLabel("", 88, 58, r.w - 112, 28, 12, "regular", m.theme.text_secondary, "left")
+        rg.appendChild(parts.words)
+        paintVolumeParts(parts)
     else if kind = "eqtoggle"
         ' the header switch: a 52 dp track, the thumb at
         ' the state's end
@@ -7645,6 +8141,32 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     m.panelNodes.Push({ node: rg, row: r, idx: idx, parts: parts })
 end sub
 
+' the volume row's moving parts, in place
+sub paintVolume()
+    for each e in m.panelNodes
+        if e.row.kind = "volume" then paintVolumeParts(e.parts)
+    end for
+end sub
+
+sub paintVolumeParts(p as object)
+    percent = volShown(m.vol)
+    upTo = percent
+    if upTo > 100 then upTo = 100
+    full = p.trackW
+    p.fill.width = (full * upTo) \ 150
+    p.fill.visible = percent > 0
+    ' louder than the file is its own colour
+    p.over.visible = percent > 100
+    p.over.translation = [p.trackX + (full * 100) \ 150, 30]
+    p.over.width = (full * (percent - upTo)) \ 150
+    p.thumb.translation = [p.trackX + (full * percent) \ 150 - 14, 20]
+    icon = "volume_up"
+    if percent = 0 then icon = "volume_off"
+    p.icon.uri = "pkg:/images/icons/" + icon + ".png"
+    p.detail.text = volLabel(percent)
+    p.words.text = volNote(m.vol, m.cur, m.playing)
+end sub
+
 ' The sheets' style pass. Focus is Android's TV look:
 ' option rows and More rows fill white with dark content
 ' (tvFocusFill); a selected row at rest keeps the
@@ -7767,7 +8289,7 @@ sub stylePanelNodes()
                 p.label.color = m.theme.text_soft
                 p.label.font = uiFont(12.5, "medium")
             end if
-        else if r.kind = "eqband"
+        else if r.kind = "eqband" or r.kind = "volume"
             if focused
                 uiTint(p.bg, "0xFFFFFF1A")
                 p.ring.visible = true
@@ -8440,7 +8962,7 @@ function vmSections() as object
         secs.Push({ kind: "episodes", header: vm.showTitle + " · " + vm.seasonTitle, cards: cards, cardW: 472, cardH: cardH, gap: 32 })
     end if
     if m.versionsLoaded and m.versions.Count() > 1
-        playingFile = pbVmPlayingFile(m.versions, vm.itemId, m.cur.part)
+        playingFile = pbVmPlayingFile(m.versions, vm.itemId, playingCopy().part)
         heads = pbVmVersionHeads(m.versions, playingFile)
         cards = []
         for i = 0 to m.versions.Count() - 1
@@ -9033,28 +9555,8 @@ sub vmActivate()
         startItem(entry, "fresh")
     else if card.kind = "version"
         if card.playing then return
-        v = card.v
-        if v.itemId = vm.itemId
-            closeVmPanel()
-            pickVersion(v.fileId)
-        else
-            ' a copy catalogued as its own item plays as
-            ' this item at this position (the overlay's
-            ' item.copy with the version's ids)
-            entry = {}
-            for each k in m.cur
-                entry[k] = m.cur[k]
-            end for
-            entry.itemId = v.itemId
-            entry.part = v.fileId
-            entry.resumeMs = m.posMs
-            closeVmPanel()
-            saveOutgoingItem(m.cur)
-            m.history = pbPushHistory(m.history, m.cur)
-            m.queue = [entry]
-            m.qIndex = 0
-            startItem(entry, "fresh")
-        end if
+        closeVmPanel()
+        playVersion(card.v.itemId, card.v.fileId)
     else if card.kind = "chapter"
         seekToMs(card.startMs)
         closeVmPanel()
@@ -9128,6 +9630,10 @@ end sub
 ' tracks sheet's toggle, language chips and delay
 ' pills take the direction themselves
 sub panelSide(dir as integer)
+    if m.panelIdx < m.panelRowsData.Count() and m.panelRowsData[m.panelIdx].kind = "volume"
+        volPress(dir)
+        return
+    end if
     if m.panel = "eq"
         eqBandAdjust(dir)
         return
@@ -9163,7 +9669,9 @@ end sub
 sub panelActivate()
     if m.panelRowsData.Count() = 0 then return
     r = m.panelRowsData[m.panelIdx]
-    if r.kind = "quality"
+    if r.kind = "volume"
+        volToggle()
+    else if r.kind = "quality"
         pickQuality(r.qid)
     else if r.kind = "brightness"
         prefs = dpLoad()
@@ -9172,21 +9680,28 @@ sub panelActivate()
         applyBrightness()
         buildPanelRows()
     else if r.kind = "version"
-        pickVersion(r.fileId)
+        playVersion(r.itemId, r.fileId)
     else if r.kind = "audio"
         m.audioSel = r.idx
-        if onConversion()
+        if r.via = true
+            trackFromServer(r.idx)
+        else if onConversion()
             ' a conversion bakes its audio in: the pick
             ' reloads through stream_transcode_url with
             ' &audio= (the default row writes no param)
             m.tcAudio = r.idx
+            if r.idx < 0 then m.trackVia = false
             applyTranscodeTracks()
         else if m.playKind = "hls" and m.hls <> invalid
             ' a quality session bakes its audio in too:
             ' the session restarts with the new index
             startHlsAt(m.posMs, m.hls.quality)
-        else if r.idx >= 0
-            m.video.audioTrack = iplIntStr(r.idx)
+        else if r.idx >= 0 and r.idx < m.audioTracks.Count()
+            if m.firstTrack = "" then m.firstTrack = hmPrimStr(m.video.currentAudioTrack)
+            m.video.audioTrack = pbNodeTrackId(m.audioTracks[r.idx])
+        else if m.firstTrack <> ""
+            ' the default is the one it started with
+            m.video.audioTrack = m.firstTrack
         end if
         buildPanelRows()
         paintPanel()
@@ -9207,7 +9722,7 @@ sub panelActivate()
             ' pick does the same)
             ssSelect(invalid)
             if r.idx >= 0
-                m.video.subtitleTrack = iplIntStr(r.idx)
+                m.video.subtitleTrack = pbNodeSubId(m.subTracks[r.idx])
             else
                 m.video.subtitleTrack = ""
             end if
@@ -10497,6 +11012,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    holdRelease()
     if not press then return false
     if m.closing then return true
     ' someone's there: an ended video stays (the stars, the card)
@@ -10516,6 +11032,13 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if m.errorCard <> invalid then return errorKey(key)
     if m.vm <> invalid then return vmKey(key)
     if m.panel <> ""
+        if key = "play" and m.cur <> invalid
+            ' the remote's play/pause works over a sheet too: a
+            ' volume or a language is picked by ear
+            togglePlayPause()
+            paintVolume()
+            return true
+        end if
         if m.panel = "chapters"
             if key = "back" then closePanel()
             if key = "left" then chapMove(-1)
@@ -10637,9 +11160,9 @@ function videoKey(key as string) as boolean
     ' presses grow it, OK / Down commit it, Back cancels
     if m.preview <> invalid
         if key = "left"
-            previewStep(-1)
+            previewPress(-1)
         else if key = "right"
-            previewStep(1)
+            previewPress(1)
         else if key = "OK" or key = "down"
             commitPreview()
             if key = "down" and m.zone = "seek"
@@ -10743,14 +11266,14 @@ function videoKey(key as string) as boolean
     pokeHud()
     if key = "left"
         if m.zone = "seek"
-            previewStep(-1)
+            previewPress(-1)
         else if m.btnIdx > 0
             m.btnIdx = m.btnIdx - 1
             paintTransport()
         end if
     else if key = "right"
         if m.zone = "seek"
-            previewStep(1)
+            previewPress(1)
         else if m.btnIdx < m.btns.Count() - 1
             m.btnIdx = m.btnIdx + 1
             paintTransport()
@@ -10800,9 +11323,9 @@ end function
 function audioKey(key as string) as boolean
     if m.preview <> invalid
         if key = "left"
-            previewStep(-1)
+            previewPress(-1)
         else if key = "right"
-            previewStep(1)
+            previewPress(1)
         else if key = "OK" or key = "down"
             commitPreview()
         else if key = "back"
@@ -10844,7 +11367,7 @@ function audioKey(key as string) as boolean
     end if
     if key = "left"
         if m.zone = "seek"
-            previewStep(-1)
+            previewPress(-1)
         else if m.zone = "buttons" and m.btnIdx > 0
             m.btnIdx = m.btnIdx - 1
             paintTransport()
@@ -10853,7 +11376,7 @@ function audioKey(key as string) as boolean
     end if
     if key = "right"
         if m.zone = "seek"
-            previewStep(1)
+            previewPress(1)
         else if m.zone = "buttons" and m.btnIdx < m.btns.Count() - 1
             m.btnIdx = m.btnIdx + 1
             paintTransport()

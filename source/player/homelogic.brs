@@ -3428,6 +3428,15 @@ end function
 ' /guide/schedule row shape, start/end in seconds after base_s) and
 ' `now`, the index of the one on air. Home's row shows what's on each.
 
+' how long Home waits before it asks again when its catalog didn't
+' come: soon at first, then no more often than its own refresh
+function hmSoonSecs(tries as integer) as integer
+    waits = [5, 10, 20, 40]
+    if tries < 0 then return waits[0]
+    if tries >= waits.Count() then return 60
+    return waits[tries]
+end function
+
 function hmFavNowPath() as string
     return "/api/player/guide/favorites/now?hours=3"
 end function

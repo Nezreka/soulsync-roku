@@ -42,6 +42,7 @@
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
 '            ~/workspace/soulsync-roku/source/player/subslogic.brs \
 '            ~/workspace/soulsync-roku/source/player/minilogic.brs \
+'            ~/workspace/soulsync-roku/source/player/volumelogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_player.brs
 ' All files share one scope; this file's main() is the entry point.
 
@@ -398,6 +399,13 @@ sub tpTestStream()
     tpCheck("audio proxy is direct", not pbIsHeaderStreamUrl("http://h:8008", "http://h:8008/api/podcasts/audio-proxy?url=http%3A%2F%2Fx"))
     tpCheck("other host stream not header", not pbIsHeaderStreamUrl("http://h:8008", "http://other/api/player/stream/track/7"))
     tpCheck("empty url not header", not pbIsHeaderStreamUrl("http://h:8008", ""))
+    conv = "http://h/api/player/token-transcode/movie/5/index.m3u8?ct=x"
+    tpCheck("a converted film starts at its spot", pbStartsAtSpot(conv, "direct", false, 216000&))
+    tpCheck("from the beginning there is no spot", not pbStartsAtSpot(conv, "direct", false, 0&))
+    tpCheck("a file seeks as it did", not pbStartsAtSpot("http://h/api/player/stream/movie/5", "direct", false, 216000&))
+    tpCheck("another volume of a file starts there", pbStartsAtSpot("http://h/api/player/stream/movie/5", "direct", true, 216000&))
+    tpCheck("a live conversion has its own start", not pbStartsAtSpot("http://h/api/player/token-transcode/movie/5", "transcode", true, 216000&))
+    tpCheck("another server's hls seeks as it did", not pbStartsAtSpot("http://h/live/stream.m3u8", "direct", false, 216000&))
     tpCheck("hls plain", pbIsHlsUrl("http://h/live/stream.m3u8"))
     tpCheck("hls with query", pbIsHlsUrl("http://h/live/stream.m3u8?tok=1"))
     tpCheck("hls upper case", pbIsHlsUrl("http://h/live/STREAM.M3U8"))
@@ -441,6 +449,13 @@ sub tpTestContract()
     caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "4K/UHD", canH264: true, canHevc: false, canAv1: false, canVp9: false, canHevcMain10: false })
     tpEq("caps downscaled max h", caps.maxH, 1080)
     tpEq("caps downscaled dec h", caps.decH, 2160)
+    ' decoders that stop at 1080 lines (level 4.x) don't let
+    ' the panel's class promise more
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "4K/UHD", canH264: true, canHevc: true, canAv1: false, canVp9: false, canHevcMain10: true, decodesH: 1080 })
+    tpEq("caps hd decoders dec h", caps.decH, 1080)
+    tpEq("caps hd decoders codecs", caps.codecs, "h264,hevc")
+    caps = pbCapsFromDevice({ videoMode: "1080p60", displayW: 1920, displayH: 1080, displayType: "4K/UHD", canH264: true, canHevc: true, canAv1: false, canVp9: false, canHevcMain10: true, decodesH: 2160 })
+    tpEq("caps uhd decoders dec h", caps.decH, 2160)
     ' an 8K-class panel with 1080p output and answering
     ' probes: the class term (4320) is capped at what the
     ' probes support (2160) — the class never raises dec_h
@@ -623,6 +638,19 @@ sub tpTestContract()
     ' subtitles with their burn number (the n in s<n>,
     ' embedded image subs only)
     tpEq("tracks path", pbTracksPath(movie), "/api/player/tracks/movie/5")
+    ' of two copies the server picks one: its tracks, not the other's
+    plain = pbPlaysOf(movie, invalid)
+    tpEq("plays: no answer, what was asked for", plain.itemType + plain.itemId + plain.part, "movie5")
+    picked = pbParsePlayable(ParseJSON("{""mode"":""stream"",""auto"":{""file_id"":77,""item_id"":9,""quality"":""original""}}"))
+    file = pbPlaysOf(movie, picked)
+    tpEq("plays: the copy the server picked", pbTracksPath(file), "/api/player/tracks/movie/9?part=77")
+    tpEq("plays: its chapters", pbChaptersPath(file.itemType, file.itemId, file.part), "/api/player/chapters/movie/9?part=77")
+    tpEq("plays: its subtitles", pbSubtitlePath(file, "s2"), "/api/player/subtitle/movie/9?sub=s2&part=77")
+    older = pbPlaysOf(movie, pbParsePlayable(ParseJSON("{""mode"":""stream"",""auto"":null}")))
+    tpEq("plays: an answer that picked nothing", pbTracksPath(older), "/api/player/tracks/movie/5")
+    tpCheck("plays: the server picks for a film", pbServerPicksCopy(movie))
+    tpCheck("plays: not when a copy was picked", not pbServerPicksCopy({ itemType: "movie", itemId: "5", part: "77" }))
+    tpCheck("plays: not for a home video", not pbServerPicksCopy({ itemType: "home_video", itemId: "5", part: "" }))
     tracks = pbParseServerTracks({
         audio: [
             { index: 0, language: "eng", title: "", codec: "aac", channels: 2 },
@@ -966,6 +994,22 @@ sub tpTestChapters()
     tpEq("chapters: real single kept", pbChaptersUsable(one, 3600000&).Count(), 1)
     tpEq("chapters path", pbChaptersPath("movie", "7", ""), "/api/player/chapters/movie/7")
     tpEq("chapters path part", pbChaptersPath("movie", "7", "f9"), "/api/player/chapters/movie/7?part=f9")
+end sub
+
+' a copy in another library is an item of its own there
+sub tpVersionEntryTests()
+    cur = tpItem("movie", "8880")
+    cur.part = "11"
+    cur.startIntent = "START_OVER"
+    tpCheck("a file of this item isn't a new start", pbVersionEntry(cur, "8880", "12", 61000&) = invalid)
+    tpCheck("no item named isn't one either", pbVersionEntry(cur, "", "12", 61000&) = invalid)
+    e = pbVersionEntry(cur, "9119", "77", 61000&)
+    tpEq("the other library's item plays", e.itemId, "9119")
+    tpEq("that file of it", e.part, "77")
+    tpEq("under the same title", e.title, cur.title)
+    tpEq("from here, not from the start", pbStartMode(e), "given")
+    tpEq("at this position", e.resumeMs, 61000&)
+    tpEq("the one that played stays as it was", cur.itemId + cur.part + cur.startIntent, "888011START_OVER")
 end sub
 
 sub tpTestHlsVersions()
@@ -1354,8 +1398,8 @@ sub tpTestSubs()
     end while
     tpEq("delay describe all ties", tieBad, 0)
     tpEq("delay body clamps", pbSsDelayBody(-45000), "{""delay_ms"":-30000}")
-    tpEq("subtitle path", pbSubtitlePath("movie", "42", "x0"), "/api/player/subtitle/movie/42?sub=x0")
-    tpEq("delay path", pbSubtitleDelayPath("movie", "42", "x0"), "/api/player/subtitle-delay/movie/42?sub=x0")
+    tpEq("subtitle path", pbSubtitlePath({ itemType: "movie", itemId: "42", part: "" }, "x0"), "/api/player/subtitle/movie/42?sub=x0")
+    tpEq("delay path", pbSubtitleDelayPath({ itemType: "movie", itemId: "42", part: "8" }, "x0"), "/api/player/subtitle-delay/movie/42?sub=x0&part=8")
     ' WebVTT (WebVtt's fixture): a BOM, a NOTE block, an
     ' empty cue dropped, tags and entities cleaned
     tpEq("vtt time full", pbVttTime("01:02:03.456"), 3723456&)
@@ -1507,6 +1551,7 @@ sub main()
     tpTestChapters()
     print "== hls + versions =="
     tpTestHlsVersions()
+    tpVersionEntryTests()
     print "== trickplay + scrub =="
     tpTestTrickplayScrub()
     print "== video more panel =="
@@ -1519,6 +1564,9 @@ sub main()
     tpTestSubs()
     print "== quality badges =="
     tpTestQualityBadges()
+    tpTestVolume()
+    tpTestVolumeWords()
+    tpTestNodeTracks()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub
@@ -1708,6 +1756,204 @@ sub tpTestRateAtEnd()
     tpCheck("prompt body: at the end", pr.at_end = true and pr.item_type = "movie" and pr.item_id = "42")
     tpCheck("prompt asks", pbRatePromptAsks(ParseJSON("{""ask"":true,""item_type"":""movie"",""item_id"":""42""}")))
     tpCheck("prompt: a yes without a title is a no", not pbRatePromptAsks(ParseJSON("{""ask"":true}")))
+end sub
+
+' how loud it plays (volumelogic)
+function tpVol(want as integer, most as integer) as object
+    v = volState()
+    volNewItem(v)
+    v.want = want
+    if want > 0 then v.kept = want
+    v.most = most
+    v.known = true
+    return v
+end function
+
+sub tpTestVolume()
+    v = tpVol(100, 150)
+    tpEq("volume: left", volNext(v, -1), 95)
+    tpEq("volume: right", volNext(v, 1), 105)
+    v.want = 150
+    tpEq("volume: stops at the top", volNext(v, 1), 150)
+    v.want = 5
+    tpEq("volume: down to silent", volNext(v, -1), 0)
+    v.want = 0
+    tpEq("volume: silent is the end", volNext(v, -1), 0)
+    tpEq("volume: up from silent", volNext(v, 1), 5)
+    v.want = 73
+    tpEq("volume: onto the fives, down", volNext(v, -1), 70)
+    tpEq("volume: onto the fives, up", volNext(v, 1), 75)
+    old = tpVol(80, 0)
+    tpEq("volume: only silent, left", volNext(old, -1), 0)
+    tpEq("volume: only silent, right does nothing", volNext(old, 1), 80)
+    old.want = 0
+    tpEq("volume: only silent, back", volNext(old, 1), 80)
+    old.known = false
+    old.want = 80
+    tpEq("volume: not before the address is in", volNext(old, -1), 80)
+
+    tpEq("volume: made at what's asked for", volGain(tpVol(80, 150)), 80)
+    tpEq("volume: never above what the server makes", volGain(tpVol(150, 120)), 120)
+    tpEq("volume: an older server plays the file", volGain(tpVol(80, 0)), 100)
+    v = tpVol(80, 150)
+    v.want = 0
+    tpEq("volume: silent keeps the stream it comes back to", volGain(v), 80)
+    v.failed = true
+    tpEq("volume: given up plays the file", volGain(v), 100)
+
+    v = tpVol(80, 150)
+    tpCheck("volume: another one is waited for", volWaiting(v))
+    v.loaded = 80
+    tpCheck("volume: it's there", not volWaiting(v))
+    v.busy = true
+    tpCheck("volume: still starting", volWaiting(v))
+    v.busy = false
+    v.want = 0
+    v.loaded = 100
+    tpCheck("volume: silent waits for nothing", not volWaiting(v))
+
+    v = tpVol(0, 150)
+    tpCheck("silent: at 0", volSilent(v))
+    v.kept = 80
+    v.loaded = 80
+    v.want = 60
+    v.hush = true
+    tpCheck("silent: on the way up to another volume", volSilent(v))
+    v.busy = true
+    v.loaded = 60
+    tpCheck("silent: until that stream plays", volSilent(v))
+    v.busy = false
+    tpCheck("silent: then it's heard", not volSilent(v))
+    v.want = 40
+    tpCheck("silent: a later change is heard all the way", not volSilent(v))
+    v.hush = true
+    v.failed = true
+    v.loaded = 100
+    tpCheck("silent: never stuck when it can't be made", not volSilent(v))
+
+    v = tpVol(80, 150)
+    v.failed = true
+    v.only = true
+    v.hush = true
+    v.busy = true
+    v.loaded = 80
+    v.triedMs = 5&
+    v.dueMs = 5&
+    volNewItem(v)
+    tpCheck("volume: the next item starts clean", not v.failed and not v.only and not v.hush and not v.busy and not v.known and v.loaded = 100 and v.most = 0 and v.triedMs = 0& and v.dueMs = 0&)
+    tpEq("volume: and keeps the volume", v.want, 80)
+
+    tpCheck("error: a fresh address first", not volGivesUp(v, 1000000&))
+    v.triedMs = 1000000&
+    tpCheck("error: again at once gives up", volGivesUp(v, 1020000&))
+    tpCheck("error: an hour later it's asked again", not volGivesUp(v, 4600000&))
+
+    u = "http://h:8008/api/player/token-transcode/movie/42?ct=T"
+    tpEq("volume url: 100 is none", volUrl(u, 100), u)
+    tpEq("volume url: 80", volUrl(u, 80), u + "&gain=80")
+    tpEq("volume url: another", volUrl(u + "&gain=80", 120), u + "&gain=120")
+    tpEq("volume url: back to 100", volUrl(u + "&gain=80", 100), u)
+    tpEq("volume url: as hls", pbTokenHlsUrl(volUrl(u, 80)), "http://h:8008/api/player/token-transcode/movie/42/index.m3u8?ct=T&gain=80")
+
+    p = pbParsePlayable(ParseJSON("{""mode"":""stream"",""stream_url"":""/a"",""stream_transcode_url"":""/t"",""token_transcode_hls"":true,""gain_max"":150}"))
+    tpEq("playable: how loud it goes", p.gainMax, 150)
+    p = pbParsePlayable(ParseJSON("{""mode"":""stream"",""stream_url"":""/a"",""stream_transcode_url"":""/t"",""token_transcode_hls"":true}"))
+    tpEq("playable: an older server", p.gainMax, 0)
+    p = pbParsePlayable(ParseJSON("{""mode"":""stream"",""stream_url"":""/a"",""token_transcode_hls"":true,""gain_max"":150}"))
+    tpEq("playable: no converter address, no volume", p.gainMax, 0)
+end sub
+
+sub tpTestVolumeWords()
+    film = tpItem("movie", "42")
+    film.missing = false
+    v = tpVol(100, 150)
+    tpEq("row: 100", volLabel(volShown(v)), "100%")
+    tpEq("row: words at 100", volNote(v, film, true), "100% is the original sound. OK mutes.")
+    tpEq("chip: nothing at 100", volChip(v), "")
+    v.want = 80
+    tpEq("row: waiting", volNote(v, film, true), "One moment…")
+    tpEq("row: waiting while paused", volNote(v, film, false), "It changes when you play on.")
+    tpEq("chip: what plays, not what's asked for", volChip(v), "")
+    v.loaded = 80
+    tpEq("row: quieter", volNote(v, film, true), "Quieter than the original. OK mutes.")
+    tpEq("chip: 80", volChip(v), "Volume 80%")
+    v.want = 120
+    v.loaded = 120
+    tpEq("row: louder", volNote(v, film, true), "Louder than the original. OK mutes.")
+    v.want = 0
+    tpEq("row: silent", volLabel(volShown(v)), "Muted")
+    tpEq("row: words when silent", volNote(v, film, true), "Muted. OK brings the sound back.")
+    tpEq("chip: silent", volChip(v), "Muted")
+    tpEq("small bar: silent", volParked(v, "Justice"), "Muted  ·  Justice")
+    tpEq("small bar: silent, nobody's name", volParked(v, ""), "Muted")
+    tpEq("small bar: anything else says nothing", volParked(tpVol(80, 150), "Justice"), "Justice")
+    v = tpVol(80, 0)
+    tpEq("row: shows what's heard", volShown(v), 100)
+    tpEq("row: an older server", volNote(v, film, true), "To change the volume, update your server.")
+    for each kind in ["live_tv", "podcast_episode", "game_watch", "trailer"]
+        it = tpItem(kind, "7")
+        it.missing = false
+        tpHas("row: only silent, " + kind, volNote(v, it, true), "can only be muted")
+    end for
+    song = tpItem("track", "missing:x")
+    song.missing = true
+    tpHas("row: a song from the web", volNote(v, song, true), "can only be muted")
+    v.most = 150
+    v.failed = true
+    tpHas("row: couldn't be made", volNote(v, film, true), "can only be muted")
+    v = tpVol(80, 150)
+    v.known = false
+    tpEq("row: before the address is in", volNote(v, film, true), "One moment…")
+    tpEq("row: and shows the kept volume", volShown(v), 80)
+
+    q = pbParseQuality(ParseJSON("{""quality"":{""resolution"":""4K"",""hdr"":""HDR10"",""audio"":{""codec"":""TrueHD"",""channels"":""7.1"",""atmos"":true},""delivery"":""direct""}}"))
+    v = tpVol(100, 150)
+    tpEq("badges: 100 changes nothing", tpBadgeTexts(volBadges(pbQualityBadges(q, false, ""), v)), "4K|HDR10|Atmos|TrueHD 7.1|Direct")
+    v.want = 0
+    tpEq("badges: muted", tpBadgeTexts(volBadges(pbQualityBadges(q, false, ""), v)), "4K|HDR10|Atmos|TrueHD 7.1|Direct|Muted")
+    v.want = 80
+    v.loaded = 80
+    v.only = true
+    tpEq("badges: only the sound is made", tpBadgeTexts(volBadges(pbQualityBadges(q, false, ""), v)), "4K|HDR10|Volume 80%")
+    v.only = false
+    tpEq("badges: converted anyway", tpBadgeTexts(volBadges(pbQualityBadges(q, true, ""), v)), "4K|HDR10|Converted|Volume 80%")
+end sub
+
+' the node's own tracks: picked by its number, never by place
+sub tpTestNodeTracks()
+    own = [{ Track: "2", Language: "spa", Name: "#uniq:(1)" }, { Track: "3", Language: "eng", Name: "#uniq:English(2)" }, { Track: "4", Language: "eng", Name: "#uniq:Commentary (cast)(3)" }]
+    tpEq("node track: its number", pbNodeTrackId(own[1]), "3")
+    tpEq("node track: none", pbNodeTrackId(invalid), "")
+    tpEq("node sub: its name", pbNodeSubId({ TrackName: "mkv/6", Language: "eng" }), "mkv/6")
+    tpEq("node track: no title", pbNodeTrackLabel(own[0], 0), "Spanish")
+    tpEq("node track: the title says the same", pbNodeTrackLabel(own[1], 1), "English")
+    tpEq("node track: a title with brackets", pbNodeTrackLabel(own[2], 2), "English · Commentary (cast)")
+    tpEq("node track: nothing known", pbNodeTrackLabel({ Track: "9", Language: "und" }, 4), "Track 5")
+    tpEq("node sub: described", pbNodeTrackLabel({ TrackName: "mkv/6", Language: "", Description: "Signs" }, 0), "Signs")
+
+    srv = pbParseServerTracks(ParseJSON("{""audio"":[{""index"":0,""language"":""spa"",""channels"":6,""codec"":""ac3""},{""index"":1,""language"":""eng"",""title"":""English"",""channels"":2,""codec"":""aac""},{""index"":2,""language"":""eng"",""title"":""Commentary"",""channels"":2,""codec"":""aac""}]}")).audio
+    rows = pbNodeAudioRows(own, srv)
+    tpEq("audio rows: the server's words", rows[0].label + "|" + rows[0].detail, "Spanish|5.1 · AC3")
+    tpEq("audio rows: once is enough", rows[1].label, "English")
+    rows = pbNodeAudioRows([own[1], own[2]], srv)
+    tpEq("audio rows: another count, the node's words", rows[1].label + "|" + rows[1].detail, "English · Commentary (cast)|")
+
+    tpEq("to the server: same place", pbServerAudioOf(own, 1, srv), 1)
+    short = [own[1], own[2]]
+    tpEq("to the server: a list that leaves one out", pbServerAudioOf(short, 0, srv), 1)
+    tpEq("to the server: the second of its language", pbServerAudioOf(short, 1, srv), 2)
+    tpEq("to the server: nothing picked", pbServerAudioOf(own, -1, srv), -1)
+    tpEq("to the server: no list, its place", pbServerAudioOf(own, 2, []), 2)
+    tpEq("to the node: the second of its language", pbNodeAudioOf(short, srv, 2), 1)
+    tpEq("to the node: a language it doesn't have", pbNodeAudioOf(short, srv, 0), -1)
+    tpEq("to the node: same place", pbNodeAudioOf(own, srv, 2), 2)
+    tpEq("to the node: no list, its place", pbNodeAudioOf(own, [], 1), 1)
+
+    subs = pbParseServerSubs(ParseJSON("{""subtitles"":[{""id"":""s0"",""kind"":""text"",""language"":""eng""},{""id"":""s1"",""kind"":""image"",""language"":""eng""},{""id"":""x1"",""kind"":""text"",""external"":true}]}")).subs
+    tpEq("burn: the node's second is s1", pbBurnOfNodeSub(subs, 2, 1), 1)
+    tpEq("burn: words aren't burned", pbBurnOfNodeSub(subs, 2, 0), -1)
+    tpEq("burn: another count can't be told", pbBurnOfNodeSub(subs, 3, 1), -1)
+    tpEq("burn: nothing picked", pbBurnOfNodeSub(subs, 2, -1), -1)
 end sub
 
 ' The quality badges (pbParseQuality + pbQualityBadges):

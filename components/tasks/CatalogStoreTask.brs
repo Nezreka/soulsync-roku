@@ -100,7 +100,9 @@ function storeEnsure(maxAge as integer) as object
 end function
 
 sub storeHome(req as object, got as object)
-    out = { id: req.id, outcome: got.outcome, unchanged: false, shelves: [], shelvesSig: "", summary: invalid, summarySig: "" }
+    ' partial: built without a catalog (it didn't come), so short of most
+    ' rows. never saved as the next launch's Home
+    out = { id: req.id, outcome: got.outcome, partial: false, unchanged: false, shelves: [], shelvesSig: "", summary: invalid, summarySig: "" }
     if got.outcome = "unauthorized"
         m.top.homeOut = out
         return
@@ -111,6 +113,7 @@ sub storeHome(req as object, got as object)
         ' no catalog (unreachable): Home still builds what it has
         catalog = hmDecodeCatalog(invalid)
         copies = hmBuildCopies(catalog)
+        out.partial = true
     end if
     clock = CreateObject("roTimespan")
     ctx = {
@@ -137,7 +140,7 @@ sub storeHome(req as object, got as object)
         out.shelves = shelves
         out.shelvesSig = sig
         path = hmPrimStr(req.snapPath)
-        if path <> "" and sig <> "" then WriteAsciiFile(path, sig)
+        if path <> "" and sig <> "" and not out.partial then WriteAsciiFile(path, sig)
         print "[store] home built "; clock.TotalMilliseconds(); "ms "; shelves.Count(); " rows "; len(sig); "b"
     end if
     m.top.homeOut = out

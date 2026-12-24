@@ -50,6 +50,7 @@ sub main()
     fixture = tpCatalogFixture()
     tpTestDecoder(fixture)
     print "== title copies =="
+    tpTestSoon()
     tpTestCopies(fixture)
     print "== layout wire =="
     tpTestLayoutWire()
@@ -201,6 +202,12 @@ sub tpTestDecoder(cat as object)
 end sub
 
 ' ------------------------------------------------------------ copies
+
+sub tpTestSoon()
+    tpCheck("a Home without its catalog asks again in 5 s", hmSoonSecs(0) = 5)
+    tpCheck("then less often", hmSoonSecs(1) = 10 and hmSoonSecs(3) = 40)
+    tpCheck("in the end once a minute", hmSoonSecs(4) = 60 and hmSoonSecs(400) = 60)
+end sub
 
 sub tpTestCopies(cat as object)
     copies = hmBuildCopies(cat)

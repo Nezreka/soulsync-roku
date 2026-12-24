@@ -99,6 +99,13 @@ sub init()
     m.refreshTimer.repeat = true
     m.refreshTimer.observeField("fire", "onRefreshTimer")
     m.top.appendChild(m.refreshTimer)
+    ' a Home whose catalog didn't come asks again after a few seconds,
+    ' not at the next minute
+    m.soonTimer = CreateObject("roSGNode", "Timer")
+    m.soonTimer.repeat = false
+    m.soonTimer.observeField("fire", "onSoonTimer")
+    m.top.appendChild(m.soonTimer)
+    m.soonTries = 0
     m.homeReleased = false
     m.top.observeField("visible", "onHomeVisible")
     ' the session's catalog store (CatalogStoreTask): when it exists
@@ -292,6 +299,8 @@ function reloadHome() as boolean
     ' calls this after a successful switch-profile; nothing of
     ' the previous profile survives it.
     m.refreshTimer.control = "stop"
+    m.soonTimer.control = "stop"
+    m.soonTries = 0
     resetState()
     applyTheme()
     m.started = true
@@ -980,6 +989,21 @@ sub onRefreshTimer()
     if secondaryStale() then fireSecondary()
 end sub
 
+sub askAgainSoon()
+    m.soonTimer.duration = hmSoonSecs(m.soonTries)
+    m.soonTries = m.soonTries + 1
+    m.soonTimer.control = "stop"
+    m.soonTimer.control = "start"
+end sub
+
+sub onSoonTimer()
+    if m.revoked then return
+    ' the other rows' calls failed with it
+    m.secondaryAt = 0
+    m.refreshPending = 0
+    onRefreshTimer()
+end sub
+
 sub onClockTimer()
     updateClock()
 end sub
@@ -1221,6 +1245,18 @@ sub onStoreHome(event as object)
         return
     end if
     if m.revoked then return
+    if out.partial = true
+        askAgainSoon()
+        ' the network or the server is away for a moment: the rows on
+        ' screen stay, rather than give way to an empty Home
+        if m.snapDrawn or m.drawnSig <> ""
+            homeMark("kept, the catalog didn't come")
+            return
+        end if
+    else
+        m.soonTries = 0
+        m.soonTimer.control = "stop"
+    end if
     if out.summary <> invalid and out.summarySig <> m.summarySig
         m.summarySig = out.summarySig
         m.catalogSummary = out.summary

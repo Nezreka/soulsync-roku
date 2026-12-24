@@ -6,7 +6,8 @@ SoulSync player app** (`soulsync-mobile-app`, itself a 1:1 port of SoulSync
 
 Stream **Movies, TV Shows, YouTube, Music, Podcasts, Audiobooks, and Live
 Guide** straight from your home SoulSync server with zero cloud media relay.
-Current version: **0.3.8**.
+The newest version is on the
+[Releases](https://github.com/Nezreka/soulsync-roku/releases/latest) page.
 
 ## Install
 
@@ -26,7 +27,8 @@ The channel isn't in the Roku Channel Store. It's sideloaded:
    pairing code into the channel.
 
 Needs a SoulSync server on 3.7.0 or newer (3.7.4 for the server-built
-guide, hero previews, card art and the native Soul City pack). A Roku holds
+guide, hero previews, card art and the native Soul City pack, 3.7.5 for the
+volume, radio and Sonic Adventure). A Roku holds
 one sideloaded channel at a time.
 
 ## What's in it
@@ -56,7 +58,12 @@ one sideloaded channel at a time.
   the beginning next time.
 - **Playback** plays a file directly when the Roku can, and otherwise
   through the server's converter as HLS. A server from before the
-  converter's HLS mode gets the Chromecast HLS route instead.
+  converter's HLS mode gets the Chromecast HLS route instead. HEVC, AV1 and
+  VP9 play as they are when the Roku has a decoder for them.
+- **Volume** from 0 to 150% in **Audio** while something plays, its own for
+  video and for music. At 100% the sound is the original; at any other the
+  server makes just the sound at that volume. Live TV from a tuner and
+  podcasts can be muted.
 - **Soul City**, natively, in the app and as the Roku's own screensaver
   (below).
 

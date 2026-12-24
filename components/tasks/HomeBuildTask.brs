@@ -53,6 +53,7 @@ sub buildOnce()
         m.catalog = hmDecodeCatalog(invalid)
         m.copies = hmBuildCopies(m.catalog)
     end if
+    if decoded then m.hadCatalog = true
     ctx = {
         base: m.top.base, catalog: m.catalog, copies: m.copies,
         continueItems: m.top.continueItems, watchlist: m.top.watchlist,
@@ -78,7 +79,8 @@ sub buildOnce()
         m.top.shelvesSig = sig
         m.top.shelves = shelves
         path = m.top.snapPath
-        if path <> "" and sig <> "" then WriteAsciiFile(path, sig)
+        ' built without a catalog: never saved as the next launch's Home
+        if path <> "" and sig <> "" and m.hadCatalog = true then WriteAsciiFile(path, sig)
         print "[home] task publish "; clock.TotalMilliseconds(); "ms "; len(sig); "b"
     end if
     sig = ""

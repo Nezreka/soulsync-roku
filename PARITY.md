@@ -214,6 +214,21 @@ rejected — it resets the whole profile. Full mechanism in
       surfing, watch-party state sync, the sleep fade, and
       any audible EQ effect. On-device verification (track
       lists, seek behavior, timings) still owed.
+- [x] Volume, 0 to 150 % (Dec 24, 2026): the first row of the Audio
+      window, for video and music apart, kept on this Roku. A Roku
+      channel can only mute, so any volume but 0 and 100 is made by
+      the server (`gain` on the converter's address,
+      source/player/volumelogic.brs): the picture is passed on as it
+      is, a change takes about 3 s in a film and under 1 s in a
+      song. 0 mutes at once and is forgotten when the player closes.
+      A server that doesn't offer it, a tuner's channel and a
+      podcast: OK mutes, nothing else
+- [x] Which copy plays (Dec 24, 2026): languages, subtitles, chapters
+      and the marked version are those of the file that plays, also
+      when the server picked another copy than the page lists, and a
+      copy in another library starts as the item it is there
+- [x] Holding left or right winds faster, the Play key works over an
+      open window, and playing on after a pause goes on where it was
 
 ## Music
 

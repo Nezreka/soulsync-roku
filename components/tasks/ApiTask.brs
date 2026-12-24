@@ -51,26 +51,35 @@ sub runTaskBody()
     if left(path, 1) <> "/" then path = "/" + path
     base = vtBaseFor(base, path)
     clock = CreateObject("roTimespan")
+    turn = CreateObject("roTimespan")
     deadline = apiDeadlineMs(m.top.deadlineMs)
-    result = apiHttp(op, base + path, m.top.body, token, deadline)
+    result = invalid
     ' a busy server turns api calls away with 503 for a moment (its
-    ' request watchdog keeps the pages up when every thread is taken):
-    ' a read is safe to ask again, so wait it out a few times rather
-    ' than fail the screen ("Couldn't load the guide." on a busy night)
-    waits = apiBusyWaits(op)
-    tries = 0
-    while result <> invalid and result.code = 503 and tries < waits.Count()
-        print "[api] "; ucase(op); " "; apiShownPath(path); " -> 503 busy, again in "; waits[tries]; "ms"
-        sleep(waits[tries])
-        tries = tries + 1
+    ' request watchdog keeps the pages up when every thread is taken),
+    ' and a Roku that just woke has no network yet: a read is safe to
+    ' ask again, so wait it out a few times rather than fail the
+    ' screen ("Couldn't load the guide." on a busy night, an empty
+    ' Home after a start)
+    tries = { busy: 0, lost: 0 }
+    while true
+        turn.Mark()
+        m.apiWhy = ""
         result = apiHttp(op, base + path, m.top.body, token, deadline)
+        code = 0
+        if result <> invalid then code = result.code
+        pause = apiPause(op, code, turn.TotalMilliseconds(), tries)
+        if pause < 0 then exit while
+        why = "503 busy"
+        if code = 0 then why = "no answer (" + m.apiWhy + ")"
+        print "[api] "; ucase(op); " "; apiShownPath(path); " -> "; why; ", again in "; pause; "ms"
+        sleep(pause)
     end while
     fetchMs = clock.TotalMilliseconds()
     ' one line per call on the debug console: the path without its query
     ' (queries can carry search text), the status. never the token
     shown = apiShownPath(path)
     if result = invalid
-        print "[api] "; ucase(op); " "; shown; " -> no answer"
+        print "[api] "; ucase(op); " "; shown; " -> no answer "; m.apiWhy
     else
         print "[api] "; ucase(op); " "; shown; " -> "; result.code; " "; fetchMs; "ms "; len(result.body); "b"
     end if
@@ -168,10 +177,14 @@ function apiHttp(method as string, url as string, body as string, token as strin
     while span.TotalMilliseconds() < deadlineMs
         msg = wait(200, port)
         if msg <> invalid and rkType(msg) = "roUrlEvent"
-            if msg.GetResponseCode() < 0 then return invalid
+            if msg.GetResponseCode() < 0
+                m.apiWhy = msg.GetFailureReason()
+                return invalid
+            end if
             return { code: msg.GetResponseCode(), body: msg.GetString() }
         end if
     end while
+    m.apiWhy = "nothing in " + (deadlineMs \ 1000).toStr() + " s"
     return invalid
 end function
 
@@ -194,6 +207,24 @@ end function
 function apiBusyWaits(op as string) as object
     if lcase(op) <> "get" then return []
     return [1500, 3000, 5000]
+end function
+
+' the wait before this call is asked again, -1: never. code 0 is no
+' answer at all; one that failed at once found no network (or a server
+' that's starting) and is worth another try within about four seconds,
+' one that ran into its deadline isn't. counts the tries it hands out
+function apiPause(op as string, code as integer, tookMs as integer, tries as object) as integer
+    if code = 503
+        waits = apiBusyWaits(op)
+        if tries.busy >= waits.Count() then return -1
+        tries.busy = tries.busy + 1
+        return waits[tries.busy - 1]
+    end if
+    if code <> 0 or lcase(op) <> "get" or tookMs > 3000 then return -1
+    waits = [500, 1200, 2500]
+    if tries.lost >= waits.Count() then return -1
+    tries.lost = tries.lost + 1
+    return waits[tries.lost - 1]
 end function
 
 ' the path for the debug console: without its query (queries can carry

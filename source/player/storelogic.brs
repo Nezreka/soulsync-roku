@@ -66,6 +66,19 @@ end function
 ' verification on connect hostnames), 20 s deadline. {code, body} or
 ' invalid on a transport failure
 function slHttpGet(url as string, token as string) as object
+    ' failed at once: no network yet (a Roku that just woke), asked again
+    ' like ApiTask's reads
+    clock = CreateObject("roTimespan")
+    for each pause in [500, 1200, 2500, 0]
+        clock.Mark()
+        got = slHttpOnce(url, token)
+        if got <> invalid or pause = 0 or clock.TotalMilliseconds() > 3000 then return got
+        sleep(pause)
+    end for
+    return invalid
+end function
+
+function slHttpOnce(url as string, token as string) as object
     port = CreateObject("roMessagePort")
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
