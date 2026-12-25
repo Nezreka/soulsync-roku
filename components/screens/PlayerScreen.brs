@@ -382,8 +382,8 @@ sub init()
     m.lastHttpCode = 0 ' the last API answer's status (the info sheet's error text reads it)
     m.lastResponseBody = ""
     ' the visualizer (see pbVizState's divergence note):
-    ' off until the More row turns it on; the theme cycles
-    ' the portable subset; the frame state eases in the
+    ' shown when "Music visuals" says so (usePrefs); the
+    ' frame state eases in the
     ' viz timer, the nodes rebuild with the face's cover
     m.showViz = false
     m.vizThemeIdx = 0
@@ -581,7 +581,7 @@ sub startPlayer()
         m.sessionId = pbPresenceSessionId(CreateObject("roDeviceInfo").GetRandomUUID())
         if scene <> invalid then scene.presenceSessionId = m.sessionId
     end if
-    if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
+    usePrefs(dpLoad())
     req = m.top.playRequest
     if req <> invalid
         takeGuideSurf(req)
@@ -602,6 +602,25 @@ sub applySettings()
     if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
     if s.DoesExist("skip_credits") then m.skipModes.credits = hmPrimStr(s.skip_credits)
     if s.DoesExist("skip_recap") then m.skipModes.recap = hmPrimStr(s.skip_recap)
+end sub
+
+' what's kept on this roku for the music: the equalizer, and what now
+' playing shows
+sub usePrefs(prefs as object)
+    m.eqPrefs = prefs
+    at = pbMusicVisualIdx(prefs.music_visual)
+    m.showViz = at > 0
+    if at > 0 then m.vizThemeIdx = at - 1
+end sub
+
+sub changePrefs(changes as object)
+    usePrefs(dpChange(changes))
+    m.top.prefsChanged = true
+end sub
+
+' the settings page changed them while the music plays on behind it
+sub readDevicePrefs()
+    usePrefs(dpLoad())
 end sub
 
 ' these also follow the settings page while a song plays on behind it
@@ -5854,10 +5873,8 @@ sub paintAudioFace()
     end while
     item = m.cur
     if item = invalid or item.isVideo then return
-    if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
-    ' the cover, with its shadow — or the visualizer
-    ' surface in its place (the More row's toggle;
-    ' Android swaps the two in the same box)
+    ' the cover, with its shadow, or the visualizer in its
+    ' place (the "Music visuals" pick)
     group.appendChild(uiRound(112, 118, 800, 800, 40, "0x00000059"))
     if m.showViz
         paintVizSurface(group)
@@ -5874,7 +5891,6 @@ sub paintAudioFace()
     if q <> "" then cx = cx + drawInfoChip(group, cx, 96, q, false) + 12
     vc = volChip(m.vol)
     if vc <> "" then cx = cx + drawInfoChip(group, cx, 96, vc, true) + 12
-    cx = cx + drawInfoChip(group, cx, 96, "Crossfade " + iplIntStr(m.eqPrefs.crossfade_seconds) + "s", false) + 12
     st = sleepChipText()
     m.sleepChipKey = st
     m.faceFactsKey = faceFacts()
@@ -7371,7 +7387,6 @@ sub buildPanelRows()
         ' Play from the start, Song info, Report a
         ' problem, Stop playing. (Speed stays out — the
         ' platform gap the header notes.)
-        if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
         item = m.cur
         isTrack = item <> invalid and item.itemType = "track"
         ' a friend's song stays theirs: no list of yours takes it, and only
@@ -7387,17 +7402,7 @@ sub buildPanelRows()
         eqOnOff = "Off"
         if m.eqPrefs.eq_enabled then eqOnOff = "On"
         rows.Push({ kind: "more-eq", label: "Equalizer", value: eqOnOff, icon: "equalizer", sel: false })
-        vizLabel = "Show the visualizer"
-        vizIcon = "graphic_eq"
-        if m.showViz
-            vizLabel = "Show the cover"
-            vizIcon = "image"
-        end if
-        rows.Push({ kind: "more-viz", label: vizLabel, value: "", icon: vizIcon, sel: false })
-        if m.showViz
-            themes = pbVizThemes()
-            rows.Push({ kind: "more-vizstyle", label: "Visual style", value: themes[m.vizThemeIdx].label, icon: "graphic_eq", sel: false })
-        end if
+        rows.Push({ kind: "more-viz", label: "Music visuals", value: pbMusicVisuals()[pbMusicVisualIdx(m.eqPrefs.music_visual)].label, icon: "graphic_eq", sel: false })
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
         if item <> invalid and pbInfoServerType(item.itemType) <> "" and not item.missing
@@ -7450,7 +7455,6 @@ sub buildPanelRows()
             end if
         end if
     else if m.panel = "eq"
-        if m.eqPrefs = invalid then m.eqPrefs = dpLoad()
         onOff = "Off"
         if m.eqPrefs.eq_enabled then onOff = "On"
         rows.Push({ kind: "eqtoggle", label: "Equalizer", value: onOff, sel: false })
@@ -7755,7 +7759,7 @@ sub paintPanelHead(group as object)
         group.appendChild(uiLabel("Video", 1096, 44, 768, 40, 18, "bold", "0xFFFFFFFF", "left"))
     else if m.panel = "eq"
         group.appendChild(uiLabel("Equalizer", 1096, 44, 560, 44, 20, "bold", "0xFFFFFFFF", "left"))
-        group.appendChild(uiLabel("Shapes every song on this device, crossfades included.", 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left"))
+        group.appendChild(uiLabel("Changes how music sounds on this device.", 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left"))
     else if m.panel = "more"
         group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
@@ -9699,9 +9703,7 @@ sub panelActivate()
     else if r.kind = "quality"
         pickQuality(r.qid)
     else if r.kind = "brightness"
-        prefs = dpLoad()
-        prefs.brightness = r.stp
-        dpSave(prefs)
+        changePrefs({ brightness: r.stp })
         applyBrightness()
         buildPanelRows()
     else if r.kind = "version"
@@ -9762,23 +9764,12 @@ sub panelActivate()
     else if r.kind = "more-adventure"
         openAdventure()
     else if r.kind = "more-viz"
-        ' the visualizer toggle (keepOpen): the face
-        ' swaps its cover for the visualizer surface and
-        ' the rows rebuild — the style row appears /
-        ' disappears with it
-        m.showViz = not m.showViz
+        ' the cover, then each of the visualizers. the sheet stays,
+        ' the face behind it shows the pick
+        changePrefs({ music_visual: pbMusicVisualNext(m.eqPrefs.music_visual) })
         m.vizState = pbVizState()
         paintAudioFace()
         updateVizTimer()
-        buildPanelRows()
-        paintPanel()
-    else if r.kind = "more-vizstyle"
-        ' Visual style (keepOpen): the next portable
-        ' theme in Android's order
-        themes = pbVizThemes()
-        m.vizThemeIdx = m.vizThemeIdx + 1
-        if m.vizThemeIdx >= themes.Count() then m.vizThemeIdx = 0
-        paintAudioFace()
         buildPanelRows()
         paintPanel()
     else if r.kind = "more-info"
@@ -9864,14 +9855,11 @@ sub panelActivate()
         closePanel()
         closePlayer()
     else if r.kind = "eqtoggle"
-        m.eqPrefs.eq_enabled = not m.eqPrefs.eq_enabled
-        dpSave(m.eqPrefs)
+        changePrefs({ eq_enabled: not m.eqPrefs.eq_enabled })
         buildPanelRows()
         paintPanel()
     else if r.kind = "eqpreset"
-        m.eqPrefs.eq_enabled = true
-        m.eqPrefs.eq_preset = r.key
-        dpSave(m.eqPrefs)
+        changePrefs({ eq_enabled: true, eq_preset: r.key })
         buildPanelRows()
         paintPanel()
     else if r.kind = "eqreset"
@@ -9881,8 +9869,7 @@ sub panelActivate()
         for i = 0 to gains.Count() - 1
             gains[i] = 0.0
         end for
-        m.eqPrefs.eq_custom = pbEqFormatCustom(gains)
-        dpSave(m.eqPrefs)
+        changePrefs({ eq_custom: pbEqFormatCustom(gains) })
         buildPanelRows()
         paintPanel()
     end if
@@ -11026,10 +11013,7 @@ sub eqBandAdjust(delta as integer)
     if v > 12.0 then v = 12.0
     if v < -12.0 then v = -12.0
     gains[r.band] = v
-    m.eqPrefs.eq_enabled = true
-    m.eqPrefs.eq_preset = "custom"
-    m.eqPrefs.eq_custom = pbEqFormatCustom(gains)
-    dpSave(m.eqPrefs)
+    changePrefs({ eq_enabled: true, eq_preset: "custom", eq_custom: pbEqFormatCustom(gains) })
     buildPanelRows()
     paintPanel()
 end sub

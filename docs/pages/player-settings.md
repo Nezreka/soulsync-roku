@@ -188,6 +188,11 @@ Two cards:
     `show_youtube_titles != false` → show_youtube_titles.
 - (Phone-only card "Sidebar weather" — location permission flow;
   `!isTv`, so absent on TV. Not ported: Android TV doesn't show it.)
+- **Roku:** Crossfade, Smart album gapless and Pre-cache upcoming
+  songs are not on the Roku's card (one stream at a time, nothing
+  kept on disk). Music visuals picks what Now Playing shows: Cover,
+  Barscope, Tunnel or Dot Plane, the same choice as the "Music
+  visuals" row in the player's menu. What follows is Android's card.
 - **"Music & home"** (badge "THIS SCREEN", subtitle "Crossfade,
   lookahead pre-caching, visuals, and your home dashboard.") —
   device prefs:

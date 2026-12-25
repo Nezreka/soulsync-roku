@@ -294,8 +294,9 @@ sub main()
     ' ---------------- device prefs (no registry in the harness)
     defs = dpLoad()
     tdEq("dp default quality", defs.video_quality, "auto")
-    tdEq("dp default crossfade", defs.crossfade_seconds, 4)
-    tdEq("dp default prefetch", defs.prefetch_count, 10)
+    tdCheck("dp nothing a roku can't do is kept", not defs.DoesExist("crossfade_seconds") and not defs.DoesExist("smart_album_gapless") and not defs.DoesExist("prefetch_count"))
+    tdEq("dp default visual is the cover", defs.music_visual, "cover")
+    tdCheck("dp even loudness is off", defs.even_loudness = false)
     tdCheck("dp default trailers", defs.background_trailers)
     tdCheck("dp default home previews on", defs.home_previews)
     tdCheck("dp save fails soft", not dpSave(defs))
@@ -311,7 +312,21 @@ sub main()
     tdEq("dp qualities", dpQualities().count(), 5)
     tdEq("dp fits", dpFits().count(), 3)
     tdEq("dp fit detail", dpFitDetail("fill"), "No bars, edges cropped to fill")
-    tdEq("dp visuals", dpMusicVisuals().count(), 6)
+    ' what now playing shows, as older versions kept it. aurora was
+    ' written for everybody who changed any setting, picked or not
+    for each was in ["aurora", "ambient", "off", "", "never heard of"]
+        tdEq("dp visual from " + was, dpVisual(was), "cover")
+    end for
+    tdEq("dp visual from bars", dpVisual("bars"), "barscope")
+    tdEq("dp visual from wave", dpVisual("wave"), "dotplane")
+    tdEq("dp visual from pulse", dpVisual("pulse"), "tunnel")
+    for each stays in ["cover", "barscope", "tunnel", "dotplane"]
+        tdEq("dp visual " + stays, dpVisual(stays), stays)
+    end for
+    ' a change is made to what's kept now, not to the copy a page
+    ' read a while ago
+    changed = dpWith({ music_visual: "tunnel", eq_enabled: true, brightness: 0.6 }, { eq_preset: "bass", music_visual: "cover" })
+    tdCheck("dp a change keeps the rest", changed.eq_enabled and changed.eq_preset = "bass" and changed.music_visual = "cover" and changed.brightness = 0.6)
 
     st = tdState()
     print "RESULT passed="; st.passed; " failed="; st.failed

@@ -3075,6 +3075,28 @@ function pbVizThemes() as object
     ]
 end function
 
+' what now playing shows, in the settings and in the player's menu:
+' the cover or one of the themes
+function pbMusicVisuals() as object
+    out = [{ id: "cover", label: "Cover" }]
+    out.Append(pbVizThemes())
+    return out
+end function
+
+function pbMusicVisualIdx(id as string) as integer
+    all = pbMusicVisuals()
+    for i = 0 to all.Count() - 1
+        if all[i].id = id then return i
+    end for
+    return 0
+end function
+
+' the menu row goes round
+function pbMusicVisualNext(id as string) as string
+    all = pbMusicVisuals()
+    return all[(pbMusicVisualIdx(id) + 1) mod all.Count()].id
+end function
+
 ' A fresh visualizer state: 64 smoothed bands at rest,
 ' 56 peak caps, no beat.
 function pbVizState() as object

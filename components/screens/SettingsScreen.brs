@@ -365,10 +365,27 @@ sub settleSettingsSave(task as object)
 end sub
 
 sub saveDevicePref(key as string, value as dynamic)
-    m.devicePrefs[key] = value
-    dpSave(m.devicePrefs)
-    pulseSaved()
+    changes = {}
+    changes[key] = value
+    changeDevicePrefs(changes)
     rebuildLines()
+end sub
+
+' kept on this roku, and the music playing on behind this page hears of it
+sub changeDevicePrefs(changes as object)
+    m.devicePrefs = dpChange(changes)
+    pulseSaved()
+    m.top.prefsChanged = true
+end sub
+
+' the player over this page changed them
+sub readDevicePrefs()
+    m.devicePrefs = dpLoad()
+    if m.eqOpen
+        paintEqSheet()
+    else if not m.modalOpen
+        rebuildLines()
+    end if
 end sub
 
 ' ------------------------------------------------------------ line engine
@@ -935,7 +952,7 @@ sub ssChipsEra(entries as object, enabled as boolean)
     end for
 end sub
 
-' the crossfade / pre-cache / music-visual pills:
+' the music-visual pills:
 ' the selected one accent 0.28 (visuals 0.18) with an
 ' accent 0.6 ring and white text, the rest white 0.04
 ' with a Line ring and TextSoft; 13sp SemiBold
@@ -1324,19 +1341,7 @@ sub buildDisplay()
     end if
     ssCardEnd()
     ssLine(32)
-    ssCardStart("music_note", "Music & home", "THIS SCREEN", "Crossfade, lookahead pre-caching, visuals, and your home dashboard.")
-    ssLine(28)
-    ssSectionHead("Crossfade", "Equal-power blend between songs on playlists, shuffles, and Artist Mixes.")
-    ssLine(20)
-    entries = []
-    for each n in dpCrossfadeOptions()
-        lbl = "Off"
-        if n > 0 then lbl = iplIntStr(n) + "s"
-        entries.Push({ label: lbl, action: "crossfade", data: n, active: m.devicePrefs.crossfade_seconds = n })
-    end for
-    ssChipsRound(entries, false)
-    ssLine(28)
-    ssDivider()
+    ssCardStart("music_note", "Music & home", "THIS SCREEN", "The equalizer, what Now Playing shows, and your home dashboard.")
     ' the equalizer row opens the sheet (see header):
     ' its help carries the state, a chevron at the right
     ssLine(122)
@@ -1362,25 +1367,11 @@ sub buildDisplay()
     ssStopPart(eqHlp, m.theme.text_secondary, ssSlate(), "color")
     ssStopPart(eqChv, m.theme.text_secondary, ssInk(), "tint")
     ssDivider()
-    ssToggleRow("Smart album gapless", "Automatically disable crossfade when consecutive tracks come from the same album.", m.devicePrefs.smart_album_gapless, "devicetoggle", "smart_album_gapless", true)
-    ssDivider()
     ssLine(28)
-    ssSectionHead("Pre-cache upcoming songs", "Caches up to the next 10 queued songs on disk for instant skips and seamless crossfades.")
+    ssSectionHead("Music visuals", "What Now Playing shows: the cover, or a picture that moves with the song.")
     ssLine(20)
     entries = []
-    for each n in dpPrefetchOptions()
-        lbl = "Off"
-        if n > 0 then lbl = "Next " + iplIntStr(n)
-        entries.Push({ label: lbl, action: "prefetch", data: n, active: m.devicePrefs.prefetch_count = n })
-    end for
-    ssChipsRound(entries, false)
-    ssLine(28)
-    ssDivider()
-    ssLine(28)
-    ssSectionHead("Music visuals", "Animated backdrop shown in full-screen Now Playing.")
-    ssLine(20)
-    entries = []
-    for each v in dpMusicVisuals()
+    for each v in pbMusicVisuals()
         entries.Push({ label: v.label, action: "visual", data: v.id, active: m.devicePrefs.music_visual = v.id })
     end for
     ssChipsRound(entries, true)
@@ -2057,14 +2048,10 @@ sub activateStop(stp as object)
         saveDevicePref("picture_fit", stp.data)
     else if a = "brightness"
         saveDevicePref("brightness", stp.data)
-    else if a = "crossfade"
-        saveDevicePref("crossfade_seconds", stp.data)
     else if a = "saveridle"
         saveDevicePref("saver_idle", stp.data)
     else if a = "saverstart"
         m.top.navigateRequest = { destination: "Screensaver" }
-    else if a = "prefetch"
-        saveDevicePref("prefetch_count", stp.data)
     else if a = "visual"
         saveDevicePref("music_visual", stp.data)
     else if a = "subsize"
@@ -2330,8 +2317,7 @@ end function
 ' preset chips, five band sliders. The port's bands step
 ' with Left/Right like the player's panel (Android's
 ' sliders are continuous drags; TV focus has no drag).
-' Every change writes the device prefs whole (dpSave),
-' the way Android's updateEq writes its prefs.
+' Every change is kept at once (dpChange).
 
 sub openEqSheet()
     m.eqOpen = true
@@ -2422,9 +2408,8 @@ function ssGainText(v as float) as string
     return sign + iplIntStr(int(av)) + ".5 dB"
 end function
 
-sub eqSave()
-    dpSave(m.devicePrefs)
-    pulseSaved()
+sub eqSave(changes as object)
+    changeDevicePrefs(changes)
     paintEqSheet()
 end sub
 
@@ -2436,10 +2421,7 @@ sub eqBandAdjustSs(delta as integer)
     if v > 12.0 then v = 12.0
     if v < -12.0 then v = -12.0
     gains[r.band] = v
-    m.devicePrefs.eq_enabled = true
-    m.devicePrefs.eq_preset = "custom"
-    m.devicePrefs.eq_custom = pbEqFormatCustom(gains)
-    eqSave()
+    eqSave({ eq_enabled: true, eq_preset: "custom", eq_custom: pbEqFormatCustom(gains) })
 end sub
 
 function eqKey(key as string) as boolean
@@ -2497,12 +2479,9 @@ function eqKey(key as string) as boolean
     if key = "OK"
         r = m.eqRowsData[m.eqIdx]
         if r.kind = "toggle"
-            m.devicePrefs.eq_enabled = not m.devicePrefs.eq_enabled
-            eqSave()
+            eqSave({ eq_enabled: not m.devicePrefs.eq_enabled })
         else if r.kind = "preset"
-            m.devicePrefs.eq_enabled = true
-            m.devicePrefs.eq_preset = r.key
-            eqSave()
+            eqSave({ eq_enabled: true, eq_preset: r.key })
         end if
         return true
     end if

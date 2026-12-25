@@ -8,10 +8,12 @@
 ' (0.8.4):
 '   - app/player PlayerDevicePrefs.kt: DeviceDisplayPrefs
 '     (fields + decode clamps), the option tables
-'     (QUALITIES / FITS / BRIGHTNESS_STEPS / SUBTITLE_SIZES
-'     / MUSIC_VISUALS / CROSSFADE_OPTIONS /
-'     PREFETCH_OPTIONS), autoSignInProfile /
-'     setAutoSignInProfile.
+'     (QUALITIES / FITS / BRIGHTNESS_STEPS / SUBTITLE_SIZES),
+'     autoSignInProfile /
+'     setAutoSignInProfile. Crossfade, smart album gapless
+'     and the pre-cache are not here: a Roku plays one
+'     stream at a time and keeps none on disk. What older
+'     versions stored for them stays unread.
 '   - app/player OfflineDownloadsScreen.kt's DownloadsView:
 '     the downloads sort + folded kinds (its own prefs file
 '     "soulsync_downloads_view" on Android).
@@ -43,14 +45,12 @@ function dpDefaults() as object
         home_previews: true,
         subtitle_size: "medium",
         subtitle_box: true,
-        music_visual: "aurora",
-        crossfade_seconds: 4,
-        smart_album_gapless: true,
-        prefetch_count: 10,
+        music_visual: "cover",
         hide_lyric_translation: false,
         eq_enabled: false,
         eq_preset: "flat",
         eq_custom: "0,0,0,0,0",
+        even_loudness: false,
         saver_idle: 5,
         saver_audio: false
     }
@@ -93,15 +93,8 @@ function dpClampF(v as float, lo as float, hi as float) as float
     return v
 end function
 
-function dpClampI(v as integer, lo as integer, hi as integer) as integer
-    if v < lo then return lo
-    if v > hi then return hi
-    return v
-end function
-
 ' PlayerDevicePrefs.init: the stored prefs with Android's
-' decode clamps (brightness [0.15, 1.0], crossfade [0, 12],
-' prefetch [0, 10]).
+' decode clamps (brightness [0.15, 1.0]).
 function dpLoad() as object
     out = dpDefaults()
     sec = dpSection()
@@ -113,14 +106,12 @@ function dpLoad() as object
     out.home_previews = dpStoredBool(sec, "home_previews", out.home_previews)
     out.subtitle_size = dpStoredStr(sec, "subtitle_size", out.subtitle_size)
     out.subtitle_box = dpStoredBool(sec, "subtitle_box", out.subtitle_box)
-    out.music_visual = dpStoredStr(sec, "music_visual", out.music_visual)
-    out.crossfade_seconds = dpClampI(dpStoredInt(sec, "crossfade_seconds", out.crossfade_seconds), 0, 12)
-    out.smart_album_gapless = dpStoredBool(sec, "smart_album_gapless", out.smart_album_gapless)
-    out.prefetch_count = dpClampI(dpStoredInt(sec, "prefetch_count", out.prefetch_count), 0, 10)
+    out.music_visual = dpVisual(dpStoredStr(sec, "music_visual", out.music_visual))
     out.hide_lyric_translation = dpStoredBool(sec, "hide_lyric_translation", out.hide_lyric_translation)
     out.eq_enabled = dpStoredBool(sec, "eq_enabled", out.eq_enabled)
     out.eq_preset = dpStoredStr(sec, "eq_preset", out.eq_preset)
     out.eq_custom = dpStoredStr(sec, "eq_custom", out.eq_custom)
+    out.even_loudness = dpStoredBool(sec, "even_loudness", out.even_loudness)
     ' the screensaver (android's Screensaver prefs): minutes of quiet
     ' before soul city starts itself, one of 0 (never) 2 5 10 15, a tv's
     ' 5 by default; and its sound, off unless asked for
@@ -149,13 +140,13 @@ function dpSave(prefs as object) as boolean
     if not sec.Write("subtitle_size", prefs.subtitle_size) then ok = false
     if not sec.Write("subtitle_box", dpBoolText(prefs.subtitle_box)) then ok = false
     if not sec.Write("music_visual", prefs.music_visual) then ok = false
-    if not sec.Write("crossfade_seconds", iplIntStr(prefs.crossfade_seconds)) then ok = false
-    if not sec.Write("smart_album_gapless", dpBoolText(prefs.smart_album_gapless)) then ok = false
-    if not sec.Write("prefetch_count", iplIntStr(prefs.prefetch_count)) then ok = false
     if not sec.Write("hide_lyric_translation", dpBoolText(prefs.hide_lyric_translation)) then ok = false
     if not sec.Write("eq_enabled", dpBoolText(prefs.eq_enabled)) then ok = false
     if not sec.Write("eq_preset", prefs.eq_preset) then ok = false
     if not sec.Write("eq_custom", prefs.eq_custom) then ok = false
+    if prefs.even_loudness <> invalid
+        if not sec.Write("even_loudness", dpBoolText(prefs.even_loudness)) then ok = false
+    end if
     if prefs.saver_idle <> invalid
         if not sec.Write("saver_idle", iplIntStr(prefs.saver_idle)) then ok = false
     end if
@@ -164,6 +155,35 @@ function dpSave(prefs as object) as boolean
     end if
     if not sec.Flush() then ok = false
     return ok
+end function
+
+' some prefs with others changed
+function dpWith(prefs as object, changes as object) as object
+    out = {}
+    out.Append(prefs)
+    out.Append(changes)
+    return out
+end function
+
+' a change, made to what is kept now. the settings page and the player
+' can both be open, and each writes every key: the copy it read a while
+' ago would undo what the other one changed. returns what's kept
+function dpChange(changes as object) as object
+    prefs = dpWith(dpLoad(), changes)
+    dpSave(prefs)
+    return prefs
+end function
+
+' what now playing shows: "cover", or one of the player's themes
+' (pbVizThemes). android's names, which older versions kept here and
+' nothing ever drew, go to the theme nearest to them. aurora was the
+' default, so it was nobody's pick: the cover
+function dpVisual(stored as string) as string
+    if stored = "barscope" or stored = "tunnel" or stored = "dotplane" then return stored
+    if stored = "bars" then return "barscope"
+    if stored = "wave" then return "dotplane"
+    if stored = "pulse" then return "tunnel"
+    return "cover"
 end function
 
 ' ------------------------------------------------------------ auto sign-in
@@ -358,23 +378,4 @@ function dpSubtitleSizes() as object
         { id: "medium", label: "Medium" },
         { id: "large", label: "Large" }
     ]
-end function
-
-function dpMusicVisuals() as object
-    return [
-        { id: "aurora", label: "Aurora" },
-        { id: "bars", label: "Spectrum" },
-        { id: "wave", label: "Waveform" },
-        { id: "pulse", label: "Pulse" },
-        { id: "ambient", label: "Ambient Glow" },
-        { id: "off", label: "Off" }
-    ]
-end function
-
-function dpCrossfadeOptions() as object
-    return [0, 2, 4, 6, 8, 10, 12]
-end function
-
-function dpPrefetchOptions() as object
-    return [0, 3, 5, 10]
 end function

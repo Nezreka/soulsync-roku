@@ -45,7 +45,8 @@ the pause-save), not a sheet over browsing with music continuing.
 Layout: a row — the cover as big as the screen allows on the left
 (square, rounded), and a column on the right:
 - chips row: quality ("LOSSLESS · FLAC" style facts for tracks),
-  "Crossfade Ns" when crossfade > 0 on a track, "Offline" for local
+  "Crossfade Ns" when crossfade > 0 on a track (Android only: a Roku
+  can't blend two songs, so it says nothing), "Offline" for local
   files, the sleep chip when a sleep timer is active.
 - title / subtitle.
 - the middle: **lyrics** when the track has synced lyrics, else
@@ -76,7 +77,7 @@ resumed chip, the seek bar, the full transport row, and a More list
 with the entries Roku can honor — Equalizer (opens the EQ sheet,
 §4), Sleep timer (§3), "Play from the start", "Stop playing".
 Not carried (flagged): lyrics (the synced-lyrics fetch + LRC surface
-is its own feature), the visualizer, crossfade (a service feature;
+is its own feature), crossfade (a service feature;
 Roku plays one stream at a time — the chip would lie), radio /
 adventure / add-to-playlist / song info / report (other surfaces'
 features, reachable from the browse screens' own menus later).

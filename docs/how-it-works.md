@@ -183,10 +183,8 @@ are browser-scoped — they are **not synced anywhere**:
 | `background_trailers` | bool, default `true` |
 | `subtitle_size` | `small` / `medium` (default) / `large` |
 | `subtitle_box` | bool, default `true` |
-| `music_visual` | `aurora` (default) / `bars` / `wave` / `pulse` / `ambient` / `off` |
-| `crossfade_seconds` | 0–12, default 4 (read live by `SoulSyncPlaybackService.kt` from the same prefs) |
-| `smart_album_gapless` | bool, default `true` (also read by the playback service) |
-| `prefetch_count` | 0 / 3 / 5 / 10, default 10 |
+| `music_visual` | what Now Playing shows: `cover` (default) / `barscope` / `tunnel` / `dotplane`. Older versions kept Android's `aurora` / `bars` / `wave` / `pulse` / `ambient` / `off` here; `dpVisual` reads them |
+| `crossfade_seconds`, `smart_album_gapless`, `prefetch_count` | Android only. A Roku plays one stream at a time, so the settings are gone here; a stored value is never read |
 | `hide_lyric_translation` | bool, default `false` |
 | EQ keys (`eq_enabled` / `eq_preset` / `eq_custom`) | `EqCurves` keys in the same prefs file: enabled bool default `false`, preset default `"flat"`, custom curve default `"0,0,0,0,0"` |
 | `layout_device_id` | this install's layout screen id (§3.2), made once and kept in this same prefs file |

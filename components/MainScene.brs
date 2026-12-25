@@ -1365,6 +1365,7 @@ sub showSettingsBase(category as string)
         st.observeField("navigateRequest", "onNavigateEvent")
         st.observeField("settingsChanged", "onSettingsChangedEvent")
         st.observeField("unpairRequest", "onUnpairRequestEvent")
+        st.observeField("prefsChanged", "onSettingsPrefs")
         m.baseSettings = st
     end if
     clearStack()
@@ -1398,6 +1399,16 @@ sub onSettingsChangedEvent(event as object)
     if m.playerScreen <> invalid then m.playerScreen.settingsData = changed
     applyShellTheme()
     applySidebarModel()
+end sub
+
+' what's kept on this roku (the equalizer, what now playing shows) can
+' be changed on the settings page and in the player: the other one hears
+sub onSettingsPrefs()
+    if m.playerScreen <> invalid then m.playerScreen.callFunc("readDevicePrefs")
+end sub
+
+sub onPlayerPrefs()
+    if m.baseKind = "settings" and m.baseSettings <> invalid then m.baseSettings.callFunc("readDevicePrefs")
 end sub
 
 sub onUnpairRequestEvent(event as object)
@@ -4182,6 +4193,7 @@ sub pushPlayer(req as object)
     ply.observeField("miniAction", "onMiniAction")
     ply.observeField("pipFocus", "onPipFocus")
     ply.observeField("navigateRequest", "onNavigateEvent")
+    ply.observeField("prefsChanged", "onPlayerPrefs")
     m.playerScreen = ply
     if m.sidebar <> invalid then m.sidebar.visible = false
     pushScreen(ply, "player")

@@ -17,7 +17,10 @@
     <field id="settingsChanged" type="assocarray" alwaysNotify="true" />
     <field id="unpairRequest" type="boolean" value="false" alwaysNotify="true" />
     <field id="openCategory" type="string" value="" />
+    <!-- a setting of this roku changed: a parked player reads them again -->
+    <field id="prefsChanged" type="boolean" value="false" alwaysNotify="true" />
     <function name="startSettings" />
+    <function name="readDevicePrefs" />
   </interface>
   <children>
     <Rectangle id="canvas" width="1920" height="1080" color="0x000000FF" />

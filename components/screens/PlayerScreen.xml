@@ -46,7 +46,10 @@
     <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
     <!-- an ended video's page (pbEndReturn), set just before playerClosed -->
     <field id="endReturn" type="assocarray" />
+    <!-- a setting of this roku changed here: an open settings page reads them again -->
+    <field id="prefsChanged" type="boolean" value="false" alwaysNotify="true" />
     <function name="startPlayer" />
+    <function name="readDevicePrefs" />
     <!-- shell-called session verbs (the parked player) -->
     <function name="parkSession" />
     <function name="unparkPlayer" />
