@@ -50,6 +50,9 @@
     <field id="prefsChanged" type="boolean" value="false" alwaysNotify="true" />
     <function name="startPlayer" />
     <function name="readDevicePrefs" />
+    <!-- a page adds songs to the music that plays: a playRequest with addTo
+         "next" or "end". answers what became of it, "" when none plays -->
+    <function name="addToQueue" />
     <!-- shell-called session verbs (the parked player) -->
     <function name="parkSession" />
     <function name="unparkPlayer" />
@@ -194,6 +197,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/queuelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/subslogic.brs" />

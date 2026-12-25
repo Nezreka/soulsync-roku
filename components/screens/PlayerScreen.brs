@@ -209,6 +209,12 @@ sub init()
     m.queue = []
     m.qIndex = 0
     m.order = []
+    m.quN = 1 ' the number the queue's next new row gets (queuelogic)
+    m.quPick = invalid ' the row the queue's menu was opened on
+    m.undo = invalid ' the queue before its last change, and what that was
+    m.flow = invalid ' an order by sound on its way (quFlowAsk)
+    m.flowN = 0
+    m.ranOut = false ' the last song has ended and nothing came after it
     m.orderPos = 0
     m.history = []
     m.cur = invalid
@@ -772,6 +778,10 @@ end sub
 sub beginRequest(req as object)
     built = pbQueueFromRequest(req)
     m.queue = built.queue
+    m.undo = invalid
+    ' an order on its way was for the queue before
+    if m.flow <> invalid then m.centerUntilMs = psNowMs()
+    m.flow = invalid
     m.qIndex = 0
     m.history = []
     m.autoRun = 0
@@ -823,6 +833,7 @@ sub startItem(item as object, via as string)
     m.askGroup.visible = false
     m.choiceGroup.visible = false
     m.ended = false
+    m.ranOut = false
     m.endRet = invalid
     if m.endRetGroup <> invalid then m.endRetGroup.visible = false
     m.retried = false
@@ -3145,7 +3156,7 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     if tag = "playable" then task.deadlineMs = 30000
     if tag = "missing" then task.deadlineMs = mzLimits().askMs
     ' a radio analyses its song first when nobody has yet
-    if tag = "radio" or tag = "keepon" then task.deadlineMs = 30000
+    if tag = "radio" or tag = "keepon" or tag = "flow" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 
@@ -3709,6 +3720,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onKeepOn(outcome, data, seq)
         return
     end if
+    if tag = "flow"
+        onFlow(outcome, data, seq)
+        return
+    end if
     if tag = "info"
         onInfoResult(outcome, data)
         return
@@ -4265,6 +4280,7 @@ sub audioAdvance(auto as boolean)
     end if
     if pos2 < 0
         m.playing = false
+        m.ranOut = true
         paintTransport()
         ' the next ones may still be on their way
         if keepOn() then m.keep.goOn = true
@@ -4279,6 +4295,8 @@ sub audioAdvance(auto as boolean)
     end if
     m.orderPos = pos2
     m.qIndex = m.order[pos2]
+    ' the list moves up by one, the focus stays on its song
+    if m.zone = "queue" and m.queueIdx > 0 then m.queueIdx = m.queueIdx - 1
     startItem(m.queue[m.qIndex], "auto")
 end sub
 
@@ -4456,6 +4474,7 @@ sub togglePlayPause()
         again = m.ended
         m.playing = true
         m.ended = false
+        m.ranOut = false
         if volDue() and not again and m.pendingStart = invalid and m.errorCard = invalid
             ' turned up or down while it was paused: it plays on at that volume
             volApply()
@@ -4562,6 +4581,7 @@ end sub
 
 sub toggleShuffle()
     m.shuffleOn = not m.shuffleOn
+    m.undo = invalid
     if m.shuffleOn
         seed = int(psNowMs() mod 2147483647&)
         m.order = pbShuffledOrder(m.queue.Count(), m.qIndex, seed)
@@ -6019,8 +6039,9 @@ sub paintMiddleInto(group as object)
             paintAudioQueueRows(group)
         else
             paintAudioQueueInto(group)
-            if item.itemType = "track" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", "0xFFFFFF61", "right"))
+            if item.itemType = "track" and m.zone <> "queue" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", "0xFFFFFF61", "right"))
         end if
+        if m.zone = "queue" and quMusic() then group.appendChild(uiLabel("Press * to change the queue", 1440, 430, 400, 44, 12, "regular", "0xFFFFFF99", "right"))
     else if m.middleShown = "lyrics"
         m.queueNodes = []
         lg = uiGroup(0, 0)
@@ -6120,6 +6141,7 @@ sub paintAudioQueueRows(group as object)
         return
     end if
     start = 0
+    if m.queueIdx > upcoming - 1 then m.queueIdx = upcoming - 1
     if m.zone = "queue"
         start = m.queueIdx - 2
         if start < 0 then start = 0
@@ -7145,7 +7167,7 @@ sub openPanel(kind as string)
     ' own spec (TvMusicNowPlaying.kt:354-360): the scrim
     ' fades over 160 ms with it, the panel slides from a
     ' third of its width over 220 ms.
-    if kind = "more"
+    if kind = "more" or kind = "queue"
         m.panelScrim.opacity = 0.0
         anFade(m.panelScrim, 1.0, 160.0)
         for each g in [m.panelBgNode, m.panelRows]
@@ -7194,7 +7216,7 @@ sub closePanel()
         ' 160 ms; the More panel fades over 140 ms and
         ' its scrim goes with it. The groups hide when
         ' the flights land (anHandleDone "panelout").
-        if kind = "more"
+        if kind = "more" or kind = "queue"
             anFade(m.panelBgNode, 0.0, 140.0, "panelout")
             anFade(m.panelRows, 0.0, 140.0)
             anFade(m.panelScrim, 0.0, 140.0)
@@ -7228,7 +7250,7 @@ sub paintPanelSheet()
     while m.panelBgNode.getChildCount() > 0
         m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
     end while
-    if m.panel = "more"
+    if m.panel = "more" or m.panel = "queue"
         m.panelScrim.color = "0x00000073"
         m.panelBgNode.appendChild(uiRect(1240, 0, 680, 1080, "0x0B0D14FF"))
         m.panelBgNode.appendChild(uiRect(1240, 0, 2, 1080, "0xFFFFFF0F"))
@@ -7438,6 +7460,13 @@ sub buildPanelRows()
                 rows.Push({ kind: "more-adventure", label: "Sonic adventure", value: "A path from this song to another", icon: "explore", sel: false })
             end if
         end if
+        if quMusic()
+            can = []
+            for each r in quMenuRows(quNow(), -1, quUndoWords(), vaultVisitId() > 0)
+                can.Push(r.label)
+            end for
+            if can.Count() > 0 then rows.Push({ kind: "more-queue", label: "What's next", value: hmJoinParts(can, " · "), icon: "queue_music", sel: false })
+        end if
         rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
         rows.Push({ kind: "more-eq", label: "Equalizer", value: volSoundMenu(m.eqPrefs), icon: "equalizer", sel: false })
         rows.Push({ kind: "more-viz", label: "Music visuals", value: pbMusicVisuals()[pbMusicVisualIdx(m.eqPrefs.music_visual)].label, icon: "graphic_eq", sel: false })
@@ -7450,6 +7479,11 @@ sub buildPanelRows()
             rows.Push({ kind: "more-report", label: "Report a problem", value: "", icon: "flag", sel: false })
         end if
         rows.Push({ kind: "more-stop", label: "Stop playing", value: "", icon: "stop", sel: false })
+    else if m.panel = "queue"
+        st = quNow()
+        for each r in quMenuRows(st, quPlaceOf(st, m.quPick), quUndoWords(), vaultVisitId() > 0)
+            rows.Push({ kind: "more-qedit", act: r.id, label: r.label, value: r.detail, icon: r.icon, sel: false })
+        end for
     else if m.panel = "plist"
         ' AddToPlaylistSheet's body: the loading line,
         ' the empty line, or the personal playlists
@@ -7637,7 +7671,7 @@ function panelSelectable(kind as string) as boolean
 end function
 
 function panelMetrics() as object
-    if m.panel = "more"
+    if m.panel = "more" or m.panel = "queue"
         return { x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
     end if
     if m.panel = "eq"
@@ -7807,6 +7841,17 @@ sub paintPanelHead(group as object)
     else if m.panel = "more"
         group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
+    else if m.panel = "queue"
+        st = quNow()
+        at = quPlaceOf(st, m.quPick)
+        head = "What's next"
+        line = rdQueueHead(rdNextCounts(st.queue, st.order, st.orderPos))
+        if at >= 0
+            head = m.queue[m.order[m.orderPos + 1 + at]].title
+            line = iplIntStr(at + 1) + " of " + iplIntStr(m.order.Count() - 1 - m.orderPos) + " next"
+        end if
+        group.appendChild(uiLabel(head, 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
+        group.appendChild(uiLabel(line, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
     else if m.panel = "plist"
         ' AddToPlaylistSheet's head: the title, then the
         ' song it adds ("{title} · {artist}", the artist
@@ -9807,6 +9852,11 @@ sub panelActivate()
         openPlistPanel()
     else if r.kind = "more-radio"
         startRadio()
+    else if r.kind = "more-queue"
+        m.panelReturnIdx = m.panelIdx
+        openQueueMenu(-1)
+    else if r.kind = "more-qedit"
+        queueAct(r.act)
     else if r.kind = "more-adventure"
         openAdventure()
     else if r.kind = "more-viz"
@@ -10036,11 +10086,13 @@ end sub
 sub keepNew()
     n = 1
     if m.keep <> invalid then n = m.keep.n + 1
-    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false, source: invalid }
+    m.keep = { n: n, askedFor: 0, waiting: false, goOn: false, source: invalid, cleared: false }
 end sub
 
 sub keepOnTick()
     if m.keep = invalid or m.keep.askedFor = m.attempt then return
+    ' somebody just emptied the list: it stays empty until the song ends
+    if m.keep.cleared then return
     if m.order.Count() - 1 - m.orderPos > rdLimits().ahead then return
     if m.playing and m.posMs >= 5000& then keepOn()
 end sub
@@ -10102,6 +10154,8 @@ sub onKeepOn(outcome as string, data as dynamic, seq as integer)
         plays.Push(pbNormalizePlayable(p))
     end for
     rdAppend(m.queue, m.order, plays)
+    m.undo = invalid
+    m.keep.cleared = false
     if m.repeatMode <> "all" or source <> invalid
         cut = rdTrimPlayed(m.queue, m.order, m.orderPos)
         if cut <> invalid
@@ -10195,6 +10249,7 @@ sub passMissing()
     if nxt.at < 0
         showLoading(false)
         m.playing = false
+        m.ranOut = true
         m.miss.passed = 0
         paintTransport()
         ' the next ones may still be on their way
@@ -10241,6 +10296,7 @@ sub replaceUpNext(plays as object)
         newQueue.Push(p)
     end for
     m.queue = newQueue
+    m.undo = invalid
     m.qIndex = curPos
     keepNew()
     if m.shuffleOn and plays.Count() > 1
@@ -10262,6 +10318,196 @@ sub replaceUpNext(plays as object)
     end if
     m.orderPos = curPos
     paintAudioFace()
+end sub
+
+' ------------------------------------------------------------ changing the queue
+'
+' what's next can be moved, taken out, emptied, ordered by sound and added
+' to (queuelogic.brs). the song that plays is never touched, and the last
+' change can be taken back.
+
+' music somebody can change the queue of: songs, not a watch party's
+function quMusic() as boolean
+    if m.closing or m.cur = invalid or m.queue.Count() = 0 then return false
+    return m.cur.itemType = "track" and m.cur.partyId = ""
+end function
+
+function quNow() as object
+    m.quN = quStamp(m.queue, m.quN)
+    return { queue: m.queue, order: m.order, orderPos: m.orderPos, shuffle: m.shuffleOn }
+end function
+
+sub quSet(st as object)
+    m.queue = st.queue
+    m.order = st.order
+    m.orderPos = st.orderPos
+    m.qIndex = m.order[m.orderPos]
+    m.quN = quStamp(m.queue, m.quN)
+    n = m.order.Count() - 1 - m.orderPos
+    if m.queueIdx > n - 1 then m.queueIdx = n - 1
+    if m.queueIdx < 0 then m.queueIdx = 0
+    if m.zone = "queue" and n = 0 then m.zone = "buttons"
+    if m.parked then return
+    paintAudioFace()
+    paintTransport()
+end sub
+
+' a change, and how to take it back
+sub quTake(got as object, words as string)
+    before = quNow()
+    before.words = words
+    before.keep = invalid
+    m.undo = before
+    quSet(got)
+end sub
+
+' a page adds songs to what plays (MainScene): after this song, or at the
+' end. says what became of it, "" when there's no music to add to
+function addToQueue(req as object) as string
+    if not quMusic() then return ""
+    items = pbQueueFromRequest(req).queue
+    where = hmPrimStr(req.addTo)
+    if where = "next" then got = quAddNext(quNow(), items) else got = quAddEnd(quNow(), items)
+    if got = invalid then return ""
+    if items.Count() = 1 then words = "Added “" + items[0].title + "”" else words = "Added " + iplIntStr(items.Count()) + " songs"
+    quTake(got, words)
+    if m.keep <> invalid then m.keep.cleared = false
+    if m.ranOut and not m.playing
+        ' the music had come to its end: it goes on with these
+        if m.keep <> invalid then m.keep.goOn = false
+        audioNext()
+    end if
+    said = quAddWords(where, items, m.repeatMode = "one")
+    ' the page took a while and is under the player by now
+    showCenter(said)
+    return said
+end function
+
+' the queue's own menu, on a row of what's next or (-1) for all of it
+sub openQueueMenu(at as integer)
+    if not quMusic() then return
+    st = quNow()
+    m.quPick = invalid
+    if at >= 0 and m.orderPos + 1 + at < m.order.Count() then m.quPick = m.queue[m.order[m.orderPos + 1 + at]].qid
+    if quMenuRows(st, quPlaceOf(st, m.quPick), quUndoWords(), vaultVisitId() > 0).Count() = 0 then return
+    openPanel("queue")
+end sub
+
+function quUndoWords() as string
+    if m.undo = invalid then return ""
+    return m.undo.words
+end function
+
+sub queueAct(act as string)
+    st = quNow()
+    at = quPlaceOf(st, m.quPick)
+    if act = "undo"
+        closePanel()
+        quTakeBack()
+    else if act = "flow"
+        closePanel()
+        askFlow()
+    else if act = "clear"
+        closePanel()
+        quEmpty(st)
+    else if at < 0
+        ' it plays by now, or it's gone
+        closePanel()
+    else
+        title = m.queue[m.order[m.orderPos + 1 + at]].title
+        if act = "remove"
+            closePanel()
+            quTake(quRemove(st, at), "Removed “" + title + "”")
+        else if act = "tonext"
+            closePanel()
+            m.queueIdx = 0
+            if at > 0 then quTake(quMove(st, at, 0), "Moved “" + title + "”")
+        else
+            toAt = at + 1
+            if act = "up" then toAt = at - 1
+            got = quMove(st, at, toAt)
+            if got <> invalid
+                m.queueIdx = toAt
+                quTake(got, "Moved “" + title + "”")
+            end if
+            ' the menu stays, for the next step
+            quMenuAgain(act)
+        end if
+    end if
+end sub
+
+' the open menu as the queue is now, on the same thing to do
+sub quMenuAgain(act as string)
+    buildPanelRows()
+    m.panelIdx = 0
+    for i = 0 to m.panelRowsData.Count() - 1
+        if m.panelRowsData[i].act = act then m.panelIdx = i
+    end for
+    paintPanel()
+end sub
+
+' nothing after this song. a radio or a shuffle over everything ends with
+' it. a profile that keeps the music going still gets its songs, once this
+' one is over
+sub quEmpty(st as object)
+    got = quClear(st)
+    if got = invalid then return
+    n = st.order.Count() - got.order.Count()
+    playing = m.queue[m.qIndex]
+    held = { source: invalid, radio: playing.radio = true }
+    if m.keep <> invalid then held.source = m.keep.source
+    quTake(got, "Cleared " + muPlural(n, "song"))
+    m.undo.keep = held
+    playing.radio = false
+    m.cur.radio = false
+    keepNew()
+    m.keep.cleared = true
+    showCenter("Nothing comes after this song")
+end sub
+
+sub quTakeBack()
+    before = m.undo
+    m.undo = invalid
+    if before = invalid or not quMusic() then return
+    st = quNow()
+    back = quBack(before, m.queue[m.qIndex].qid)
+    if back = invalid then return
+    ' the shuffle switch hasn't moved since: that ends an undo
+    quSet(back)
+    if before.keep <> invalid
+        keepNew()
+        m.keep.source = before.keep.source
+        m.queue[m.qIndex].radio = before.keep.radio
+        m.cur.radio = before.keep.radio
+    end if
+    showCenter("It's back as it was")
+end sub
+
+sub askFlow()
+    ask = quFlowAsk(quNow())
+    if ask = invalid then return
+    m.flowN = m.flowN + 1
+    m.flow = ask
+    showCenterTimed("Putting the songs in order…", 30000&)
+    fireApi("flow", "post", quFlowPath(), quFlowBody(ask), m.flowN)
+end sub
+
+sub onFlow(outcome as string, data as dynamic, seq as integer)
+    if seq <> m.flowN or m.flow = invalid then return
+    ask = m.flow
+    m.flow = invalid
+    words = "Ordered by sound"
+    if outcome <> "success"
+        words = "Couldn't put the songs in order. Try again."
+        if m.lastHttpCode = 404 then words = "To order by sound, update your server."
+    else if not quFlowKnows(data)
+        words = "Your server hasn't listened to these songs yet."
+    else
+        got = invalid
+        if quMusic() then got = quFlowMerge(quNow(), ask, quFlowIds(data))
+        if got = invalid then words = "The queue has changed. It stays as it is." else quTake(got, words)
+    end if
+    showCenter(words)
 end sub
 
 ' the music pages' own sheet, over the player (MusicSheet)
@@ -11117,7 +11363,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if key = "back"
-            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info")
+            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info" or m.panel = "queue")
                 ' a sheet opened from the More panel
                 ' dismisses back onto it (the sub-sheets
                 ' stack over the still-open panel)
@@ -11126,6 +11372,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
             else
                 closePanel()
             end if
+            return true
+        end if
+        if key = "options" and m.panel = "queue"
+            closePanel()
             return true
         end if
         if key = "up" then panelMove(-1)
@@ -11427,6 +11677,11 @@ function audioKey(key as string) as boolean
         togglePlayPause()
         return true
     end if
+    if key = "options" and m.zone = "queue"
+        m.panelFromMore = false
+        openQueueMenu(m.queueIdx)
+        return true
+    end if
     if key = "fastforward"
         skipBy(10000&)
         return true
@@ -11496,14 +11751,12 @@ function audioKey(key as string) as boolean
                 m.lyricSel = m.lyricSel + 1
                 paintLyrics()
             end if
-        else if m.zone = "buttons" and m.order.Count() > 1
+        else if m.zone = "buttons" and m.orderPos < m.order.Count() - 1
             m.zone = "queue"
             m.queueIdx = 0
             paintAudioQueue()
         else if m.zone = "queue"
-            shown = m.order.Count() - 1 - m.orderPos
-            if shown > 6 then shown = 6
-            if m.queueIdx < shown - 1
+            if m.queueIdx < m.order.Count() - 2 - m.orderPos
                 m.queueIdx = m.queueIdx + 1
                 paintAudioQueue()
             end if
