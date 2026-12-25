@@ -2505,8 +2505,13 @@ function ensureSheet() as object
     end if
     m.sheet.themeData = m.theme
     m.sheet.baseUrl = m.baseUrl
+    m.sheet.musicPlaying = m.top.musicPlaying
     return m.sheet
 end function
+
+sub onQueueSaid()
+    if m.top.queueSaid <> "" then ensureSheet().callFunc("say", m.top.queueSaid)
+end sub
 
 sub openMusicMenu(spec as dynamic)
     if spec = invalid then return

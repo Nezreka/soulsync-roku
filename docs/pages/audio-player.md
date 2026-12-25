@@ -183,5 +183,13 @@ hidden.
   five seconds in, so it never competes with the song's own start.
   `rdWants` in `radiologic.brs` says when: a radio, a shuffle over
   the library, or the profile's `keep_music_going`.
+- What's next can be changed (`queuelogic.brs`): the options key on a
+  row, or "What's next" in the More list, offers Play next, Move up,
+  Move down, Remove, Order by sound, Clear what's next, and Undo for
+  the last change. Every change makes a new queue from the old one's
+  rows, so none gets lost or doubled and the song that plays stays.
+- "Play next" and "Add to queue" on the music pages show while music
+  plays (`musicPlaying`, MainScene) and go to the player's
+  `addToQueue`. After the queue's end the music goes on with them.
 - The sonic adventure is the music pages' `MusicSheet` over the
   player. A card that needs an answer closes it.

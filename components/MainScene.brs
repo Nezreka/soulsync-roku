@@ -99,6 +99,7 @@ sub init()
     ' miniIdx tracked through the card's focusedChild)
     m.playerParked = false
     m.miniInfo = invalid
+    m.musicOn = false ' music plays that songs can be added to (tellMusicPlaying)
     m.miniCard = invalid
     m.miniStops = []
     m.miniIdx = 0
@@ -1068,6 +1069,7 @@ sub clearStack()
         m.contentRoot.removeChild(entry.node)
         if entry.kind = "player"
             m.playerScreen = invalid
+            tellMusicPlaying()
             if m.sidebar <> invalid then m.sidebar.visible = true
         end if
         if entry.kind = "share" then m.shareScreen = invalid
@@ -1088,6 +1090,7 @@ sub popScreen()
         ' the player covered the rail; the page beneath
         ' gets it back
         m.playerScreen = invalid
+        tellMusicPlaying()
         if m.sidebar <> invalid then m.sidebar.visible = true
     end if
     if entry.kind = "share" then m.shareScreen = invalid
@@ -1193,6 +1196,7 @@ sub showMusicBase(startOnPlaylists as boolean)
         mus.observeField("deviceRevoked", "onScreenRevoked")
         mus.observeField("navigateRequest", "onNavigateEvent")
         mus.observeField("playRequest", "onPlayEvent")
+        mus.musicPlaying = m.musicOn
         m.baseMusic = mus
     end if
     clearStack()
@@ -1439,6 +1443,7 @@ sub pushMusicDetail(kind as string, req as object)
     det.observeField("navigateRequest", "onNavigateEvent")
     det.observeField("playRequest", "onPlayEvent")
     det.observeField("playlistChanged", "onPlaylistChanged")
+    det.musicPlaying = m.musicOn
     pushScreen(det, "musicdetail")
     det.callFunc("startDetail")
     focusContent()
@@ -4149,7 +4154,36 @@ sub onPlayEvent(event as object)
     ' hands it to the PlayerScreen, a normal stack push, so
     ' closing the player returns to this screen with its
     ' focus intact.
+    '
+    ' Songs to add ("Play next", "Add to queue") go to the
+    ' queue of what plays. If the music has ended meanwhile
+    ' they just play.
+    if hmPrimStr(req.addTo) <> "" and musicPlays()
+        said = m.playerScreen.callFunc("addToQueue", req)
+        if said <> invalid and said <> ""
+            if node.hasField("queueSaid") then node.queueSaid = said
+            return
+        end if
+    end if
     pushPlayer(req)
+end sub
+
+' music that songs can be added to: in the small bar or in the full player
+function musicPlays() as boolean
+    if m.playerScreen = invalid or m.miniInfo = invalid then return false
+    return m.miniInfo.active and m.miniInfo.music = true
+end function
+
+' the music pages hear whether music plays: they offer "Play next" and
+' "Add to queue" then
+sub tellMusicPlaying()
+    on = musicPlays()
+    if on = m.musicOn then return
+    m.musicOn = on
+    if m.baseMusic <> invalid then m.baseMusic.musicPlaying = on
+    for each entry in m.screenStack
+        if entry.kind = "musicdetail" then entry.node.musicPlaying = on
+    end for
 end sub
 
 ' The PlayerScreen for a play request. One instance lives
@@ -4279,10 +4313,13 @@ sub onSessionInfo(event as object)
     info = node.sessionInfo
     if info = invalid then return
     if not info.active
+        m.miniInfo = invalid
+        tellMusicPlaying()
         if m.playerParked then destroyParkedPlayer()
         return
     end if
     m.miniInfo = info
+    tellMusicPlaying()
     if m.playerParked
         paintMiniBar()
         applyMiniHome()
@@ -4369,6 +4406,7 @@ sub destroyParkedPlayer()
     m.miniFocusSrc = ""
     hideMiniBar()
     applyMiniHome()
+    tellMusicPlaying()
     if hadFocus then focusContent()
 end sub
 
@@ -4391,6 +4429,7 @@ sub teardownPlayer()
     m.miniFocusSrc = ""
     hideMiniBar()
     applyMiniHome()
+    tellMusicPlaying()
 end sub
 
 ' Home's top-right HUD makes room for the bar while an audio

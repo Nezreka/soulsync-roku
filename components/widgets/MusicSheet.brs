@@ -40,6 +40,7 @@ sub openMenu(spec as object)
     m.spec = spec
     m.mode = "menu"
     m.wanted = invalid
+    if m.spec.adding = invalid then m.spec.adding = m.top.musicPlaying
     askTaste()
     m.rows = menuRows()
     if m.rows.Count() = 0
@@ -222,6 +223,8 @@ sub pickRow()
         saveTaste(spec)
     else if r.id = "radio"
         startRadio(spec)
+    else if (r.id = "playnext" or r.id = "queue") and spec.ownPage <> true
+        addSongs(spec, r.id)
     else
         m.top.picked = { id: r.id, spec: spec }
     end if
@@ -523,6 +526,51 @@ sub endRadio(words as string)
     showToast(words, false)
 end sub
 
+' ------------------------------------------------------------ into the queue
+'
+' a song goes there as it is. the songs of an album, an artist or a list
+' are asked for first. the page hears from the player what became of it.
+
+sub addSongs(spec as object, how as string)
+    dropRadio()
+    if spec.kind = "song"
+        if spec.playable <> invalid then sendSongs([spec.playable], how)
+        return
+    end if
+    path = rdSetSongsPath(spec.kind, spec.id)
+    if path = "" then return
+    m.asked = m.asked + 1
+    m.radio = { spec: spec, how: how }
+    showToast("Getting the songs…", true)
+    ask("addset", path)
+end sub
+
+sub onAddSet(outcome as string, data as dynamic)
+    if m.radio = invalid then return
+    spec = m.radio.spec
+    how = m.radio.how
+    if outcome <> "success"
+        endRadio("Couldn't get those songs. Try again.")
+        return
+    end if
+    items = rdSetPlayables(m.top.baseUrl, spec, data)
+    if items.Count() = 0
+        endRadio("No songs here to add")
+        return
+    end if
+    m.radio = invalid
+    hideToast()
+    sendSongs(items, how)
+end sub
+
+sub sendSongs(items as object, how as string)
+    lead = items.Shift()
+    req = muPlayRequest(lead, items, "AUTO")
+    req.addTo = "end"
+    if how = "playnext" then req.addTo = "next"
+    m.top.playRequest = req
+end sub
+
 ' ------------------------------------------------------------ the server
 
 sub ask(tag as string, path as string)
@@ -570,6 +618,7 @@ sub onAnswer(event as object)
     if stamp <> m.asked then return
     if left(tag, 5) = "radio" then onRadioAnswer(tag, outcome, code, data)
     if tag = "shuffle" then onShuffleAnswer(outcome, data)
+    if tag = "addset" then onAddSet(outcome, data)
     if tag = "advsearch" and m.mode = "adventure" then onAdventureSearch(outcome, data)
     if tag = "advplan" and m.mode = "adventure" then onAdventurePlan(outcome, data)
 end sub

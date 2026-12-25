@@ -87,6 +87,7 @@ sub main()
     trTestTrim()
     trTestAdventure()
     trTestMenu()
+    trTestAddSets()
     st = trState()
     print "RADIO: "; st.passed; " passed, "; st.failed; " failed"
 end sub
@@ -323,7 +324,30 @@ function trRows(rows as object) as string
     return out
 end function
 
+' a set's songs, to put them in a queue
+sub trTestAddSets()
+    base = "http://s"
+    trEq("a mix's songs", rdSetSongsPath("mix", "daily mix"), "/api/player/discover-playlists/daily%20mix")
+    alb = ParseJson("{""album"":{""id"":9,""title"":""LP"",""primary_artist"":{""id"":3,""name"":""Her""},""tracks"":[{""id"":4,""title"":""A"",""file_count"":1},{""id"":5,""title"":""gone"",""is_missing"":true},{""id"":6,""title"":""B"",""file_count"":1}]}}")
+    got = rdSetPlayables(base, { kind: "album", id: "9", title: "LP" }, alb)
+    trEq("an album's, the ones here", trIds(got), "4,6")
+    got = rdSetPlayables(base, { kind: "artist", id: "9", title: "Her" }, ParseJson("{""tracks"":[{""track_id"":4,""title"":""A""},{""id"":5,""title"":""B"",""artist"":""Him""}]}"))
+    trEq("an artist's", trIds(got), "4,5")
+    trCheck("say whose they are", got[0].subtitle = "Her" and got[1].subtitle = "Him")
+    got = rdSetPlayables(base, { kind: "playlist", id: "12", title: "P" }, ParseJson("{""playlist"":{""id"":12,""name"":""P"",""songs"":[{""title"":""A"",""track_id"":8,""artist"":""X""},{""title"":""gone"",""track_id"":null},{""title"":""B"",""track_id"":9}]}}"))
+    trEq("a playlist's, the ones here", trIds(got), "8,9")
+    trCheck("they count as its plays", got[0].playlistId = "12" and got[0].mixKey = invalid)
+    trEq("nothing from nothing", rdSetPlayables(base, { kind: "playlist", id: "12", title: "P" }, invalid).Count(), 0)
+    trEq("nor from a broken mix", rdSetPlayables(base, { kind: "mix", id: "a", title: "P" }, {}).Count(), 0)
+end sub
+
 sub trTestMenu()
+    trEq("a song while music plays", trRows(rdMenuRows({ kind: "song", id: "4", adding: true }, false)), "playnext,queue,radio,adventure")
+    trEq("a song that isn't in the library can still be queued", trRows(rdMenuRows({ kind: "song", id: "missing:x", adding: true }, false)), "playnext,queue")
+    trEq("a mix while music plays", trRows(rdMenuRows({ kind: "mix", id: "daily_mix_1", adding: true }, false)), "playnext,queue")
+    trEq("an artist while music plays", trRows(rdMenuRows({ kind: "artist", id: "4", adding: true }, false)), "playnext,queue,radio")
+    trEq("a friend's album goes in the queue of what plays there", trRows(rdMenuRows({ kind: "album", id: "4", adding: true }, true)), "playnext,queue")
+    trEq("nothing plays, nothing to add to", trRows(rdMenuRows({ kind: "album", id: "4", adding: false }, false)), "radio")
     trEq("a song", trRows(rdMenuRows({ kind: "song", id: "4" }, false)), "radio,adventure")
     trEq("an album", trRows(rdMenuRows({ kind: "album", id: "4" }, false)), "radio")
     trEq("a song that isn't in the library", trRows(rdMenuRows({ kind: "song", id: "" }, false)), "")

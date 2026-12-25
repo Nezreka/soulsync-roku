@@ -28,11 +28,10 @@
 ' artwork from the navigation seed's art (the card the
 ' user clicked); the discover detail envelope carries no
 ' cover of its own.
-' DIVERGENCE: the playlist queue buttons (Play next / Add
-' to queue) never render: muShowsQueueActions is ported,
-' but its "something is playing" input is always false —
-' Roku has no playback coordinator yet (the same standing
-' note as the play hand-off).
+' The playlist queue buttons (Play next / Add to queue)
+' show while music plays in the small bar (musicPlaying,
+' MainScene); the same two are in the menu of every song,
+' album, artist and list (MusicSheet).
 ' DIVERGENCE: no playback coordinator, so a track row's
 ' "now playing" active state never shows.
 
@@ -618,7 +617,16 @@ end sub
 
 sub playPlayables(playables as object)
     if playables.Count() = 0 then return
-    ' a playlist set to "don't count plays" is known by its number
+    ownSongs(playables)
+    rest = []
+    for i = 1 to playables.Count() - 1
+        rest.Push(playables[i])
+    end for
+    emitPlay(playables[0], rest)
+end sub
+
+' a playlist set to "don't count plays" is known by its number
+sub ownSongs(playables as object)
     if m.kind = "playlist"
         for each p in playables
             p.playlistId = m.itemId
@@ -628,11 +636,6 @@ sub playPlayables(playables as object)
             p.mixKey = m.itemId
         end for
     end if
-    rest = []
-    for i = 1 to playables.Count() - 1
-        rest.Push(playables[i])
-    end for
-    emitPlay(playables[0], rest)
 end sub
 
 function shuffleSeed() as longinteger
@@ -967,6 +970,8 @@ function buildSplitPill(act as object, x as integer, y as integer, w as integer)
     iconName = "play_arrow"
     if act.id = "shuffle" then iconName = "shuffle"
     if act.id = "radio" then iconName = "radio"
+    if act.id = "playnext" then iconName = "playlist_play"
+    if act.id = "queue" then iconName = "queue_music"
     if act.id = "more" then iconName = "more_horiz"
     textW = uiTextWidth(act.label, 12, "bold")
     contentW = 30 + 10 + textW
@@ -1044,11 +1049,7 @@ sub buildPlaylistHero()
     if playlistPlayableItems().Count() > 0
         m.actions.Push({ id: "play", label: "Play", primary: true })
         m.actions.Push({ id: "shuffle", label: "Shuffle", primary: false })
-        ' the queue buttons (Play next / Add to queue) are
-        ' gated by muShowsQueueActions(playable, playing,
-        ' isVideo): with no playback coordinator the
-        ' "playing" input is false, so they never render
-        if muShowsQueueActions(playlistPlayableItems().Count(), false, false)
+        if muShowsQueueActions(playlistPlayableItems().Count(), m.top.musicPlaying, false)
             m.actions.Push({ id: "playnext", label: "Play next", primary: false })
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
@@ -1081,7 +1082,7 @@ sub buildDiscoverHero()
     if playlistPlayableItems().Count() > 0
         m.actions.Push({ id: "play", label: "Play", primary: true })
         m.actions.Push({ id: "shuffle", label: "Shuffle", primary: false })
-        if muShowsQueueActions(playlistPlayableItems().Count(), false, false)
+        if muShowsQueueActions(playlistPlayableItems().Count(), m.top.musicPlaying, false)
             m.actions.Push({ id: "playnext", label: "Play next", primary: false })
             m.actions.Push({ id: "queue", label: "Add to queue", primary: false })
         end if
@@ -2212,19 +2213,9 @@ sub onActionOK()
         end if
     else
         ' playlist + discover share their buttons
-        playables = []
-        cover = ""
-        if m.kind = "playlist"
-            cover = hmResolveArtwork(m.baseUrl, m.detail.imageUrl)
-        else
-            cover = m.top.seedArt
-        end if
-        for each s in playlistPlayableItems()
-            playables.Push(playlistPlayable(s, cover))
-        end for
-        if id = "play" then playPlayables(playables)
-        if id = "shuffle" then playPlayables(muShuffle(playables, shuffleSeed()))
-        ' playnext / queue never render (see the hero note)
+        if id = "play" then playPlayables(pageSongs())
+        if id = "shuffle" then playPlayables(muShuffle(pageSongs(), shuffleSeed()))
+        if id = "playnext" or id = "queue" then addPageSongs(id)
     end if
 end sub
 
@@ -2346,7 +2337,53 @@ function ensureSheet() as object
     end if
     m.sheet.themeData = m.theme
     m.sheet.baseUrl = m.baseUrl
+    m.sheet.musicPlaying = m.top.musicPlaying
     return m.sheet
+end function
+
+sub onQueueSaid()
+    if m.top.queueSaid <> "" then ensureSheet().callFunc("say", m.top.queueSaid)
+end sub
+
+' "Play next" and "Add to queue" come and go with the music
+sub onMusicPlaying()
+    if m.sheet <> invalid then m.sheet.musicPlaying = m.top.musicPlaying
+    if m.detail = invalid then return
+    held = ""
+    if m.actionIdx >= 0 and m.actionIdx < m.actions.Count() then held = m.actions[m.actionIdx].id
+    buildHero()
+    m.actionIdx = 0
+    for i = 0 to m.actions.Count() - 1
+        if m.actions[i].id = held then m.actionIdx = i
+    end for
+    styleActions()
+end sub
+
+' this page's songs go in the queue of what plays
+sub addPageSongs(how as string)
+    playables = pageSongs()
+    if playables.Count() = 0
+        ensureSheet().callFunc("say", "No songs here to add")
+        return
+    end if
+    ownSongs(playables)
+    req = muPlayRequest(playables.Shift(), playables, "AUTO")
+    req.addTo = "end"
+    if how = "playnext" then req.addTo = "next"
+    m.top.playRequest = req
+end sub
+
+' what an album, a playlist or a mix plays, in its order
+function pageSongs() as object
+    if m.detail = invalid then return []
+    if m.kind = "album" then return muPlayableTracks(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
+    cover = m.top.seedArt
+    if m.kind = "playlist" then cover = hmResolveArtwork(m.baseUrl, m.detail.imageUrl)
+    out = []
+    for each s in playlistPlayableItems()
+        out.Push(playlistPlayable(s, cover))
+    end for
+    return out
 end function
 
 sub openMusicMenu(spec as dynamic)
@@ -2374,6 +2411,7 @@ end sub
 sub onSheetPicked()
     id = m.sheet.picked.id
     if id = "shufflelocal" then playArtistTop(true)
+    if id = "playnext" or id = "queue" then addPageSongs(id)
     if (id = "pin" or id = "unpin") and m.kind = "playlist" and m.detail <> invalid
         m.pinTo = (id = "pin")
         fireApi("pin", "post", poPinPath(m.itemId), poPinBody(m.pinTo))
@@ -2401,7 +2439,14 @@ function setSpec() as object
             title = d.name
         end if
     end if
-    spec = { kind: kind, id: m.itemId, title: title, subtitle: subTxt }
+    spec = { kind: kind, id: m.itemId, title: title, subtitle: subTxt, adding: m.top.musicPlaying }
+    if m.kind = "playlist" or m.kind = "discover"
+        ' "Play next" and "Add to queue" are buttons on the page
+        spec.adding = false
+    else if m.kind = "album" and d <> invalid
+        ' its songs are here already. an artist's page has only some of them
+        spec.ownPage = true
+    end if
     ' its place in the list is the playlists page's to change
     if m.kind = "playlist" and d <> invalid and d.canPin and not d.liked then spec.rows = [poPinRow(d.pinned)]
     return spec
@@ -2425,7 +2470,11 @@ end function
 function rowPlayable(item as object) as dynamic
     if item.kind = "toptrack" then return muTopTrackPlayable(m.baseUrl, item.data, m.detail.name, m.heroArt)
     if item.kind = "albumtrack" and muTrackIsOwned(item.data) then return muAlbumTrackPlayable(m.baseUrl, item.data, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
-    if item.kind = "pltrack" and item.data.trackId >= 0 then return playlistPlayable(item.data, item.cover)
+    if item.kind = "pltrack" and canPlaySong(item.data)
+        p = playlistPlayable(item.data, item.cover)
+        ownSongs([p])
+        return p
+    end if
     return invalid
 end function
 

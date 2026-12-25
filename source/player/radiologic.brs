@@ -32,7 +32,35 @@ function rdSetSongsPath(kind as string, idStr as string) as string
     if kind = "album" then return "/api/library/v2/albums/" + idStr
     if kind = "artist" then return "/api/player/music/artist/" + idStr + "/top"
     if kind = "playlist" then return "/api/player/playlists/" + idStr
+    if kind = "mix" then return "/api/player/discover-playlists/" + hmUrlEncode(idStr)
     return ""
+end function
+
+' the songs in that answer that are here, ready to play. spec is the sheet's
+function rdSetPlayables(base as string, spec as object, data as dynamic) as object
+    out = []
+    if spec.kind = "album"
+        d = muParseAlbumDetail(data)
+        if d <> invalid then out = muPlayableTracks(base, d, muAlbumCoverUrl(base, d))
+    else if spec.kind = "artist"
+        for each t in muParseTopTracks(data)
+            out.Push(muTopTrackPlayable(base, t, spec.title, ""))
+        end for
+    else if spec.kind = "playlist" or spec.kind = "mix"
+        if spec.kind = "mix" then d = muParseDiscoverDetail(data) else d = muParsePlaylistDetail(data)
+        if d = invalid then return out
+        cover = ""
+        if spec.kind = "playlist" then cover = hmResolveArtwork(base, d.imageUrl)
+        for each s in d.songs
+            if s.trackId >= 0
+                p = muPlaylistItemPlayable(base, s, muSongCover(base, s, cover))
+                ' a list set to "don't count plays" is known by its number
+                if spec.kind = "mix" then p.mixKey = spec.id else p.playlistId = spec.id
+                out.Push(p)
+            end if
+        end for
+    end if
+    return out
 end function
 
 ' the library ids in that answer
@@ -522,6 +550,11 @@ function rdMenuRows(spec as object, visiting as boolean) as object
         for each r in spec.rows
             out.Push(r)
         end for
+    end if
+    ' music plays: this can go in its queue
+    if spec.adding = true
+        out.Push(rdRow("playnext", "Play next", "Right after the song that's playing", "playlist_play"))
+        out.Push(rdRow("queue", "Add to queue", "After the songs you picked", "queue_music"))
     end if
     if visiting then return out
     song = (spec.kind = "song" and hmIsIntText(spec.id))

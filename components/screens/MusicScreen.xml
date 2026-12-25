@@ -22,6 +22,10 @@
     <!-- play hand-off for the shell: the video detail's
          playRequest shape plus the queue (see musiclogic) -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- music plays in the small bar: songs can be added to it (MainScene) -->
+    <field id="musicPlaying" type="boolean" value="false" />
+    <!-- what became of songs this page added -->
+    <field id="queueSaid" type="string" alwaysNotify="true" onChange="onQueueSaid" />
     <function name="startMusic" />
     <!-- one was pinned on its own page -->
     <function name="refreshPlaylists" />

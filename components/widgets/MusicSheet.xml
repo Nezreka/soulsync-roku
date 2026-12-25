@@ -9,6 +9,8 @@
     <!-- the active profile theme AA (theme.brs) -->
     <field id="themeData" type="assocarray" onChange="onThemeData" />
     <field id="baseUrl" type="string" value="" />
+    <!-- songs can be added to what plays: "Play next" and "Add to queue" -->
+    <field id="musicPlaying" type="boolean" value="false" />
     <!-- a row that is the page's own to do: {id, spec} -->
     <field id="picked" type="assocarray" alwaysNotify="true" />
     <!-- something to play, the screens' own playRequest shape -->
@@ -19,7 +21,8 @@
     <!-- things can be left out of your taste here (askTaste) -->
     <field id="tasteOpen" type="boolean" value="false" />
     <!-- spec: {kind: song|album|artist|playlist|mix, id, title, subtitle,
-         playable (a song's own), rows (the page's own)} -->
+         playable (a song's own), rows (the page's own), ownPage (true: the
+         page has its songs and adds them itself, `picked`)} -->
     <function name="openMenu" />
     <function name="startRadio" />
     <function name="askTaste" />

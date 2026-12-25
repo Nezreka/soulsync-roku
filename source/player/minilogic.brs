@@ -116,7 +116,9 @@ function mnSessionInfo(item as dynamic, playing as boolean, posMs as longinteger
         playing: playing,
         posMs: posMs,
         durMs: durMs,
-        itemKey: item.itemType + ":" + item.itemId + ":" + item.part.ToStr()
+        itemKey: item.itemType + ":" + item.itemId + ":" + item.part.ToStr(),
+        ' songs can be added to what plays (the pages' "Play next")
+        music: item.itemType = "track" and hmPrimStr(item.partyId) = ""
     }
 end function
 

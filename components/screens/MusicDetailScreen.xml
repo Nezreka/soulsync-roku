@@ -30,6 +30,10 @@
     <field id="playMissing" type="boolean" value="false" />
     <!-- it was pinned or unpinned: the page behind shows it -->
     <field id="playlistChanged" type="boolean" alwaysNotify="true" />
+    <!-- music plays in the small bar: songs can be added to it (MainScene) -->
+    <field id="musicPlaying" type="boolean" value="false" onChange="onMusicPlaying" />
+    <!-- what became of songs this page added -->
+    <field id="queueSaid" type="string" alwaysNotify="true" onChange="onQueueSaid" />
     <function name="startDetail" />
   </interface>
   <children>
