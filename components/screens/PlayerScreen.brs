@@ -388,6 +388,8 @@ sub init()
     m.showViz = false
     m.vizThemeIdx = 0
     m.vizState = pbVizState()
+    m.vizSeen = { posMs: -1&, atMs: 0& } ' the song's spot between two answers of the node (pbVizPos)
+    m.vizLevels = invalid ' the song's own levels (pbVizLevels), invalid when nobody measured it
     m.vizNodes = invalid ' { kind, bars, capsT, capsB, rings, dots } for the live theme
     m.vizGroup = invalid ' the live surface group
     m.vizPaintKey = "" ' theme|item the surface was last painted for (its fade runs once per key)
@@ -1085,6 +1087,7 @@ sub resetSongExtras()
     m.lyrics = []
     m.lyricShown = -2
     m.waveBars = invalid
+    m.vizLevels = invalid
     m.waveRetryAt = 0&
     m.waveRetried = false
     if m.zone = "lyrics" then m.zone = "buttons"
@@ -1110,6 +1113,7 @@ sub onWaveAnswer(outcome as string, data as dynamic)
         return
     end if
     m.waveBars = pbWaveFromLevels(levels, 76)
+    m.vizLevels = pbVizLevels(levels)
     cur = m.cur
     if cur <> invalid and not cur.isVideo then paintAudioSeek()
 end sub
@@ -10810,11 +10814,10 @@ end function
 ' The surface lives in the cover box (112, 96, 800 x
 ' 800): the near-black field Android draws on, the
 ' artwork dimmed under it (its blurred backdrop, as
-' close as the platform gets — DIVERGENCE, marked on
-' pbVizState), then the theme's nodes. The frame
-' timer steps Android's idle synthesis (pbVizFrame)
-' and re-poses the nodes; nothing here runs while the
-' surface is down.
+' close as the platform gets), then the theme's nodes.
+' The frame timer steps pbVizFrame with the song's level
+' at its spot and re-poses the nodes; nothing here runs
+' while the surface is down.
 
 sub paintVizSurface(group as object)
     item = m.cur
@@ -10870,6 +10873,8 @@ sub paintVizSurface(group as object)
     group.appendChild(vg)
     m.vizNodes = nodes
     m.vizGroup = vg
+    ' a repaint shows where it was, playing or paused
+    poseViz(m.vizState)
     ' Android crossfades the surface in over 260 ms —
     ' on a toggle or a theme / item change, not on the
     ' face's routine repaints (the sleep chip's
@@ -10904,8 +10909,18 @@ sub onVizTick()
     if not m.showViz or m.vizNodes = invalid then return
     if m.cur = invalid or m.cur.isVideo then return
     if m.parked then return
-    st = pbVizFrame(m.vizState, 0.1, m.playing)
-    m.vizState = st
+    if not m.playing
+        ' it stands still with the song
+        m.vizSeen.posMs = -1&
+        return
+    end if
+    level = pbVizLevelAt(m.vizLevels, pbVizPos(m.vizSeen, m.posMs, psNowMs()), m.durMs)
+    m.vizState = pbVizFrame(m.vizState, 0.1, true, level)
+    poseViz(m.vizState)
+end sub
+
+' the theme's nodes at a frame
+sub poseViz(st as object)
     nodes = m.vizNodes
     t = st.timeSec
     beat = st.beat
@@ -10939,7 +10954,7 @@ sub onVizTick()
     else if nodes.kind = "tunnel"
         pal = [m.theme.accent, m.theme.accent_light, "0x38BDF8FF"]
         for i = 0 to 13
-            prog = (i / 14.0 + t * (0.28 + st.energy * 0.22))
+            prog = i / 14.0 + st.phase
             prog = prog - int(prog)
             band = st.bands[(i * 4) mod 64]
             rr = (prog ^ 1.6) * 416.0 * (1.0 + band * 0.12)

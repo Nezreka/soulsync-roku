@@ -3044,26 +3044,16 @@ end function
 
 ' ------------------------------------------------------------ the visualizer
 '
-' DIVERGENCE (marked): Android's DesktopSoulSync
-' Visualizer draws 17 Canvas themes from a LIVE
-' spectrum — ExoPlayer's PCM tapped into a 64-band log
-' FFT with spectral-flux beat detection
-' (AudioSpectrumBus). Roku's Video node exposes no PCM,
-' no FFT and no level metering, so the live data source
-' does not exist on this platform and the path /
-' particle / gradient painters (Scope, Waves, Spikes,
-' Aurora, Vinyl, Plasma, Stardust, Battery, Alchemy,
-' Fountain, Kaleidoscope, Warp, Nebula, Bloom) have no
-' SceneGraph equivalent. What ports is the surface and
-' the rectangle-native painters — Barscope (Android's
-' default theme), Tunnel and Dot Plane, in Android's
-' enum order — fed by Android's OWN fallback data:
-' AudioSpectrumBus's idleSynth, the deterministic
-' synthesis it runs whenever no live PCM exists (a
-' paused or silent player). On Roku that fallback is
-' the only source, so the bars move with the synth, not
-' with the song. The frame math below is idleSynth
-' translated line for line.
+' DIVERGENCE (marked): Android's visualizer draws 17
+' themes from the live spectrum. Roku's Video node gives
+' nothing of the sound it plays, and the path, particle and
+' gradient painters have no SceneGraph form. What ports is
+' the rectangle-native painters (Barscope, Tunnel, Dot
+' Plane) and the song itself: the server measured how loud
+' it is in 200 stretches (the seek bar's levels), so the
+' picture follows the level at the spot that plays. A song
+' nobody measured moves like Android's idle picture
+' (AudioSpectrumBus.idleSynth).
 
 ' The portable themes, in DesktopVisualizerTheme's
 ' order; the Visual style row cycles these.
@@ -3108,33 +3098,96 @@ function pbVizState() as object
     for i = 0 to 55
         peaks.Push(0.0)
     end for
-    return { bands: bands, peaks: peaks, beat: 0.0, timeSec: 0.0 }
+    return { bands: bands, peaks: peaks, beat: 0.0, timeSec: 0.0, phase: 0.0, level: -1.0, energy: 0.0 }
 end function
 
-' One idleSynth frame (AudioSpectrumBus.sampleFrame's
-' not-live branch): the bands ease toward their sine
-' targets, the beat envelope decays, and the peaks fall
-' at 0.55 / s (DesktopVizRuntime's cap update, which
-' runs on every frame, live or idle). dt clamps the way
-' sampleFrame clamps it. Mutates and returns state,
-' with the frame's metrics riding along.
-function pbVizFrame(state as object, dtSec as float, playing as boolean) as object
+' a song's levels as the picture reads them: 0 to 1 of its own
+' loudest, on the seek bar's curve, which keeps loud and quiet far
+' apart. invalid when there are none
+function pbVizLevels(levels as dynamic) as dynamic
+    if levels = invalid then return invalid
+    top = 0.0
+    for each v in levels
+        if v > top then top = v
+    end for
+    if top <= 0 then return invalid
+    out = []
+    for each v in levels
+        f = v / top
+        out.Push(f * f)
+    end for
+    return out
+end function
+
+' how loud it is at a spot, between the middles of the two stretches
+' around it. -1 when nobody knows
+function pbVizLevelAt(levels as dynamic, posMs as longinteger, durMs as longinteger) as float
+    if levels = invalid or durMs <= 0& then return -1.0
+    n = levels.Count()
+    if n = 0 then return -1.0
+    at = (posMs * 1.0 / durMs) * n - 0.5
+    if at <= 0.0 then return levels[0]
+    if at >= n - 1 then return levels[n - 1]
+    i = int(at)
+    return levels[i] + (levels[i + 1] - levels[i]) * (at - i)
+end function
+
+' where the song is now. the node says it twice a second, the picture
+' moves ten times: between two answers the clock goes on, at most a
+' second. seen is { posMs, atMs }, the last answer and when it came
+function pbVizPos(seen as object, posMs as longinteger, nowMs as longinteger) as longinteger
+    if posMs <> seen.posMs
+        seen.posMs = posMs
+        seen.atMs = nowMs
+    end if
+    gone = nowMs - seen.atMs
+    if gone < 0& then gone = 0&
+    if gone > 1000& then gone = 1000&
+    return posMs + gone
+end function
+
+' One frame. level is how loud the song is at its spot, 0 to 1: every
+' band aims at its share of it, up nearly at once and down with a tail,
+' and a sudden loud spot is a beat. below 0 nobody measured the song:
+' idleSynth's own motion. The peaks fall at 0.55 / s
+' (DesktopVizRuntime's cap update). Paused, it all stands still. dt
+' clamps the way sampleFrame clamps it. Mutates and returns state, with
+' the frame's metrics riding along.
+function pbVizFrame(state as object, dtSec as float, playing as boolean, level as float) as object
+    if not playing then return state
     dt = dtSec
     if dt < 0.001 then dt = 0.001
     if dt > 0.1 then dt = 0.1
-    ' the render loop's clock runs whether or not the
-    ' song does (DesktopSoulSyncVisualizer's timeSec)
     state.timeSec = state.timeSec + dt
     t = state.timeSec
-    alpha = dt * 6.0
-    if alpha > 1.0 then alpha = 1.0
-    for i = 0 to 63
-        v = 0.5 + 0.5 * sin(t * 0.6 + i * 0.55) * sin(t * 0.23 + i * 0.21)
-        target = 0.15 + v * 0.22
-        state.bands[i] = state.bands[i] + (target - state.bands[i]) * alpha
-    end for
+    hit = 0.0
+    if level < 0.0
+        energy = 0.22
+        ease = dt * 6.0
+        for i = 0 to 63
+            v = 0.5 + 0.5 * sin(t * 0.6 + i * 0.55) * sin(t * 0.23 + i * 0.21)
+            target = 0.15 + v * 0.22
+            state.bands[i] = state.bands[i] + (target - state.bands[i]) * ease
+        end for
+    else
+        energy = level
+        up = dt * 9.0
+        down = dt * 5.0
+        for i = 0 to 63
+            v = 0.5 + 0.5 * sin(t * 2.6 + i * 0.95) * sin(t * 1.7 + i * 0.41)
+            target = level * (1.0 - i * 0.006) * (0.4 + v * 0.6)
+            was = state.bands[i]
+            if target > was then state.bands[i] = was + (target - was) * up else state.bands[i] = was + (target - was) * down
+        end for
+        if state.level >= 0.0 then hit = (level - state.level) * 10.0
+        if hit > 1.0 then hit = 1.0
+    end if
+    state.level = level
+    ' the rings' way out of the middle: louder is faster, from where they are
+    state.phase = state.phase + dt * (0.28 + energy * 0.22)
     beat = state.beat - dt * 2.4
     if beat < 0.0 then beat = 0.0
+    if hit > beat then beat = hit
     state.beat = beat
     for i = 0 to 55
         b = (i * 64) \ 56
@@ -3143,7 +3196,7 @@ function pbVizFrame(state as object, dtSec as float, playing as boolean) as obje
         if fallen > pk then pk = fallen
         state.peaks[i] = pk
     end for
-    state.energy = 0.22
+    state.energy = energy
     state.bass = state.bands[2]
     state.mid = state.bands[24]
     state.treble = state.bands[50]

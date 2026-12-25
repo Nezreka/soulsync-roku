@@ -1575,6 +1575,70 @@ sub main()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
 end sub
 
+' the loudest of the first n bands
+function tpVizTop(st as object, n as integer) as float
+    top = 0.0
+    for i = 0 to n - 1
+        if st.bands[i] > top then top = st.bands[i]
+    end for
+    return top
+end function
+
+function tpVizRun(level as float, frames as integer) as object
+    st = pbVizState()
+    for i = 1 to frames
+        st = pbVizFrame(st, 0.1, true, level)
+    end for
+    return st
+end function
+
+' the visualizer moves with the song: its own 200 levels, at the
+' spot that's playing
+sub tpTestVizSong()
+    tpCheck("viz levels: none", pbVizLevels(invalid) = invalid and pbVizLevels([]) = invalid and pbVizLevels([0, 0]) = invalid)
+    lv = pbVizLevels([0, 100, 200, 50])
+    tpCheck("viz levels: of its own loudest", lv.Count() = 4 and lv[0] = 0.0 and lv[2] = 1.0 and lv[1] = 0.25)
+    ' four stretches of a second each
+    tpEq("viz level: the middle of a stretch", pbVizLevelAt(lv, 2500&, 4000&), 1.0)
+    tpEq("viz level: halfway to the next", pbVizLevelAt(lv, 2000&, 4000&), 0.625)
+    tpEq("viz level: before the first middle", pbVizLevelAt(lv, 0&, 4000&), 0.0)
+    tpEq("viz level: at the very end", pbVizLevelAt(lv, 4000&, 4000&), 0.0625)
+    tpEq("viz level: past the end", pbVizLevelAt(lv, 9000&, 4000&), 0.0625)
+    tpEq("viz level: no levels, no level", pbVizLevelAt(invalid, 0&, 4000&), -1.0)
+    tpEq("viz level: no length, no level", pbVizLevelAt(lv, 0&, 0&), -1.0)
+
+    loud = tpVizRun(1.0, 40)
+    quiet = tpVizRun(0.1, 40)
+    still = tpVizRun(0.0, 40)
+    tpCheck("viz song: loud stands high", tpVizTop(loud, 64) > 0.7 and tpVizTop(loud, 64) <= 1.0)
+    tpCheck("viz song: quiet stays low", tpVizTop(quiet, 64) <= 0.1)
+    tpCheck("viz song: silence lies flat", tpVizTop(still, 64) < 0.001)
+    ' a loud spot is there at once, and sinks away
+    st = pbVizFrame(tpVizRun(0.05, 20), 0.1, true, 1.0)
+    tpCheck("viz song: up at once", tpVizTop(st, 64) > 0.5)
+    tpCheck("viz song: a jump is a beat", st.beat > 0.9)
+    before = tpVizTop(st, 64)
+    st = pbVizFrame(st, 0.1, true, 0.0)
+    tpCheck("viz song: down with a tail", tpVizTop(st, 64) < before and tpVizTop(st, 64) > before * 0.3)
+    ' it stands still with the song
+    held = pbVizState()
+    held.Append({ level: 0.4, timeSec: 7.5 })
+    held.bands[3] = 0.33
+    held = pbVizFrame(held, 0.1, false, 0.9)
+    tpCheck("viz song: paused with it", held.bands[3] > 0.32 and held.bands[3] < 0.34 and held.timeSec = 7.5 and held.level < 0.5)
+    ' rings go on from where they are when it gets louder
+    ring = tpVizRun(0.0, 100)
+    was = ring.phase
+    ring = pbVizFrame(ring, 0.1, true, 1.0)
+    tpCheck("viz song: no jump of the rings", ring.phase > was and ring.phase - was < 0.06)
+    ' the node says where it is twice a second
+    seen = { posMs: -1&, atMs: 0& }
+    tpEq("viz clock: what the node says", pbVizPos(seen, 5000&, 100000&), 5000&)
+    tpEq("viz clock: goes on between", pbVizPos(seen, 5000&, 100300&), 5300&)
+    tpEq("viz clock: told again", pbVizPos(seen, 5500&, 100500&), 5500&)
+    tpEq("viz clock: not far on its own", pbVizPos(seen, 5500&, 190000&), 6500&)
+end sub
+
 ' The music More rows' pure halves: the info type map and
 ' the visualizer's idle-synthesis frame math. (the radio
 ' and the adventure are in test_radio.brs)
@@ -1583,6 +1647,7 @@ sub tpTestMusicMore()
     tpCheck("info server types", pbInfoServerType("track") = "track" and pbInfoServerType("song") = "track" and pbInfoServerType("podcast") = "podcast_episode" and pbInfoServerType("tv_episode") = "episode" and pbInfoServerType("home_video") = "home" and pbInfoServerType("show") = "" and pbInfoServerType(" Track ") = "track")
     tpCheck("info watched gate", pbInfoCanWatch("audiobook") and pbInfoCanWatch("podcast_episode") and not pbInfoCanWatch("track"))
     ' --- visualizer ---
+    tpTestVizSong()
     themes = pbVizThemes()
     tpCheck("viz themes subset in android order", themes.Count() = 3 and themes[0].id = "barscope" and themes[0].label = "Barscope" and themes[1].id = "tunnel" and themes[1].label = "Tunnel" and themes[2].id = "dotplane" and themes[2].label = "Dot Plane")
     shows = pbMusicVisuals()
@@ -1593,7 +1658,7 @@ sub tpTestMusicMore()
     tpEq("after the last comes the cover", pbMusicVisualNext("dotplane"), "cover")
     st = pbVizState()
     tpCheck("viz state shape", st.bands.Count() = 64 and st.peaks.Count() = 56 and st.beat = 0.0)
-    st = pbVizFrame(st, 0.1, true)
+    st = pbVizFrame(st, 0.1, true, -1.0)
     inRange = true
     for each b in st.bands
         if b < 0.0 or b > 0.37 then inRange = false
@@ -1601,15 +1666,15 @@ sub tpTestMusicMore()
     tpCheck("viz frame bands ease into the idle range", inRange and st.bands[2] > 0.0)
     tpCheck("viz frame metrics", st.energy = 0.22 and st.bass = st.bands[2] and st.mid = st.bands[24] and st.treble = st.bands[50])
     tpCheck("viz clock advances", st.timeSec > 0.09 and st.timeSec < 0.11)
-    st2 = pbVizFrame(pbVizState(), 5.0, true)
+    st2 = pbVizFrame(pbVizState(), 5.0, true, -1.0)
     tpCheck("viz dt clamps", st2.timeSec > 0.09 and st2.timeSec < 0.11)
     st3 = pbVizState()
     st3.beat = 1.0
-    st3 = pbVizFrame(st3, 0.1, true)
+    st3 = pbVizFrame(st3, 0.1, true, -1.0)
     tpCheck("viz beat decays", st3.beat > 0.7 and st3.beat < 0.8)
     st4 = pbVizState()
     for i = 0 to 30
-        st4 = pbVizFrame(st4, 0.1, true)
+        st4 = pbVizFrame(st4, 0.1, true, -1.0)
     end for
     peaksOk = true
     for i = 0 to 55
