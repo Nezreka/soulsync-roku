@@ -82,9 +82,9 @@
 ' the More list (Off / 15 / 30 / 45 / 60 minutes / End of
 ' this item) — the coordinator's two modes, a port surface
 ' in place of Android's sheet.
-' DIVERGENCE (marked): the Equalizer edits the same device
-' prefs with the same words, but Roku offers no audio DSP,
-' so the shaping cannot take effect on playback (see
+' DIVERGENCE (marked): Roku offers no audio DSP, so the
+' Equalizer and the even loudness are made by the server for
+' a song of the library, the way a volume is (volumelogic;
 ' docs/pages/audio-player.md §5).
 ' DIVERGENCE (marked): the scrub step ladder (10 s, then
 ' 30 s, then a minute / a hundredth of the title) is fed
@@ -441,7 +441,8 @@ sub init()
     m.sleepEndsAtMs = 0&
     m.sleepAtEnd = false
     m.sleepChoice = 0
-    m.eqPrefs = invalid
+    m.eqPrefs = dpDefaults() ' what's kept on this roku (usePrefs)
+    m.eqLine = invalid ' the line under the equalizer's name while its sheet is up
     m.audioTracks = []
     m.subTracks = []
     ' the server-subtitle state (ServerSubtitleState):
@@ -613,6 +614,7 @@ sub usePrefs(prefs as object)
     at = pbMusicVisualIdx(prefs.music_visual)
     m.showViz = at > 0
     if at > 0 then m.vizThemeIdx = at - 1
+    volSoundSet(prefs)
 end sub
 
 sub changePrefs(changes as object)
@@ -623,6 +625,7 @@ end sub
 ' the settings page changed them while the music plays on behind it
 sub readDevicePrefs()
     usePrefs(dpLoad())
+    volSay()
 end sub
 
 ' these also follow the settings page while a song plays on behind it
@@ -1230,6 +1233,11 @@ sub onPlayableResult(outcome as string, data as dynamic)
         if decision.streamTranscodeUrl <> "" then m.transcodeUrl = pbResolveStreamUrl(m.baseUrl, decision.streamTranscodeUrl)
         m.serverHls = decision.tokenHls
         m.vol.most = decision.gainMax
+        if item.itemType = "track"
+            m.vol.bands = decision.eqBands
+            m.vol.levels = decision.levels
+            tellMusicSound(decision)
+        end if
     end if
     ' no answer: what was asked for is all there is to go by
     if m.plays = invalid then copyPlays(item, invalid)
@@ -1257,6 +1265,16 @@ sub onPlayableResult(outcome as string, data as dynamic)
     loadPlayableUrl(item, url, atMs)
 end sub
 
+' the settings page has the equalizer too, and no song to ask about:
+' whether this server can make one, for its sheet
+sub tellMusicSound(decision as object)
+    if vaultVisitId() > 0 then return
+    says = "no"
+    if decision.eqBands or decision.levels then says = "yes"
+    if not m.global.hasField("musicSound") then m.global.addFields({ musicSound: "" })
+    if m.global.musicSound <> says then m.global.musicSound = says
+end sub
+
 ' Load a playable answer's token address at a position.
 ' A conversion (the token-transcode route) cannot be
 ' sought inside, so a position goes through the /start
@@ -1272,15 +1290,15 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
     ' picked quality isn't it: Direct goes back to what
     ' played before the pick
     if m.tcQuality = "" then m.chosenUrl = url
-    gain = volGain(m.vol)
     m.vol.loaded = 100
+    m.vol.made = ""
     m.vol.only = false
     if m.tcQuality = "" and not pbIsTokenTranscodeUrl(url)
-        aside = gain <> 100 or m.tcBurn >= 0 or (m.trackVia and m.tcAudio >= 0)
+        aside = volAside(m.vol) or m.tcBurn >= 0 or (m.trackVia and m.tcAudio >= 0)
         if wasFile and aside then tracksToConverter()
         if aside and m.serverHls = true and m.transcodeUrl <> ""
-            ' a file this roku plays as it is, at another volume
-            ' (volumelogic) or in a language it doesn't list: the
+            ' a file this roku plays as it is, at another volume or
+            ' with an equalizer (volumelogic), or in a language it doesn't list: the
             ' converter copies the picture and makes the sound. a
             ' subtitle burned in there stays there when the volume
             ' is back at 100
@@ -1295,8 +1313,9 @@ sub loadPlayableUrl(item as object, url as string, atMs as longinteger)
         ' older one: the cast HLS twin (pbCastHlsFromTranscode), where
         ' no picks ride, so the track sheet's conversion switch is off
         if m.serverHls = true
-            url = pbTokenHlsUrl(volUrl(pbQualityUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn), m.tcQuality), gain))
-            m.vol.loaded = gain
+            url = pbTokenHlsUrl(volStreamUrl(pbQualityUrl(pbTranscodeTrackUrl(url, m.tcAudio, m.tcBurn), m.tcQuality), m.vol))
+            m.vol.loaded = volGain(m.vol)
+            m.vol.made = volSound(m.vol)
             m.convHls = true
             if item.isVideo then fetchServerTracks(item)
         else
@@ -1462,7 +1481,8 @@ end sub
 '
 ' 0 to 150 percent (volumelogic). The node mutes at once; any
 ' other volume is a stream of its own, loaded at the spot
-' reached when the last press has settled.
+' reached when the last press has settled. A song's equalizer
+' and its even loudness go the same way.
 
 ' another item starts: its kind's volume, or the mute it was
 ' reached with
@@ -1497,6 +1517,18 @@ sub volSet(percent as integer)
     if percent > 0 and volCan(v) then v.dueMs = psNowMs() + 800&
     volMute()
     volSay()
+end sub
+
+' the equalizer or the even loudness kept on this roku changed: the
+' song goes on with it when the last press has settled
+sub volSoundSet(prefs as object)
+    v = m.vol
+    eq = volEq(prefs)
+    if eq = v.eq and prefs.even_loudness = v.level then return
+    v.eq = eq
+    v.level = prefs.even_loudness
+    v.dueMs = 0&
+    if volOff(v) then v.dueMs = psNowMs() + 800&
 end sub
 
 ' the row, and the badge over a video. a song's chip follows
@@ -1542,7 +1574,7 @@ end sub
 
 function volDue() as boolean
     if m.cur = invalid or m.closing or m.ended or m.vol.dueMs > 0& then return false
-    return m.vol.want > 0 and volCan(m.vol) and volGain(m.vol) <> m.vol.loaded
+    return volOff(m.vol)
 end function
 
 ' plays on from the stream at the volume asked for. paused it
@@ -1586,7 +1618,7 @@ sub volFailed(item as object)
         v.failed = true
         loadPlayableUrl(item, m.chosenUrl, m.posMs)
         sheetAgain()
-        showCenterTimed("Couldn't change this one's volume. It plays at 100%.", 5000&)
+        showCenterTimed(volFailWords(v), 5000&)
         return
     end if
     v.triedMs = psNowMs()
@@ -3907,7 +3939,7 @@ sub onVideoError()
         passMissing()
         return
     end if
-    if item <> invalid and m.vol.only and m.vol.loaded <> 100
+    if item <> invalid and m.vol.only and volMade(m.vol)
         volFailed(item)
         return
     end if
@@ -5838,7 +5870,7 @@ end function
 ' mime (the track's own format).
 function audioQualityChip() as string
     mime = lcase(m.streamMime)
-    if m.vol.loaded <> 100 then mime = "audio/aac"
+    if volMade(m.vol) then mime = "audio/aac"
     if mime = "" then return ""
     slash = instr(1, mime, "/")
     if slash = 0 then return ""
@@ -5855,7 +5887,7 @@ end function
 
 ' what the face says about the stream
 function faceFacts() as string
-    facts = audioQualityChip() + "|" + volChip(m.vol)
+    facts = audioQualityChip() + "|" + volChip(m.vol) + "|" + m.vol.made
     if m.durMs > 0& then facts = facts + "|" + vdClock(m.durMs)
     return facts
 end function
@@ -5898,7 +5930,11 @@ sub paintAudioFace()
     st = sleepChipText()
     m.sleepChipKey = st
     m.faceFactsKey = faceFacts()
-    if st <> "" then drawInfoChip(group, cx, 96, st, true)
+    if st <> "" then cx = cx + drawInfoChip(group, cx, 96, st, true) + 12
+    ' why it isn't the file's own sound, as far as there's room
+    for each sc in volSoundChips(m.vol, m.eqPrefs)
+        if cx + uiTextWidth(sc, 11, "bold") + 36 <= 1840 then cx = cx + drawInfoChip(group, cx, 96, sc, true) + 12
+    end for
     ' the title block
     group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
     group.appendChild(uiLabel(mzLine(item), 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
@@ -7403,9 +7439,7 @@ sub buildPanelRows()
             end if
         end if
         rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
-        eqOnOff = "Off"
-        if m.eqPrefs.eq_enabled then eqOnOff = "On"
-        rows.Push({ kind: "more-eq", label: "Equalizer", value: eqOnOff, icon: "equalizer", sel: false })
+        rows.Push({ kind: "more-eq", label: "Equalizer", value: volSoundMenu(m.eqPrefs), icon: "equalizer", sel: false })
         rows.Push({ kind: "more-viz", label: "Music visuals", value: pbMusicVisuals()[pbMusicVisualIdx(m.eqPrefs.music_visual)].label, icon: "graphic_eq", sel: false })
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
@@ -7476,6 +7510,11 @@ sub buildPanelRows()
         if m.eqPrefs.eq_preset = "custom"
             rows.Push({ kind: "eqreset", label: "Reset to flat", value: "", sel: false })
         end if
+        ' quiet and loud songs at one loudness, with the equalizer
+        ' on or off
+        evenly = "Off"
+        if m.eqPrefs.even_loudness then evenly = "On"
+        rows.Push({ kind: "eqlevel", label: "Even loudness", value: evenly, sel: m.eqPrefs.even_loudness })
     end if
     m.panelRowsData = rows
 end sub
@@ -7763,7 +7802,8 @@ sub paintPanelHead(group as object)
         group.appendChild(uiLabel("Video", 1096, 44, 768, 40, 18, "bold", "0xFFFFFFFF", "left"))
     else if m.panel = "eq"
         group.appendChild(uiLabel("Equalizer", 1096, 44, 560, 44, 20, "bold", "0xFFFFFFFF", "left"))
-        group.appendChild(uiLabel("Changes how music sounds on this device.", 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left"))
+        m.eqLine = uiLabel(volSoundNote(m.vol, m.cur, m.playing), 1096, 90, 640, 30, 12.5, "regular", m.theme.text_secondary, "left")
+        group.appendChild(m.eqLine)
     else if m.panel = "more"
         group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
@@ -7864,7 +7904,7 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     rg = uiGroup(x, y)
     rg.focusable = true
     parts = {}
-    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub" or kind = "brightness"
+    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub" or kind = "brightness" or kind = "eqlevel"
         ' TrackOptionRow: radius 20, 14 dp / 11 dp padding,
         ' the label, the detail right-aligned at 11 sp
         parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
@@ -8179,6 +8219,8 @@ sub paintVolume()
     for each e in m.panelNodes
         if e.row.kind = "volume" then paintVolumeParts(e.parts)
     end for
+    ' the equalizer's sheet says what becomes of a pick
+    if m.panel = "eq" and m.eqLine <> invalid then m.eqLine.text = volSoundNote(m.vol, m.cur, m.playing)
 end sub
 
 sub paintVolumeParts(p as object)
@@ -8214,7 +8256,7 @@ sub stylePanelNodes()
         focused = (e.idx = m.panelIdx)
         r = e.row
         p = e.parts
-        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub" or r.kind = "brightness"
+        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub" or r.kind = "brightness" or r.kind = "eqlevel"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.ring.visible = false
@@ -9860,6 +9902,10 @@ sub panelActivate()
         closePlayer()
     else if r.kind = "eqtoggle"
         changePrefs({ eq_enabled: not m.eqPrefs.eq_enabled })
+        buildPanelRows()
+        paintPanel()
+    else if r.kind = "eqlevel"
+        changePrefs({ even_loudness: not m.eqPrefs.even_loudness })
         buildPanelRows()
         paintPanel()
     else if r.kind = "eqpreset"

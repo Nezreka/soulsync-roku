@@ -13,6 +13,12 @@
 ' dpVolume). A mute is never kept: it lasts while things play
 ' on by themselves, and the next pick has its sound again.
 '
+' A song's equalizer and its even loudness come the same way:
+' &eq=6,4,0,0,0 (dB for 60, 230, 910, 3600 and 14000 Hz) and
+' &level=1 on the same address, from a server whose playable
+' answer has eq_bands and levels. With nothing asked for the
+' file plays as it is.
+'
 ' The state (volState) belongs to PlayerScreen:
 '   kind      "video" or "music"
 '   want      what somebody asked for, 0 is muted
@@ -26,9 +32,14 @@
 '   busy      a stream at another volume is starting, at atMs
 '   triedMs   when a fresh address was asked for after an error
 '   dueMs     when the last press has settled, 0 for none
+'   eq        the curve somebody asked for (volEq), "" for none
+'   level     songs at an even loudness
+'   bands     this server makes a curve for this one
+'   levels    and an even loudness
+'   made      the curve and level of the stream in the node (volSound)
 
 function volState() as object
-    return { kind: "", want: 100, kept: 100, loaded: 100, most: 0, known: false, failed: false, only: false, hush: false, busy: false, atMs: 0&, triedMs: 0&, dueMs: 0& }
+    return { kind: "", want: 100, kept: 100, loaded: 100, most: 0, known: false, failed: false, only: false, hush: false, busy: false, atMs: 0&, triedMs: 0&, dueMs: 0&, eq: "", level: false, bands: false, levels: false, made: "" }
 end function
 
 ' another item: what belonged to the one before is over. a mute
@@ -44,6 +55,9 @@ sub volNewItem(v as object)
     v.atMs = 0&
     v.triedMs = 0&
     v.dueMs = 0&
+    v.bands = false
+    v.levels = false
+    v.made = ""
 end sub
 
 ' louder and quieter, or only silent?
@@ -88,10 +102,56 @@ function volGain(v as object) as integer
     return g
 end function
 
+' the equalizer kept on this roku as the converter reads it, "" when
+' it's off or flat
+function volEq(prefs as object) as string
+    if not prefs.eq_enabled then return ""
+    out = ""
+    some = false
+    for each part in pbEqFormatCustom(pbEqGainsFor(prefs.eq_preset, prefs.eq_custom)).Split(",")
+        if right(part, 2) = ".0" then part = left(part, len(part) - 2)
+        if part <> "0" then some = true
+        if out <> "" then out = out + ","
+        out = out + part
+    end for
+    if not some then return ""
+    return out
+end function
+
+' how a song has to be made, as the converter's own args: nothing this
+' server can't, and "" for a song as it is
+function volSound(v as object) as string
+    if v.failed then return ""
+    out = ""
+    if v.bands and v.eq <> "" then out = "eq=" + v.eq
+    if v.levels and v.level
+        if out <> "" then out = out + "&"
+        out = out + "level=1"
+    end if
+    return out
+end function
+
+' the file itself won't do: the converter makes the sound
+function volAside(v as object) as boolean
+    return volGain(v) <> 100 or volSound(v) <> ""
+end function
+
+' what's in the node was made for its volume or its sound
+function volMade(v as object) as boolean
+    return v.loaded <> 100 or v.made <> ""
+end function
+
+' what plays isn't what's asked for. muted, nobody hears the difference
+function volOff(v as object) as boolean
+    if v.want = 0 then return false
+    if volCan(v) and volGain(v) <> v.loaded then return true
+    return volSound(v) <> v.made
+end function
+
 ' what plays isn't at the volume asked for yet
 function volWaiting(v as object) as boolean
     if v.busy then return true
-    return volCan(v) and v.want > 0 and volGain(v) <> v.loaded
+    return volOff(v)
 end function
 
 ' silent at 0, and on the way up from there until the stream at
@@ -105,6 +165,15 @@ end function
 function volUrl(url as string, gain as integer) as string
     if gain = 100 then return pbStripUrlArg(url, "gain")
     return pbWithUrlArg(url, "gain", iplIntStr(gain))
+end function
+
+' the converter's address for all that's asked for
+function volStreamUrl(url as string, v as object) as string
+    out = volUrl(pbStripUrlArg(pbStripUrlArg(url, "eq"), "level"), volGain(v))
+    sound = volSound(v)
+    if sound = "" then return out
+    if instr(1, out, "?") > 0 then return out + "&" + sound
+    return out + "?" + sound
 end function
 
 ' an error on a stream made for its volume: a fresh address
@@ -129,6 +198,7 @@ function volNote(v as object, item as object, playing as boolean) as string
     if not volCan(v) then return volMuteOnly(v, item)
     if v.want < 100 then return "Quieter than the original. OK mutes."
     if v.want > 100 then return "Louder than the original. OK mutes."
+    if v.made <> "" then return "100% is the song's own volume. OK mutes."
     return "100% is the original sound. OK mutes."
 end function
 
@@ -142,6 +212,42 @@ function volMuteOnly(v as object, item as object) as string
     if kind = "" or kind = "trailer" or item.missing then return "This one can only be muted. OK mutes."
     ' something of the library, and the server says nothing of a volume
     return "To change the volume, update your server."
+end function
+
+' the line under the equalizer's name
+function volSoundNote(v as object, item as object, playing as boolean) as string
+    line = "Changes how music sounds on this device."
+    if item = invalid then return line
+    if item.itemType <> "track" or item.missing then return "Only songs in your library can be changed."
+    if not v.known then return line
+    if not v.bands and not v.levels then return "To use it, update your server."
+    if v.failed then return "This song's sound can't be changed. It plays as it is."
+    if volWaiting(v)
+        if playing then return "One moment…"
+        return "It changes when you play on."
+    end if
+    return line
+end function
+
+' what the player says of the sound that's heard
+function volSoundChips(v as object, prefs as object) as object
+    out = []
+    if instr(1, v.made, "eq=") > 0 and prefs.eq_enabled then out.Push(pbEqLabel(prefs))
+    if instr(1, v.made, "level=1") > 0 then out.Push("Even loudness")
+    return out
+end function
+
+' the menu row's second line
+function volSoundMenu(prefs as object) as string
+    if prefs.eq_enabled and prefs.even_loudness then return "On · Even loudness"
+    if prefs.eq_enabled then return "On"
+    if prefs.even_loudness then return "Even loudness"
+    return "Off"
+end function
+
+function volFailWords(v as object) as string
+    if v.eq <> "" or v.level then return "Couldn't change how this one sounds. It plays as it is."
+    return "Couldn't change this one's volume. It plays at 100%."
 end function
 
 ' what the player says while the row isn't open: nothing at 100

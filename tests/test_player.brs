@@ -1570,6 +1570,8 @@ sub main()
     tpTestQualityBadges()
     tpTestVolume()
     tpTestVolumeWords()
+    tpTestSound()
+    tpTestSoundWords()
     tpTestNodeTracks()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
@@ -1937,6 +1939,131 @@ sub tpTestVolume()
     p = pbParsePlayable(ParseJSON("{""mode"":""stream"",""stream_url"":""/a"",""token_transcode_hls"":true,""gain_max"":150}"))
     tpEq("playable: no converter address, no volume", p.gainMax, 0)
 end sub
+
+' a song on a server that makes its sound
+function tpSound(eq as string, level as boolean) as object
+    v = tpVol(100, 150)
+    v.bands = true
+    v.levels = true
+    v.eq = eq
+    v.level = level
+    return v
+end function
+
+function tpCurve(on as boolean, preset as string, custom as string) as string
+    return volEq({ eq_enabled: on, eq_preset: preset, eq_custom: custom })
+end function
+
+' the equalizer and the even loudness, made by the server like a volume
+sub tpTestSound()
+    tpEq("eq: a preset", tpCurve(true, "bass", ""), "6,4,0,0,0")
+    tpEq("eq: down and halves", tpCurve(true, "custom", "-2.5,0.5,10.0,-12.0,0.0"), "-2.5,0.5,10,-12,0")
+    tpEq("eq: off", tpCurve(false, "bass", ""), "")
+    tpEq("eq: flat is none", tpCurve(true, "flat", ""), "")
+    tpEq("eq: a flat curve of your own is none", tpCurve(true, "custom", "0.0,0.0,0.0,0.0,0.0"), "")
+
+    v = tpSound("", false)
+    tpCheck("sound: nothing asked for, the file plays untouched", not volAside(v) and not volOff(v) and not volMade(v))
+    v = tpSound("6,4,0,0,0", false)
+    tpEq("sound: a curve", volSound(v), "eq=6,4,0,0,0")
+    tpCheck("sound: a curve is made by the server", volAside(v) and volOff(v) and volWaiting(v))
+    v.made = "eq=6,4,0,0,0"
+    tpCheck("sound: it's there", not volOff(v) and not volWaiting(v) and volMade(v))
+    v.eq = "4,2,-1,2,4"
+    tpCheck("sound: another curve isn't", volOff(v))
+    v.eq = ""
+    tpCheck("sound: off again goes back to the file", volOff(v) and not volAside(v))
+    v = tpSound("", true)
+    tpEq("sound: even loudness", volSound(v), "level=1")
+    v = tpSound("1,0,0,0,0", true)
+    tpEq("sound: both", volSound(v), "eq=1,0,0,0,0&level=1")
+    v.bands = false
+    tpEq("sound: only what the server can", volSound(v), "level=1")
+    v.levels = false
+    tpCheck("sound: an older server gets nothing", volSound(v) = "" and not volAside(v) and not volOff(v))
+    v = tpSound("6,4,0,0,0", true)
+    v.failed = true
+    tpCheck("sound: given up plays the file", not volAside(v) and volSound(v) = "")
+    v = tpSound("6,4,0,0,0", true)
+    v.made = "eq=6,4,0,0,0&level=1"
+    volNewItem(v)
+    tpCheck("sound: the next song starts clean and keeps the pick", v.made = "" and not v.bands and not v.levels and v.eq = "6,4,0,0,0" and v.level)
+    v = tpVol(80, 150)
+    v.loaded = 80
+    tpCheck("sound: a volume is made too", volAside(v) and volMade(v) and not volOff(v))
+    v.want = 0
+    v.eq = "6,4,0,0,0"
+    v.bands = true
+    tpCheck("sound: muted waits for the sound to come back", not volWaiting(v))
+
+    u = "http://h:8008/api/player/token-transcode/track/42?ct=T"
+    v = tpSound("6,4,0,0,0", true)
+    tpEq("sound url: both", volStreamUrl(u, v), u + "&eq=6,4,0,0,0&level=1")
+    v.want = 80
+    v.kept = 80
+    tpEq("sound url: with a volume", volStreamUrl(u, v), u + "&gain=80&eq=6,4,0,0,0&level=1")
+    tpEq("sound url: another curve in its place", volStreamUrl(u + "&gain=50&eq=1,1,1,1,1&level=1", tpSound("0,0,0,0,3", false)), u + "&eq=0,0,0,0,3")
+    tpEq("sound url: nothing left", volStreamUrl(u + "&gain=50&eq=1,1,1,1,1&level=1", tpSound("", false)), u)
+    tpEq("sound url: as hls", pbTokenHlsUrl(volStreamUrl(u, tpSound("6,4,0,0,0", false))), "http://h:8008/api/player/token-transcode/track/42/index.m3u8?ct=T&eq=6,4,0,0,0")
+
+    head = "{""mode"":""stream"",""stream_url"":""/a"",""stream_transcode_url"":""/t"",""token_transcode_hls"":true,""gain_max"":150"
+    p = pbParsePlayable(ParseJSON(head + ",""eq_bands"":[60,230,910,3600,14000],""levels"":true}"))
+    tpCheck("playable: the server makes a song's sound", p.eqBands and p.levels)
+    p = pbParsePlayable(ParseJSON(head + "}"))
+    tpCheck("playable: an older server doesn't", not p.eqBands and not p.levels)
+    p = pbParsePlayable(ParseJSON(head + ",""eq_bands"":[100,1000,10000],""levels"":false}"))
+    tpCheck("playable: other bands than ours aren't sent a curve", not p.eqBands and not p.levels)
+    p = pbParsePlayable(ParseJSON("{""mode"":""stream"",""stream_url"":""/a"",""eq_bands"":[60,230,910,3600,14000],""levels"":true}"))
+    tpCheck("playable: no converter address, no sound", not p.eqBands and not p.levels)
+end sub
+
+sub tpTestSoundWords()
+    song = tpItem("track", "42")
+    song.missing = false
+    line = "Changes how music sounds on this device."
+    v = tpSound("", false)
+    tpEq("sheet: what it does", volSoundNote(v, song, true), line)
+    v.known = false
+    tpEq("sheet: before the address is in", volSoundNote(v, song, true), line)
+    v = tpVol(100, 150)
+    v.eq = "6,4,0,0,0"
+    tpEq("sheet: an older server", volSoundNote(v, song, true), "To use it, update your server.")
+    v = tpSound("6,4,0,0,0", false)
+    tpEq("sheet: on its way", volSoundNote(v, song, true), "One moment…")
+    tpEq("sheet: paused", volSoundNote(v, song, false), "It changes when you play on.")
+    v.made = volSound(v)
+    tpEq("sheet: it's there", volSoundNote(v, song, true), line)
+    v.failed = true
+    tpEq("sheet: couldn't be made", volSoundNote(v, song, true), "This song's sound can't be changed. It plays as it is.")
+    pod = tpItem("podcast_episode", "7")
+    pod.missing = false
+    tpEq("sheet: not a song", volSoundNote(tpVol(100, 150), pod, true), "Only songs in your library can be changed.")
+    song.missing = true
+    tpEq("sheet: a song from the web", volSoundNote(tpVol(100, 0), song, true), "Only songs in your library can be changed.")
+    song.missing = false
+    v = tpSound("6,4,0,0,0", true)
+    prefs = { eq_enabled: true, eq_preset: "bass", eq_custom: "", even_loudness: true }
+    tpEq("chips: only what's heard", volSoundChips(v, prefs).Count(), 0)
+    v.made = volSound(v)
+    chips = volSoundChips(v, prefs)
+    tpCheck("chips: both", chips.Count() = 2 and chips[0] = "EQ · Bass boost" and chips[1] = "Even loudness")
+    v.made = "level=1"
+    tpCheck("chips: even loudness alone", volSoundChips(v, prefs).Count() = 1 and volSoundChips(v, prefs)[0] = "Even loudness")
+    tpEq("menu: both", volSoundMenu(prefs), "On · Even loudness")
+    prefs.eq_enabled = false
+    tpEq("menu: one", volSoundMenu(prefs), "Even loudness")
+    prefs.even_loudness = false
+    tpEq("menu: off", volSoundMenu(prefs), "Off")
+    tpEq("volume row: with a curve 100 is only the volume", volNote(tpMade(), song, true), "100% is the song's own volume. OK mutes.")
+    tpEq("gave up: a volume", volFailWords(tpVol(80, 150)), "Couldn't change this one's volume. It plays at 100%.")
+    tpEq("gave up: a curve", volFailWords(tpSound("6,4,0,0,0", false)), "Couldn't change how this one sounds. It plays as it is.")
+end sub
+
+function tpMade() as object
+    v = tpSound("6,4,0,0,0", false)
+    v.made = volSound(v)
+    return v
+end function
 
 sub tpTestVolumeWords()
     film = tpItem("movie", "42")

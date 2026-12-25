@@ -1350,12 +1350,15 @@ sub buildDisplay()
     m.rowsGroup.appendChild(fill)
     eqLbl = uiLabel("Equalizer", 32, y + 24, 900, 36, 15, "semibold", m.theme.text_primary, "left")
     m.rowsGroup.appendChild(eqLbl)
-    eqHelp = "Off. Presets like Bass boost, Vocal and Late night, or your own curve."
+    eqHelp = "Off. Presets like Bass boost, Vocal and Late night, your own curve, and even loudness."
     if m.devicePrefs.eq_enabled
         t = pbEqLabel(m.devicePrefs)
         p = instr(1, t, "·")
         if p > 0 then t = mid(t, p + 2)
         eqHelp = t + " is on"
+        if m.devicePrefs.even_loudness then eqHelp = t + " and even loudness are on"
+    else if m.devicePrefs.even_loudness
+        eqHelp = "Even loudness is on"
     end if
     eqHlp = uiLabel(eqHelp, 32, y + 64, 900, 34, 12, "regular", m.theme.text_secondary, "left")
     m.rowsGroup.appendChild(eqHlp)
@@ -2354,6 +2357,7 @@ sub buildEqRowsData()
     for i = 0 to labels.Count() - 1
         rows.Push({ kind: "band", band: i, label: labels[i] + " Hz", x: 24, y: 570 + i * 56, w: 992, h: 50 })
     end for
+    rows.Push({ kind: "level", x: 24, y: 866, w: 992, h: 50 })
     m.eqRowsData = rows
 end sub
 
@@ -2363,7 +2367,13 @@ sub paintEqSheet()
     m.eqFocusRect = invalid
     prefs = m.devicePrefs
     m.eqRows.appendChild(ssLabel("Equalizer", 36, 28, 828, 24, m.theme.text_primary, true, "left"))
-    m.eqRows.appendChild(ssLabel("Changes how music sounds on this device.", 36, 66, 828, 15, m.theme.text_secondary, false, "left"))
+    line = "Changes how music sounds on this device."
+    ' the last song played said what this server can (PlayerScreen's
+    ' tellMusicSound)
+    if m.global.hasField("musicSound")
+        if m.global.musicSound = "no" then line = "To use it, update your server."
+    end if
+    m.eqRows.appendChild(ssLabel(line, 36, 66, 828, 15, m.theme.text_secondary, false, "left"))
     m.eqRows.appendChild(ssLabel("PRESET", 36, 190, 400, 14, m.theme.text_secondary, true, "left"))
     m.eqRows.appendChild(ssLabel("BANDS", 36, 534, 400, 14, m.theme.text_secondary, true, "left"))
     gains = pbEqGainsFor(prefs.eq_preset, prefs.eq_custom)
@@ -2388,6 +2398,11 @@ sub paintEqSheet()
             end if
             m.eqRows.appendChild(ssRect(r.x, r.y, r.w, r.h, bg))
             m.eqRows.appendChild(ssLabel(r.label, r.x, r.y, r.w, 16, tc, prefs.eq_enabled and prefs.eq_preset = r.key, "center"))
+        else if r.kind = "level"
+            m.eqRows.appendChild(ssLabel("Even loudness", r.x + 12, r.y, 600, 18, m.theme.text_primary, true, "left"))
+            evenly = "Off"
+            if prefs.even_loudness then evenly = "On"
+            m.eqRows.appendChild(ssLabel(evenly, r.x + 600, r.y, 380, 18, m.theme.text_secondary, true, "right"))
         else if r.kind = "band"
             m.eqRows.appendChild(ssLabel(r.label, r.x + 12, r.y, 400, 18, m.theme.text_primary, false, "left"))
             m.eqRows.appendChild(ssLabel(ssGainText(gains[r.band]), r.x + 592, r.y, 388, 18, m.theme.text_secondary, false, "right"))
@@ -2482,6 +2497,8 @@ function eqKey(key as string) as boolean
             eqSave({ eq_enabled: not m.devicePrefs.eq_enabled })
         else if r.kind = "preset"
             eqSave({ eq_enabled: true, eq_preset: r.key })
+        else if r.kind = "level"
+            eqSave({ even_loudness: not m.devicePrefs.even_loudness })
         end if
         return true
     end if

@@ -122,6 +122,17 @@ resumable (player.md §2.2); tracks are not.
 
 ## 5. The Equalizer sheet (EqualizerUi.kt + AudioEqualizer.kt)
 
+**Roku:** a Roku can't shape its own sound, so the server makes it,
+the way it makes a volume (`source/player/volumelogic.brs`): the
+converter's address with `&eq=6,4,0,0,0` (dB for the five bands) and
+`&level=1` (Even loudness, a switch on the same sheet), songs of the
+library only. A server that can says `eq_bands` and `levels` in its
+playable answer; an older one gets nothing, and the sheet says it
+needs an update. A change is taken 800 ms after the last press and
+the song goes on at the same second. With the equalizer flat or off,
+even loudness off and the volume at 100 the file plays untouched.
+What follows is Android's sheet.
+
 A bottom sheet titled "Equalizer", subtitle "Shapes every song on
 this device, crossfades included.", with the on/off switch. Preset
 chips: EqCurves.PRESETS in order — flat "Flat", bass "Bass boost",

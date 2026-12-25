@@ -344,7 +344,7 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, gainMax: 0, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", autoItem: "", autoFile: "", needsChoice: invalid, quality: invalid }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, gainMax: 0, eqBands: false, levels: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", autoItem: "", autoFile: "", needsChoice: invalid, quality: invalid }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
@@ -355,7 +355,12 @@ function pbParsePlayable(data as dynamic) as object
     ' the server's converter also answers as VOD HLS (/index.m3u8)
     if rkType(data.token_transcode_hls) = "Boolean" then out.tokenHls = data.token_transcode_hls
     ' how loud that converter goes (&gain=, volumelogic). 0: it can't
-    if out.tokenHls and out.streamTranscodeUrl <> "" then out.gainMax = hmIntOrDef(data.gain_max, 0)
+    if out.tokenHls and out.streamTranscodeUrl <> ""
+        out.gainMax = hmIntOrDef(data.gain_max, 0)
+        ' and whether it makes a song's equalizer and even loudness (&eq=, &level=1)
+        out.eqBands = pbEqSameBands(data.eq_bands)
+        if rkType(data.levels) = "Boolean" then out.levels = data.levels
+    end if
     out.mime = hmPrimStr(data.mime)
     if data.DoesExist("transcode") and data.transcode <> invalid and rkType(data.transcode) = "roAssociativeArray" then out.needsTranscode = true
     if data.DoesExist("needs_choice") and data.needs_choice <> invalid and rkType(data.needs_choice) = "roAssociativeArray" then out.needsChoice = data.needs_choice
@@ -1936,6 +1941,16 @@ end function
 ' The band labels (EqCurves.BAND_LABELS) and centres.
 function pbEqBandLabels() as object
     return ["60", "230", "910", "3.6k", "14k"]
+end function
+
+' the server's bands are the ones the curves here are drawn for
+function pbEqSameBands(bands as dynamic) as boolean
+    if rkType(bands) <> "roArray" or bands.Count() <> 5 then return false
+    ours = [60, 230, 910, 3600, 14000]
+    for i = 0 to 4
+        if hmIntOrDef(bands[i], 0) <> ours[i] then return false
+    end for
+    return true
 end function
 
 ' ------------------------------------------------------------ skip markers
