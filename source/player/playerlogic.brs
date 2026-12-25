@@ -2312,6 +2312,7 @@ function pbVersionEntry(cur as object, itemId as string, fileId as string, posMs
     entry.resumeMs = posMs
     ' exactly here, also when this one was started with "Start over"
     entry.startIntent = "AUTO"
+    entry.Delete("cameFrom")
     return entry
 end function
 

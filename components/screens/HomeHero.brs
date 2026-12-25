@@ -102,6 +102,13 @@ end sub
 
 ' a key moved focus (or the card under it changed): stop, rest again
 sub heroOnFocus()
+    if not m.top.visible or m.top.saverUp
+        ' Home draws itself again under another screen too, when its
+        ' fresh rows come. a preview starting there took the decoder
+        ' from the film just opened: it stayed black
+        heroLeave()
+        return
+    end if
     card = activeCard()
     if card <> invalid and m.heroCard = invalid then m.heroOn = heroReadEnabled()
     if m.bellFocused then card = invalid

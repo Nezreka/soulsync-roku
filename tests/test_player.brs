@@ -1003,6 +1003,10 @@ sub tpVersionEntryTests()
     cur.startIntent = "START_OVER"
     tpCheck("a file of this item isn't a new start", pbVersionEntry(cur, "8880", "12", 61000&) = invalid)
     tpCheck("no item named isn't one either", pbVersionEntry(cur, "", "12", 61000&) = invalid)
+    ' where to go back to is the way of one start, not of the next
+    cur.cameFrom = { itemId: "1" }
+    tpCheck("it doesn't take along where this one came from", not pbVersionEntry(cur, "9119", "77", 61000&).DoesExist("cameFrom"))
+    cur.Delete("cameFrom")
     e = pbVersionEntry(cur, "9119", "77", 61000&)
     tpEq("the other library's item plays", e.itemId, "9119")
     tpEq("that file of it", e.part, "77")

@@ -251,6 +251,7 @@ sub init()
     m.playKind = "direct" ' "direct" | "transcode"
     m.streamBaseUrl = "" ' the loaded token address, no &t=
     m.transStartSec = 0.0 ' a conversion's clock offset
+    m.landMs = 0& ' the spot a stream is still loading at
     m.transcodeUrl = "" ' stream_transcode_url, resolved
     m.playQuality = invalid ' the playable answer's quality badges (pbParseQuality)
     m.serverHls = false ' playable said token_transcode_hls
@@ -851,6 +852,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     it.resumedFromMs = chipFromMs
     m.cur = it
     m.posMs = startMs
+    m.landMs = 0&
     m.durMs = it.durationMs
     m.playing = false
     m.wasPlaying = false
@@ -1127,7 +1129,6 @@ sub onPlayableResult(outcome as string, data as dynamic)
     atMs = item.resumeMs
     if pend.DoesExist("resumeAtMs") then atMs = pend.resumeAtMs
     isReload = pend.DoesExist("resumeAtMs")
-    if m.cur <> invalid then m.cur.part = item.part
     url = ""
     if outcome = "success" and data <> invalid
         decision = pbParsePlayable(data)
@@ -1159,7 +1160,7 @@ sub onPlayableResult(outcome as string, data as dynamic)
             ' (pbNeedsChoiceDefault); Back stops the launch
             ' (cancelChoice — Android's dismiss starts
             ' nothing)
-            ch = { asked: asked, item: item, atMs: atMs, isReload: isReload, autoMs: 0&, defaultPick: pbNeedsChoiceDefault(asked, m.caps), buttons: pbChoiceButtons(asked), copyBusy: false }
+            ch = { asked: asked, item: item, atMs: atMs, isReload: isReload, picked: pend.DoesExist("picked"), autoMs: 0&, defaultPick: pbNeedsChoiceDefault(asked, m.caps), buttons: pbChoiceButtons(asked), copyBusy: false }
             if pend.DoesExist("autoplay") and pend.autoplay then ch.autoMs = psNowMs() + 10000&
             m.choice = ch
             m.pendingStart = invalid
@@ -1173,6 +1174,12 @@ sub onPlayableResult(outcome as string, data as dynamic)
             showLoading(false)
             showChoice()
             return
+        end if
+        m.cur.part = item.part
+        if pend.DoesExist("picked") then stopHlsSession()
+        if m.cur.DoesExist("cameFrom")
+            m.cur.Delete("cameFrom")
+            if m.qIndex >= 0 and m.qIndex < m.queue.Count() then m.queue[m.qIndex].Delete("cameFrom")
         end if
         copyPlays(item, decision)
         m.playableFetchedMs = psNowMs()
@@ -2466,6 +2473,8 @@ sub playVersion(itemId as string, fileId as string)
         pickVersion(fileId)
         return
     end if
+    entry.cameFrom = pbVersionEntry(m.cur, "back", m.cur.part, m.posMs)
+    entry.cameFrom.itemId = m.cur.itemId
     closePanel()
     saveOutgoingItem(m.cur)
     if m.qIndex >= 0 and m.qIndex < m.queue.Count()
@@ -2478,33 +2487,22 @@ sub playVersion(itemId as string, fileId as string)
 end sub
 
 ' A VERSIONS row's pick: the same item with the chosen
-' copy as its part, re-asked at the position reached
+' copy as its part, re-asked at the position reached. what
+' plays goes on until the answer is there: the 4K question
+' may be answered with "Not now", and then nothing changed
 ' (the playable path appends &part=; the DetailScreen's
 ' version picker proved the shape end to end).
 sub pickVersion(fileId as string)
     item = m.cur
     if item = invalid or fileId = "" or fileId = m.selVersionFileId then return
-    m.selVersionFileId = fileId
-    stopHlsSession()
     it = {}
     for each k in item
         it[k] = item[k]
     end for
     it.part = fileId
-    m.pendingStart = { item: it, seq: m.attempt, resumeAtMs: m.posMs }
+    m.pendingStart = { item: it, seq: m.attempt, resumeAtMs: m.posMs, picked: true }
     showLoading(true)
     fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
-    ' the picked copy's own per-item extras replace the
-    ' old copy's (launch's fetches, minus the
-    ' once-per-player pieces): its tracks, chapters,
-    ' markers and trickplay
-    copyPlays(it, invalid)
-    m.markers = []
-    m.trickplay = invalid
-    if it.itemType = "movie" or it.itemType = "episode"
-        fireApi("markers", "get", pbMarkersPath(it.itemType, it.itemId), "", m.attempt)
-        if hmIsIntText(it.itemId) then fireApi("trickplay", "get", pbTrickplayPath(it.itemType, it.itemId), "", m.attempt)
-    end if
     closePanel()
 end sub
 
@@ -2644,6 +2642,13 @@ sub setContent(item as object, url as string)
     volMute()
     m.audioTracks = []
     m.subTracks = []
+    ' until it plays the node says 0: Back in that moment saved
+    ' the beginning, and the place in the film was gone
+    m.landMs = 0&
+    if m.playKind = "direct" and item.resumeMs > 0&
+        m.landMs = item.resumeMs
+        m.posMs = item.resumeMs
+    end if
     m.video.content = content
     ' a conversion's position rides its &t= load, never a
     ' node seek (the node cannot seek inside it)
@@ -3752,7 +3757,7 @@ end sub
 ' ------------------------------------------------------------ the loop
 
 sub onVideoPosition()
-    if m.cur = invalid or m.vol.busy then return
+    if m.cur = invalid or m.vol.busy or m.landMs > 0& then return
     posSec = m.video.position
     if posSec <> invalid
         nodeMs = int(posSec * 1000.0) * 1&
@@ -3821,6 +3826,7 @@ sub onVideoState()
             m.posMs = m.pendingSeekMs
             m.pendingSeekMs = 0&
         end if
+        m.landMs = 0&
         pickTracksAgain()
         volPlays()
     else if st = "paused"
@@ -4457,6 +4463,11 @@ sub seekToMs(ms as longinteger)
         paintSeek()
         return
     end if
+    if m.landMs > 0&
+        ' still loading: it lands there instead
+        m.landMs = ms
+        if m.pendingSeekMs > 0& then m.pendingSeekMs = ms
+    end if
     m.video.seek = ms / 1000.0
     m.posMs = ms
     if m.ended and (m.durMs = 0& or ms < m.durMs) then m.ended = false
@@ -4879,6 +4890,7 @@ sub answerChoice(pick as string)
     m.confirmAnswer = pick
     np = { item: ch.item, seq: m.attempt, autoplay: false }
     if ch.isReload then np.resumeAtMs = ch.atMs
+    if ch.picked then np.picked = true
     m.pendingStart = np
     showLoading(true)
     fireApi("playable", "get", pbPlayablePathConfirm(ch.item, m.capsQuery, pick), "", m.attempt)
@@ -4890,6 +4902,19 @@ sub cancelChoice()
     anFade(m.choiceGroup, 0.0, 180.0, "choiceout")
     if not m.parked then m.top.setFocus(true)
     if ch = invalid then return
+    if ch.picked
+        ' another version was asked for: this one plays on
+        showLoading(false)
+        return
+    end if
+    if ch.item.DoesExist("cameFrom")
+        ' the same from a version that's an item of its own
+        back = ch.item.cameFrom
+        back.resumeMs = m.posMs
+        if m.qIndex >= 0 and m.qIndex < m.queue.Count() then m.queue[m.qIndex] = back
+        startItem(back, "fresh")
+        return
+    end if
     if ch.isReload
         if m.fallbackUrl <> "" and not m.fallbackUsed
             switchToFallback()
