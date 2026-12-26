@@ -351,7 +351,18 @@ function uoParseModes(data as dynamic) as object
     out.movie = lnModeValue(modes, "movie")
     out.show = lnModeValue(modes, "show")
     out.youtube = lnModeValue(modes, "youtube")
+    ' asked about one show, the server answers for that
+    ' show: an anime one goes by the anime setting
+    if lnModeValue(data, "kind") = "show" and data.DoesExist("mode") then out.show = lnModeValue(data, "mode")
     return out
+end function
+
+function uoOptionsPath(showTmdbId as string) as string
+    ' the request options, for one show when it is known
+    ' (PlayerApiClient.fetchVideoRequestOptions)
+    path = "/api/video/requests/options"
+    if showTmdbId = "" or showTmdbId = "0" then return path
+    return path + "?kind=show&tmdb_id=" + showTmdbId
 end function
 
 function uoErrorModes() as object

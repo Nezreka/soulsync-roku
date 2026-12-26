@@ -718,9 +718,10 @@ sub onDetailLanded()
     ' the design pass's fetches (PlayerApiClient): extras,
     ' versions, the title's rating + server reviews, the
     ' catalog + collections behind the discovery rails,
-    ' and the request options the season view's request
-    ' buttons read. All ApiTask calls; each landing rebuilds
-    ' the page with what it has.
+    ' (the request options the season view's request buttons
+    ' read come once the catalog names the show's TMDB id:
+    ' dtOnCatalogReady). All ApiTask calls; each landing
+    ' rebuilds the page with what it has.
     fireApi("extras", "get", "/api/video/detail/" + kind + "/" + m.top.itemId + "/extras", "")
     fireApi("rating", "get", "/api/player/ratings/" + kind + "/" + m.top.itemId, "")
     fireApi("reviews", "get", "/api/player/reviews/" + kind + "/" + m.top.itemId + "?sort=" + m.reviewSort, "")
@@ -730,7 +731,6 @@ sub onDetailLanded()
         fireApi("versions", "get", "/api/player/versions/movie/" + m.top.itemId, "")
     end if
     if kind = "show"
-        fireApi("reqopts", "get", "/api/video/requests/options", "")
         ' the opening view: the highlight's season when the
         ' highlight names an episode in it, else the initial
         ' season when valid, else the show view
@@ -878,6 +878,10 @@ sub dtOnCatalogReady()
         for each sh in m.catalog.shows
             if hmIdStr(sh.id) = m.top.itemId then m.showTmdbId = sh.tmdbId
         end for
+        ' without the id no request button shows, and with it
+        ' the server answers for this very show (an anime one
+        ' goes by the anime setting, not TV's)
+        if m.showTmdbId > 0 then fireApi("reqopts", "get", uoOptionsPath(iplIntStr(m.showTmdbId)), "")
     end if
     if not m.discBuilt and m.discPending = 0
         jobWord = "Director"

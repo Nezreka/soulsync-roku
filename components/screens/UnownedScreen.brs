@@ -167,7 +167,9 @@ sub startUnowned()
     kindSeg = "movie"
     if m.top.kind = "show" then kindSeg = "show"
     fireApi("title", "get", "/api/video/tmdb/" + kindSeg + "/" + m.top.tmdbId, "")
-    fireApi("options", "get", "/api/video/requests/options", "")
+    optShow = ""
+    if m.top.kind = "show" then optShow = m.top.tmdbId
+    fireApi("options", "get", uoOptionsPath(optShow), "")
 end sub
 
 sub fireApi(tag as string, operation as string, path as string, body as string)
