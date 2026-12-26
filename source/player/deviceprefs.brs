@@ -51,6 +51,7 @@ function dpDefaults() as object
         eq_preset: "flat",
         eq_custom: "0,0,0,0,0",
         even_loudness: false,
+        song_kbps: 0,
         saver_idle: 5,
         saver_audio: false
     }
@@ -112,6 +113,9 @@ function dpLoad() as object
     out.eq_preset = dpStoredStr(sec, "eq_preset", out.eq_preset)
     out.eq_custom = dpStoredStr(sec, "eq_custom", out.eq_custom)
     out.even_loudness = dpStoredBool(sec, "even_loudness", out.even_loudness)
+    ' the size songs are sent in, 0 for the file as it is
+    kbps = dpStoredInt(sec, "song_kbps", out.song_kbps)
+    if kbps > 0 then out.song_kbps = kbps
     ' the screensaver (android's Screensaver prefs): minutes of quiet
     ' before soul city starts itself, one of 0 (never) 2 5 10 15, a tv's
     ' 5 by default; and its sound, off unless asked for
@@ -146,6 +150,9 @@ function dpSave(prefs as object) as boolean
     if not sec.Write("eq_custom", prefs.eq_custom) then ok = false
     if prefs.even_loudness <> invalid
         if not sec.Write("even_loudness", dpBoolText(prefs.even_loudness)) then ok = false
+    end if
+    if prefs.song_kbps <> invalid
+        if not sec.Write("song_kbps", iplIntStr(prefs.song_kbps)) then ok = false
     end if
     if prefs.saver_idle <> invalid
         if not sec.Write("saver_idle", iplIntStr(prefs.saver_idle)) then ok = false
@@ -329,6 +336,18 @@ function dpQualities() as object
         { id: "720p", label: "720p", detail: "HD · up to 4 Mbps" },
         { id: "480p", label: "480p", detail: "Data saver · up to 1.5 Mbps" }
     ]
+end function
+
+' the sizes a song can be sent in: the file, and what this server
+' makes (settings: song_kbps). none when it makes none
+function dpSongSizes(kbps as object) as object
+    if kbps.count() = 0 then return []
+    out = [{ id: 0, label: "Original", detail: "The file as it is" }]
+    for each n in kbps
+        ' an hour: n kbps * 3600 s / 8 bits, to ten MB
+        out.Push({ id: n, label: iplIntStr(n) + " kbps", detail: "About " + iplIntStr(int(n * 0.045 + 0.5) * 10) + " MB an hour" })
+    end for
+    return out
 end function
 
 function dpFits() as object

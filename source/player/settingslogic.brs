@@ -270,11 +270,19 @@ end function
 function stParseSettingsEnvelope(data as dynamic) as object
     server = {}
     settings = stDefaultSettings()
+    songKbps = []
     if rkType(data) = "roAssociativeArray"
+        ' the smaller copies of a song this server makes
+        if rkType(data.song_kbps) = "roArray"
+            for each n in data.song_kbps
+                k = hmIntOrDef(n, 0)
+                if k > 0 then songKbps.Push(k)
+            end for
+        end if
         if rkType(data.server) = "roAssociativeArray" then server = data.server
         settings = stParseSettingsObj(data.settings)
     end if
-    return { server: server, settings: settings }
+    return { server: server, settings: settings, songKbps: songKbps }
 end function
 
 function stBoolJson(b as boolean) as string

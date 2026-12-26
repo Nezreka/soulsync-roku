@@ -494,6 +494,9 @@ sub tpTestContract()
     tpEq("path auto caps", pbPlayablePath(movie, cq), "/api/player/playable/movie/5?q=auto&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1")
     track = tpItem("track", "7")
     tpEq("path track original", pbPlayablePath(track, cq), "/api/player/playable/track/7?q=original")
+    tpEq("path track smaller", pbSongSizePath(pbPlayablePath(track, cq), track, 256), "/api/player/playable/track/7?q=original&kbps=256")
+    tpEq("path track as it is", pbSongSizePath(pbPlayablePath(track, cq), track, 0), "/api/player/playable/track/7?q=original")
+    tpEq("path only a song is made smaller", pbSongSizePath("/x?q=auto", movie, 256), "/x?q=auto")
     tpEq("path confirm", pbPlayablePathConfirm(movie, "", "original"), "/api/player/playable/movie/5?q=auto&confirm4k=original")
 
     ' the needs_choice default pick (the sheet's opening

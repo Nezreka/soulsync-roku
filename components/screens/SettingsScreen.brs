@@ -96,6 +96,8 @@ sub init()
     m.category = "playback"
     ' profile settings
     m.settings = stDefaultSettings()
+    ' the smaller song sizes this server makes: none until it says so
+    m.songKbps = []
     m.settingsLoaded = false
     m.saveError = ""
     ' identity (from the vault record)
@@ -327,6 +329,7 @@ sub settleSettings(task as object)
     if task.outcome = "success"
         env = stParseSettingsEnvelope(task.data)
         m.settings = env.settings
+        m.songKbps = env.songKbps
         m.settingsLoaded = true
         m.top.settingsChanged = m.settings
         ' can this device play songs you don't have at all?
@@ -1369,6 +1372,19 @@ sub buildDisplay()
     ssStopPart(eqLbl, m.theme.text_primary, ssInk(), "color")
     ssStopPart(eqHlp, m.theme.text_secondary, ssSlate(), "color")
     ssStopPart(eqChv, m.theme.text_secondary, ssInk(), "tint")
+    sizes = dpSongSizes(m.songKbps)
+    if sizes.count() > 0
+        ssDivider()
+        ssLine(28)
+        ssSectionHead("Music quality", "A smaller copy is made by your server, for a slow connection or one that counts what you use. From the next song on.")
+        ssLine(20)
+        entries = []
+        for each z in sizes
+            entries.Push({ label: z.label, detail: z.detail, action: "songsize", data: z.id, active: m.devicePrefs.song_kbps = z.id })
+        end for
+        ssChipsQuality(entries)
+        ssLine(28)
+    end if
     ssDivider()
     ssLine(28)
     ssSectionHead("Music visuals", "What Now Playing shows: the cover, or a picture that moves with the song.")
@@ -2047,6 +2063,8 @@ sub activateStop(stp as object)
         saveDevicePref(key, not m.devicePrefs[key])
     else if a = "vquality"
         saveDevicePref("video_quality", stp.data)
+    else if a = "songsize"
+        saveDevicePref("song_kbps", stp.data)
     else if a = "fit"
         saveDevicePref("picture_fit", stp.data)
     else if a = "brightness"

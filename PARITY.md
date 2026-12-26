@@ -91,6 +91,8 @@ rejected — it resets the whole profile. Full mechanism in
       saves, and the social card all wired). Studies:
       docs/pages/player-settings.md. The Equalizer row opens
       the equalizer sheet as of the player milestone (below);
+      Music quality (original, 320, 256 or 128 kbps) shows when
+      the server makes smaller copies;
       the EQ still has no audible effect on Roku (no DSP).
 - [x] Notifications (bell in the Home HUD + sidebar footer, unread badge)
       — badge shipped with the sidebar; the full feed screen

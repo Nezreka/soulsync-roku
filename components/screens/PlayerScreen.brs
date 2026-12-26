@@ -1043,7 +1043,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     else
         m.pendingStart = { item: it, seq: m.attempt, autoplay: m.startAuto }
         showLoading(true)
-        fireApi("playable", "get", pbPlayablePath(it, m.capsQuery), "", m.attempt)
+        fireApi("playable", "get", playablePath(it), "", m.attempt)
     end if
     reportPresence(false)
     ' a lone video asks the server what follows (startVideo's
@@ -2218,13 +2218,21 @@ sub onAiCancelResult(outcome as string, data as dynamic, httpCode as integer)
     end if
 end sub
 
+' what's asked for an item: a video with what this roku can
+' play, a song in the size picked for it
+function playablePath(item as object) as string
+    kbps = 0
+    if m.eqPrefs <> invalid then kbps = m.eqPrefs.song_kbps
+    return pbSongSizePath(pbPlayablePath(item, m.capsQuery), item, kbps)
+end function
+
 ' The playable path for a re-ask (the 401 retry, the
 ' long-pause resume): when the person already answered
 ' this item's 4K question, the answer rides again — a
 ' bare re-ask would only be asked the same question.
 function playableRefetchPath(item as object) as string
     if m.confirmAnswer <> "" then return pbPlayablePathConfirm(item, m.capsQuery, m.confirmAnswer)
-    return pbPlayablePath(item, m.capsQuery)
+    return playablePath(item)
 end function
 
 ' Seek a converted stream to atMs (real position): ask

@@ -88,8 +88,11 @@ sub main()
     tseCheck("body never has server", instr(1, fullBody, "server") = 0)
 
     ' envelope: fetch keeps server; settings parse the same
+    env = stParseSettingsEnvelope(ParseJSON("{""song_kbps"":[320,256,128]}"))
+    tseCheck("envelope song sizes", env.songKbps.count() = 3 and env.songKbps[2] = 128)
     env = stParseSettingsEnvelope(ParseJSON("{""server"":{""name"":""Box""},""settings"":{""accent_color"":""ocean""}}"))
     tseEq("envelope server", env.server.name, "Box")
+    tseCheck("envelope makes no smaller songs", env.songKbps.count() = 0)
     tseEq("envelope accent", env.settings.accent_color, "ocean")
 
     ' keep the music going: a switch only where the server has it

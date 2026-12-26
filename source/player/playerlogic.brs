@@ -338,6 +338,13 @@ function pbPlayablePathQ(item as object, capsQuery as string, confirm as string)
     return p
 end function
 
+' a song in the size picked for this roku: the server makes the
+' smaller copy once, and the address it answers with is that one's
+function pbSongSizePath(path as string, item as object, kbps as dynamic) as string
+    if kbps = invalid or kbps <= 0 or item.itemType <> "track" or item.missing then return path
+    return path + "&kbps=" + iplIntStr(kbps)
+end function
+
 ' fetchPlayable's parse (PlayerApiClient.kt:71-97) plus the
 ' stream_url the server contract adds: url absolutized there
 ' against the base when it starts with "/"; duration seconds
