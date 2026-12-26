@@ -1,5 +1,5 @@
 ' test_missing.brs: desktop-harness tests for source/player/missinglogic.brs,
-' songs of a playlist or a mix that aren't in the library.
+' songs of an album, a playlist or a mix that aren't in the library.
 '
 ' Run from the harness directory:
 '   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
@@ -73,6 +73,9 @@ end function
 
 sub main()
     tzTestAsk()
+    tzTestAlbum()
+    tzTestArtist()
+    tzTestRows()
     tzTestAnswer()
     tzTestAhead()
     tzTestPass()
@@ -97,6 +100,65 @@ sub tzTestAsk()
     tzEq("what's asked", mzBody(p), "{""title"":""Gone \""x\"""",""artist"":""Her"",""album"":""LP"",""duration_ms"":201000}")
     body = pbLogPlayBody(p, 1000&)
     tzCheck("a listen goes by its name", instr(1, body, """id"":""""") > 0 and instr(1, body, "lib2_track_id") = 0)
+end sub
+
+function tzAlbum() as object
+    return muParseAlbumDetail(ParseJson("{""album"":{""id"":9,""title"":""LP"",""primary_artist"":{""id"":1,""name"":""Her""},""tracks"":[{""id"":2,""title"":""Here"",""file_count"":1},{""id"":3,""title"":""Gone "",""is_missing"":true,""duration"":180000,""artists"":[{""id"":1,""name"":""Her""},{""id"":4,""name"":""Him""}]},{""title"":null},{""title"":""Last"",""artists"":[]}]}}"))
+end function
+
+function tzIds(queue as object) as string
+    out = []
+    for each e in queue
+        out.Push(e.at.toStr() + "=" + e.item.itemId)
+    end for
+    return hmJoinParts(out, " ")
+end function
+
+sub tzTestAlbum()
+    d = tzAlbum()
+    tzEq("an album plays every song that has a name, from its own row", tzIds(mzAlbumQueue("http://s", d, "c", true)), "0=2 1=missing:her, him|gone 3=missing:her|last")
+    tzEq("without them only what's here", tzIds(mzAlbumQueue("http://s", d, "c", false)), "0=2")
+    p = mzAlbumQueue("http://s", d, "c", true)[1].item
+    tzEq("its own artists are asked for", mzBody(p), "{""title"":""Gone"",""artist"":""Her, Him"",""album"":""LP"",""duration_ms"":180000}")
+    tzCheck("with the album's cover, as one that isn't here", p.artwork = "c" and p.missing)
+    d.primaryArtistName = ""
+    tzEq("nobody to look for: it's left out", tzIds(mzAlbumQueue("http://s", d, "c", true)), "0=2 1=missing:her, him|gone")
+end sub
+
+function tzNames(albums as object) as string
+    out = []
+    for each a in albums
+        out.Push(a.title)
+    end for
+    return hmJoinParts(out, " ")
+end function
+
+sub tzTestArtist()
+    d = muParseArtistDetail(ParseJson("{""artist"":{""id"":7,""name"":""Her"",""listing"":{""status"":""ready""},""albums"":[{""id"":9,""title"":""Blue"",""year"":1971,""origin"":""discography"",""track_count"":10,""tracks_present"":0},{""id"":4,""title"":""Hejira"",""origin"":""library"",""track_count"":9,""tracks_present"":3},{""id"":6,""title"":""Mingus"",""origin"":""discography"",""track_count"":6,""tracks_present"":2}],""singles"":[{""id"":11,""title"":""One"",""origin"":""discography"",""tracks_present"":0}]}}"))
+    tzEq("what's here comes first", tzNames(d.albums), "Hejira Mingus Blue")
+    tzCheck("the list is done", not d.listingPending)
+    tzEq("one that isn't says so", muDiscSubtitle(d.albums[2]), "1971 · Not in your library")
+    tzEq("one that is counts its songs", muDiscSubtitle(d.albums[0]), "9 tracks")
+    tzEq("the header counts what's here", muReleaseSummary(d), "2 Albums")
+    tzEq("so does More by", tzNames(muMoreByOwned(d)), "Hejira Mingus")
+    tzEq("Play starts with what's here", muFirstToPlay(d, true).title, "Hejira")
+    d.albums = [d.albums[2]]
+    tzEq("then with what isn't", muFirstToPlay(d, true).title, "Blue")
+    tzCheck("unless it may not", muFirstToPlay(d, false) = invalid)
+    old = muParseArtistDetail(ParseJson("{""artist"":{""id"":7,""name"":""Her"",""albums"":[{""id"":4,""title"":""Hejira""}]}}"))
+    tzCheck("an older server says nothing about a list", old.albums[0].isHere and not old.listingPending)
+    tzCheck("it's being looked up", muParseArtistDetail(ParseJson("{""artist"":{""id"":7,""listing"":{""status"":""pending""}}}")).listingPending)
+end sub
+
+' the remote stays where it was when the rails grow
+sub tzTestRows()
+    before = ["", "", "Albums", "", "", ""]
+    after = ["", "", "Albums", "EPs", "Singles", "", ""]
+    tzEq("a song above the rails", muRowAfter(before, 1, after, 2), 1)
+    tzEq("a rail", muRowAfter(["", "Singles", ""], 1, ["", "Albums", "Singles", ""], 1), 2)
+    tzEq("the last row", muRowAfter(before, 5, after, 2), 6)
+    tzEq("no rail at first", muRowAfter(["", ""], 1, ["Albums", ""], 0), 1)
+    tzEq("nothing there", muRowAfter([], 0, ["Albums"], 0), 0)
 end sub
 
 sub tzTestAnswer()

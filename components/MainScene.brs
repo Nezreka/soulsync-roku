@@ -1783,6 +1783,7 @@ sub showSearchBase(handedQuery = "" as string)
         scr.observeField("playRequest", "onPlayEvent")
         m.baseSearch = scr
     end if
+    m.baseSearch.playMissing = (m.shellSettings <> invalid and m.shellSettings.play_missing_songs = true)
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.baseLibrary <> invalid then m.baseLibrary.visible = false

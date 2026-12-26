@@ -64,6 +64,12 @@ sub init()
     m.pollTimer.repeat = false
     m.pollTimer.observeField("fire", "onPollTimer")
     m.top.appendChild(m.pollTimer)
+    ' an artist's Play waits for the track list of a release nobody has here
+    m.fallbackTimer = CreateObject("roSGNode", "Timer")
+    m.fallbackTimer.duration = 1
+    m.fallbackTimer.repeat = false
+    m.fallbackTimer.observeField("fire", "askFallbackAlbum")
+    m.top.appendChild(m.fallbackTimer)
     resetDetailState()
     applyTheme()
     updateClock()
@@ -149,6 +155,9 @@ sub resetDetailState()
     m.fallbackShuffled = false
     m.pinTo = false
     m.missingOpen = false
+    m.missingAsked = false
+    m.fallbackId = ""
+    m.fallbackTries = 0
     ' hero + rows focus
     m.actions = []
     m.actionNodes = []
@@ -187,7 +196,7 @@ sub startDetail()
     m.errorGroup.visible = false
     buildSeedHero()
     if m.kind = "artist"
-        fireApi("detail", "get", "/api/library/v2/artists/" + hmUrlEncode(m.itemId), "")
+        fireArtist()
         fireApi("toptracks", "get", "/api/player/music/artist/" + hmUrlEncode(m.itemId) + "/top?limit=10", "")
         fireApi("yourplays", "get", "/api/library/v2/artists/" + hmUrlEncode(m.itemId) + "/your-plays", "")
     else if m.kind = "album"
@@ -282,10 +291,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             ad = muParseArtistDetail(data)
             if ad <> invalid and m.detail <> invalid
                 mine = []
-                for each a in ad.albums
+                for each a in muOnlyHere(ad.albums)
                     if a.id <> m.detail.id then mine.Push(a)
                 end for
-                for each a in ad.eps
+                for each a in muOnlyHere(ad.eps)
                     if a.id <> m.detail.id then mine.Push(a)
                 end for
                 seen = {}
@@ -307,18 +316,21 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
             ad = muParseAlbumDetail(data)
             if ad <> invalid and m.detail <> invalid
                 ' the artist Play/Shuffle fallback (Cinema
-                ' MusicDetailScreens): the album's owned
-                ' tracks as playables with the ARTIST
-                ' page's name as subtitle and the tracks'
-                ' raw titles — and the shuffle flag applies
-                ' to this list too
-                cover = muAlbumCoverUrl(m.baseUrl, ad)
+                ' MusicDetailScreens): the album's songs with
+                ' the ARTIST page's name as subtitle (one that
+                ' isn't here keeps its own artists, it's
+                ' looked for by them) — and the shuffle flag
+                ' applies to this list too
                 playables = []
-                for each t in ad.tracks
-                    if muTrackIsOwned(t)
-                        playables.Push(muPlayable(m.baseUrl, t.idStr, t.title, m.detail.name, cover, ad.idStr, t.duration))
-                    end if
+                for each e in mzAlbumQueue(m.baseUrl, ad, muAlbumCoverUrl(m.baseUrl, ad), m.missingOpen)
+                    if e.item.missing <> true then e.item.subtitle = m.detail.name
+                    playables.Push(e.item)
                 end for
+                m.fallbackTries = m.fallbackTries + 1
+                if playables.Count() = 0 and m.missingOpen and ad.tracklistPending and m.fallbackTries < 15
+                    m.fallbackTimer.control = "start"
+                    return
+                end if
                 if m.fallbackShuffled then playables = muShuffle(playables, shuffleSeed())
                 playPlayables(playables)
             end if
@@ -332,7 +344,8 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
     end if
     if tag = "missingopen"
         m.missingOpen = mzOpen(outcome, m.lastCode)
-        if m.missingOpen and m.detail <> invalid
+        ' (an artist's page only needs it for its Play)
+        if m.missingOpen and m.detail <> invalid and m.kind <> "artist"
             buildHero()
             rebuildRows()
         end if
@@ -388,6 +401,10 @@ sub onDetailResult(outcome as string, data as dynamic)
         if m.kind = "playlist" then parsed = muParsePlaylistDetail(data)
         if m.kind = "discover" then parsed = muParseDiscoverDetail(data)
     end if
+    if m.kind = "artist" and m.loaded
+        onListing(parsed)
+        return
+    end if
     if parsed = invalid
         if m.kind = "album" and m.pollCount > 0
             ' a poll refetch failing keeps the page (the
@@ -425,13 +442,14 @@ sub onDetailResult(outcome as string, data as dynamic)
     m.rowsClip.visible = true
     buildHero()
     rebuildRows()
-    if firstLoad then askMissingOpen()
+    askMissingOpen()
     if firstLoad and m.kind = "discover" and vaultVisitId() = 0 then ensureSheet().callFunc("askTaste")
     if m.kind = "artist"
         genre = muGenreSeed(m.detail)
         if genre <> ""
             fireApi("fansgenre", "get", "/api/library/v2/albums?page=1&limit=32&sort=added&genre=" + hmUrlEncode(genre), "")
         end if
+        if m.detail.listingPending then m.pollTimer.control = "start"
     end if
     if m.kind = "album"
         if m.detail.tracklistPending and m.pollCount < 30
@@ -446,11 +464,63 @@ end sub
 sub onPollTimer()
     ' pollAlbumTracklist: refetch (resolve = true) every
     ' 2 s while the tracklist is pending, up to 60 s
+    if m.kind = "artist" and m.detail <> invalid and m.detail.listingPending
+        m.pollCount = m.pollCount + 1
+        fireArtist()
+        return
+    end if
     if m.kind <> "album" or m.detail = invalid then return
     if not m.detail.tracklistPending then return
     m.pollCount = m.pollCount + 1
     fireApi("detail", "get", "/api/library/v2/albums/" + hmUrlEncode(m.itemId) + "?resolve=1", "")
 end sub
+
+' plays songs it doesn't have: not at a friend's, who isn't asked for any
+function mayPlayMissing() as boolean
+    return m.top.playMissing and vaultVisitId() = 0
+end function
+
+' for a profile that plays those, with the releases nobody has here. the
+' server looks them up in the background the first time
+sub fireArtist()
+    path = "/api/library/v2/artists/" + hmUrlEncode(m.itemId)
+    if mayPlayMissing() then path = path + "?resolve=1"
+    fireApi("detail", "get", path, "")
+end sub
+
+' what else they released was asked for again: 90 seconds at most
+sub onListing(parsed as dynamic)
+    if not m.detail.listingPending then return
+    if (parsed = invalid or parsed.listingPending) and m.pollCount < 45
+        m.pollTimer.control = "start"
+        return
+    end if
+    if parsed <> invalid then m.detail = parsed
+    m.detail.listingPending = false
+    askMissingOpen()
+    before = rowKeys()
+    was = m.rowIdx
+    at = 0
+    if was < m.rows.Count() then at = m.rows[was].focusIdx
+    lead = m.railsAt
+    rebuildRows()
+    if m.focusZone <> "rows" or m.rows.Count() = 0 then return
+    ' the remote stays on the card it was on
+    prev = m.rows[m.rowIdx]
+    m.rowIdx = muRowAfter(before, was, rowKeys(), lead)
+    if m.rowIdx < 0 or m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
+    row = m.rows[m.rowIdx]
+    if at < row.nodes.Count() then row.focusIdx = at
+    applyDetailFocus(prev)
+end sub
+
+function rowKeys() as object
+    out = []
+    for each row in m.rows
+        if row.key = invalid then out.Push("") else out.Push(row.key)
+    end for
+    return out
+end function
 
 sub buildRetry()
     while m.retryGroup.getChildCount() > 0
@@ -871,8 +941,8 @@ sub buildAlbumHero()
         mdLabel(544, y, 1312, 44, 18, "bold", "0xFFFFFFE0", d.primaryArtistName)
         y = y + 54
     end if
-    playable = muPlayableTracks(m.baseUrl, d, cover)
-    meta = muAlbumMetaLine(d, playable.Count())
+    owned = muPlayableTracks(m.baseUrl, d, cover).Count()
+    meta = muAlbumMetaLine(d, owned)
     if meta <> ""
         y = y + 10
         mdLabel(544, y, 1312, 34, 13.5, "medium", "0xFFFFFFB8", meta)
@@ -893,15 +963,15 @@ sub buildAlbumHero()
     y = mdChipsRow(544, y, chips)
     if chips.Count() > 0 then y = y + 24
     m.actions = []
-    if playable.Count() > 0
+    if albumSongs().Count() > 0
         m.actions.Push({ id: "play", label: "Play Album", primary: true })
         m.actions.Push({ id: "shuffle", label: "Shuffle", primary: false })
-        if vaultVisitId() = 0 then m.actions.Push({ id: "radio", label: "Radio", primary: false })
+        if owned > 0 and vaultVisitId() = 0 then m.actions.Push({ id: "radio", label: "Radio", primary: false })
     end if
     if d.primaryArtistId >= 0
         m.actions.Push({ id: "artist", label: "Artist", primary: false })
     end if
-    if playable.Count() > 0 and vaultCanCopy("album")
+    if owned > 0 and vaultCanCopy("album")
         c = vtCopyDef(m.copyWords, "album", m.itemId, -1, "Copy to our server")
         m.actions.Push({ id: "copy", label: c.label, icon: c.icon, primary: false })
     end if
@@ -943,17 +1013,41 @@ function playlistPlayable(s as object, listCover as string) as object
     return muPlaylistItemPlayable(m.baseUrl, s, cover)
 end function
 
-' songs that aren't here play too, when the profile wants that and the
-' server lets this device ask for them
-sub askMissingOpen()
-    if not m.top.playMissing or vaultVisitId() > 0 then return
-    if m.kind <> "playlist" and m.kind <> "discover" then return
-    for each s in m.detail.songs
-        if mzCanFind(s)
-            fireApi("missingopen", "get", mzOpenPath(), "")
-            return
-        end if
+' an album's songs that play, from its place there on
+function albumSongs(fromAt = 0 as integer) as object
+    out = []
+    if m.detail = invalid then return out
+    for each e in mzAlbumQueue(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail), m.missingOpen)
+        if e.at >= fromAt then out.Push(e.item)
     end for
+    return out
+end function
+
+' a song of the album that isn't here and plays anyway
+function canFindTrack(t as object) as boolean
+    return m.missingOpen and mzAlbumSong(t, m.detail) <> invalid
+end function
+
+' songs that aren't here play too, when the profile wants that and the
+' server lets this device ask for them. asked once a page, and only when it
+' has such a song (an album's may get their names later)
+sub askMissingOpen()
+    if m.missingAsked or not mayPlayMissing() then return
+    has = false
+    if m.kind = "album"
+        for each t in m.detail.tracks
+            if mzAlbumSong(t, m.detail) <> invalid then has = true
+        end for
+    else if m.kind = "artist"
+        has = muFirstToPlay(m.detail, true) <> invalid and muFirstToPlay(m.detail, false) = invalid
+    else
+        for each s in m.detail.songs
+            if mzCanFind(s) then has = true
+        end for
+    end if
+    if not has then return
+    m.missingAsked = true
+    fireApi("missingopen", "get", mzOpenPath(), "")
 end sub
 
 function buildSplitPill(act as object, x as integer, y as integer, w as integer) as object
@@ -1407,6 +1501,7 @@ function buildAlbumTrackRowNode(item as object) as object
     t = item.data
     posn = item.position
     owned = muTrackIsOwned(t)
+    findable = not owned and canFindTrack(t)
     w = 1700
     h = 84
     if not owned then h = 116
@@ -1431,7 +1526,7 @@ function buildAlbumTrackRowNode(item as object) as object
         pillX = pillX + ePill.w + 12
     end if
     missingPill = invalid
-    if not owned
+    if not owned and not findable
         missingPill = mdMiniPill(g, pillX, titleY + 6, "MISSING", "0xFFFFFF38", m.theme.text_secondary)
     end if
     statusLab = invalid
@@ -1440,6 +1535,7 @@ function buildAlbumTrackRowNode(item as object) as object
     if m.reqStates.DoesExist(key) then st = m.reqStates[key]
     if not owned
         statusTxt = "Not in library · Tap to request"
+        if findable then statusTxt = "Not in your library"
         if st = "sending" then statusTxt = "Requesting…"
         if st = "wishlist" then statusTxt = "Added to wishlist"
         if st = "requested" then statusTxt = "Requested"
@@ -1831,13 +1927,16 @@ sub buildArtistRows()
             })
         end for
     end if
+    m.railsAt = m.rows.Count()
     for each grp in muDiscGroups(d)
         items = []
         for each a in grp.albums
             items.Push({ kind: "album", data: a, title: a.title, subtitle: muDiscSubtitle(a), art: muAlbumCoverUrl(m.baseUrl, a), badge: "", tiles: [] })
         end for
         addDetailRailRow(grp.label + " (" + iplIntStr(grp.albums.Count()) + ")", items, 324)
+        m.rows[m.rows.Count() - 1].key = grp.label
     end for
+    if d.listingPending then addDetailLabelRow("Looking up everything " + d.name + " has released…", false)
     if m.fansAlbums.Count() >= 2
         items = []
         for each a in m.fansAlbums
@@ -2189,7 +2288,7 @@ sub onActionOK()
         if id = "playtop" then playArtistTop(false)
         if id = "shuffle"
             ' all they have here, not only the top songs
-            if vaultVisitId() > 0
+            if vaultVisitId() > 0 or (m.topTracks.Count() = 0 and muFirstToPlay(m.detail, false) = invalid)
                 playArtistTop(true)
             else
                 ensureSheet().callFunc("startShuffle", setSpec())
@@ -2198,9 +2297,9 @@ sub onActionOK()
         if id = "radio" then startRadio()
     else if m.kind = "album"
         if id = "play"
-            playPlayables(muPlayableTracks(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail)))
+            playPlayables(albumSongs())
         else if id = "shuffle"
-            playPlayables(muShuffle(muPlayableTracks(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail)), shuffleSeed()))
+            playPlayables(muShuffle(albumSongs(), shuffleSeed()))
         else if id = "artist"
             m.top.navigateRequest = { destination: "ArtistDetail", id: iplIntStr(m.detail.primaryArtistId), season: -1, episode: -1, highlightTrackId: -1, channelName: "", seedTitle: m.detail.primaryArtistName, seedArtist: "", seedArt: "" }
         else if id = "getmissing"
@@ -2230,25 +2329,21 @@ sub playArtistTop(shuffled as boolean)
         playPlayables(playables)
         return
     end if
-    ' no top tracks: the first owned release's tracks
-    all = []
-    for each a in d.albums
-        all.Push(a)
-    end for
-    for each a in d.eps
-        all.Push(a)
-    end for
-    for each a in d.singles
-        all.Push(a)
-    end for
-    for each a in all
-        if a.tracksPresent > 0 or a.trackCount > 0
-            m.fallbackPending = true
-            m.fallbackShuffled = shuffled
-            fireApi("fallbackAlbum", "get", "/api/library/v2/albums/" + a.idStr, "")
-            return
-        end if
-    end for
+    ' no top tracks: the first owned release's tracks, or
+    ' their first release, when nothing of theirs is here
+    first = muFirstToPlay(d, m.missingOpen)
+    if first = invalid then return
+    m.fallbackPending = true
+    m.fallbackShuffled = shuffled
+    m.fallbackId = first.idStr
+    m.fallbackTries = 0
+    askFallbackAlbum()
+end sub
+
+sub askFallbackAlbum()
+    path = "/api/library/v2/albums/" + m.fallbackId
+    if m.missingOpen then path = path + "?resolve=1"
+    fireApi("fallbackAlbum", "get", path, "")
 end sub
 
 sub startRadio()
@@ -2376,7 +2471,7 @@ end sub
 ' what an album, a playlist or a mix plays, in its order
 function pageSongs() as object
     if m.detail = invalid then return []
-    if m.kind = "album" then return muPlayableTracks(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
+    if m.kind = "album" then return albumSongs()
     cover = m.top.seedArt
     if m.kind = "playlist" then cover = hmResolveArtwork(m.baseUrl, m.detail.imageUrl)
     out = []
@@ -2466,10 +2561,11 @@ function rowSpec(row as object) as dynamic
     return invalid
 end function
 
-' a song's row as something to play: invalid for one that isn't in the library
+' a song's row as something to play: invalid for one that can't
 function rowPlayable(item as object) as dynamic
     if item.kind = "toptrack" then return muTopTrackPlayable(m.baseUrl, item.data, m.detail.name, m.heroArt)
     if item.kind = "albumtrack" and muTrackIsOwned(item.data) then return muAlbumTrackPlayable(m.baseUrl, item.data, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
+    if item.kind = "albumtrack" and canFindTrack(item.data) then return mzItem(mzAlbumSong(item.data, m.detail), muAlbumCoverUrl(m.baseUrl, m.detail))
     if item.kind = "pltrack" and canPlaySong(item.data)
         p = playlistPlayable(item.data, item.cover)
         ownSongs([p])
@@ -2515,23 +2611,11 @@ sub onDetailRowOK(row as object)
                 end if
                 return
             end if
-            if muTrackIsOwned(t)
-                playables = muPlayableTracks(m.baseUrl, m.detail, muAlbumCoverUrl(m.baseUrl, m.detail))
-                ' start at this track's place in the playable
-                ' list
-                startAt = 0
-                seen = 0
-                for each tr in m.detail.tracks
-                    if muTrackIsOwned(tr)
-                        if tr.idStr = t.idStr then startAt = seen
-                        seen = seen + 1
-                    end if
-                end for
-                fromHere = []
-                for i = startAt to playables.Count() - 1
-                    fromHere.Push(playables[i])
-                end for
-                playPlayables(fromHere)
+            if muTrackIsOwned(t) or canFindTrack(t)
+                playPlayables(albumSongs(item.position - 1))
+            else
+                ' its line says a press asks for it
+                requestTrackAt(item.position - 1)
             end if
             return
         end if

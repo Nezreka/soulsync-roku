@@ -270,7 +270,7 @@ end function
 
 sub onApiResult(tag as string, outcome as string, data as dynamic)
     base = ssTagBase(tag)
-    if base = "music" or base = "musica" or base = "musicb" or base = "musicc" or base = "missing" or base = "resolve" or base = "linkact" or base = "album"
+    if base = "music" or base = "musica" or base = "musicb" or base = "musicc" or base = "missing" or base = "resolve" or base = "linkact" or base = "album" or base = "linkopen"
         if ssSeqOf(tag) <> m.querySeq then return
         onQueryResult(base, outcome, data)
         return
@@ -635,6 +635,11 @@ sub onQueryResult(base as string, outcome as string, data as dynamic)
         buildRows()
         return
     end if
+    if base = "linkopen"
+        ' may this device ask for songs that aren't here?
+        fireLinkAlbum(mzOpen(outcome, m.lastHttpCode))
+        return
+    end if
     if base = "album"
         m.link.busy = ""
         played = false
@@ -643,7 +648,10 @@ sub onQueryResult(base as string, outcome as string, data as dynamic)
             if det <> invalid
                 cover = hmResolveArtwork(m.baseUrl, det.imageUrl)
                 if cover = "" then cover = hmAlbumArtwork(m.baseUrl, det.id)
-                playables = muPlayableTracks(m.baseUrl, det, cover)
+                playables = []
+                for each e in mzAlbumQueue(m.baseUrl, det, cover, m.linkMissing = true)
+                    playables.Push(e.item)
+                end for
                 if playables.Count() > 0
                     rest = []
                     for i = 1 to playables.Count() - 1
@@ -1958,6 +1966,14 @@ sub pressSearchFocused(row as object)
     end if
 end sub
 
+' an album from a link, with the songs of it that aren't here when it may
+sub fireLinkAlbum(missing as boolean)
+    m.linkMissing = missing
+    path = "/api/library/v2/albums/" + iplIntStr(m.linkAlbumId)
+    if missing then path = path + "?resolve=1"
+    fireApi("album:" + iplIntStr(m.querySeq), "get", path, "")
+end sub
+
 sub pressLinkAction(actionId as string)
     link = m.link.data
     if link = invalid then return
@@ -1969,10 +1985,15 @@ sub pressLinkAction(actionId as string)
         return
     end if
     if actionId = "playalbum"
-        ' fetch the album, play its owned tracks (the
+        ' fetch the album, play its songs (the
         ' PastedLinkCard Play for an album link)
         m.link.busy = "playalbum"
-        fireApi("album:" + iplIntStr(m.querySeq), "get", "/api/library/v2/albums/" + iplIntStr(lib.albumId), "")
+        m.linkAlbumId = lib.albumId
+        if m.top.playMissing and vaultVisitId() = 0
+            fireApi("linkopen:" + iplIntStr(m.querySeq), "get", mzOpenPath(), "")
+        else
+            fireLinkAlbum(false)
+        end if
         return
     end if
     if actionId = "openalbum"

@@ -269,13 +269,14 @@ rejected — it resets the whole profile. Full mechanism in
       one use POST /api/library/log-play (an older one refused every
       play this TV logged). Not seen on a TV yet
 - [x] Songs you don't have (Dec 22, 2026): a playlist or a mix plays
-      its missing songs too, each
+      its missing songs too, and an album since Dec 25, each
       looked up while the one before plays and passed over when nobody
       has it, marked "Not in your library" or "30 s clip"
       (source/player/missinglogic.brs). It shows only once a paired
       device may use POST /api/player/music/missing and GET
       /api/player/music/missing/<key>, and the first answers with a
-      signed `stream_url` as playable does. Not heard on a TV yet
+      signed `stream_url` as playable does. An artist's page lists the
+      releases you don't have after the ones you do. Not heard on a TV yet
 - [x] Your playlists in your order (Dec 22, 2026): pinned ones first,
       Pin to the top / Move earlier / Move later in a playlist's menu
       (options on its card, More on its page), smart playlists among

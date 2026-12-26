@@ -1,4 +1,4 @@
-' missinglogic.brs: songs of a playlist or a mix that aren't in the library.
+' missinglogic.brs: songs of an album, a playlist or a mix that aren't in the library.
 ' the server finds one online by its name (POST /api/player/music/missing) and
 ' it plays like any other, or it's passed over when nobody has it.
 '
@@ -36,6 +36,33 @@ function mzItem(song as object, coverUrl as string) as object
         title: song.title, subtitle: song.artist, artwork: coverUrl, streamUrl: "",
         resumeMs: 0, durationMs: song.durationMs, parentId: "", missing: true, albumName: song.album
     }
+end function
+
+' a song of an album as a playlist would have it, by its own artists: nobody
+' finds a compilation's songs under "Various Artists". invalid when it's here
+' or has no name to look for
+function mzAlbumSong(t as object, album as object) as dynamic
+    if muTrackIsOwned(t) or not muTrackHasTitle(t) then return invalid
+    artist = t.artistNames
+    if artist = "" then artist = hmTrim(album.primaryArtistName)
+    if artist = "" then return invalid
+    return { trackId: -1, unplayable: "", title: hmTrim(t.title), artist: artist, album: album.title, durationMs: t.duration }
+end function
+
+' an album's songs that play, in its order: [{at: its place there, item}].
+' missing: with the ones that aren't here
+function mzAlbumQueue(base as string, album as object, coverUrl as string, missing as boolean) as object
+    out = []
+    for i = 0 to album.tracks.Count() - 1
+        t = album.tracks[i]
+        if muTrackIsOwned(t)
+            out.Push({ at: i, item: muAlbumTrackPlayable(base, t, album, coverUrl) })
+        else if missing
+            song = mzAlbumSong(t, album)
+            if song <> invalid then out.Push({ at: i, item: mzItem(song, coverUrl) })
+        end if
+    end for
+    return out
 end function
 
 function mzBody(item as object) as string

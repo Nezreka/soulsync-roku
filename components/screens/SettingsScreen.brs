@@ -1232,7 +1232,7 @@ sub buildPlayback()
     end if
     if s.play_missing_songs <> invalid and m.missingOpen
         ssDivider()
-        ssToggleRow("Play songs you don't have", "Songs in a playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip.", s.play_missing_songs, "profiletoggle", "play_missing_songs", true)
+        ssToggleRow("Play songs you don't have", "Songs of an album, playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip.", s.play_missing_songs, "profiletoggle", "play_missing_songs", true)
     end if
     ssDivider()
     ' intros, recaps and credits: a 15sp title, the

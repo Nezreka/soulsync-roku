@@ -259,7 +259,9 @@ function muParseAlbum(raw as dynamic, untitled as boolean) as object
         artistId: artistIdVal,
         artistName: hmPrimStr(raw.artist_name),
         trackCount: hmIntOrDef(raw.track_count, 0),
-        tracksPresent: hmIntOrDef(raw.tracks_present, 0)
+        tracksPresent: hmIntOrDef(raw.tracks_present, 0),
+        ' "discography": a release its artist has that nobody added here
+        isHere: hmPrimStr(raw.origin) <> "discography" or hmIntOrDef(raw.tracks_present, 0) > 0
     }
 end function
 
@@ -394,6 +396,12 @@ function muParseTrack(raw as dynamic) as object
             qualityTier: hmPrimStr(raw.file.quality_tier)
         }
     end if
+    names = []
+    if rkType(raw.artists) = "roArray"
+        for each a in raw.artists
+            if rkType(a) = "roAssociativeArray" and hmTrim(hmPrimStr(a.name)) <> "" then names.Push(hmTrim(hmPrimStr(a.name)))
+        end for
+    end if
     return {
         id: idVal,
         idStr: idStr,
@@ -406,6 +414,7 @@ function muParseTrack(raw as dynamic) as object
         fileStatus: hmStrOrNull(raw.file_status),
         fileCount: hmIntOrDef(raw.file_count, 0),
         serverTrackId: hmPrimStr(raw.server_track_id),
+        artistNames: hmJoinParts(names, ", "),
         file: fileAA
     }
 end function
@@ -479,6 +488,8 @@ function muParseArtistDetail(data as dynamic) as object
         if sizeRaw = invalid then return invalid
         sizeVal = sizeRaw
     end if
+    listing = ""
+    if rkType(raw.listing) = "roAssociativeArray" then listing = hmPrimStr(raw.listing.status)
     return {
         id: id,
         idStr: hmIdStr(id),
@@ -493,11 +504,61 @@ function muParseArtistDetail(data as dynamic) as object
         mood: hmStrOrNull(raw.mood),
         label: hmStrOrNull(raw.label),
         totalSizeBytes: sizeVal,
-        albums: muParseAlbumList(raw.albums),
-        eps: muParseAlbumList(raw.eps),
-        singles: muParseAlbumList(raw.singles),
-        appearsOn: muParseAlbumList(raw.appears_on)
+        albums: muHereFirst(muParseAlbumList(raw.albums)),
+        eps: muHereFirst(muParseAlbumList(raw.eps)),
+        singles: muHereFirst(muParseAlbumList(raw.singles)),
+        appearsOn: muHereFirst(muParseAlbumList(raw.appears_on)),
+        ' the server is looking up what else they released
+        listingPending: listing = "pending"
     }
+end function
+
+' what's in the library, then what isn't, each in the order it came
+function muHereFirst(albums as object) as object
+    out = []
+    rest = []
+    for each a in albums
+        if a.isHere then out.Push(a) else rest.Push(a)
+    end for
+    out.Append(rest)
+    return out
+end function
+
+function muOnlyHere(albums as object) as object
+    out = []
+    for each a in albums
+        if a.isHere then out.Push(a)
+    end for
+    return out
+end function
+
+' the release an artist's Play starts when they have no top tracks: the first
+' with songs here, else (missing) their first at all. invalid when there's none
+function muFirstToPlay(d as object, missing as boolean) as dynamic
+    first = invalid
+    for each group in [d.albums, d.eps, d.singles]
+        for each a in group
+            if a.tracksPresent > 0 then return a
+            if first = invalid then first = a
+        end for
+    end for
+    if missing then return first
+    return invalid
+end function
+
+' the rails of an artist's page grew: where the row under the remote is now.
+' before and after are the rows' keys ("" for one that's no rail), lead: how
+' many rows come before the first rail
+function muRowAfter(before as object, idx as integer, after as object, lead as integer) as integer
+    if idx < lead or idx >= before.Count() then return idx
+    if before[idx] <> ""
+        for i = 0 to after.Count() - 1
+            if after[i] = before[idx] then return i
+        end for
+        return idx
+    end if
+    ' below the rails: as far from the end as it was
+    return after.Count() - (before.Count() - idx)
 end function
 
 function muParseAlbumDetail(data as dynamic) as object
@@ -1829,7 +1890,7 @@ function muMoreByOwned(detail as object) as object
     ' > 0), take 16.
     out = []
     for each a in detail.albums
-        if a.tracksPresent > 0 or a.trackCount > 0
+        if a.isHere and (a.tracksPresent > 0 or a.trackCount > 0)
             out.Push(a)
             if out.Count() >= 16 then exit for
         end if
@@ -2128,11 +2189,15 @@ end function
 
 function muReleaseSummary(d as object) as string
     ' The artist hero's release line: the non-zero group
-    ' counts plus the library size, joined " · ".
+    ' counts plus the library size, joined " · ". only
+    ' what's in the library.
     parts = []
-    if d.albums.Count() > 0 then parts.Push(muPlural(d.albums.Count(), "Album"))
-    if d.eps.Count() > 0 then parts.Push(muPlural(d.eps.Count(), "EP"))
-    if d.singles.Count() > 0 then parts.Push(muPlural(d.singles.Count(), "Single"))
+    nAlbums = muOnlyHere(d.albums).Count()
+    nEps = muOnlyHere(d.eps).Count()
+    nSingles = muOnlyHere(d.singles).Count()
+    if nAlbums > 0 then parts.Push(muPlural(nAlbums, "Album"))
+    if nEps > 0 then parts.Push(muPlural(nEps, "EP"))
+    if nSingles > 0 then parts.Push(muPlural(nSingles, "Single"))
     sizeTxt = muFormatBytes(d.totalSizeBytes)
     if sizeTxt <> "" then parts.Push(sizeTxt)
     return hmJoinParts(parts, " · ")
@@ -2209,7 +2274,11 @@ function muDiscSubtitle(a as object) as string
     ' parts dropped when absent.
     parts = []
     if a.year > 0 then parts.Push(iplIntStr(a.year))
-    if a.trackCount > 0 then parts.Push(muPlural(a.trackCount, "track"))
+    if not a.isHere
+        parts.Push("Not in your library")
+    else if a.trackCount > 0
+        parts.Push(muPlural(a.trackCount, "track"))
+    end if
     return hmJoinParts(parts, " · ")
 end function
 
