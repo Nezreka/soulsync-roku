@@ -344,13 +344,15 @@ function uoParseModes(data as dynamic) as object
     ' to "none" here (the requester's own error fallback
     ' is uoErrorModes). The same nesting lnParseRequestModes
     ' reads for the listening pages.
-    out = { movie: "none", show: "none", youtube: "none" }
+    out = { movie: "none", show: "none", youtube: "none", follow: false }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     modes = data.modes
     if modes = invalid or rkType(modes) <> "roAssociativeArray" then return out
     out.movie = lnModeValue(modes, "movie")
     out.show = lnModeValue(modes, "show")
     out.youtube = lnModeValue(modes, "youtube")
+    ' the server can leave new episodes out (#3082)
+    if data.DoesExist("follow") and rkType(data.follow) = "Boolean" then out.follow = data.follow
     ' asked about one show, the server answers for that
     ' show: an anime one goes by the anime setting
     if lnModeValue(data, "kind") = "show" and data.DoesExist("mode") then out.show = lnModeValue(data, "mode")
@@ -475,6 +477,46 @@ function uoRequestBody(kind as string, tmdbId as integer, title as string, hasYe
 end function
 
 ' ------------------------------------------------------------ hero words and routing
+
+' ---- which seasons of a show (#3082), the app's and the web's choices
+
+function uoSeasonChoices() as object
+    return [
+        { id: "all", name: "All seasons", hint: "Everything that has aired" },
+        { id: "first_season", name: "First season", hint: "Try it out before committing" },
+        { id: "latest_season", name: "Latest season", hint: "Catch up on the newest one" },
+        { id: "future", name: "Only new episodes", hint: "Nothing old, just what airs from now" }
+    ]
+end function
+
+' the sheet's rows, top to bottom. mayFollow: an older server always
+' brings new episodes, so there's no switch for it there. only new
+' episodes without new episodes would be nothing
+function uoAskRows(pick as string, mayFollow as boolean) as object
+    rows = []
+    for each c in uoSeasonChoices()
+        rows.Push(c.id)
+    end for
+    if mayFollow and pick <> "future" then rows.Push("follow")
+    rows.Push("go")
+    return rows
+end function
+
+' new episodes come along until somebody says no. trying a first
+' season starts without them. said: "" while nobody touched the switch
+function uoAskFollows(pick as string, said as string) as boolean
+    if said <> "" then return said = "yes"
+    return pick <> "first_season"
+end function
+
+' a whole-title body with the seasons in it
+function uoWithSeasons(body as string, pick as string, said as string, mayFollow as boolean) as string
+    more = ",""monitor"":" + vxEscapeJsonString(pick)
+    if mayFollow and pick <> "future"
+        if uoAskFollows(pick, said) then more = more + ",""follow"":true" else more = more + ",""follow"":false"
+    end if
+    return left(body, len(body) - 1) + more + "}"
+end function
 
 function uoMetaLine(t as object) as string
     ' metaLine: [year, shows: the season count / movies:

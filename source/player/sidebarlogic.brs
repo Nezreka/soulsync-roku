@@ -395,7 +395,7 @@ function sbBuildModel(input as object) as object
     end if
     if visit <> invalid then rows.Push(sbItemRow(sbFixedPlace("leavevisit", "Back to " + hmPrimStr(visit.home), "LeaveVisit"), current, isAdmin, 0))
     rows.Push(sbItemRow(sbFixedPlace("/player", "Home", "Home"), current, isAdmin, 0))
-    if sbNavShown("/player/guide", hiddenSet)
+    if sbNavShown("/player/guide", hiddenSet) and sdPlaceShown(sidesOff, "/player/guide")
         rows.Push(sbItemRow(sbFixedPlace("/player/guide", "Live Guide", "Guide"), current, isAdmin, 0))
     end if
     if sbNavShown("/player/calendar", hiddenSet) and sdPlaceShown(sidesOff, "/player/calendar")
@@ -572,9 +572,9 @@ end function
 ' calls stop. an old server without the route, a refusal or a body
 ' that doesn't read hides nothing.
 
-' the sides an admin can turn off. music is always on
+' the sides an admin can turn off. music too, on newer servers (#3051)
 function sdSides() as object
-    return ["video", "audiobooks", "podcasts", "games"]
+    return ["music", "video", "audiobooks", "podcasts", "games"]
 end function
 
 ' GET /api/sides -> the off set ({video: true}), or invalid when the
@@ -624,20 +624,22 @@ function sdIsOff(off as dynamic, side as string) as boolean
 end function
 
 ' the side a sidebar place belongs to ("" for the ones every side
-' shares). as the web player's nav: the guide stays (music channels),
-' so do ratings and watching now
+' shares). as the web player's nav: ratings and watching now stay
 function sdPlaceSide(placeId as string) as string
     if left(placeId, 4) = "lib:" then return "video"
     video = ["/player/movies", "/player/tv", "/player/youtube", "/player/video-playlists", "/player/calendar", "/player/watchlist"]
     for each id in video
         if placeId = id then return "video"
     end for
+    if placeId = "/player/music" or placeId = "/player/music/playlists" then return "music"
     if placeId = "/player/podcasts" then return "podcasts"
     if placeId = "/player/audiobooks" then return "audiobooks"
     return ""
 end function
 
 function sdPlaceShown(off as dynamic, placeId as string) as boolean
+    ' a channel is made of videos or of music
+    if placeId = "/player/guide" then return not (sdIsOff(off, "video") and sdIsOff(off, "music"))
     side = sdPlaceSide(placeId)
     if side = "" then return true
     return not sdIsOff(off, side)

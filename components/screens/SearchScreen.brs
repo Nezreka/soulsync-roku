@@ -208,8 +208,12 @@ sub startSearch(handedQuery as string)
     fireApi("gcoll", "get", "/api/player/collections", "")
     fireApi("gchannels", "get", "/api/player/guide/channels", "")
     fireApi("glineup", "get", "/api/player/guide/lineup", "")
-    fireApi("gmchannels", "get", "/api/player/music-channels", "")
-    fireApi("gplaylists", "get", "/api/player/playlists", "")
+    if sdIsOff(sdGlobalOff(), "music")
+        onApiResult("gmchannels", "success", {})
+    else
+        fireApi("gmchannels", "get", "/api/player/music-channels", "")
+        fireApi("gplaylists", "get", "/api/player/playlists", "")
+    end if
     fireApi("gvplaylists", "get", "/api/player/video-playlists", "")
     buildBar()
     runSearch(true)
@@ -510,10 +514,10 @@ sub runSearch(immediate as boolean)
     m.missing = []
     ql = lcase(q)
     if len(ql) >= 2
-        m.musicPending = true
+        m.musicPending = not sdIsOff(sdGlobalOff(), "music")
         m.musicFallback = invalid
         m.missingPending = true
-        fireApi("music:" + iplIntStr(seq), "get", "/api/library/v2/quick-search?q=" + hmUrlEncode(q) + "&artists=12&albums=12&songs=20", "")
+        if m.musicPending then fireApi("music:" + iplIntStr(seq), "get", "/api/library/v2/quick-search?q=" + hmUrlEncode(q) + "&artists=12&albums=12&songs=20", "")
         fireApi("missing:" + iplIntStr(seq), "get", "/api/video/search?q=" + hmUrlEncode(q), "")
     else
         m.music = invalid

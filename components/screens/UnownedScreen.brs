@@ -45,6 +45,7 @@ sub init()
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.loadingLabel = m.top.findNode("loadingLabel")
     m.panelGroup = m.top.findNode("panelGroup")
+    m.askGroup = m.top.findNode("askGroup")
     m.panelRect = m.top.findNode("panelRect")
     m.panelTitle = m.top.findNode("panelTitle")
     m.panelTagline = m.top.findNode("panelTagline")
@@ -138,6 +139,11 @@ sub resetUnownedState()
     m.seasonDetail = invalid
     m.seasonError = false
     m.panelOpen = false
+    m.askOpen = false
+    m.askGroup.visible = false
+    m.askPick = "all" ' which seasons (uoSeasonChoices)
+    m.askSaid = "" ' new episodes too: "" until the switch is touched, then "yes" or "no"
+    m.askIdx = 0
     m.rows = []
     m.focusRowIdx = 0
     m.rowsScrollY = 0
@@ -1049,7 +1055,7 @@ sub pressFocused(row as object)
         return
     end if
     if row.id = "requestrow"
-        requestWhole()
+        if m.top.kind = "show" then openAsk() else requestWhole()
         return
     end if
     if row.id = "seasontabs"
@@ -1084,8 +1090,106 @@ sub requestWhole()
     t = m.titleAA
     m.requestBusy = true
     body = uoRequestBody(m.top.kind, val(m.top.tmdbId), t.title, t.hasYear, t.year, t.hasPoster, t.posterUrl, false, 0, false, 0, mode = "download")
+    if m.top.kind = "show" then body = uoWithSeasons(body, m.askPick, m.askSaid, mayFollow())
     fireApi("request", "post", "/api/video/requests", body)
     buildRows()
+end sub
+
+function mayFollow() as boolean
+    if m.modes = invalid then return false
+    return m.modes.follow = true
+end function
+
+' which seasons, before a show is asked for. the button has the focus:
+' OK twice asks for all of it, like it did before there was a choice
+sub openAsk()
+    if m.titleAA = invalid or m.requestBusy or uoDone(m.result) then return
+    if uoModeFor(m.modes, "show") = "none" then return
+    m.askIdx = uoAskRows(m.askPick, mayFollow()).Count() - 1
+    m.askOpen = true
+    paintAsk()
+    m.askGroup.visible = true
+end sub
+
+sub closeAsk()
+    m.askOpen = false
+    m.askGroup.visible = false
+end sub
+
+sub paintAsk()
+    g = m.askGroup
+    while g.getChildCount() > 0
+        g.removeChildIndex(0)
+    end while
+    g.appendChild(uiRect(0, 0, 1920, 1080, "0x000000B3"))
+    g.appendChild(uiRect(1160, 0, 760, 1080, "0x131520FF"))
+    g.appendChild(uiLabel("Which seasons?", 1216, 72, 648, 56, 22, "extrabold", "0xFFFFFFFF", "left"))
+    g.appendChild(uiLabel(m.titleAA.title, 1216, 130, 648, 40, 14, "regular", "0xFFFFFF9E", "left"))
+    names = {}
+    for each c in uoSeasonChoices()
+        names[c.id] = c
+    end for
+    rows = uoAskRows(m.askPick, mayFollow())
+    if m.askIdx > rows.Count() - 1 then m.askIdx = rows.Count() - 1
+    y = 200
+    for i = 0 to rows.Count() - 1
+        id = rows[i]
+        here = i = m.askIdx
+        if id = "go"
+            word = "Request show"
+            if uoModeFor(m.modes, "show") = "download" then word = "Get show"
+            y = y + 20
+            g.appendChild(uiRound(1216, y, 648, 80, 24, m.theme.accent))
+            g.appendChild(uiLabel(word, 1216, y, 648, 80, 15, "bold", "0xFFFFFFFF", "center"))
+            if here then g.appendChild(uiRing(1208, y - 8, 664, 96, 32, 4, "0xFFFFFFFF"))
+        else
+            on = false
+            if id = "follow"
+                name = "New episodes too"
+                hint = "As they come out, later seasons included"
+                on = uoAskFollows(m.askPick, m.askSaid)
+            else
+                name = names[id].name
+                hint = names[id].hint
+                on = id = m.askPick
+            end if
+            fill = "0xFFFFFF0A"
+            if on and id <> "follow" then fill = thAlpha(m.theme.accent, "2E")
+            g.appendChild(uiRound(1216, y, 648, 104, 24, fill))
+            g.appendChild(uiLabel(name, 1244, y + 16, 500, 40, 15, "semibold", "0xFFFFFFFF", "left"))
+            g.appendChild(uiLabel(hint, 1244, y + 56, 540, 32, 12, "regular", "0xFFFFFF9E", "left"))
+            if id = "follow"
+                track = "0xFFFFFF29"
+                knob = 1764
+                if on
+                    track = m.theme.accent
+                    knob = 1796
+                end if
+                g.appendChild(uiRound(1760, y + 32, 76, 40, 20, track))
+                g.appendChild(uiRound(knob + 2, y + 36, 32, 32, 16, "0xFFFFFFFF"))
+            else if on
+                g.appendChild(uiIcon("check", 1796, y + 32, 40, m.theme.accent_light))
+            end if
+            if here then g.appendChild(uiRing(1216, y, 648, 104, 24, 4, "0xFFFFFFFF"))
+            y = y + 116
+        end if
+    end for
+end sub
+
+sub pressAsk()
+    rows = uoAskRows(m.askPick, mayFollow())
+    id = rows[m.askIdx]
+    if id = "go"
+        closeAsk()
+        requestWhole()
+        return
+    end if
+    if id = "follow"
+        if uoAskFollows(m.askPick, m.askSaid) then m.askSaid = "no" else m.askSaid = "yes"
+    else
+        m.askPick = id
+    end if
+    paintAsk()
 end sub
 
 sub requestEpisode(seasonNum as integer, episodeNum as integer)
@@ -1142,6 +1246,22 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return true
+    if m.askOpen
+        if key = "back"
+            closeAsk()
+        else if key = "OK"
+            pressAsk()
+        else if key = "down" or key = "up"
+            last = uoAskRows(m.askPick, mayFollow()).Count() - 1
+            at = m.askIdx + 1
+            if key = "up" then at = m.askIdx - 1
+            if at >= 0 and at <= last
+                m.askIdx = at
+                paintAsk()
+            end if
+        end if
+        return true
+    end if
     if m.panelOpen
         if key = "back" or key = "OK" then closePanel()
         return true

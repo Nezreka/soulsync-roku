@@ -475,6 +475,12 @@ function layoutDeviceQuery() as string
 end function
 
 sub fireLoadCall(tag as string)
+    ' music off for the server: its rows stay empty. the server still
+    ' answers with whatever is left in its library
+    if (tag = "albumsRecent" or tag = "albums" or tag = "discover") and sdIsOff(sdGlobalOff(), "music")
+        onApiResult(tag, "success", {})
+        return
+    end if
     if tag = "continue"
         fireApi(tag, "get", "/api/player/continue?limit=50&friends=1", "")
     else if tag = "catalog"

@@ -98,6 +98,16 @@ and not `"null"`), `library_id: Int?`.
   <code>)"`). A transport failure → Error(the exception
   message ?: `"Network error"`).
 
+### Which seasons (shows, soulsync #3082)
+
+The button of a show opens "Which seasons?" (`paintAsk`), the app's and the
+web's four choices: `monitor` = all, first_season, latest_season, future (only
+new episodes). A switch takes new episodes along or leaves them out: `follow`.
+It's only there when the options answer says `follow: true`; an older server
+always brings them. It goes along with the seasons until somebody touches it
+(trying a first season starts without). The button has the focus when the
+panel opens, so OK twice asks for all of it.
+
 ## Trailer
 
 When `extras.trailer != null` a trailer button plays the

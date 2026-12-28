@@ -37,6 +37,8 @@
       <Label id="panelTagline" translation="[928,128]" width="944" height="34" color="0xFFFFFF9E" font="font:MediumSystemFont" text="" />
       <Label id="panelBody" translation="[928,184]" width="944" height="800" color="0xFFFFFFE0" font="font:MediumSystemFont" text="" />
     </Group>
+    <!-- which seasons of a show (paintAsk) -->
+    <Group id="askGroup" visible="false" />
     <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="UnownedScreen.brs" />

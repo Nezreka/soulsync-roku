@@ -902,9 +902,16 @@ sub startLoads()
         fireApi("gfav", "get", "/api/player/guide/favorites", "")
         fireApi("gcoll", "get", "/api/player/collections", "")
         fireApi("gcomm", "get", "/api/player/commercials/config?guide=1", "")
-        fireApi("gmusic", "get", "/api/player/music-channels", "")
-        fireApi("gsongs", "get", "/api/library/v2/songs?page=1&limit=150&sort=title", "")
-        fireApi("gplaylists", "get", "/api/player/playlists", "")
+        if sdIsOff(sdGlobalOff(), "music")
+            ' no channels of music while music is off for the server
+            for each tag in ["gmusic", "gsongs", "gplaylists"]
+                onApiResult(tag, "success", {})
+            end for
+        else
+            fireApi("gmusic", "get", "/api/player/music-channels", "")
+            fireApi("gsongs", "get", "/api/library/v2/songs?page=1&limit=150&sort=title", "")
+            fireApi("gplaylists", "get", "/api/player/playlists", "")
+        end if
         ns = nowSec()
         winStart = utGuideWindowStartSec(ns, 0)
         fireApi("glive", "get", "/api/live/channels", "")
