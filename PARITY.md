@@ -229,6 +229,10 @@ rejected — it resets the whole profile. Full mechanism in
       and the marked version are those of the file that plays, also
       when the server picked another copy than the page lists, and a
       copy in another library starts as the item it is there
+- [x] The profile's languages (Dec 27, 2026): the audio track and
+      subtitles a film or show starts with are the server's pick, a
+      hand's pick is kept for the show, and Settings has the three
+      choices. Not tried on a device yet
 - [x] Holding left or right winds faster, the Play key works over an
       open window, and playing on after a pause goes on where it was
 
@@ -320,12 +324,13 @@ rejected — it resets the whole profile. Full mechanism in
       docs/pages/youtube.md, youtube-channel.md, podcasts.md,
       podcast-detail.md, audiobooks.md, audiobook-detail.md.
       Pure logic in source/player/listeninglogic.brs
-      (373-assertion harness suite). Screenshot verification
-      on a real Roku still owed
-- [ ] Episode / chapter playback, resume progress — the play
+      (its own harness suite). Looked at on a Streaming Stick 4K
+      Dec 27, 2026: the pages of a book and a podcast redone on the
+      channel's frame, pictures in sight first
+- [x] Episode / chapter playback, resume progress — the play
       hand-offs carry Android's payloads and resume points
-      (chapter picks included); the player itself is the
-      playback milestone
+      (chapter picks included). Podcasts play on a server that
+      asks who you are since Dec 27, 2026
 - [x] Watchlist management — Dec 10, 2026: UtilityScreen
       mode "watchlist" (kind tabs with counts, Recently
       added / A to Z, list + grid layouts, remove in list

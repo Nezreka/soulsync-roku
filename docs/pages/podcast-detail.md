@@ -197,3 +197,15 @@ next tick refetch re-reads the server's set).
   `podcast_episode`). With the menu deferred, the report dialog is
   deferred with it — mark it as a stub, do not add a separate
   report button Android doesn't have.
+
+## Since the study (Dec 27, 2026)
+
+- Same frame as the book's page, see `audiobook-detail.md`.
+- Only the episodes near the screen are drawn. A show with thousands
+  opens like one with ten, and ticking one keeps the row you're on.
+- The feed is asked for with `brief=1`: titles, dates, lengths and the
+  start of each text. A server that doesn't know it sends everything,
+  and it's cut down as it comes in.
+- An episode's sound goes through the server, which wants to know who
+  asks. The player sends the sign-in there and nowhere else.
+- Still not here: More and the report window.

@@ -64,6 +64,9 @@ one sideloaded channel at a time.
   video and for music. At 100% the sound is the original; at any other the
   server makes just the sound at that volume. Live TV from a tuner and
   podcasts can be muted.
+- **Your language**: a film or show starts in the audio language you set,
+  with subtitles when it isn't spoken in yours. A track you pick yourself is
+  kept for the whole show, on every device.
 - **Skins** for Now Playing, the web player's and the app's own: records,
   cassettes, tape reels, needles, a radio, a disc, a snow globe and more, in
   the cover's colours, plus the ones people on the server share (More >

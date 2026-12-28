@@ -190,3 +190,14 @@ navigation:
   Roku emits the play request to the shell's stub. Progress saving
   during playback (which drives `ProgressTicks`) is the
   coordinator's, not this page's.
+
+## Since the study (Dec 27, 2026)
+
+- The hub asks for each show's 40 newest episodes, short
+  (`limit=40&brief=1`), one show at a time on an older server. Whole
+  feeds were 56 MB for 22 shows, and the Roku closed the app for it.
+- A Roku loads the picture asked for last first, one after another.
+  So the pictures in sight are asked for first (`lnArtNear`,
+  `askArt`), the rest once those are there. YouTube, Podcasts and
+  Audiobooks share it.
+- Up from the first row reaches the small player.

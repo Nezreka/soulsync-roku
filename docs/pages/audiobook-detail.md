@@ -210,3 +210,14 @@ Four fetches in parallel on entry (`LaunchedEffect(book.asin)`):
   title) for the context-menu subsystem — not built on Roku;
   the button is not drawn. The Mark finished button is a real
   button on Android and **is** built.
+
+## Since the study (Dec 27, 2026)
+
+- The page is on the frame a YouTube channel has (`ytGroup` in
+  `ListeningDetailScreen.xml`): the art behind, one scrolling column,
+  the round buttons with their word under the one in focus. Its own
+  part is in the `ls*` functions.
+- The summary's whole text and the chapters are panels at the side.
+  Chapters opens on the one you're in.
+- Pictures in sight are asked for first, see `podcasts.md`.
+- Still not here: Rate, More and the reviews.

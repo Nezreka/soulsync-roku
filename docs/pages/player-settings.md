@@ -440,3 +440,16 @@ and `vaultClear` must not touch them). Writes are whole-record
   shell re-derives its theme and hands the screen a fresh
   themeData — the same loop Android runs through
   `LaunchedEffect(playerSettings.accentColor)`.
+
+## 11. Since the study (Dec 27, 2026)
+
+- **Audio & Subtitles** (badge "ALL SCREENS") has the languages films
+  and shows start in: "Audio language", "Subtitles" (Automatic, Always,
+  Off) and "Subtitle language". They belong to the profile
+  (`audio_language`, `subtitle_language`, `subtitles`) and are only
+  shown when the server lists its `languages`.
+- One of them is saved on its own. The server answers with its best
+  guess for a language nobody chose, and saving all settings at once
+  would turn that guess into a choice.
+- What a file starts with is the server's answer (`pick`,
+  `pbParsePick`), and a track picked by hand is told to it.
