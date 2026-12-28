@@ -40,4 +40,26 @@ for f in sorted(glob.glob(os.path.join(HERE, "*.png"))):
     px[al == 0] = 0 if "_" not in os.path.basename(f) else (255, 255, 255, 0)
     Image.fromarray(px, "RGBA").save(f, optimize=True)
     after += os.path.getsize(f)
+
+# the light and the dark deck play the same record: a part that looks like
+# another one (3 of 255 apart at most) is kept once, and both skins name that file
+LIST = os.path.join(HERE, "pieces.json")
+with open(LIST, encoding="utf-8") as f:
+    listed = f.read()
+kept = []
+for f in sorted(glob.glob(os.path.join(HERE, "*_*.png"))):
+    name = os.path.basename(f)[:-4]
+    if '["%s",' % name not in listed:
+        continue
+    px = np.asarray(Image.open(f).convert("RGBA"), dtype=np.int16)
+    same = next((k for k, o in kept if o.shape == px.shape and abs(o - px).max() <= 3), None)
+    if same is None:
+        kept.append((name, px))
+        continue
+    listed = listed.replace('["%s",' % name, '["%s",' % same)
+    after -= os.path.getsize(f)
+    os.remove(f)
+    print(name, "is", same)
+with open(LIST, "w", encoding="utf-8", newline="") as f:
+    f.write(listed)
 print("%d KB to %d KB" % (before // 1024, after // 1024))
