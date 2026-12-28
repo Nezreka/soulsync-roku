@@ -969,7 +969,8 @@ sub dtBuildBackdrop()
     bd.translation = [422, 0]
     bd.width = 1498
     bd.height = 864
-    bd.loadDisplayMode = "scaleToFill"
+    ' cropped, never stretched: this may be a poster or a cover
+    bd.loadDisplayMode = "scaleToZoom"
     rkArt(bd, url)
     g.appendChild(bd)
     g.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))

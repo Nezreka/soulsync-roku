@@ -745,7 +745,8 @@ sub buildBackdrop(uri as string, alpha as float)
     bd.translation = [538, 0]
     bd.width = 1382
     bd.height = 734
-    bd.loadDisplayMode = "scaleToFill"
+    ' cropped, never stretched: this may be a poster or a cover
+    bd.loadDisplayMode = "scaleToZoom"
     bd.opacity = alpha
     rkArt(bd, uri)
     g.appendChild(bd)
