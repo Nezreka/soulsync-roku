@@ -83,6 +83,14 @@ sub init()
     m.bgGroup = m.top.findNode("bgGroup")
     m.contentGroup = m.top.findNode("contentGroup")
     m.loadingGroup = m.top.findNode("loadingGroup")
+    ' a BusySpinner draws nothing until its poster has an
+    ' image: opening a film was a black screen for seconds
+    m.loadSpinner = m.top.findNode("loadSpinner")
+    if m.loadSpinner <> invalid and m.loadSpinner.poster <> invalid
+        m.loadSpinner.poster.uri = "pkg:/images/spinner.png"
+        m.loadSpinner.poster.width = 96
+        m.loadSpinner.poster.height = 96
+    end if
     m.errorGroup = m.top.findNode("errorGroup")
     m.clockGroup = m.top.findNode("clockGroup")
     m.sheetGroup = m.top.findNode("sheetGroup")
@@ -5542,7 +5550,7 @@ sub dtBuildShareSheet()
     ' the header: artwork 52x74 dp r 10 dp over the
     ' white-6% box, the eyebrow / title / subtitle
     ' column, the close circle
-    art = uiArt(sh.item.artwork, 44, 36, 104, 148, 20, "0xFFFFFF0F")
+    art = uiArt(sh.item.artwork, 44, 36, 104, 148, 16, "0xFFFFFF0F")
     inner.appendChild(art.group)
     inner.appendChild(uiLabel(dtTracked("Send"), 172, 36, 900, 30, 12, "semibold", "0x9AA0AAFF", "left"))
     titleLines = dtWrapCount(sh.item.title, 20, "extrabold", 1108)

@@ -205,10 +205,10 @@ MASKS = (
     # card (140 dp, r 10), the artist medallion (108 dp circle), the
     # song row's art (48 dp, r 8), the top result's art (62x92 dp and
     # 74 dp, r 12; the artist's 74 dp circle) and its card backdrop
-    # (full content width, r 18, at both card heights)
+    # (the width beside the sidebar, r 18, at both card heights)
     (280, 280, 20), (216, 216, 108), (96, 96, 16),
     (124, 184, 24), (148, 148, 24), (148, 148, 74),
-    (1824, 240, 36), (1824, 204, 36),
+    (1688, 240, 36), (1688, 204, 36), (448, 252, 20),
     (412, 412, 24), (324, 324, 24), (268, 268, 24), (256, 256, 24),
     (296, 296, 24), (536, 232, 36), (336, 336, 28), (288, 288, 144),
     (112, 112, 20), (156, 156, 24), (108, 108, 24),
@@ -237,6 +237,8 @@ MASKS = (
     (472, 472, 32), (440, 440, 32), (152, 152, 20), (300, 300, 24),
     # the mini player (TvTopRightMiniPlayer): the cover (38 dp, r 8 dp)
     (76, 76, 16),
+    # what comes next in the player
+    (64, 64, 12),
 )
 
 
