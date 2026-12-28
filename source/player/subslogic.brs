@@ -374,6 +374,53 @@ function pbNodeAudioRows(nodeTracks as object, serverAudio as object) as object
     return out
 end function
 
+' ------------------------------------------------------------ the languages to start in (pbParsePick)
+
+' the pick's subtitle, when it's one drawn here
+function pbPickedTextSub(pick as object, subs as object) as dynamic
+    if pick.subtitle = "" then return invalid
+    for each s in pbSsTextSubs(subs)
+        if s.id = pick.subtitle then return s
+    end for
+    return invalid
+end function
+
+' the subtitle the node's n-th one is, by its name on the
+' server ("s2"), or "" when it can't be told
+function pbSubIdOfNodeSub(subs as object, nodeCount as integer, n as integer) as string
+    embedded = []
+    for each s in subs
+        if not hmBoolOrDef(s.external, false) then embedded.Push(s)
+    end for
+    if embedded.Count() <> nodeCount or n < 0 or n >= nodeCount then return ""
+    return embedded[n].id
+end function
+
+function pbTrackPickPath(file as object) as string
+    p = "/api/player/track-pick/" + file.itemType + "/" + file.itemId
+    if file.part <> "" then p = p + "?part=" + hmUrlEncode(file.part)
+    return p
+end function
+
+function pbAudioPickBody(index as integer) as string
+    return "{""audio"":" + iplIntStr(index) + "}"
+end function
+
+function pbSubPickBody(id as string) as string
+    if id = "" then return "{""subtitle"":null}"
+    return "{""subtitle"":" + vxEscapeJsonString(id) + "}"
+end function
+
+' the language the subtitle search opens with
+function pbSubLangStart(settings as dynamic) as string
+    if rkType(settings) <> "roAssociativeArray" then return "en"
+    lang = pbSubLangNormalize(hmPrimStr(settings.subtitle_language))
+    for each l in pbSubLangs()
+        if l = lang then return l
+    end for
+    return "en"
+end function
+
 ' the same track on the other side: the node's n-th as the
 ' server counts them (the converter's &audio=), and back. -1
 ' when it can't be told, so the default plays and never a

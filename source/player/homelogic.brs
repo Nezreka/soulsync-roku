@@ -1229,6 +1229,7 @@ function hmParseSettings(data as dynamic) as object
     ' canvas from these; Home reads the accent for its own marks
     out.accent_color = hmPrimStr(s.accent_color)
     out.canvas_theme = hmPrimStr(s.canvas_theme)
+    if s.subtitle_language <> invalid then out.subtitle_language = hmPrimStr(s.subtitle_language)
     ' only from a server that has the setting: without a switch to turn it
     ' off, a queue ends where it always did
     if s.play_missing_songs <> invalid then out.play_missing_songs = hmBoolOrDef(s.play_missing_songs, true)

@@ -98,6 +98,8 @@ sub init()
     m.settings = stDefaultSettings()
     ' the smaller song sizes this server makes: none until it says so
     m.songKbps = []
+    m.languages = [] ' what the language settings offer, from the server
+    m.langOpen = "" ' the one whose whole list is out
     m.settingsLoaded = false
     m.saveError = ""
     ' identity (from the vault record)
@@ -330,6 +332,7 @@ sub settleSettings(task as object)
         env = stParseSettingsEnvelope(task.data)
         m.settings = env.settings
         m.songKbps = env.songKbps
+        m.languages = env.languages
         m.settingsLoaded = true
         m.top.settingsChanged = m.settings
         ' can this device play songs you don't have at all?
@@ -349,6 +352,22 @@ sub saveProfile(newSettings as object)
     m.saveError = ""
     fireApi("settingssave", "put", "/api/player/settings", stSettingsBody(newSettings))
     rebuildLines()
+end sub
+
+' a language: only that is sent (stOneSettingBody)
+sub saveLanguage(key as string, value as string)
+    m.langOpen = ""
+    m.settings = stWith(m.settings, key, value)
+    m.top.settingsChanged = m.settings
+    m.saveError = ""
+    fireApi("settingssave", "put", "/api/player/settings", stOneSettingBody(key, value))
+    rebuildLines()
+    ' the picked chip moves to the front: stay on it
+    for i = 0 to m.stops.count() - 1
+        stp = m.stops[i]
+        if stp.action = "language" and stp.data.key = key and stp.data.value = value then m.focusIdx = i
+    end for
+    applyFocus()
 end sub
 
 sub settleSettingsSave(task as object)
@@ -1449,7 +1468,51 @@ end sub
 
 ' ------------------------------------------------------------ SUBTITLES
 
+sub buildLanguages()
+    s = m.settings
+    if s.audio_language = invalid or m.languages.Count() = 0 then return
+    ssCardStart("subtitles", "Languages", "ALL SCREENS", "Synced with your SoulSync profile.")
+    ssLine(28)
+    ssSectionHead("Audio language", "Films and shows start in it when the file has it. Pick another track while you watch, and that film or show keeps yours.")
+    ssLine(20)
+    ssChipsRound(langEntries("audio_language", hmPrimStr(s.audio_language), "As the file has it"), false)
+    ssLine(28)
+    ssDivider()
+    ssLine(28)
+    mode = hmPrimStr(s.subtitles)
+    ssSectionHead("Subtitles", stSubtitleModeHelp(mode))
+    ssLine(20)
+    entries = []
+    for each o in stSubtitleModes()
+        entries.Push({ label: o.label, action: "language", data: { key: "subtitles", value: o.id }, active: mode = o.id })
+    end for
+    ssChipsSegmented(entries)
+    ssLine(28)
+    ssDivider()
+    ssLine(28)
+    ssSectionHead("Subtitle language", "The language you read them in.")
+    ssLine(20)
+    ssChipsRound(langEntries("subtitle_language", hmPrimStr(s.subtitle_language), ""), false)
+    ssLine(28)
+    if m.saveError <> ""
+        ssDivider()
+        ssLine(48)
+        ssText(m.saveError, 32, 1124, 12, "semibold", m.theme.danger, "left")
+    end if
+    ssCardEnd()
+    ssLine(32)
+end sub
+
+function langEntries(key as string, picked as string, file as string) as object
+    entries = []
+    for each c in stLangChips(m.languages, picked, m.langOpen = key, file)
+        entries.Push({ label: c.label, action: "language", data: { key: key, value: c.data }, active: c.active })
+    end for
+    return entries
+end function
+
 sub buildSubtitles()
+    buildLanguages()
     ssCardStart("subtitles", "Subtitles", "THIS SCREEN", "Preview updates live as you adjust.")
     ' the live preview (flat panel — see the header
     ' divergence): the sample line at the size's own
@@ -2056,6 +2119,13 @@ sub activateStop(stp as object)
         saveProfile(stWith(s, "canvas_theme", stp.data))
     else if a = "skipchoice"
         saveProfile(stWith(s, stp.data.key, stp.data.value))
+    else if a = "language"
+        if stp.data.value = "more"
+            m.langOpen = stp.data.key
+            rebuildLines()
+        else
+            saveLanguage(stp.data.key, stp.data.value)
+        end if
     else if a = "askafter"
         saveProfile(stWith(s, "still_watching_after", stp.data))
     else if a = "devicetoggle"

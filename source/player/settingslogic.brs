@@ -42,7 +42,7 @@ function stCategories() as object
     return [
         { id: "playback", label: "Playback & Profile", detail: "Colors, autoplay, video quality" },
         { id: "display", label: "Music & Home", detail: "Audio, visualizers, home page" },
-        { id: "subtitles", label: "Subtitles", detail: "Size, style, live preview" },
+        { id: "subtitles", label: "Audio & Subtitles", detail: "Languages, size, live preview" },
         { id: "livetv", label: "Live TV & Issues", detail: "Commercials, issue reports" },
         { id: "notifications", label: "Notifications", detail: "What reaches you, quiet hours" },
         { id: "server", label: "Server & Device", detail: "Pairing and security" }
@@ -257,6 +257,10 @@ function stParseSettingsObj(v as dynamic) as object
     end if
     if v.play_missing_songs <> invalid then out.play_missing_songs = hmBoolOrDef(v.play_missing_songs, true)
     if v.keep_music_going <> invalid then out.keep_music_going = hmBoolOrDef(v.keep_music_going, true)
+    ' a server that picks the languages (stLangChips)
+    if v.audio_language <> invalid then out.audio_language = hmPrimStr(v.audio_language)
+    if v.subtitle_language <> invalid then out.subtitle_language = hmPrimStr(v.subtitle_language)
+    if v.subtitles <> invalid then out.subtitles = hmPrimStr(v.subtitles)
     if v.canvas_theme <> invalid
         ct = hmPrimStr(v.canvas_theme)
         out.canvas_theme = ct
@@ -271,6 +275,7 @@ function stParseSettingsEnvelope(data as dynamic) as object
     server = {}
     settings = stDefaultSettings()
     songKbps = []
+    languages = []
     if rkType(data) = "roAssociativeArray"
         ' the smaller copies of a song this server makes
         if rkType(data.song_kbps) = "roArray"
@@ -281,8 +286,67 @@ function stParseSettingsEnvelope(data as dynamic) as object
         end if
         if rkType(data.server) = "roAssociativeArray" then server = data.server
         settings = stParseSettingsObj(data.settings)
+        if rkType(data.languages) = "roArray"
+            for each l in data.languages
+                if rkType(l) = "roAssociativeArray" and hmPrimStr(l.code) <> "" then languages.Push({ code: hmPrimStr(l.code), name: hmPrimStr(l.name) })
+            end for
+        end if
     end if
-    return { server: server, settings: settings, songKbps: songKbps }
+    return { server: server, settings: settings, songKbps: songKbps, languages: languages }
+end function
+
+' The chips of a language setting: the picked one first, the
+' ones most files come in, and the rest behind "More". The
+' server names them all. file: "" or what the first chip says
+' for no language at all.
+function stLangChips(languages as object, picked as string, open as boolean, file as string) as object
+    out = []
+    if file <> "" then out.Push({ label: file, data: "file", active: picked = "file" })
+    names = {}
+    for each l in languages
+        names[l.code] = l.name
+    end for
+    if picked <> "" and picked <> "file"
+        label = ucase(picked)
+        if names.DoesExist(picked) then label = names[picked]
+        out.Push({ label: label, data: picked, active: true })
+    end if
+    if open
+        for each l in languages
+            if l.code <> picked then out.Push({ label: l.name, data: l.code, active: false })
+        end for
+        return out
+    end if
+    shown = 0
+    for each code in ["en", "es", "fr", "de", "it", "pt", "ja", "ko"]
+        if code <> picked and names.DoesExist(code)
+            out.Push({ label: names[code], data: code, active: false })
+            shown = shown + 1
+        end if
+    end for
+    if languages.Count() > shown + 1 then out.Push({ label: "More languages", data: "more", active: false })
+    return out
+end function
+
+function stSubtitleModes() as object
+    return [
+        { id: "auto", label: "Automatically", help: "On when it's spoken in another language than yours. In your own language only the lines somebody says in a foreign one." },
+        { id: "always", label: "Always", help: "On for everything that has them in your language." },
+        { id: "off", label: "Off", help: "Never on by themselves. You can still turn them on." }
+    ]
+end function
+
+function stSubtitleModeHelp(id as string) as string
+    for each o in stSubtitleModes()
+        if o.id = id then return o.help
+    end for
+    return stSubtitleModes()[0].help
+end function
+
+' one setting on its own: a language nobody picked isn't sent
+' as if somebody had
+function stOneSettingBody(key as string, value as string) as string
+    return "{" + vxEscapeJsonString(key) + ":" + vxEscapeJsonString(value) + "}"
 end function
 
 function stBoolJson(b as boolean) as string

@@ -88,6 +88,17 @@ sub main()
     tseCheck("body never has server", instr(1, fullBody, "server") = 0)
 
     ' envelope: fetch keeps server; settings parse the same
+    ' languages: named by the server, never saved along with the rest
+    env = stParseSettingsEnvelope(ParseJSON("{""settings"":{""audio_language"":""is"",""subtitle_language"":""en"",""subtitles"":""auto""},""languages"":[{""code"":""en"",""name"":""English""},{""code"":""de"",""name"":""German""},{""code"":""is"",""name"":""Icelandic""},{""code"":""ja"",""name"":""Japanese""},{""code"":""uk"",""name"":""Ukrainian""}]}"))
+    chips = stLangChips(env.languages, env.settings.audio_language, false, "As the file has it")
+    tseEq("chips: count", chips.count(), 6)
+    tseCheck("chips: the picked one leads", chips[0].data = "file" and chips[1].label = "Icelandic" and chips[1].active and not chips[2].active)
+    tseEq("chips: the rest is behind more", chips[5].data, "more")
+    chips = stLangChips(env.languages, "en", true, "")
+    tseCheck("chips: all of them", chips.count() = 5 and chips[4].label = "Ukrainian" and chips[0].active)
+    tseCheck("languages not in the whole save", instr(1, stSettingsBody(env.settings), "language") = 0 and instr(1, stSettingsBody(env.settings), "subtitles") = 0)
+    tseEq("one setting", stOneSettingBody("subtitles", "off"), "{""subtitles"":""off""}")
+    tseCheck("an older server has no languages", stParseSettingsObj({ autoplay_next: true }).audio_language = invalid)
     env = stParseSettingsEnvelope(ParseJSON("{""song_kbps"":[320,256,128]}"))
     tseCheck("envelope song sizes", env.songKbps.count() = 3 and env.songKbps[2] = 128)
     env = stParseSettingsEnvelope(ParseJSON("{""server"":{""name"":""Box""},""settings"":{""accent_color"":""ocean""}}"))

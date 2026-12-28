@@ -278,6 +278,8 @@ sub init()
     m.vol = volState() ' how loud it plays (volumelogic)
     m.hold = invalid ' a key held down: { what: "volume"|"seek", dir }
     m.trackAgain = invalid ' tracks to pick again once the file's own list is in (tracksToFile)
+    m.pick = invalid ' the tracks this profile starts with, as the server says (takePick)
+    m.pickOver = false ' the pick is done, or somebody picked by hand
     m.firstTrack = "" ' the audio track the file started with, once another was picked
     m.trackVia = false ' the audio track picked comes through the converter: the node doesn't list it
     m.durEstimate = false ' durMs is a conversion estimate, not a real duration
@@ -615,6 +617,7 @@ sub applySettings()
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
+    if s.DoesExist("subtitle_language") then m.settings.subtitle_language = hmPrimStr(s.subtitle_language)
     applyMusicSettings()
     if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
     if s.DoesExist("skip_credits") then m.skipModes.credits = hmPrimStr(s.skip_credits)
@@ -924,6 +927,8 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.tracksInFlight = false
     m.tracksSeq = m.tracksSeq + 1
     m.plays = invalid
+    m.pick = invalid
+    m.pickOver = false
     ' "End of this item" is spent with the item: left
     ' armed, it would pause the NEXT item at its end
     ' for a choice made about this one, and the sleep
@@ -951,7 +956,7 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.cueGroup.visible = false
     m.panelTab = "tracks"
     m.panelSubIdx = 0
-    m.subLang = "en"
+    m.subLang = pbSubLangStart(m.settings)
     m.subCandidates = []
     m.subSearching = false
     m.subStatus = ""
@@ -1286,7 +1291,77 @@ sub onPlayableResult(outcome as string, data as dynamic)
         if isReload then resumeLoadedContent() else setContent(item, "")
         return
     end if
+    picked = invalid
+    if outcome = "success" and data <> invalid then picked = decision.pick
+    if picked <> invalid and m.pick = invalid and not m.pickOver then takePick(picked, url)
     loadPlayableUrl(item, url, atMs)
+    ' (the switch to the converter counts by the node's list, and there's none yet)
+    if picked <> invalid and onConversion() then m.audioSel = m.tcAudio
+end sub
+
+' The languages this profile starts in (pbParsePick), once per
+' file: what's picked by hand after that stays. A conversion
+' has the sound in it already, a file turns to the track when
+' it plays, and a picture subtitle this Roku can't draw is
+' drawn in by the converter.
+sub takePick(p as object, url as string)
+    m.pick = p
+    if pbIsTokenTranscodeUrl(url)
+        if p.audio > 0 then m.tcAudio = p.audio
+        if p.burn >= 0 and (p.burned or not p.made) then m.tcBurn = p.burn
+        m.subSel = m.tcBurn
+    else if p.burn >= 0 and m.serverHls = true and m.transcodeUrl <> ""
+        if p.audio > 0 then m.tcAudio = p.audio
+        m.tcBurn = p.burn
+    else if p.count > 1
+        turnToAudio(p.audio)
+    end if
+end sub
+
+' once it plays (pickTracksAgain): the node says no sooner which
+' tracks it has, and may start with any of them
+sub turnToAudio(index as integer)
+    m.trackAgain = { server: index, node: -1, subIdx: -1, audio: [], subs: [], looks: 0, fresh: true }
+end sub
+
+' The file's tracks are here: the pick's subtitle is drawn from
+' now on. A start that wasn't told what to pick (a friend's
+' film) hears it from this answer.
+sub pickFromTracks(data as object)
+    if m.pickOver then return
+    m.pickOver = true
+    p = m.pick
+    if p = invalid
+        p = pbParsePick(data.pick)
+        if p = invalid then return
+        m.pick = p
+        if m.audioSel < 0 and m.tcAudio < 0 and m.trackAgain = invalid and p.audio <> p.fileAudio
+            if onConversion()
+                m.tcAudio = p.audio
+                m.audioSel = p.audio
+                applyTranscodeTracks()
+            else
+                turnToAudio(p.audio)
+            end if
+        end if
+    end if
+    if m.ssSel <> invalid or m.tcBurn >= 0 or m.subSel >= 0 then return
+    s = pbPickedTextSub(p, m.ssSubs)
+    if s <> invalid then ssSelect(s)
+end sub
+
+' A track picked by hand: the server keeps it for the film or
+' the whole show, and every device starts with it.
+sub tellAudioPick(index as integer)
+    if index < 0 and m.pick <> invalid then index = m.pick.fileAudio
+    if index < 0 then index = 0
+    tellPick(pbAudioPickBody(index))
+end sub
+
+sub tellPick(body as string)
+    m.pickOver = true
+    if m.cur = invalid or not pbIsServerVideoType(m.cur.itemType) then return
+    fireApi("trackpick", "put", pbTrackPickPath(playingCopy()), body, m.attempt)
 end sub
 
 ' the settings page has the equalizer too, and no song to ask about:
@@ -1428,6 +1503,12 @@ sub pickTracksAgain()
     a = m.trackAgain
     if a = invalid then return
     refreshTracks()
+    fresh = a.DoesExist("fresh")
+    if fresh and m.tracksInFlight and a.looks < 8
+        ' which one that is here, the server's list says
+        a.looks = a.looks + 1
+        return
+    end if
     if m.audioTracks.Count() = 0
         ' a file with one track may never list it, and one
         ' with several in an mp4 doesn't either: about three
@@ -1437,7 +1518,9 @@ sub pickTracksAgain()
         m.trackAgain = invalid
         m.audioSel = -1
         m.subSel = -1
-        if a.server >= 0
+        if fresh and m.pick <> invalid and a.server = m.pick.fileAudio
+            ' it starts with that one anyway
+        else if a.server >= 0
             trackFromServer(a.server)
         else
             sheetAgain()
@@ -1453,7 +1536,10 @@ sub pickTracksAgain()
         return
     end if
     m.audioSel = n
-    if n >= 0
+    if fresh and n >= 0 and pbNodeTrackId(m.audioTracks[n]) = hmPrimStr(m.video.currentAudioTrack)
+        ' it started with it
+        m.firstTrack = hmPrimStr(m.video.currentAudioTrack)
+    else if n >= 0
         m.firstTrack = hmPrimStr(m.video.currentAudioTrack)
         m.video.audioTrack = pbNodeTrackId(m.audioTracks[n])
         print "[player] track again "; m.audioTracks.Count(); " "; m.firstTrack; " -> "; pbNodeTrackId(m.audioTracks[n])
@@ -1703,6 +1789,8 @@ sub forgetTracks()
     m.tcBurn = -1
     m.trackAgain = invalid
     m.trackVia = false
+    m.pick = invalid
+    m.pickOver = false
     ssSelect(invalid)
     m.serverTracksLoaded = false
     m.tracksInFlight = false
@@ -1954,8 +2042,8 @@ end sub
 ' search fires (Android searches from the tab's own
 ' first composition)
 sub ssEnterSearch()
-    m.subLang = "en"
-    m.aiLang = "en"
+    m.subLang = pbSubLangStart(m.settings)
+    m.aiLang = m.subLang
     m.subCandidates = []
     m.subStatus = ""
     m.aiMessage = ""
@@ -3319,11 +3407,13 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
                         if s.id = m.ssSel.id then m.ssSel = s
                     end for
                 end if
+                pickFromTracks(data)
                 if m.aiWantMade
                     m.aiWantMade = false
                     made = pbAiSubtitleFor(m.ssSubs, m.aiLang)
                     if made <> invalid
                         ssSelect(made)
+                        tellPick(pbSubPickBody(made.id))
                         m.aiMessage = "Now showing " + made.label + "."
                     else
                         m.aiMessage = "Done, but the new subtitle isn't showing up yet."
@@ -3336,6 +3426,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
                     if saved <> invalid
                         m.subStatus = "Subtitle saved."
                         ssSelect(saved)
+                        tellPick(pbSubPickBody(saved.id))
                         if m.panel = "tracks" then closePanel()
                     else
                         m.subStatus = "Subtitle saved! Reloading stream…"
@@ -10062,6 +10153,11 @@ sub panelActivate()
     else if r.kind = "version"
         playVersion(r.itemId, r.fileId)
     else if r.kind = "audio"
+        ' rows of the node's own list count its way
+        own = r.via <> true and not onConversion()
+        told = r.idx
+        if own then told = pbServerAudioOf(m.audioTracks, r.idx, m.serverAudio)
+        if told >= 0 or r.idx < 0 then tellAudioPick(told)
         m.audioSel = r.idx
         if r.via = true
             trackFromServer(r.idx)
@@ -10086,6 +10182,12 @@ sub panelActivate()
         buildPanelRows()
         paintPanel()
     else if r.kind = "sub"
+        subId = ""
+        if r.idx >= 0
+            subId = pbSubIdOfNodeSub(m.ssSubs, m.subTracks.Count(), r.idx)
+            if onConversion() then subId = "s" + iplIntStr(r.idx)
+        end if
+        if subId <> "" or r.idx < 0 then tellPick(pbSubPickBody(subId))
         m.subSel = r.idx
         if onConversion()
             ' on a conversion a subtitle is burned in:
@@ -10156,6 +10258,7 @@ sub panelActivate()
         end for
         if picked <> invalid
             ssSelect(picked)
+            tellPick(pbSubPickBody(picked.id))
             closePanel()
         end if
     else if r.kind = "tabs"

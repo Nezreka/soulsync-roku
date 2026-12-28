@@ -376,9 +376,9 @@ end sub
 
 sub tpTestStream()
     item = tpItem("movie", "5")
-    tpEq("playable path plain", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto")
+    tpEq("playable path plain", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto&pick=1")
     item.part = "11"
-    tpEq("playable path part", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto&part=11")
+    tpEq("playable path part", pbPlayablePath(item, ""), "/api/player/playable/movie/5?q=auto&part=11&pick=1")
     parsed = pbParsePlayable({
         url: "/api/player/stream/movie/5",
         stream_url: "/api/player/token-stream/movie/5?part=11&ct=tok",
@@ -496,13 +496,13 @@ sub tpTestContract()
     ' keeps q=original; confirm4k rides the re-ask
     movie = tpItem("movie", "5")
     cq = "&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1"
-    tpEq("path auto caps", pbPlayablePath(movie, cq), "/api/player/playable/movie/5?q=auto&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1")
+    tpEq("path auto caps", pbPlayablePath(movie, cq), "/api/player/playable/movie/5?q=auto&max_h=2160&dec_h=2160&codecs=h264%2Chevc&hdr=1&pick=1")
     track = tpItem("track", "7")
     tpEq("path track original", pbPlayablePath(track, cq), "/api/player/playable/track/7?q=original")
     tpEq("path track smaller", pbSongSizePath(pbPlayablePath(track, cq), track, 256), "/api/player/playable/track/7?q=original&kbps=256")
     tpEq("path track as it is", pbSongSizePath(pbPlayablePath(track, cq), track, 0), "/api/player/playable/track/7?q=original")
     tpEq("path only a song is made smaller", pbSongSizePath("/x?q=auto", movie, 256), "/x?q=auto")
-    tpEq("path confirm", pbPlayablePathConfirm(movie, "", "original"), "/api/player/playable/movie/5?q=auto&confirm4k=original")
+    tpEq("path confirm", pbPlayablePathConfirm(movie, "", "original"), "/api/player/playable/movie/5?q=auto&confirm4k=original&pick=1")
 
     ' the needs_choice default pick (the sheet's opening
     ' button + the autoplay self-answer): "original" only
@@ -2173,6 +2173,24 @@ sub tpTestNodeTracks()
     tpEq("to the node: a language it doesn't have", pbNodeAudioOf(short, srv, 0), -1)
     tpEq("to the node: same place", pbNodeAudioOf(own, srv, 2), 2)
     tpEq("to the node: no list, its place", pbNodeAudioOf(own, [], 1), 1)
+    ' the languages to start in, as the server says them
+    tpCheck("pick: an older server has none", pbParsePick(invalid) = invalid and pbParsePlayable({ mode: "stream" }).pick = invalid)
+    pick = pbParsePlayable(ParseJSON("{""mode"":""stream"",""pick"":{""audio"":1,""subtitle"":null,""burn"":null,""file_audio"":0,""audio_count"":3,""made"":false,""burned"":false}}")).pick
+    tpEq("pick: audio", pick.audio, 1)
+    tpCheck("pick: no subtitle", pick.subtitle = "" and pick.burn = -1 and pick.count = 3 and pick.fileAudio = 0)
+    subs = pbParseServerSubs(ParseJSON("{""subtitles"":[{""id"":""s0"",""kind"":""image"",""language"":""eng""},{""id"":""s1"",""kind"":""text"",""language"":""eng""},{""id"":""x0"",""kind"":""text"",""external"":true,""language"":""de""}]}")).subs
+    pick = pbParsePick(ParseJSON("{""audio"":0,""subtitle"":""x0"",""burn"":null}"))
+    tpEq("pick: a subtitle drawn here", pbPickedTextSub(pick, subs).id, "x0")
+    pick = pbParsePick(ParseJSON("{""audio"":0,""subtitle"":""s0"",""burn"":0}"))
+    tpCheck("pick: a picture isn't", pbPickedTextSub(pick, subs) = invalid and pick.burn = 0)
+    tpEq("pick: the node's second is s1", pbSubIdOfNodeSub(subs, 2, 1), "s1")
+    tpEq("pick: other lists can't be matched", pbSubIdOfNodeSub(subs, 3, 1), "")
+    tpEq("pick: told where", pbTrackPickPath({ itemType: "episode", itemId: "9", part: "12" }), "/api/player/track-pick/episode/9?part=12")
+    tpEq("pick: told audio", pbAudioPickBody(2), "{""audio"":2}")
+    tpEq("pick: told off", pbSubPickBody(""), "{""subtitle"":null}")
+    tpEq("pick: told a subtitle", pbSubPickBody("s1"), "{""subtitle"":""s1""}")
+    tpEq("search opens in your language", pbSubLangStart({ subtitle_language: "ger" }), "de")
+    tpEq("search: one it doesn't have", pbSubLangStart({ subtitle_language: "is" }), "en")
 
     subs = pbParseServerSubs(ParseJSON("{""subtitles"":[{""id"":""s0"",""kind"":""text"",""language"":""eng""},{""id"":""s1"",""kind"":""image"",""language"":""eng""},{""id"":""x1"",""kind"":""text"",""external"":true}]}")).subs
     tpEq("burn: the node's second is s1", pbBurnOfNodeSub(subs, 2, 1), 1)

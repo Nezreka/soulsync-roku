@@ -335,6 +335,8 @@ function pbPlayablePathQ(item as object, capsQuery as string, confirm as string)
     end if
     if item.part <> "" then p = p + "&part=" + hmUrlEncode(item.part)
     if confirm <> "" then p = p + "&confirm4k=" + confirm
+    ' and which language to start in (pbParsePick)
+    if pbIsServerVideoType(item.itemType) then p = p + "&pick=1"
     return p
 end function
 
@@ -380,6 +382,20 @@ function pbParsePlayable(data as dynamic) as object
         out.autoFile = hmPrimStr(data.auto.file_id)
     end if
     out.quality = pbParseQuality(data)
+    out.pick = pbParsePick(data.pick)
+    return out
+end function
+
+' The server says which audio track and subtitle this profile
+' starts with (its Languages settings, or what was picked by
+' hand for the film or show before). invalid: an older server,
+' or nothing it had to say yet.
+
+function pbParsePick(v as dynamic) as dynamic
+    if rkType(v) <> "roAssociativeArray" then return invalid
+    out = { audio: hmIntOrDef(v.audio, 0), fileAudio: hmIntOrDef(v.file_audio, 0), count: hmIntOrDef(v.audio_count, 0), subtitle: hmPrimStr(v.subtitle), burn: hmIntOrDef(v.burn, -1), made: hmBoolOrDef(v.made, false), burned: hmBoolOrDef(v.burned, false) }
+    if v.subtitle = invalid then out.subtitle = ""
+    if v.burn = invalid then out.burn = -1
     return out
 end function
 
