@@ -21,9 +21,7 @@ function dsParse(text as string) as dynamic
     for each line in lines
         if lcase(left(line, 15)) = "content-length:"
             ' counted in bytes: a title with an accent is longer than its letters
-            have = CreateObject("roByteArray")
-            have.FromAsciiString(body)
-            if have.Count() < val(mid(line, 16).trim(), 10) then return invalid
+            if cxBytesFromAscii(body).Count() < val(mid(line, 16).trim(), 10) then return invalid
         end if
     end for
     path = first[1]
@@ -91,6 +89,10 @@ function dsAnswer(state as object, ask as object) as object
     ] } })
     if path = "/api/player/continue" then return dsContinue(state)
     if path = "/api/player/watchlist" then return dsList(state)
+    if path = "/api/player/guide/schedule" then return dsGuide(lib, ask.query)
+    if path = "/api/player/guide/favorites" then return dsYes({ favorites: [] })
+    if path = "/api/live/channels" then return dsYes({ channels: [] })
+    if path = "/api/live/programs" then return dsYes({ programs: [] })
     if path = "/api/player/collections" then return dsShelves(lib)
     if left(path, 24) = "/api/player/collections/"
         id = dsTail(path, "/api/player/collections/")
@@ -184,6 +186,98 @@ function dsShelves(lib as object) as object
     return dsYes({ collections: out, pending: 0, home_min: 1, can_edit: false })
 end function
 
+' a time in ms, as the seconds in it: the ms don't fit a number here
+function dsSeconds(ms as dynamic) as integer
+    if dcText(ms) = "" or len(ms) < 4 then return 0
+    return val(left(ms, len(ms) - 3), 10)
+end function
+
+' the guide: every shelf and kind of film is a channel that plays it round and
+' round, the same for everybody at the same minute, and the music has one
+function dsGuide(lib as object, query as object) as object
+    from = dsSeconds(query["from"])
+    till = dsSeconds(query["to"])
+    channels = []
+    every = []
+    kinds = []
+    of = {}
+    for each f in lib.films
+        every.Push(f)
+        for each g in f.genres
+            if of[g] = invalid
+                of[g] = []
+                kinds.Push(g)
+            end if
+            of[g].Push(f)
+        end for
+    end for
+    dsAir(channels, "all", "SoulSync Movies", "collection", "Every film in the demo, one after the other.", every, from, till)
+    for each s in lib.shelves
+        some = []
+        for each id in s.members
+            some.Push(lib.films[id - 1])
+        end for
+        dsAir(channels, "shelf-" + s.id.toStr(), s.name, "collection", s.about, some, from, till)
+    end for
+    for each g in kinds
+        if of[g].Count() > 1 then dsAir(channels, "kind-" + channels.Count().toStr(), g, "genre", g + " films, all day.", of[g], from, till)
+    end for
+    songs = []
+    for each a in lib.albums
+        for each s in a.songs
+            songs.Push(s)
+        end for
+    end for
+    if songs.Count() > 0 then dsAir(channels, "music", "Demo Radio", "music", "Chopin and early jazz.", songs, from, till)
+    only = dcText(query["ids"])
+    if only <> ""
+        kept = []
+        for each c in channels
+            if instr(1, "," + only + ",", "," + c.id + ",") > 0 then kept.Push(c)
+        end for
+        channels = kept
+    end if
+    total = channels.Count()
+    first = val("0" + dcText(query["offset"]), 10)
+    most = val("0" + dcText(query["limit"]), 10)
+    page = []
+    for i = first to total - 1
+        if most = 0 or page.Count() < most then page.Push(channels[i])
+    end for
+    return dsYes({ total: total, base_s: from.toStr(), channels: page })
+end function
+
+sub dsAir(channels as object, id as string, name as string, kind as string, about as string, plays as object, from as integer, till as integer)
+    round = 0
+    for each one in plays
+        round = round + one.seconds
+    end for
+    if round < 1 then return
+    music = kind = "music"
+    rows = []
+    art = []
+    at = from - (from mod round)
+    while at < till
+        for each one in plays
+            ends = at + one.seconds
+            if ends > from and at < till
+                if music
+                    rows.Push([at - from, ends - from, "track", one.id, one.albumId, one.title, one.artist, "/api/library/v2/artwork/album/" + one.albumId.toStr(), 0])
+                else
+                    face = "poster"
+                    if one.wide <> "" then face = "backdrop"
+                    rows.Push([at - from, ends - from, "movie", one.id, one.id, one.title, one.year.toStr(), "/api/video/" + face + "/movie/" + one.id.toStr(), 0])
+                end if
+            end if
+            at = ends
+        end for
+    end while
+    for each row in rows
+        if art.Count() < 4 then art.Push(row[7])
+    end for
+    channels.Push({ id: id, number: channels.Count() + 2, name: name, kind: kind, blurb: about, music: music, ordered: true, art: art, programs: rows })
+end sub
+
 ' the newest first, the way it was last played
 function dsContinue(state as object) as object
     items = []
@@ -212,7 +306,9 @@ function dsTold(state as object, ask as object) as object
         return dsYes({})
     end if
     if said = invalid or rkType(said) <> "roAssociativeArray" then return dsYes({})
-    key = dcText(said.item_type) + "/" + dcText(said.item_id)
+    id = dcText(said.item_id)
+    if id = "" then id = dcNum(said.item_id).toStr()
+    key = dcText(said.item_type) + "/" + id
     if path = "/api/player/watchlist"
         state.list[key] = { item_type: said.item_type, item_id: said.item_id }
     else if path = "/api/player/progress"
@@ -254,13 +350,37 @@ function dsAlbumRows(albums as object) as object
     return out
 end function
 
+function dsFound(word as string, texts as object) as boolean
+    if word = "" then return true
+    for each t in texts
+        if instr(1, lcase(t), word) > 0 then return true
+    end for
+    return false
+end function
+
 function dsMusic(lib as object, ask as object, path as string) as object
     one = { has_next: false }
-    if path = "recent-albums" or path = "albums" then return dsYes({ albums: dsAlbumRows(lib.albums), pagination: one })
+    word = dcText(ask.query["q"])
+    if word = "" then word = dcText(ask.query["search"])
+    word = lcase(word)
+    if path = "recent-albums" or path = "albums"
+        some = []
+        for each a in lib.albums
+            if dsFound(word, [a.title, a.artist]) then some.Push(a)
+        end for
+        return dsYes({ albums: dsAlbumRows(some), pagination: one })
+    end if
+    if path = "quick-search"
+        all = { success: true }
+        for each kind in ["artists", "albums", "songs"]
+            all[kind] = dsMusic(lib, ask, kind).data[kind]
+        end for
+        return dsYes(all)
+    end if
     if path = "artists"
         out = []
         for each who in lib.artists
-            out.Push(dsArtistRow(who))
+            if dsFound(word, [who.name]) then out.Push(dsArtistRow(who))
         end for
         return dsYes({ artists: out, pagination: one })
     end if
@@ -268,7 +388,7 @@ function dsMusic(lib as object, ask as object, path as string) as object
         out = []
         for each a in lib.albums
             for each s in a.songs
-                out.Push({ id: s.id, title: s.title, artist_name: s.artist, album_title: s.album, album_id: s.albumId, duration: s.seconds * 1000, image_url: a.art })
+                if dsFound(word, [s.title, s.artist]) then out.Push({ id: s.id, title: s.title, artist_name: s.artist, album_title: s.album, album_id: s.albumId, duration: s.seconds * 1000, image_url: a.art })
             end for
         end for
         return dsYes({ songs: out, pagination: one })

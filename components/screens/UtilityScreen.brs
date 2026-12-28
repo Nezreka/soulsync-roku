@@ -3000,6 +3000,10 @@ sub onGuideBuildDone(event as object)
         m.guideServerOff = true
         m.guideServerCycle = false
         m.guideBuildDirty = false
+        ' the page counts as loaded since the server was asked, and only a
+        ' page that isn't builds once its sources are in: it said "Tuning
+        ' channels" for good
+        if m.guideChannels.Count() = 0 then m.loaded = false
         startLoads()
         return
     end if

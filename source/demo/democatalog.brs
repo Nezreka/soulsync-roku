@@ -16,8 +16,9 @@ function dcRead(text as dynamic) as dynamic
     for each one in raw.movies
         if one.title <> invalid and one.stream <> invalid
             more = dcMore(one.id)
+            if more.seconds = 0 then more.seconds = dcNum(one.runtime_min) * 60
             lib.films.Push({
-                id: lib.films.Count() + 1, title: one.title, year: dcNum(one.year), minutes: dcNum(one.runtime_min),
+                id: lib.films.Count() + 1, title: one.title, year: dcNum(one.year), minutes: dcNum(one.runtime_min), seconds: more.seconds,
                 about: dcText(one.synopsis), art: dcArt(one.poster), wide: dcArt(one.backdrop), stream: one.stream,
                 subtitles: dcText(one.subtitles), credit: dcText(one.license), genres: more.genres, by: more.by, cast: more.cast
             })
@@ -63,22 +64,23 @@ sub dcShelf(lib as object, id as integer, name as string, about as string, how a
     if members.Count() > 1 then lib.shelves.Push({ id: id, name: name, about: about, members: members })
 end sub
 
-' what the catalog doesn't say about its films, by its own ids
+' what the catalog doesn't say about its films, by its own ids. seconds is
+' how long the file plays
 function dcMore(id as dynamic) as object
     known = {
-        "sintel": { genres: ["Animation", "Fantasy"], by: "Colin Levy", cast: ["Halina Reijn", "Thom Hoffman"] }
-        "big-buck-bunny": { genres: ["Animation", "Comedy"], by: "Sacha Goedegebure", cast: [] }
-        "tears-of-steel": { genres: ["Science Fiction"], by: "Ian Hubert", cast: ["Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"] }
-        "night-of-the-living-dead": { genres: ["Horror"], by: "George A. Romero", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"] }
-        "charade": { genres: ["Mystery", "Romance", "Comedy"], by: "Stanley Donen", cast: ["Cary Grant", "Audrey Hepburn", "Walter Matthau"] }
-        "his-girl-friday": { genres: ["Comedy", "Romance"], by: "Howard Hawks", cast: ["Cary Grant", "Rosalind Russell", "Ralph Bellamy"] }
-        "plan-9-from-outer-space": { genres: ["Science Fiction", "Horror"], by: "Edward D. Wood Jr.", cast: ["Gregory Walcott", "Mona McKinnon", "Tor Johnson"] }
-        "the-general": { genres: ["Comedy", "Action"], by: "Buster Keaton", cast: ["Buster Keaton", "Marion Mack", "Glen Cavender"] }
-        "doa": { genres: ["Mystery", "Thriller"], by: "Rudolph Maté", cast: ["Edmond O'Brien", "Pamela Britton", "Luther Adler"] }
-        "little-shop-of-horrors": { genres: ["Comedy", "Horror"], by: "Roger Corman", cast: ["Jonathan Haze", "Jackie Joseph", "Mel Welles"] }
+        "sintel": { seconds: 889, genres: ["Animation", "Fantasy"], by: "Colin Levy", cast: ["Halina Reijn", "Thom Hoffman"] }
+        "big-buck-bunny": { seconds: 597, genres: ["Animation", "Comedy"], by: "Sacha Goedegebure", cast: [] }
+        "tears-of-steel": { seconds: 734, genres: ["Science Fiction"], by: "Ian Hubert", cast: ["Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"] }
+        "night-of-the-living-dead": { seconds: 5732, genres: ["Horror"], by: "George A. Romero", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"] }
+        "charade": { seconds: 6785, genres: ["Mystery", "Romance", "Comedy"], by: "Stanley Donen", cast: ["Cary Grant", "Audrey Hepburn", "Walter Matthau"] }
+        "his-girl-friday": { seconds: 5505, genres: ["Comedy", "Romance"], by: "Howard Hawks", cast: ["Cary Grant", "Rosalind Russell", "Ralph Bellamy"] }
+        "plan-9-from-outer-space": { seconds: 6688, genres: ["Science Fiction", "Horror"], by: "Edward D. Wood Jr.", cast: ["Gregory Walcott", "Mona McKinnon", "Tor Johnson"] }
+        "the-general": { seconds: 4039, genres: ["Comedy", "Action"], by: "Buster Keaton", cast: ["Buster Keaton", "Marion Mack", "Glen Cavender"] }
+        "doa": { seconds: 5005, genres: ["Mystery", "Thriller"], by: "Rudolph Maté", cast: ["Edmond O'Brien", "Pamela Britton", "Luther Adler"] }
+        "little-shop-of-horrors": { seconds: 2092, genres: ["Comedy", "Horror"], by: "Roger Corman", cast: ["Jonathan Haze", "Jackie Joseph", "Mel Welles"] }
     }
     if id <> invalid and known.DoesExist(id) then return known[id]
-    return { genres: [], by: "", cast: [] }
+    return { seconds: 0, genres: [], by: "", cast: [] }
 end function
 
 function dcText(v as dynamic) as string

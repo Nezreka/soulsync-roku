@@ -1,0 +1,129 @@
+' test_demo.brs: "Try the demo", the small server inside the app: its
+' library, what it answers, and what it remembers while somebody looks round.
+'
+' Run from the harness directory with the same files as
+' test_utility.brs, the two in source/demo, this file last.
+
+function tdState() as object
+    if m.td = invalid then m.td = { pass: 0, fail: 0 }
+    return m.td
+end function
+
+sub tdEq(name as string, got as dynamic, want as dynamic)
+    st = tdState()
+    if got = want
+        st.pass = st.pass + 1
+        print "PASS  "; name
+    else
+        st.fail = st.fail + 1
+        print "FAIL  "; name; "  got "; got; "  want "; want
+    end if
+end sub
+
+function tdCatalog() as string
+    s = ""
+    s = s + "{""name"": ""t"", ""version"": 1, ""movies"": [{""id"": ""sintel"", ""title"": ""Sintel"", ""year"": 2010, ""runtime_min"": 15, ""synopsis"": ""A girl and her dragon."", ""poster"": ""poster"
+    s = s + "s/sintel.jpg"", ""stream"": ""https://a.example/s.mp4"", ""license"": ""CC BY 3.0""}, {""id"": ""mine"", ""title"": ""Café Noir"", ""year"": 1950, ""runtime_min"": 2, ""poster"": ""https://b"
+    s = s + ".example/c.jpg"", ""backdrop"": ""wide/c.jpg"", ""stream"": ""https://a.example/c.mp4"", ""license"": ""Public domain""}, {""id"": ""broken"", ""title"": ""No stream""}], ""music"": [{""arti"
+    s = s + "st"": ""Frederic Chopin"", ""album"": ""Nocturnes"", ""year"": 2015, ""cover"": ""covers/n.jpg"", ""tracks"": [{""n"": 1, ""title"": ""Nocturne No. 1"", ""duration_sec"": 100, ""stream"": "
+    s = s + """https://a.example/1.mp3""}, {""n"": 2, ""title"": ""Nocturne No. 2"", ""duration_sec"": 200, ""stream"": ""https://a.example/2.mp3""}]}, {""artist"": ""Frederic Chopin"", ""album"": ""Mazu"
+    s = s + "rkas"", ""year"": 2015, ""cover"": ""covers/m.jpg"", ""tracks"": [{""n"": 1, ""title"": ""Mazurka"", ""duration_sec"": 50, ""stream"": ""https://a.example/3.mp3""}]}]}"
+    return s
+end function
+
+function tdAsk(state as object, method as string, where as string, body = "" as string) as object
+    nl = chr(13) + chr(10)
+    return dsAnswer(state, dsParse(method + " " + where + " HTTP/1.1" + nl + "Host: x" + nl + "Content-Length: " + cxBytesFromAscii(body).Count().toStr() + nl + nl + body))
+end function
+
+sub main()
+    tdEq("nothing to read is no library", dcRead("") = invalid, true)
+    tdEq("a page that isn't a catalog is no library", dcRead("<html>") = invalid, true)
+    tdEq("a catalog with no films is no library", dcRead("{""movies"": []}") = invalid, true)
+    lib = dcRead(tdCatalog())
+    tdEq("a film with nothing to play is left out", lib.films.Count(), 2)
+    tdEq("films are numbered from 1", lib.films[1].id, 2)
+    tdEq("a picture's own address is complete", lib.films[0].art, dcAddress() + "posters/sintel.jpg")
+    tdEq("a complete address stays", lib.films[1].art, "https://b.example/c.jpg")
+    tdEq("how long the file really plays", lib.films[0].seconds, 889)
+    tdEq("a film we don't know: the catalog's minutes", lib.films[1].seconds, 120)
+    tdEq("one artist, two albums", lib.artists.Count().toStr() + " " + lib.albums.Count().toStr(), "1 2")
+
+    nl = chr(13) + chr(10)
+    tdEq("half a request waits", dsParse("GET /api/x HTTP/1.1" + nl) = invalid, true)
+    tdEq("a body still on its way waits", dsParse("POST /api/x HTTP/1.1" + nl + "Content-Length: 9" + nl + nl + "{") = invalid, true)
+    ask = dsParse("get /api/x?q=caf%C3%A9%20noir&n=2 HTTP/1.1" + nl + nl)
+    tdEq("the path without what's asked", ask.path, "/api/x")
+    tdEq("the method in capitals", ask.method, "GET")
+    tdEq("words come decoded", ask.query.q, "café noir")
+
+    state = dsFresh(lib)
+    tdEq("what it doesn't know is a 404", tdAsk(state, "GET", "/api/weather").code, 404)
+    films = hmDecodeCatalog(tdAsk(state, "GET", "/api/player/video-catalog").data)
+    tdEq("the app reads the catalog", films.movies.Count(), 2)
+    tdEq("a film's page", tdAsk(state, "GET", "/api/video/detail/movie/1").data.title, "Sintel")
+    tdEq("no such film", tdAsk(state, "GET", "/api/video/detail/movie/9").code, 404)
+    tdEq("its poster", tdAsk(state, "GET", "/api/video/poster/movie/1?w=342").picture, dcAddress() + "posters/sintel.jpg")
+    tdEq("no wide picture is a 404, not a stretched poster", tdAsk(state, "GET", "/api/video/backdrop/movie/1").code, 404)
+    tdEq("a wide picture", tdAsk(state, "GET", "/api/video/backdrop/movie/2").picture, dcAddress() + "wide/c.jpg")
+    tdEq("a film plays from where it's kept", tdAsk(state, "GET", "/api/player/playable/movie/1").data.url, "https://a.example/s.mp4")
+    tdEq("a song too", tdAsk(state, "GET", "/api/player/playable/track/10102").data.url, "https://a.example/2.mp3")
+
+    found = tdAsk(state, "GET", "/api/library/v2/quick-search?q=NOCT&artists=12").data
+    tdEq("search finds albums", found.albums.Count(), 1)
+    tdEq("and songs", found.songs.Count(), 2)
+    tdEq("and leaves the rest out", found.artists.Count(), 0)
+    tdEq("an artist by name", tdAsk(state, "GET", "/api/library/v2/artists?search=chop").data.artists.Count(), 1)
+    tdEq("no word, everything", tdAsk(state, "GET", "/api/library/v2/songs").data.songs.Count(), 3)
+    tdEq("an album's songs", tdAsk(state, "GET", "/api/library/v2/albums/101").data.album.tracks.Count(), 2)
+
+    ' the guide: 1797197400 is the half hour before
+    guide = tdAsk(state, "GET", "/api/player/guide/schedule?from=1797197400000&to=1797211800000&offset=0&limit=24").data
+    tdEq("times start at the window", guide.base_s, "1797197400")
+    first = guide.channels[0]
+    tdEq("every film is on the first channel", first.id, "all")
+    tdEq("something is on when it starts", first.programs[0][0] <= 0 and first.programs[0][1] > 0, true)
+    last = first.programs[first.programs.Count() - 1]
+    tdEq("and until it ends", last[0] < 14400 and last[1] >= 14400, true)
+    gaps = 0
+    for i = 1 to first.programs.Count() - 1
+        if first.programs[i][0] <> first.programs[i - 1][1] then gaps = gaps + 1
+    end for
+    tdEq("one after the other, no gaps", gaps, 0)
+    later = tdAsk(state, "GET", "/api/player/guide/schedule?from=1797199200000&to=1797211800000").data
+    tdEq("half an hour later the same film is on", later.channels[0].programs[0][0] + 1800, tdOn(first.programs, 1800)[0])
+    radio = guide.channels[guide.channels.Count() - 1]
+    tdEq("the music has a channel", radio.music, true)
+    ch = utServerChannel(first, utServerBaseSec(guide), "http://127.0.0.1:1")
+    tdEq("the app reads a channel", ch.programs.Count(), first.programs.Count())
+    tdEq("one page at a time", tdAsk(state, "GET", "/api/player/guide/schedule?from=1797197400000&to=1797211800000&offset=1&limit=1").data.channels.Count(), 1)
+    tdEq("only the ones asked for", tdAsk(state, "GET", "/api/player/guide/schedule?from=1797197400000&to=1797211800000&ids=music").data.channels[0].id, "music")
+
+    where = "/api/player/progress"
+    tdAsk(state, "POST", where, "{""item_type"": ""movie"", ""item_id"": 1, ""position_seconds"": 300, ""duration_seconds"": 889}")
+    tdAsk(state, "POST", where, "{""item_type"": ""movie"", ""item_id"": 2, ""position_seconds"": 60, ""duration_seconds"": 120}")
+    tdEq("where a film was left", tdAsk(state, "GET", where + "?item_type=movie&item_id=1").data.progress.position_seconds, 300)
+    going = tdAsk(state, "GET", "/api/player/continue").data.items
+    tdEq("both to go on with, the last one first", going.Count().toStr() + " " + going[0].item_id.toStr(), "2 2")
+    tdAsk(state, "POST", "/api/player/watched", "{""item_type"": ""movie"", ""item_id"": 2, ""watched"": true}")
+    tdEq("a watched film isn't left half way", tdAsk(state, "GET", "/api/player/continue").data.items.Count(), 1)
+    tdEq("and its page says so", tdAsk(state, "GET", "/api/video/detail/movie/2").data.watched, true)
+    tdAsk(state, "POST", "/api/player/watchlist", "{""item_type"": ""movie"", ""item_id"": 1}")
+    tdEq("on the watchlist", tdAsk(state, "GET", "/api/player/watchlist").data.items.Count(), 1)
+    tdAsk(state, "DELETE", "/api/player/watchlist?item_type=movie&item_id=1")
+    tdEq("and off it", tdAsk(state, "GET", "/api/player/watchlist").data.items.Count(), 0)
+
+    for each place in dsHidden()
+        tdEq("nothing to see at " + place, left(place, 8), "/player/")
+    end for
+    st = tdState()
+    print "DEMO: "; st.pass; " passed, "; st.fail; " failed"
+end sub
+
+' what's on that many seconds after the start
+function tdOn(programs as object, at as integer) as object
+    for each p in programs
+        if p[0] <= at and p[1] > at then return p
+    end for
+    return [-1]
+end function
