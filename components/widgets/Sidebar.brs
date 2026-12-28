@@ -249,7 +249,7 @@ sub onModelData()
         watchingCount: watchingCount, notifyCount: notifyCount,
         hasProfile: m.hasProfile, profileName: m.profileName,
         railHidden: m.railHidden, current: current,
-        sidesOff: sidesOff, visit: visit
+        sidesOff: sidesOff, visit: visit, demo: input.demo = true
     }
     m.model = sbBuildModel(modelInput)
     rebuildAll()

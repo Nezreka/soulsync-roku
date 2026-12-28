@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  DemoServerTask: the server behind "Try the demo". It runs inside the app, on
+  the Roku itself (127.0.0.1), and answers the way a SoulSync server does, so
+  every screen, picture and film goes through the same code as at home.
+  What it says is in source/demo/. Start it with the port in `door` and control = "run"; `open` turns
+  true once it listens, `failed` when it can't.
+-->
+<component name="DemoServerTask" extends="Task">
+  <interface>
+    <field id="door" type="integer" value="0" />
+    <field id="open" type="boolean" value="false" />
+    <field id="failed" type="boolean" value="false" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/DemoServerTask.brs" />
+  <script type="text/brightscript" uri="pkg:/source/demo/democatalog.brs" />
+  <script type="text/brightscript" uri="pkg:/source/demo/demoserver.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+</component>

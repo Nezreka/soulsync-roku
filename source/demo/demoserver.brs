@@ -1,0 +1,307 @@
+' demoserver.brs: what the server inside "Try the demo" answers. pure: no
+' sockets here (components/tasks/DemoServerTask.brs has those). what it
+' doesn't know is a 404, as from an older SoulSync, and the app copes.
+
+' the library, and what changes while somebody tries it: how far a film was
+' watched, what's been seen, what's on the watchlist. gone when the app closes
+function dsFresh(lib as object) as object
+    return { lib: lib, places: {}, order: [], seen: {}, list: {} }
+end function
+
+' one request, or invalid while it isn't all there yet
+function dsParse(text as string) as dynamic
+    nl = chr(13) + chr(10)
+    headEnd = instr(1, text, nl + nl)
+    if headEnd = 0 then return invalid
+    head = left(text, headEnd - 1)
+    body = mid(text, headEnd + 4)
+    lines = head.split(nl)
+    first = lines[0].split(" ")
+    if first.Count() < 2 then return invalid
+    for each line in lines
+        if lcase(left(line, 15)) = "content-length:"
+            ' counted in bytes: a title with an accent is longer than its letters
+            have = CreateObject("roByteArray")
+            have.FromAsciiString(body)
+            if have.Count() < val(mid(line, 16).trim(), 10) then return invalid
+        end if
+    end for
+    path = first[1]
+    query = {}
+    q = instr(1, path, "?")
+    if q > 0
+        for each pair in mid(path, q + 1).split("&")
+            eq = instr(1, pair, "=")
+            if eq > 0 then query[left(pair, eq - 1)] = mid(pair, eq + 1).DecodeUriComponent()
+        end for
+        path = left(path, q - 1)
+    end if
+    return { method: ucase(first[0]), path: path, query: query, body: body }
+end function
+
+function dsWord(code as integer) as string
+    if code = 200 then return "OK"
+    return "Not Found"
+end function
+
+function dsNo() as object
+    return { code: 404, data: { success: false, error: "not in the demo" } }
+end function
+
+function dsYes(data as object) as object
+    data.success = true
+    return { code: 200, data: data }
+end function
+
+function dsPicture(url as string) as object
+    if url = "" then return dsNo()
+    return { code: 200, picture: url }
+end function
+
+' the last part of a path, as a number: /api/video/detail/movie/3
+function dsTail(path as string, before as string) as integer
+    if left(path, len(before)) <> before then return 0
+    return val(mid(path, len(before) + 1), 10)
+end function
+
+function dsFilm(lib as object, id as integer) as dynamic
+    if id < 1 or id > lib.films.Count() then return invalid
+    return lib.films[id - 1]
+end function
+
+function dsAnswer(state as object, ask as object) as object
+    path = ask.path
+    lib = state.lib
+    if ask.method <> "GET" and ask.method <> "HEAD" then return dsTold(state, ask)
+
+    if path = "/api/player/video-catalog" then return dsCatalog(state)
+    if path = "/api/player/settings" then return dsYes({ settings: {}, server: {
+        name: "SoulSync demo", sidebar_order: [], sidebar_hidden: dsHidden() } })
+    if path = "/api/devices/me" then return dsYes({ device: { id: 1, name: "Demo" }, profile: { id: 1, name: "Demo", guest: false }, server: { name: "SoulSync demo" } })
+    if path = "/api/devices/me/switch-profiles" or path = "/api/devices/me/profiles" then return dsYes({ profiles: [{ id: 1, name: "Demo", current: true }] })
+    if path = "/api/sides"
+        off = { on: false }
+        return dsYes({ sides: { music: { on: lib.albums.Count() > 0 }, video: { on: true }, audiobooks: off, podcasts: off, games: off } })
+    end if
+    if path = "/api/player/home-layout" then return dsYes({ scope: invalid, catalog: { version: 1, rows: [] }, layout: { version: 1, billboard: true, rows: [
+        { id: "continue", style: "wide", on: true }
+        { id: "recent-movies", style: "standard", on: true }
+        { id: "recent-music", style: "standard", on: true }
+        { id: "collections", style: "standard", on: true }
+    ] } })
+    if path = "/api/player/continue" then return dsContinue(state)
+    if path = "/api/player/watchlist" then return dsList(state)
+    if path = "/api/player/collections" then return dsShelves(lib)
+    if left(path, 24) = "/api/player/collections/"
+        id = dsTail(path, "/api/player/collections/")
+        for each s in lib.shelves
+            if s.id = id then return dsPicture(lib.films[s.members[0] - 1].art)
+        end for
+        return dsNo()
+    end if
+    if left(path, 24) = "/api/video/detail/movie/"
+        film = dsFilm(lib, dsTail(path, "/api/video/detail/movie/"))
+        if film = invalid then return dsNo()
+        if right(path, 7) = "/extras" then return dsYes({})
+        return dsPage(state, film)
+    end if
+    if left(path, 24) = "/api/video/poster/movie/"
+        film = dsFilm(lib, dsTail(path, "/api/video/poster/movie/"))
+        if film = invalid then return dsNo()
+        return dsPicture(film.art)
+    end if
+    if left(path, 26) = "/api/video/backdrop/movie/"
+        film = dsFilm(lib, dsTail(path, "/api/video/backdrop/movie/"))
+        if film = invalid then return dsNo()
+        return dsPicture(film.wide)
+    end if
+    if path = "/api/player/progress" then return dsYes({ progress: state.places[dcText(ask.query["item_type"]) + "/" + dcText(ask.query["item_id"])] })
+    if left(path, 27) = "/api/player/playable/movie/"
+        film = dsFilm(lib, dsTail(path, "/api/player/playable/movie/"))
+        if film = invalid then return dsNo()
+        return dsYes({ mode: "external", mime: "video/mp4", url: film.stream })
+    end if
+    if left(path, 27) = "/api/player/playable/track/"
+        song = lib.songs[mid(path, 28)]
+        if song = invalid then return dsNo()
+        return dsYes({ mode: "external", mime: "audio/mpeg", url: song.stream, duration: song.seconds })
+    end if
+    if left(path, 16) = "/api/library/v2/" then return dsMusic(lib, ask, mid(path, 17))
+    return dsNo()
+end function
+
+' the places the demo has nothing for
+function dsHidden() as object
+    return ["/player/tv", "/player/youtube", "/player/video-playlists", "/player/calendar", "/player/watching", "/player/ratings", "/player/music/playlists", "/player/podcasts", "/player/audiobooks", "/player/games"]
+end function
+
+function dsCatalog(state as object) as object
+    rows = []
+    places = {}
+    seen = []
+    n = state.lib.films.Count()
+    for each f in state.lib.films
+        day = n - f.id + 1
+        rows.Push([f.id, f.title, f.year, f.minutes * 60, f.genres, "2026-12-" + right("0" + day.toStr(), 2) + "T12:00:00", f.art <> "", f.wide <> "", 1])
+        key = "movie/" + f.id.toStr()
+        if state.seen[key] = true then seen.Push(f.id)
+        place = state.places[key]
+        if place <> invalid and not place.finished then places[f.id.toStr()] = { position_seconds: place.position_seconds, duration_seconds: place.duration_seconds, watched: false }
+    end for
+    return dsYes({
+        fields: { movie: ["id", "title", "year", "runtime_seconds", "genres", "added_at", "has_poster", "has_backdrop", "library_id"], show: ["id", "title"] }
+        genres: {}, movies: rows, shows: [], recent_episodes: [], youtube: []
+        kinds: { movies: true, shows: false, youtube: false }
+        libraries: [{ id: 1, kind: "movie", name: "Movies", main: true, own_page: false, in_guide: true }]
+        watched: { movie: seen, episode: [], youtube: [] }
+        progress: { movie: places, episode: {}, youtube: {} }
+    })
+end function
+
+function dsPage(state as object, film as object) as object
+    cast = []
+    for each name in film.cast
+        cast.Push({ name: name })
+    end for
+    crew = []
+    if film.by <> "" then crew.Push({ name: film.by, job: "Director" })
+    return dsYes({
+        id: film.id, title: film.title, year: film.year, overview: film.about, tagline: film.credit
+        genres: film.genres, runtime_minutes: film.minutes, has_poster: film.art <> "", has_backdrop: film.wide <> ""
+        cast: cast, crew: crew, watched: state.seen["movie/" + film.id.toStr()] = true, files: [], subtitle_langs: []
+    })
+end function
+
+function dsShelves(lib as object) as object
+    out = []
+    for each s in lib.shelves
+        art = []
+        for each id in s.members
+            art.Push("/api/video/poster/movie/" + id.toStr())
+        end for
+        out.Push({ id: s.id, name: s.name, summary: s.about, media_type: "movie", members: s.members, member_posters: art, home: false, group: "" })
+    end for
+    return dsYes({ collections: out, pending: 0, home_min: 1, can_edit: false })
+end function
+
+' the newest first, the way it was last played
+function dsContinue(state as object) as object
+    items = []
+    for i = state.order.Count() - 1 to 0 step -1
+        place = state.places[state.order[i]]
+        if place <> invalid and not place.finished and place.position_seconds > 15 then items.Push(place)
+    end for
+    return dsYes({ items: items })
+end function
+
+function dsList(state as object) as object
+    items = []
+    for each key in state.list
+        items.Push(state.list[key])
+    end for
+    return dsYes({ items: items })
+end function
+
+' the app telling the server something
+function dsTold(state as object, ask as object) as object
+    path = ask.path
+    said = invalid
+    if ask.body <> "" then said = ParseJson(ask.body)
+    if ask.method = "DELETE" and path = "/api/player/watchlist"
+        state.list.Delete(dcText(ask.query["item_type"]) + "/" + dcText(ask.query["item_id"]))
+        return dsYes({})
+    end if
+    if said = invalid or rkType(said) <> "roAssociativeArray" then return dsYes({})
+    key = dcText(said.item_type) + "/" + dcText(said.item_id)
+    if path = "/api/player/watchlist"
+        state.list[key] = { item_type: said.item_type, item_id: said.item_id }
+    else if path = "/api/player/progress"
+        said.finished = said.finished = true
+        if said.position_seconds = invalid then said.position_seconds = 0
+        state.places[key] = said
+        kept = []
+        for each k in state.order
+            if k <> key then kept.Push(k)
+        end for
+        kept.Push(key)
+        state.order = kept
+    else if path = "/api/player/watched"
+        state.seen[key] = said.watched <> false
+        if state.seen[key] then state.places.Delete(key)
+    end if
+    return dsYes({})
+end function
+
+' ------------------------------------------------------------ music
+
+function dsAlbumRow(a as object) as object
+    return { id: a.id, title: a.title, year: a.year, album_type: "album", image_url: a.art, artist_id: a.artistId, artist_name: a.artist, track_count: a.songs.Count(), tracks_present: a.songs.Count() }
+end function
+
+function dsArtistRow(who as object) as object
+    n = 0
+    for each a in who.albums
+        n = n + a.songs.Count()
+    end for
+    return { id: who.id, name: who.name, image_url: who.art, genres: [], album_count: who.albums.Count(), track_count: n }
+end function
+
+function dsAlbumRows(albums as object) as object
+    out = []
+    for each a in albums
+        out.Push(dsAlbumRow(a))
+    end for
+    return out
+end function
+
+function dsMusic(lib as object, ask as object, path as string) as object
+    one = { has_next: false }
+    if path = "recent-albums" or path = "albums" then return dsYes({ albums: dsAlbumRows(lib.albums), pagination: one })
+    if path = "artists"
+        out = []
+        for each who in lib.artists
+            out.Push(dsArtistRow(who))
+        end for
+        return dsYes({ artists: out, pagination: one })
+    end if
+    if path = "songs"
+        out = []
+        for each a in lib.albums
+            for each s in a.songs
+                out.Push({ id: s.id, title: s.title, artist_name: s.artist, album_title: s.album, album_id: s.albumId, duration: s.seconds * 1000, image_url: a.art })
+            end for
+        end for
+        return dsYes({ songs: out, pagination: one })
+    end if
+    id = dsTail(path, "artwork/album/")
+    if id = 0 then id = dsTail(path, "albums/")
+    if id > 0
+        for each a in lib.albums
+            if a.id = id
+                if left(path, 8) = "artwork/" then return dsPicture(a.art)
+                if instr(1, mid(path, 8), "/") > 0 then return dsNo()
+                songs = []
+                for each s in a.songs
+                    songs.Push({ id: s.id, title: s.title, track_number: s.n, disc_number: 1, duration: s.seconds * 1000, file_count: 1, file: { format: "mp3" }, artists: [{ name: s.artist }] })
+                end for
+                page = dsAlbumRow(a)
+                page.primary_artist = { id: a.artistId, name: a.artist }
+                page.tracks = songs
+                return dsYes({ album: page })
+            end if
+        end for
+        return dsNo()
+    end if
+    id = dsTail(path, "artists/")
+    for each who in lib.artists
+        if who.id = id
+            page = dsArtistRow(who)
+            page.albums = dsAlbumRows(who.albums)
+            page.eps = []
+            page.singles = []
+            page.appears_on = []
+            return dsYes({ artist: page })
+        end if
+    end for
+    return dsNo()
+end function

@@ -34,6 +34,9 @@
 <component name="PairingScreen" extends="Group">
   <interface>
     <field id="paired" type="boolean" value="false" />
+    <!-- Try the demo was picked; the shell answers with demoState: opening | failed -->
+    <field id="demoAsked" type="boolean" value="false" alwaysNotify="true" />
+    <field id="demoState" type="string" value="" onChange="onDemoState" />
     <field id="noticeBanner" type="string" value="" onChange="onNoticeBannerChanged" />
     <function name="applyPairingLink" />
   </interface>

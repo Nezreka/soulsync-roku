@@ -1,0 +1,98 @@
+' democatalog.brs: what's in the demo library. the list of films and albums is
+' Nezreka/soulsync-demo-library's catalog.json (films and music anybody may
+' play); images/demo/catalog.json is the copy for when that can't be had.
+
+function dcAddress() as string
+    return "https://cdn.jsdelivr.net/gh/Nezreka/soulsync-demo-library@main/"
+end function
+
+' the catalog as the server needs it: numbered films, albums, artists, songs.
+' invalid when it isn't one
+function dcRead(text as dynamic) as dynamic
+    if text = invalid or text = "" then return invalid
+    raw = ParseJson(text)
+    if raw = invalid or rkType(raw) <> "roAssociativeArray" or rkType(raw.movies) <> "roArray" then return invalid
+    lib = { films: [], albums: [], artists: [], songs: {}, shelves: [] }
+    for each one in raw.movies
+        if one.title <> invalid and one.stream <> invalid
+            more = dcMore(one.id)
+            lib.films.Push({
+                id: lib.films.Count() + 1, title: one.title, year: dcNum(one.year), minutes: dcNum(one.runtime_min),
+                about: dcText(one.synopsis), art: dcArt(one.poster), wide: dcArt(one.backdrop), stream: one.stream,
+                subtitles: dcText(one.subtitles), credit: dcText(one.license), genres: more.genres, by: more.by, cast: more.cast
+            })
+        end if
+    end for
+    if lib.films.Count() = 0 then return invalid
+    names = {}
+    music = raw.music
+    if rkType(music) <> "roArray" then music = []
+    for each a in music
+        who = names[a.artist]
+        if who = invalid
+            who = { id: 201 + lib.artists.Count(), name: a.artist, art: dcArt(a.cover), albums: [] }
+            names[a.artist] = who
+            lib.artists.Push(who)
+        end if
+        album = { id: 101 + lib.albums.Count(), title: a.album, year: dcNum(a.year), art: dcArt(a.cover), artist: who.name, artistId: who.id, songs: [] }
+        for each t in a.tracks
+            song = { id: album.id * 100 + dcNum(t.n), n: dcNum(t.n), title: t.title, seconds: dcNum(t.duration_sec), stream: t.stream, album: album.title, albumId: album.id, artist: who.name }
+            album.songs.Push(song)
+            lib.songs[song.id.toStr()] = song
+        end for
+        lib.albums.Push(album)
+        who.albums.Push(album)
+    end for
+    dcShelf(lib, 1, "Blender Open Movies", "Films made in the open, by artists for everyone.", "credit", "CC BY 3.0")
+    dcShelf(lib, 2, "Midnight Movies", "Monsters, mad science and flying saucers.", "genre", "Horror")
+    return lib
+end function
+
+sub dcShelf(lib as object, id as integer, name as string, about as string, how as string, what as string)
+    members = []
+    for each f in lib.films
+        here = f.credit = what
+        if how = "genre"
+            here = false
+            for each g in f.genres
+                if g = what then here = true
+            end for
+        end if
+        if here then members.Push(f.id)
+    end for
+    if members.Count() > 1 then lib.shelves.Push({ id: id, name: name, about: about, members: members })
+end sub
+
+' what the catalog doesn't say about its films, by its own ids
+function dcMore(id as dynamic) as object
+    known = {
+        "sintel": { genres: ["Animation", "Fantasy"], by: "Colin Levy", cast: ["Halina Reijn", "Thom Hoffman"] }
+        "big-buck-bunny": { genres: ["Animation", "Comedy"], by: "Sacha Goedegebure", cast: [] }
+        "tears-of-steel": { genres: ["Science Fiction"], by: "Ian Hubert", cast: ["Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"] }
+        "night-of-the-living-dead": { genres: ["Horror"], by: "George A. Romero", cast: ["Duane Jones", "Judith O'Dea", "Karl Hardman"] }
+        "charade": { genres: ["Mystery", "Romance", "Comedy"], by: "Stanley Donen", cast: ["Cary Grant", "Audrey Hepburn", "Walter Matthau"] }
+        "his-girl-friday": { genres: ["Comedy", "Romance"], by: "Howard Hawks", cast: ["Cary Grant", "Rosalind Russell", "Ralph Bellamy"] }
+        "plan-9-from-outer-space": { genres: ["Science Fiction", "Horror"], by: "Edward D. Wood Jr.", cast: ["Gregory Walcott", "Mona McKinnon", "Tor Johnson"] }
+        "the-general": { genres: ["Comedy", "Action"], by: "Buster Keaton", cast: ["Buster Keaton", "Marion Mack", "Glen Cavender"] }
+        "doa": { genres: ["Mystery", "Thriller"], by: "Rudolph Maté", cast: ["Edmond O'Brien", "Pamela Britton", "Luther Adler"] }
+        "little-shop-of-horrors": { genres: ["Comedy", "Horror"], by: "Roger Corman", cast: ["Jonathan Haze", "Jackie Joseph", "Mel Welles"] }
+    }
+    if id <> invalid and known.DoesExist(id) then return known[id]
+    return { genres: [], by: "", cast: [] }
+end function
+
+function dcText(v as dynamic) as string
+    if rkType(v) = "String" or rkType(v) = "roString" then return v
+    return ""
+end function
+
+function dcNum(v as dynamic) as integer
+    if v = invalid or rkType(v) = "String" or rkType(v) = "roString" then return 0
+    return int(v)
+end function
+
+function dcArt(v as dynamic) as string
+    if dcText(v) = "" then return ""
+    if left(v, 4) = "http" then return v
+    return dcAddress() + v
+end function

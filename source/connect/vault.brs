@@ -65,6 +65,8 @@ end function
 ' deleted and the deletions flushed — so a partial record is never
 ' left behind for a later vaultLoad to trip over.
 function vaultSave(record as object) as boolean
+    ' a demo never touches a real pairing
+    if vaultDemoOn() then return true
     sec = vaultSection()
     if sec = invalid then return false
 
@@ -103,6 +105,7 @@ end function
 ' record, not a usable pairing. candidate_addresses comes back
 ' as an roArray of URL strings (empty when none were stored).
 function vaultLoad() as object
+    if vaultDemoOn() then return vaultDemoRecord()
     sec = vaultSection()
     if sec = invalid then return invalid
 
@@ -134,6 +137,47 @@ function vaultLoad() as object
     return record
 end function
 
+' "Try the demo" (components/tasks/DemoServerTask.brs): the app is paired with
+' the server inside itself. nothing of it is written over a real pairing
+function vaultDemoOn() as boolean
+    if m.global = invalid then return false
+    if not m.global.hasField("demo") then return false
+    return m.global.demo = true
+end function
+
+' the demo stays the demo after a restart, until somebody leaves it
+function vaultDemoKept() as boolean
+    sec = vaultSection()
+    if sec = invalid then return false
+    return vaultReadString(sec, "demo") = "on"
+end function
+
+sub vaultKeepDemo(on as boolean)
+    sec = vaultSection()
+    if sec = invalid then return
+    if on then sec.Write("demo", "on") else sec.Delete("demo")
+    sec.Flush()
+end sub
+
+function vaultDemoPort() as integer
+    return 54880
+end function
+
+function vaultDemoRecord() as object
+    base = "http://127.0.0.1:" + vaultDemoPort().toStr()
+    return {
+        lookup_id: "demo",
+        server_pubkey: "",
+        cert_fingerprint_sha256: "",
+        candidate_addresses: [base],
+        last_working_base_url: base,
+        device_token: "demo",
+        profile_id: "1",
+        profile_name: "Demo",
+        server_name: "SoulSync demo"
+    }
+end function
+
 function vaultHasRecord() as boolean
     sec = vaultSection()
     if sec = invalid then return false
@@ -143,6 +187,7 @@ end function
 ' Unpair: delete every vault key (Android's clear() deletes the
 ' encrypted file; there is no server call for unpairing).
 function vaultClear() as boolean
+    if vaultDemoOn() then return true
     sec = vaultSection()
     if sec = invalid then return false
     return vaultDeleteAll(sec)

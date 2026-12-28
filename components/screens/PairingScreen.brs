@@ -157,7 +157,7 @@ sub init()
         m.credBox.observeField("text", "onCredTextChanged")
     end if
 
-    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn, m.shortOfferBtn, m.newCodeBtn, m.typeCodeBtn]
+    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn, m.shortOfferBtn, m.demoBtn, m.newCodeBtn, m.typeCodeBtn]
         btn.observeField("focusedChild", "onFocusChanged")
     end for
     m.top.observeField("focusedChild", "onScreenFocus")
@@ -561,6 +561,16 @@ sub buildCodeCard()
     m.shortOfferBtn.appendChild(uiLabel("Sign in with a code instead", 0, 0, 848, 104, 15, "bold", "0xFFFFFFFF", "center"))
     m.shortOfferBtn.visible = false
     m.codeGroup.appendChild(m.shortOfferBtn)
+    ' Try the demo: a look around with no server (and what the store's
+    ' testers use)
+    m.demoBtn = uiGroup(216, 910)
+    m.demoBtn.scaleRotateCenter = [424, 52]
+    m.demoBtn.appendChild(uiRound(0, 0, 848, 104, 52, "0xFFFFFF00"))
+    m.demoRing = uiRing(0, 0, 848, 104, 52, 2, "0xFFFFFF38")
+    m.demoBtn.appendChild(m.demoRing)
+    m.demoLabel = uiLabel("No server yet? Try the demo", 0, 0, 848, 104, 15, "bold", "0xFFFFFFFF", "center")
+    m.demoBtn.appendChild(m.demoLabel)
+    m.codeGroup.appendChild(m.demoBtn)
     refreshCodeTiles()
 end sub
 
@@ -685,6 +695,16 @@ sub refreshShortCard()
     else
         m.typeCodeBtn.translation = [560, 760]
     end if
+end sub
+
+sub onDemoState()
+    if m.demoLabel = invalid then return
+    if m.top.demoState = "opening"
+        m.demoLabel.text = "Opening the demo…"
+        return
+    end if
+    m.demoLabel.text = "No server yet? Try the demo"
+    if m.top.demoState = "failed" then setError(m.codeError, "The demo couldn't start on this Roku. Restart it and try again.")
 end sub
 
 sub refreshCodeTiles()
@@ -1307,7 +1327,7 @@ sub refreshStyles()
 
     ' the short-code buttons: outlined pills brighten their ring, the
     ' white Get a new code takes the white focus ring
-    for each b in [[m.shortOfferBtn, m.shortOfferRing], [m.typeCodeBtn, m.typeCodeRing]]
+    for each b in [[m.shortOfferBtn, m.shortOfferRing], [m.demoBtn, m.demoRing], [m.typeCodeBtn, m.typeCodeRing]]
         if b[0] <> invalid
             if b[0].hasFocus()
                 uiTint(b[1], "0xFFFFFFFF")
@@ -2504,6 +2524,8 @@ sub onShortStatusEvent(event as object)
     m.top.removeChild(task)
     m.shortStatusTask = invalid
     m.shortOfferBtn.visible = m.shortOffered
+    ' the way in with a code keeps the corner, the demo sits over it
+    if m.shortOffered then m.demoBtn.translation = [216, 786] else m.demoBtn.translation = [216, 910]
 end sub
 
 sub startShortCode()
@@ -2679,6 +2701,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
             else if m.shortOfferBtn.hasFocus() and m.shortOfferBtn.visible
                 startShortCode()
                 return true
+            else if m.demoBtn.hasFocus()
+                m.top.demoAsked = true
+                return true
             end if
             return false
         else if m.state = "short"
@@ -2753,17 +2778,25 @@ function handleNavigation(key as string) as boolean
             m.continueBtn.setFocus(true)
             refreshStyles()
             return true
-        else if key = "up" and (m.continueBtn.hasFocus() or m.shortOfferBtn.hasFocus())
-            m.codeKeyboard.setFocus(true)
+        else if key = "up" and m.shortOfferBtn.hasFocus()
+            m.demoBtn.setFocus(true)
             refreshStyles()
             return true
-        else if key = "left" and offered and (m.continueBtn.hasFocus() or m.codeKeyboard.isInFocusChain())
-            ' the keyboard hands left back at its edge: the offer sits
-            ' to its left, under the text column
+        else if key = "down" and m.demoBtn.hasFocus() and offered
             m.shortOfferBtn.setFocus(true)
             refreshStyles()
             return true
-        else if key = "right" and m.shortOfferBtn.hasFocus()
+        else if key = "up" and (m.continueBtn.hasFocus() or m.demoBtn.hasFocus())
+            m.codeKeyboard.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "left" and (m.continueBtn.hasFocus() or m.codeKeyboard.isInFocusChain())
+            ' the keyboard hands left back at its edge: the offer sits
+            ' to its left, under the text column
+            if offered then m.shortOfferBtn.setFocus(true) else m.demoBtn.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "right" and (m.shortOfferBtn.hasFocus() or m.demoBtn.hasFocus())
             m.continueBtn.setFocus(true)
             refreshStyles()
             return true

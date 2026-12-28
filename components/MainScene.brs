@@ -256,14 +256,18 @@ sub init()
     m.pairingScreen.observeField("paired", "onPairingCompleted")
     saverInit()
 
+    m.pairingScreen.observeField("demoAsked", "startDemo")
     if isPaired()
         showShell()
+    else if vaultDemoKept()
+        startDemo()
     else
         showPairing()
     end if
 end sub
 
 function isPaired() as boolean
+    if vaultDemoOn() then return true
     sec = CreateObject("roRegistrySection", "soulsync")
     token = sec.read("device_token")
     return token <> invalid and token <> ""
@@ -773,7 +777,8 @@ sub applySidebarModel()
         weather: m.weather,
         railHidden: m.railHidden,
         current: m.currentDest,
-        sidesOff: m.sidesOff
+        sidesOff: m.sidesOff,
+        demo: vaultDemoOn()
     }
     ' the guide reserves the rail's gutter itself
     ' (PlayerShell's content padding): push the same
@@ -3785,7 +3790,17 @@ sub unpairToPairing()
     m.visit = invalid
     m.friends = []
     m.global.visit = { id: 0, name: "" }
-    vaultClear()
+    ' the demo is over, and a real pairing under it stays as it was
+    if vaultDemoOn()
+        m.global.demo = false
+        vaultKeepDemo(false)
+    else
+        vaultClear()
+    end if
+    backToPairing()
+end sub
+
+sub backToPairing()
     ' the epoch bump drops every shell fetch still in
     ' flight from the revoked session
     m.shellEpoch = m.shellEpoch + 1
@@ -3847,6 +3862,7 @@ sub unpairToPairing()
     m.top.appendChild(fresh)
     m.pairingScreen = fresh
     m.pairingScreen.observeField("paired", "onPairingCompleted")
+    m.pairingScreen.observeField("demoAsked", "startDemo")
     showPairing()
 end sub
 
@@ -3864,6 +3880,10 @@ sub onDestinationSelected()
         ' stays where it was, and Back from it returns to
         ' the page the user was on.
         openProfileSheet()
+        return
+    end if
+    if dest = "LeaveDemo"
+        unpairToPairing()
         return
     end if
     if dest = "LeaveVisit"
@@ -4816,7 +4836,50 @@ function miniBarKey(key as string) as boolean
     return true
 end function
 
+' "Try the demo" on the pairing page: the same app, paired with the server
+' inside it (components/tasks/DemoServerTask.brs)
+sub startDemo()
+    if vaultDemoOn() then return
+    ' it has been open since the last time somebody tried it
+    if m.demoTask <> invalid and m.demoTask.open
+        onDemoOpen()
+        return
+    end if
+    if m.demoTask <> invalid then return
+    m.pairingScreen.demoState = "opening"
+    m.demoTask = CreateObject("roSGNode", "DemoServerTask")
+    m.demoTask.door = vaultDemoPort()
+    m.demoTask.observeField("open", "onDemoOpen")
+    m.demoTask.observeField("failed", "onDemoFailed")
+    m.demoTask.control = "run"
+end sub
+
+sub onDemoOpen()
+    if isPaired()
+        ' only a launch with ?demo= gets here: the real place gives way
+        teardownPlayer()
+        backToPairing()
+    end if
+    if not m.global.hasField("demo") then m.global.addFields({ demo: false })
+    m.global.demo = true
+    if not vaultHasRecord() then vaultKeepDemo(true)
+    m.gatePicked = true
+    showShell()
+end sub
+
+sub onDemoFailed()
+    m.demoTask = invalid
+    vaultKeepDemo(false)
+    if isPaired() then return
+    showPairing()
+    m.pairingScreen.demoState = "failed"
+end sub
+
 sub handleDeepLink(args as dynamic)
+    if rkType(args) = "roAssociativeArray" and args.demo <> invalid
+        startDemo()
+        return
+    end if
     ' A pairing link delivered with the launch — the Roku
     ' analogue of Android MainActivity.takeLink, which takes a
     ' soulsync://pair ACTION_VIEW intent. The link rides the
@@ -4832,6 +4895,8 @@ sub handleDeepLink(args as dynamic)
         end if
     end if
     if raw <> "" and plIsPairingLink(raw)
+        ' a real server to pair with: the demo steps aside
+        if vaultDemoOn() then unpairToPairing()
         if isPaired()
             ' Already paired: Android decides (PairingLinkDecision)
             ' and asks — open the player / pair again for the same

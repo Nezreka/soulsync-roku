@@ -293,7 +293,7 @@ end function
 ' the fixed items' Icons.Default.*), by its pkg:/images/icons name
 function sbGlyphFor(placeId as string, placeKind as string) as string
     if placeId = "search" then return "search"
-    if placeId = "leavevisit" then return "arrow_back"
+    if placeId = "leavevisit" or placeId = "leavedemo" then return "arrow_back"
     if placeId = "/player" then return "home"
     if placeId = "/player/guide" then return "live_tv"
     if placeId = "/player/calendar" then return "calendar_month"
@@ -363,7 +363,9 @@ function sbBuildModel(input as object) as object
     current = { dest: "", id: "", mediaType: "" }
     sidesOff = {}
     visit = invalid
+    demo = false
     if input <> invalid
+        if input.DoesExist("demo") then demo = input.demo = true
         if input.DoesExist("visit") and rkType(input.visit) = "roAssociativeArray" then visit = input.visit
         if input.DoesExist("sidesOff") and rkType(input.sidesOff) = "roAssociativeArray" then sidesOff = input.sidesOff
         if input.DoesExist("order") and rkType(input.order) = "roArray" then order = input.order
@@ -394,6 +396,7 @@ function sbBuildModel(input as object) as object
         rows.Push(sbItemRow(sbFixedPlace("search", "Search", "Search"), current, isAdmin, 0))
     end if
     if visit <> invalid then rows.Push(sbItemRow(sbFixedPlace("leavevisit", "Back to " + hmPrimStr(visit.home), "LeaveVisit"), current, isAdmin, 0))
+    if demo then rows.Push(sbItemRow(sbFixedPlace("leavedemo", "Leave the demo", "LeaveDemo"), current, isAdmin, 0))
     rows.Push(sbItemRow(sbFixedPlace("/player", "Home", "Home"), current, isAdmin, 0))
     if sbNavShown("/player/guide", hiddenSet) and sdPlaceShown(sidesOff, "/player/guide")
         rows.Push(sbItemRow(sbFixedPlace("/player/guide", "Live Guide", "Guide"), current, isAdmin, 0))
@@ -439,14 +442,14 @@ function sbBuildModel(input as object) as object
         rows.Push(sbItemRow(sbFixedPlace("/player/ratings", "Your ratings", "YourRatings"), current, isAdmin, 0))
     end if
     ' at a friend's, these belong to the server you came from
-    if visit <> invalid
-        ' nothing of theirs to manage or save
+    if visit <> invalid or demo
+        ' nothing of theirs to manage or save, and the demo has nothing
     else if isAdmin
         rows.Push(sbItemRow(sbFixedPlace("admin", "Users & Downloads", "AdminUsers"), current, isAdmin, 0))
     else
         rows.Push(sbItemRow(sbFixedPlace("downloads", "Downloads", "Downloads"), current, isAdmin, 0))
     end if
-    if visit = invalid then rows.Push(sbItemRow(sbFixedPlace("notifications", "Notifications", "Notifications"), current, isAdmin, notifyCount))
+    if visit = invalid and not demo then rows.Push(sbItemRow(sbFixedPlace("notifications", "Notifications", "Notifications"), current, isAdmin, notifyCount))
     rows.Push(sbItemRow(sbFixedPlace("settings", "Player Settings", "Settings"), current, isAdmin, 0))
     toggleLabel = "Hide Sidebar"
     if railHidden then toggleLabel = "Pin Sidebar Rail"

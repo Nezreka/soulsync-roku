@@ -24,7 +24,7 @@ sub Main(args as dynamic)
     ' "pair" launch parameter carrying a soulsync://pair link
     ' (MainScene.handleDeepLink routes it, MainActivity.takeLink's
     ' analogue).
-    if args <> invalid and (args.contentId <> invalid or args.pair <> invalid)
+    if args <> invalid and (args.contentId <> invalid or args.pair <> invalid or args.demo <> invalid)
         scene.callFunc("handleDeepLink", args)
     end if
 
