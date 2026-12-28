@@ -1929,9 +1929,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     if key = "back" then return false
     if key = "options"
-        ' TODO(milestone: context menu): open the focused card's
-        ' menu here (Android's long-press), once the shared
-        ' context-menu component exists.
+        if not m.bellFocused then openCardMenu(hmContinueSpec(activeCard()))
         return true
     end if
     if m.bellFocused
@@ -2017,6 +2015,55 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     return true
 end function
+
+' `*` on a continue watching card, in the music pages'
+' sheet: made the first time it's asked for
+sub openCardMenu(spec as dynamic)
+    if spec = invalid then return
+    heroLeave()
+    if m.sheet = invalid
+        m.sheet = CreateObject("roSGNode", "MusicSheet")
+        m.sheet.observeField("picked", "onSheetPicked")
+        m.sheet.observeField("closed", "onSheetClosed")
+        m.sheet.observeField("deviceRevoked", "onSheetRevoked")
+        m.top.appendChild(m.sheet)
+    end if
+    m.sheet.themeData = m.theme
+    m.sheet.baseUrl = m.baseUrl
+    m.sheet.callFunc("openMenu", spec)
+end sub
+
+sub onSheetClosed()
+    m.top.setFocus(true)
+    heroOnFocus()
+end sub
+
+sub onSheetRevoked()
+    m.top.deviceRevoked = true
+end sub
+
+' off the row at once, then the server
+sub onSheetPicked()
+    picked = m.sheet.picked
+    if picked = invalid or picked.spec = invalid or picked.spec.cont = invalid then return
+    cont = picked.spec.cont
+    cut = hmDropContinue(m.shelves, m.continueItems, cont, m.focusCardKey)
+    m.shelves = cut.shelves
+    m.continueItems = cut.items
+    m.focusCardKey = cut.standKey
+    if cut.standKey = "" then m.focusCardIdx = 0
+    if m.buildBusy
+        ' it's building from the old list
+        m.buildDirty = true
+        m.buildPreserve = true
+    end if
+    if picked.id = "cwwatched"
+        fireApi("cwwatched", "post", "/api/player/watched", vdMarkWatchedBody(cont.itemType, cont.itemId, true, []))
+    else
+        fireApi("cwdrop", "delete", hmContinueDropPath(cont), "")
+    end if
+    drawContent(true)
+end sub
 
 sub activateCard(card as object)
     act = card.action

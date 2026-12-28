@@ -38,7 +38,8 @@ one sideloaded channel at a time.
   once, then a profile picked.
 - **Home** with your rows from the server's per-profile layout (arranged on
   the Roku, in a browser or in the Android app), each library's own rows
-  and a Home editor. Cards show the picture made for their shape: the
+  and a Home editor. The options key on a Continue Watching card takes it
+  off or marks it watched. Cards show the picture made for their shape: the
   episode's own still on a wide row, never the season poster.
 - **Hero previews**: rest on a title and a muted clip plays: the 30 seconds
   before where you stopped, **Previously** (the end of the last episode),

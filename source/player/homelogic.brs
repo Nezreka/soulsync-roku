@@ -2176,6 +2176,64 @@ end function
 ' home items become cards on TV; anything else (track, audiobook,
 ' podcast, show) returns invalid and the row drops it.
 
+' the card knows what it stands for, so `*` can take it off
+' the row. a friend's has no menu: it's their place, not
+' one here
+function hmHeld(card as object, item as object) as object
+    if item.DoesExist("friend") and item.friend <> invalid then return card
+    card.cont = { itemType: item.itemType, itemId: item.itemId }
+    return card
+end function
+
+' `*` on a continue watching card (the sheet's spec, see
+' MusicSheet.xml), or invalid for any other card
+function hmContinueSpec(card as dynamic) as dynamic
+    if card = invalid or not card.DoesExist("cont") or card.cont = invalid then return invalid
+    rows = [
+        { id: "cwdrop", label: "Remove from Continue Watching", detail: "", icon: "delete_outline" },
+        { id: "cwwatched", label: "Mark watched", detail: "", icon: "check_circle" }
+    ]
+    return { kind: "continue", id: card.key, title: card.title, subtitle: card.subtitle, rows: rows, adding: false, cont: card.cont }
+end function
+
+' dismiss: it stays off the row when the media server still
+' has a place for it
+function hmContinueDropPath(cont as object) as string
+    return "/api/player/progress?item_type=" + hmUrlEncode(cont.itemType) + "&item_id=" + hmUrlEncode(cont.itemId) + "&dismiss=1"
+end function
+
+' the rows and the server's list without this title.
+' standKey: the card the remote goes to when it stood on
+' onKey: the one after it, or the one before the last
+function hmDropContinue(shelves as object, items as object, cont as object, onKey as string) as object
+    kept = []
+    for each item in items
+        if item.itemType <> cont.itemType or item.itemId <> cont.itemId then kept.Push(item)
+    end for
+    out = []
+    standKey = ""
+    for each shelf in shelves
+        cards = []
+        stood = -1
+        for each card in shelf.cards
+            gone = false
+            if card.DoesExist("cont") and card.cont <> invalid then gone = (card.cont.itemType = cont.itemType and card.cont.itemId = cont.itemId)
+            if not gone
+                cards.Push(card)
+            else if card.key = onKey
+                stood = cards.Count()
+            end if
+        end for
+        if stood >= 0 and cards.Count() > 0
+            if stood >= cards.Count() then stood = cards.Count() - 1
+            standKey = cards[stood].key
+        end if
+        if cards.Count() < shelf.cards.Count() then shelf.cards = cards
+        if cards.Count() > 0 then out.Push(shelf)
+    end for
+    return { shelves: out, items: kept, standKey: standKey }
+end function
+
 function hmTvContinueCard(base as string, catalog as object, copies as object, item as object, prefix as string) as object
     frac = hmProgressFraction(item.positionSeconds, item.durationSeconds)
     if frac <= 0.01 then frac = -1.0
@@ -2866,7 +2924,7 @@ function hmBuildShelves(layout as object, ctx as object) as object
                 cards = []
                 for each item in hmTake(items, 50)
                     card = hmTvContinueCard(base, catalog, copies, item, "lc" + lib.idStr)
-                    if card <> invalid then cards.Push(card)
+                    if card <> invalid then cards.Push(hmHeld(card, item))
                 end for
                 if cards.Count() > 0 then out.Push(hmShelf(rowId, hmLibTitle(rowId, libraries), "poster", cards))
             end if
@@ -2900,7 +2958,7 @@ function hmBuildShelves(layout as object, ctx as object) as object
                             hmWideArt(base, card, item.landscapeUrl, item.posterPick, item.itemType = "movie" or item.itemType = "episode")
                         end if
                     end if
-                    cards.Push(card)
+                    cards.Push(hmHeld(card, item))
                 end if
             end for
             cwForm = "poster"

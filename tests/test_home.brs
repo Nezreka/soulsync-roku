@@ -300,6 +300,20 @@ sub tpTestShelves(cat as object)
     tpCheck("grouped card opens the show at the earliest episode", ne.cards[0].action.season = 1 and ne.cards[0].action.episode = 1)
 
     tpCheck("a because shelf is appended from the continue seed", ids[4] = "because-m-13")
+    ' `*` on a continue card: off the row, and where the remote goes
+    spec = hmContinueSpec(cw.cards[0])
+    tpCheck("a continue card has a menu, with nothing of the music's", spec <> invalid and spec.rows[0].id = "cwdrop" and spec.rows[1].id = "cwwatched" and not spec.adding)
+    tpCheck("another card has none", hmContinueSpec(shelves[1].cards[0]) = invalid and hmContinueSpec(invalid) = invalid)
+    tpCheck("removed for good, not just forgotten", hmContinueDropPath(spec.cont) = "/api/player/progress?item_type=movie&item_id=13&dismiss=1")
+    lone = hmHeld(hmSpotCard(), { itemType: "movie", itemId: "13", friend: { id: "f" } })
+    tpCheck("a friend's title has no menu here", hmContinueSpec(lone) = invalid)
+    lastKey = cw.cards[1].key
+    firstKey = cw.cards[0].key
+    cut = hmDropContinue(shelves, continueItems, spec.cont, firstKey)
+    tpCheck("the movie is off the row and the list", cut.shelves[0].cards.Count() = 1 and cut.items.Count() = 2 and cut.shelves.Count() = 5)
+    tpCheck("the remote goes to the next card", cut.standKey = lastKey)
+    cut = hmDropContinue(cut.shelves, cut.items, { itemType: "episode", itemId: "311" }, lastKey)
+    tpCheck("the last one takes its row with it", cut.shelves.Count() = 4 and cut.shelves[0].id = "recent-movies" and cut.standKey = "")
     because = shelves[4]
     tpCheck("because shelf has the genre matches", because.cards.Count() = 4)
     tpCheck("because title names the seed", because.title = "Because you watched Beta")
