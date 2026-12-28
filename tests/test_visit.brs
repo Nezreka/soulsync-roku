@@ -10,6 +10,7 @@
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
 '            ~/workspace/soulsync-roku/source/player/sidebarlogic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/spotlogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_visit.brs
 
 sub tvCheck(st as object, name as string, ok as boolean)

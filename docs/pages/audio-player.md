@@ -82,6 +82,39 @@ Roku plays one stream at a time — the chip would lie), radio /
 adventure / add-to-playlist / song info / report (other surfaces'
 features, reachable from the browse screens' own menus later).
 
+### 2.1 Skins
+
+Now Playing has the skins of the web player and the app (More > Skin):
+records with an arm, cassettes, two big reels, needles, a radio, a disc, a
+ring, a snow globe, an instant photo, a poster, the title filling the page,
+and the plain cover on six backgrounds. 32 of the 47 so far: the ones that are
+a whole player of their own (hi-fi stack, desktops, pocket player) aren't
+offered here yet. Shared skins of the people on the server come after ours.
+The page behind the list changes as you move through it, OK keeps one, Back
+goes to the one from before. It's kept per Roku (deviceprefs `look`, and
+`look_file` for one that isn't ours).
+
+A Roku draws pictures, boxes and words, nothing else, so:
+
+- `tools/skins/export.mjs` runs the web player's own drawing code and cuts
+  every stage into pieces: what stands still, and each thing that moves. A
+  piece has one layer per colour a skin can change, tinted and laid over each
+  other they give the web's picture back for any colours.
+  `tools/skins/pack.py` makes the files small, `tools/skins/fonts.py` the
+  letters. Run them again when the stages change on the web.
+- `source/player/skinlogic.brs` reads a skin, fills in the cover's two colours,
+  keeps the words readable, and says what goes where and how it moves.
+- `components/skin/SkinStage` makes the nodes and runs the clock (20 pictures
+  a second for needles and reels, an Animation for what just turns, nothing at
+  all while the music stands). `SkinArtTask` reads the cover's colours and
+  paints the background into a small picture.
+- `tools/skins/preview.mjs` draws every skin on a PC the way the Roku is told
+  to. `tests/test_skins.brs` tests the sums and that every picture is there.
+
+The needles go by the song's measured loudness at its spot: an app can't
+listen to the sound on a Roku. The seek bar has the skin's shape (wave, line,
+dots, ticks).
+
 ## 3. Audio transport rules (coordinator)
 
 - Play/Pause: togglePlayPause — pause reports presence paused, play

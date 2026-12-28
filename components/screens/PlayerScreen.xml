@@ -74,6 +74,7 @@
            the transport row) -->
       <Group id="audioFace" visible="false">
         <Rectangle id="audioBg" width="1920" height="1080" color="0x07070AFF" />
+        <SkinStage id="skinStage" />
         <Group id="audioBase" />
         <Group id="audioSeekGroup" />
         <Group id="audioTransportGroup" />
@@ -200,6 +201,8 @@
   <script type="text/brightscript" uri="pkg:/source/player/queuelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/skinlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/spotlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/subslogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />

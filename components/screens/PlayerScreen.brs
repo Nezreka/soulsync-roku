@@ -130,6 +130,8 @@ sub init()
     applyBrightness()
     m.audioFace = m.top.findNode("audioFace")
     m.audioBg = m.top.findNode("audioBg")
+    m.skinStage = m.top.findNode("skinStage")
+    m.skinStage.observeField("look", "onSkinLook")
     m.audioBase = m.top.findNode("audioBase")
     m.audioSeekGroup = m.top.findNode("audioSeekGroup")
     m.audioTransportGroup = m.top.findNode("audioTransportGroup")
@@ -398,6 +400,11 @@ sub init()
     m.vizLevels = invalid ' the song's own levels (pbVizLevels), invalid when nobody measured it
     m.vizNodes = invalid ' { kind, bars, capsT, capsB, rings, dots } for the live theme
     m.vizGroup = invalid ' the live surface group
+    m.skinLook = invalid ' the skin's colours for this song (onSkinLook), invalid until SkinStage says
+    m.skinUp = invalid ' the skin SkinStage has
+    m.skinShelf = invalid ' ours, read when first needed
+    m.skinShared = [] ' { skin, from }: what people here share
+    m.skinSong = "" ' the song SkinStage was last told
     m.vizPaintKey = "" ' theme|item the surface was last painted for (its fade runs once per key)
 
     ' start pipeline state
@@ -621,6 +628,7 @@ sub usePrefs(prefs as object)
     m.showViz = at > 0
     if at > 0 then m.vizThemeIdx = at - 1
     volSoundSet(prefs)
+    if m.panel <> "looks" then skinUse(skinPicked(prefs))
 end sub
 
 sub changePrefs(changes as object)
@@ -3245,6 +3253,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onPlayableResult(outcome, data)
         return
     end if
+    if tag = "looks"
+        if outcome = "success" then onSharedLooks(data)
+        return
+    end if
     if tag = "tstart"
         if seq <> m.attempt then return
         onStartAnswer(outcome, data)
@@ -5724,13 +5736,13 @@ sub drawPill(group as object, b as object, x as integer, cy as integer, focused 
     h = 60
     y = cy - h \ 2
     if focused
-        group.appendChild(uiRound(x, y, w, h, 30, "0xFFFFFFFF"))
+        group.appendChild(uiRound(x, y, w, h, 30, fi("0xFFFFFFFF")))
     else
-        group.appendChild(uiRound(x, y, w, h, 30, "0x0000008C"))
-        group.appendChild(uiRing(x, y, w, h, 30, 2, "0xFFFFFF2E"))
+        group.appendChild(uiRound(x, y, w, h, 30, fi("0x0000008C")))
+        group.appendChild(uiRing(x, y, w, h, 30, 2, fi("0xFFFFFF2E")))
     end if
-    fg = "0xFFFFFFFF"
-    if focused then fg = "0x14141CFF"
+    fg = fi("0xFFFFFFFF")
+    if focused then fg = fi("0x14141CFF")
     tx = x + 20
     if b.DoesExist("icon")
         iconCol = fg
@@ -5749,22 +5761,22 @@ end sub
 sub drawCircleBtn(group as object, b as object, x as integer, cy as integer, focused as boolean, d as integer)
     y = cy - d \ 2
     if focused
-        group.appendChild(uiRound(x, y, d, d, d \ 2, "0xFFFFFFFF"))
+        group.appendChild(uiRound(x, y, d, d, d \ 2, fi("0xFFFFFFFF")))
     else
-        group.appendChild(uiRound(x, y, d, d, d \ 2, "0x0000008C"))
-        group.appendChild(uiRing(x, y, d, d, d \ 2, 2, "0xFFFFFF2E"))
+        group.appendChild(uiRound(x, y, d, d, d \ 2, fi("0x0000008C")))
+        group.appendChild(uiRing(x, y, d, d, d \ 2, 2, fi("0xFFFFFF2E")))
     end if
     iconSize = 44
     if d >= 96 then iconSize = 48
-    iconCol = "0xFFFFFFFF"
+    iconCol = fi("0xFFFFFFFF")
     if focused
-        iconCol = "0x14141CFF"
+        iconCol = fi("0x14141CFF")
     else if b.DoesExist("on") and b.on
-        iconCol = m.theme.accent_light
+        iconCol = faBright()
     end if
     group.appendChild(uiIcon(b.icon, x + (d - iconSize) \ 2, cy - iconSize \ 2, iconSize, iconCol))
     if b.DoesExist("on") and b.on
-        group.appendChild(uiRound(x + d \ 2 - 5, cy + d \ 2 + 8, 10, 10, 5, m.theme.accent))
+        group.appendChild(uiRound(x + d \ 2 - 5, cy + d \ 2 + 8, 10, 10, 5, faAccent()))
     end if
 end sub
 
@@ -5773,14 +5785,14 @@ end sub
 sub drawPlayBtn(group as object, b as object, x as integer, cy as integer, focused as boolean, d as integer)
     if focused
         gd = d + 24
-        group.appendChild(uiRound(x + (d - gd) \ 2, cy - gd \ 2, gd, gd, gd \ 2, "0xFFFFFF2E"))
+        group.appendChild(uiRound(x + (d - gd) \ 2, cy - gd \ 2, gd, gd, gd \ 2, fi("0xFFFFFF2E")))
         d = d + 8
         x = x - 4
     end if
-    group.appendChild(uiRound(x, cy - d \ 2, d, d, d \ 2, "0xFFFFFFFF"))
+    group.appendChild(uiRound(x, cy - d \ 2, d, d, d \ 2, fi("0xFFFFFFFF")))
     iconSize = 60
     if d >= 120 then iconSize = 64
-    group.appendChild(uiIcon(b.icon, x + d \ 2 - iconSize \ 2, cy - iconSize \ 2, iconSize, "0x000000FF"))
+    group.appendChild(uiIcon(b.icon, x + d \ 2 - iconSize \ 2, cy - iconSize \ 2, iconSize, fi("0x000000FF")))
 end sub
 
 sub paintVideoTransport(btns as object)
@@ -5883,11 +5895,11 @@ end sub
 ' rest, accent-tinted when accented. Returns its width.
 function drawInfoChip(group as object, x as integer, y as integer, text as string, accented as boolean) as integer
     w = uiTextWidth(text, 11, "bold") + 36
-    bg = "0xFFFFFF14"
-    fg = "0xFFFFFFFF"
+    bg = fi("0xFFFFFF14")
+    fg = fi("0xFFFFFFFF")
     if accented
-        bg = thAlpha(m.theme.accent, "29")
-        fg = m.theme.accent_light
+        bg = thAlpha(faAccent(), "29")
+        fg = faBright()
     end if
     group.appendChild(uiRound(x, y, w, 44, 22, bg))
     group.appendChild(uiLabel(text, x, y, w, 44, 11, "bold", fg, "center"))
@@ -5931,23 +5943,24 @@ function sleepChipText() as string
 end function
 
 sub paintAudioFace()
+    ' first: new colours paint the face themselves (onSkinLook)
+    skinSay()
     group = m.audioBase
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
     end while
     item = m.cur
     if item = invalid or item.isVideo then return
-    ' the cover, with its shadow, or the visualizer in its
-    ' place (the "Music visuals" pick)
-    group.appendChild(uiRound(112, 118, 800, 800, 40, "0x00000059"))
+    ' the cover, or what the skin has in its place, is
+    ' SkinStage's. the visualizer (the "Music visuals"
+    ' pick) goes over it
     if m.showViz
+        group.appendChild(uiRound(112, 118, 800, 800, 40, "0x00000059"))
         paintVizSurface(group)
     else
         m.vizNodes = invalid
         m.vizGroup = invalid
         m.vizPaintKey = ""
-        art = uiArt(item.artwork, 112, 96, 800, 800, 40, m.theme.card)
-        group.appendChild(art.group)
     end if
     ' the chips row
     cx = 992
@@ -5964,13 +5977,13 @@ sub paintAudioFace()
         if cx + uiTextWidth(sc, 11, "bold") + 36 <= 1840 then cx = cx + drawInfoChip(group, cx, 96, sc, true) + 12
     end for
     ' the title block
-    group.appendChild(uiParagraph(item.title, 992, 160, 848, 30, 34, 2, "extrabold", "0xFFFFFFFF"))
-    group.appendChild(uiLabel(mzLine(item), 992, 308, 848, 40, 17, "semibold", "0xFFFFFFDB", "left"))
+    paintFaceTitle(group, item.title)
+    group.appendChild(uiLabel(mzLine(item), 992, 308, 848, 40, 17, "semibold", fi("0xFFFFFFDB"), "left"))
     meta = ""
     if m.durMs > 0& then meta = vdClock(m.durMs)
     ' a shuffle over everything has no end to count to
     if m.keep = invalid or m.keep.source = invalid then meta = hmJoinParts([meta, rdTrackOf(m.queue, m.qIndex)], " · ")
-    if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", "0xFFFFFF8C", "left"))
+    if meta <> "" then group.appendChild(uiLabel(meta, 992, 356, 848, 32, 13.5, "regular", fi("0xFFFFFF8C"), "left"))
     paintMiddleInto(group)
     ' the resumed chip, over the queue's foot: a real
     ' focusable (Android's chip takes the focus the same
@@ -5985,14 +5998,14 @@ sub paintAudioFace()
         chip = uiGroup(992, 692)
         chip.focusable = true
         if focused
-            chip.appendChild(uiRound(0, 0, w, 52, 26, "0xFFFFFFFF"))
-            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, "0x14141CFF"))
-            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", "0x14141CFF", "left"))
+            chip.appendChild(uiRound(0, 0, w, 52, 26, fi("0xFFFFFFFF")))
+            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, fi("0x14141CFF")))
+            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", fi("0x14141CFF"), "left"))
         else
-            chip.appendChild(uiRound(0, 0, w, 52, 26, "0x0000009E"))
-            chip.appendChild(uiRing(0, 0, w, 52, 26, 2, "0xFFFFFF2E"))
-            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, "0xFFFFFFFF"))
-            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", "0xFFFFFFFF", "left"))
+            chip.appendChild(uiRound(0, 0, w, 52, 26, fi("0x0000009E")))
+            chip.appendChild(uiRing(0, 0, w, 52, 26, 2, fi("0xFFFFFF2E")))
+            chip.appendChild(uiIcon("restart_alt", 18, 12, 28, fi("0xFFFFFFFF")))
+            chip.appendChild(uiLabel(text, 58, 0, w - 58, 52, 13, "semibold", fi("0xFFFFFFFF"), "left"))
         end if
         group.appendChild(chip)
         m.chipNode = chip
@@ -6047,9 +6060,9 @@ sub paintMiddleInto(group as object)
             paintAudioQueueRows(group)
         else
             paintAudioQueueInto(group)
-            if item.itemType = "track" and m.zone <> "queue" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", "0xFFFFFF61", "right"))
+            if item.itemType = "track" and m.zone <> "queue" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", fi("0xFFFFFF61"), "right"))
         end if
-        if m.zone = "queue" and quMusic() then group.appendChild(uiLabel("Press * to change the queue", 1440, 430, 400, 44, 12, "regular", "0xFFFFFF99", "right"))
+        if m.zone = "queue" and quMusic() then group.appendChild(uiLabel("Press * to change the queue", 1440, 430, 400, 44, 12, "regular", fi("0xFFFFFF99"), "right"))
     else if m.middleShown = "lyrics"
         m.queueNodes = []
         lg = uiGroup(0, 0)
@@ -6057,18 +6070,18 @@ sub paintMiddleInto(group as object)
         m.lyricsGroup = lg
         paintLyrics()
     else if item.itemType = "track"
-        group.appendChild(uiLabel("No lyrics for this song", 992, 430, 848, 44, 12, "regular", "0xFFFFFF61", "left"))
+        group.appendChild(uiLabel("No lyrics for this song", 992, 430, 848, 44, 12, "regular", fi("0xFFFFFF61"), "left"))
     end if
 end sub
 
 ' one segment pill: white 0.14 when it's the one showing
 function drawSegment(group as object, x as integer, text as string, icon as string, selected as boolean) as integer
     w = uiTextWidth(text, 12, "bold") + 76
-    bg = "0xFFFFFF0A"
-    fg = "0xFFFFFF99"
+    bg = fi("0xFFFFFF0A")
+    fg = fi("0xFFFFFF99")
     if selected
-        bg = "0xFFFFFF24"
-        fg = "0xFFFFFFFF"
+        bg = fi("0xFFFFFF24")
+        fg = fi("0xFFFFFFFF")
     end if
     group.appendChild(uiRound(x, 430, w, 44, 22, bg))
     group.appendChild(uiIcon(icon, x + 18, 438, 28, fg))
@@ -6105,13 +6118,13 @@ sub paintLyrics()
         text = l.text
         if text = "" then text = "(" + l.bg + ")"
         if picking and i = m.lyricSel
-            lg.appendChild(uiRound(992, y, 848, 48, 24, "0xFFFFFF14"))
-            lg.appendChild(uiRing(992, y, 848, 48, 24, 3, "0xFFFFFFFF"))
+            lg.appendChild(uiRound(992, y, 848, 48, 24, fi("0xFFFFFF14")))
+            lg.appendChild(uiRing(992, y, 848, 48, 24, 3, fi("0xFFFFFFFF")))
         end if
         if i = sung
-            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 17, "bold", "0xFFFFFFFF", "center"))
+            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 17, "bold", fi("0xFFFFFFFF"), "center"))
         else
-            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 15, "regular", "0xFFFFFF59", "center"))
+            lg.appendChild(uiLabel(text, 1004, y, 824, 48, 15, "regular", fi("0xFFFFFF59"), "center"))
         end if
         shown = shown + 1
     end while
@@ -6134,8 +6147,8 @@ sub paintAudioQueueInto(group as object)
     if m.queue.Count() <= 1 then return
     head = rdQueueHead(rdNextCounts(m.queue, m.order, m.orderPos))
     hw = uiTextWidth(head, 12, "bold") + 40
-    group.appendChild(uiRound(992, 430, hw, 44, 22, "0xFFFFFF24"))
-    group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", "0xFFFFFFFF", "center"))
+    group.appendChild(uiRound(992, 430, hw, 44, 22, fi(fi("0xFFFFFF24"))))
+    group.appendChild(uiLabel(head, 992, 430, hw, 44, 12, "bold", fi(fi("0xFFFFFFFF")), "center"))
     paintAudioQueueRows(group)
 end sub
 
@@ -6145,7 +6158,7 @@ sub paintAudioQueueRows(group as object)
     m.queueNodes = []
     upcoming = m.order.Count() - 1 - m.orderPos
     if upcoming <= 0
-        group.appendChild(uiLabel("Queue is empty", 992, 502, 848, 36, 14, "regular", m.theme.text_secondary, "center"))
+        group.appendChild(uiLabel("Queue is empty", 992, 502, 848, 36, 14, "regular", fi("0xFFFFFF99"), "center"))
         return
     end if
     start = 0
@@ -6163,8 +6176,8 @@ sub paintAudioQueueRows(group as object)
         rowY = 486 + shown * 84
         rowG = uiGroup(992, rowY)
         rowG.focusable = true
-        rowG.appendChild(uiRound(0, 0, 848, 80, 24, "0xFFFFFF0A"))
-        ring = uiRing(0, 0, 848, 80, 24, 5, "0xFFFFFFFF")
+        rowG.appendChild(uiRound(0, 0, 848, 80, 24, fi("0xFFFFFF0A")))
+        ring = uiRing(0, 0, 848, 80, 24, 5, fi("0xFFFFFFFF"))
         ring.visible = false
         rowG.appendChild(ring)
         art = uiArt(p.artwork, 20, 8, 64, 64, 12, m.theme.card)
@@ -6173,12 +6186,12 @@ sub paintAudioQueueRows(group as object)
         if start + shown = similarAt
             ' where the picked ones end
             tagW = uiTextWidth("More like this", 11, "bold") + 32
-            rowG.appendChild(uiRound(848 - 20 - tagW, 22, tagW, 36, 18, "0xFFFFFF1F"))
-            rowG.appendChild(uiLabel("More like this", 848 - 20 - tagW, 22, tagW, 36, 11, "bold", "0xFFFFFFDB", "center"))
+            rowG.appendChild(uiRound(848 - 20 - tagW, 22, tagW, 36, 18, fi("0xFFFFFF1F")))
+            rowG.appendChild(uiLabel("More like this", 848 - 20 - tagW, 22, tagW, 36, 11, "bold", fi("0xFFFFFFDB"), "center"))
             textW = 720 - tagW - 12
         end if
-        rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", "0xFFFFFFFF", "left"))
-        rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", m.theme.text_secondary, "left"))
+        rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", fi("0xFFFFFFFF"), "left"))
+        rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", fi("0xFFFFFF99"), "left"))
         group.appendChild(rowG)
         m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
@@ -6234,6 +6247,7 @@ end sub
 ' white 0.35; while a scrub preview runs, the stretch
 ' up to the target tints AccentLight.
 sub paintAudioSeek()
+    skinSay()
     group = m.audioSeekGroup
     while group.getChildCount() > 0
         group.removeChild(group.getChild(0))
@@ -6254,20 +6268,34 @@ sub paintAudioSeek()
     maxH = 56
     if m.zone = "seek" then maxH = 64
     midY = 780
+    kind = "wave"
+    if m.skinLook <> invalid then kind = m.skinLook.skin.seek
+    rest = fi("0xFFFFFF59")
+    played = fi("0xFFFFFFFF")
+    if m.skinLook <> invalid then played = faAccent()
+    ahead = thAlpha(faBright(), "B3")
     for i = 0 to bars.Count() - 1
-        bh = int(bars[i] * maxH)
-        if bh < 4 then bh = 4
         f = i / bars.Count()
-        col = "0xFFFFFF59"
+        col = rest
         if m.preview <> invalid
-            if f <= targetFrac then col = thAlpha(m.theme.accent_light, "B3")
+            if f <= targetFrac then col = ahead
         else if f <= frac
-            col = "0xFFFFFFFF"
+            col = played
         end if
-        group.appendChild(uiRect(992 + i * 11, midY - bh \ 2, 6, bh, col))
+        one = skSeekBar(kind, i, bars[i], maxH)
+        x = 992 + i * 11 + (6 - one.w) \ 2
+        if kind = "dots"
+            group.appendChild(uiRound(x, midY - 8, 16, 16, 8, col))
+            group.getChild(group.getChildCount() - 1).scale = [one.w / 16.0, one.h / 16.0]
+            group.getChild(group.getChildCount() - 1).scaleRotateCenter = [8, 8]
+        else
+            group.appendChild(uiRect(x, midY - one.h \ 2, one.w, one.h, col))
+        end if
     end for
-    group.appendChild(uiLabel(vdClock(shownMs), 992, 824, 220, 30, 12.5, "semibold", "0xFFFFFFFF", "left"))
-    group.appendChild(uiLabel(pbRemainingText(dur - shownMs), 1490, 824, 350, 30, 12.5, "regular", "0xFFFFFF8C", "right"))
+    ' a line is thin: where the song is needs a knob
+    if kind = "line" and m.preview = invalid then group.appendChild(uiRound(992 + int(frac * bars.Count() * 11) - 10, midY - 10, 20, 20, 10, played))
+    group.appendChild(uiLabel(vdClock(shownMs), 992, 824, 220, 30, 12.5, "semibold", fi("0xFFFFFFFF"), "left"))
+    group.appendChild(uiLabel(pbRemainingText(dur - shownMs), 1490, 824, 350, 30, 12.5, "regular", fi("0xFFFFFF8C"), "right"))
 end sub
 
 ' The sleep timer's repaint entry (the chips carry it).
@@ -6283,6 +6311,159 @@ sub paintAudioChip()
     if item = invalid or item.isVideo then return
     live = (item.itemType = "audiobook" or item.itemType = "podcast_episode") and pbChipLive(item.resumedFromMs, m.posMs)
     if live <> m.audioChipShown then paintAudioFace()
+end sub
+
+' ------------------------------------------------------------ the skins
+'
+' what now playing looks like: SkinStage draws what's
+' behind the page and what stands in the cover's place,
+' the words and buttons here take their colours from
+' m.skinLook (skLook).
+
+' one of the face's own colours in the skin. a video's
+' buttons stay as they are
+function fi(color as string) as string
+    if m.skinLook = invalid then return color
+    if m.cur <> invalid and m.cur.isVideo then return color
+    return skInk(m.skinLook, color)
+end function
+
+function faAccent() as string
+    if m.skinLook = invalid or (m.cur <> invalid and m.cur.isVideo) then return m.theme.accent
+    return skHex(m.skinLook.accent)
+end function
+
+function faBright() as string
+    if m.skinLook = invalid or (m.cur <> invalid and m.cur.isVideo) then return m.theme.accent_light
+    return skHex(m.skinLook.bright)
+end function
+
+' the title, in the skin's own letters
+sub paintFaceTitle(group as object, title as string)
+    label = uiParagraph(title, 992, 160, 848, 30, 34, 2, "extrabold", fi("0xFFFFFFFF"))
+    if m.skinLook <> invalid
+        file = skFontFile(m.skinLook.skin.font, title)
+        if file <> ""
+            f = CreateObject("roSGNode", "Font")
+            f.uri = file
+            f.size = 60
+            label.font = f
+            label.lineSpacing = 0
+        end if
+    end if
+    group.appendChild(label)
+end sub
+
+' what plays and where it is, for the stage. only what's
+' new goes over: every field set there is work
+sub skinSay()
+    st = m.skinStage
+    if st = invalid then return
+    item = m.cur
+    on = item <> invalid and not m.parked
+    if on then on = not item.isVideo
+    if on
+        sec = int(m.durMs / 1000)
+        key = item.itemId + "|" + item.artwork + "|" + item.title + "|" + iplIntStr(sec)
+        if m.vizLevels <> invalid then key = key + "|levels"
+        if key <> m.skinSong
+            m.skinSong = key
+            artist = item.subtitle
+            cut = instr(1, artist, " · ")
+            if cut > 0 then artist = left(artist, cut - 1)
+            st.song = { title: item.title, artist: artist, art: item.artwork, sec: sec, levels: m.vizLevels }
+        end if
+        at = m.posMs
+        if m.preview <> invalid then at = m.preview.targetMs
+        st.spot = at
+        if st.playing <> m.playing then st.playing = m.playing
+    end if
+    if st.bare <> m.showViz then st.bare = m.showViz
+    if st.running <> on then st.running = on
+end sub
+
+sub skinUse(skin as object)
+    if m.skinStage = invalid or skin = invalid then return
+    if m.skinUp <> invalid and FormatJson(m.skinUp) = FormatJson(skin) then return
+    m.skinUp = skin
+    m.skinStage.skin = skin
+end sub
+
+' the song's colours are in, or another skin is up
+sub onSkinLook()
+    m.skinLook = m.skinStage.look
+    if m.cur = invalid or m.cur.isVideo then return
+    paintAudioFace()
+    paintTransport()
+    paintAudioSeek()
+end sub
+
+function skinColors() as object
+    if m.skinLook = invalid then return skOurs()
+    return m.skinLook.cover
+end function
+
+function skinOurs() as object
+    if m.skinShelf = invalid then m.skinShelf = skShelf(ParseJson(ReadAsciiFile("pkg:/images/skins/shelf.json")))
+    return m.skinShelf
+end function
+
+' the one picked on this roku. one somebody shared is kept
+' whole: it may be gone from the server tomorrow
+function skinPicked(prefs as object) as object
+    if prefs.look_file <> ""
+        own = skTake(ParseJson(prefs.look_file))
+        if own <> invalid and own.id = prefs.look then return own
+    end if
+    found = skFind(skinOurs(), prefs.look)
+    if found = invalid then found = skinOurs()[0]
+    return found
+end function
+
+' ours, then what people here share
+function skinList() as object
+    out = []
+    for each s in skinOurs()
+        out.Push({ skin: s, from: invalid })
+    end for
+    for each s in m.skinShared
+        out.Push(s)
+    end for
+    return out
+end function
+
+sub skinPick(skin as object)
+    file = ""
+    if skFind(skinOurs(), skin.id) = invalid then file = FormatJson(skin)
+    changePrefs({ look: skin.id, look_file: file })
+end sub
+
+sub openLooks()
+    openPanel("looks")
+    mine = skinPicked(m.eqPrefs).id
+    for i = 0 to m.panelRowsData.Count() - 1
+        if m.panelRowsData[i].skin.id = mine then m.panelIdx = i
+    end for
+    paintPanel()
+    fireApi("looks", "get", "/api/player/skins", "", m.attempt)
+end sub
+
+sub onSharedLooks(data as dynamic)
+    if rkType(data) <> "roAssociativeArray" or rkType(data.skins) <> "roArray" then return
+    m.skinShared = []
+    for each one in data.skins
+        if rkType(one) = "roAssociativeArray"
+            skin = skTake(one.skin)
+            if skin <> invalid and skFind(skinOurs(), skin.id) = invalid
+                who = "you"
+                if one.yours <> true and rkType(one.profile) = "roAssociativeArray" and one.profile.name <> invalid then who = one.profile.name
+                m.skinShared.Push({ skin: skin, from: who })
+            end if
+        end if
+    end for
+    if m.panel <> "looks" then return
+    buildPanelRows()
+    paintPanel()
 end sub
 
 ' ------------------------------------------------------------ up next + chip + skip
@@ -6863,12 +7044,16 @@ end sub
 sub styleErrorPills()
     ec = m.errorCard
     if ec = invalid then return
+    ' the card is the app's own, whatever the skin
+    kept = m.skinLook
+    m.skinLook = invalid
     for each e in m.errNodes
         while e.node.getChildCount() > 0
             e.node.removeChild(e.node.getChild(0))
         end while
         drawPill(e.node, { id: e.pill.id, kind: "pill", icon: e.pill.icon, label: e.pill.label }, 0, 30, e.idx = ec.idx)
     end for
+    m.skinLook = kept
 end sub
 
 sub focusErrorPill(idx as integer)
@@ -7175,7 +7360,7 @@ sub openPanel(kind as string)
     ' own spec (TvMusicNowPlaying.kt:354-360): the scrim
     ' fades over 160 ms with it, the panel slides from a
     ' third of its width over 220 ms.
-    if kind = "more" or kind = "queue"
+    if kind = "more" or kind = "queue" or kind = "looks"
         m.panelScrim.opacity = 0.0
         anFade(m.panelScrim, 1.0, 160.0)
         for each g in [m.panelBgNode, m.panelRows]
@@ -7224,7 +7409,7 @@ sub closePanel()
         ' 160 ms; the More panel fades over 140 ms and
         ' its scrim goes with it. The groups hide when
         ' the flights land (anHandleDone "panelout").
-        if kind = "more" or kind = "queue"
+        if kind = "more" or kind = "queue" or kind = "looks"
             anFade(m.panelBgNode, 0.0, 140.0, "panelout")
             anFade(m.panelRows, 0.0, 140.0)
             anFade(m.panelScrim, 0.0, 140.0)
@@ -7258,8 +7443,10 @@ sub paintPanelSheet()
     while m.panelBgNode.getChildCount() > 0
         m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
     end while
-    if m.panel = "more" or m.panel = "queue"
+    if m.panel = "more" or m.panel = "queue" or m.panel = "looks"
         m.panelScrim.color = "0x00000073"
+        ' picking a look, the page behind is what it's about
+        if m.panel = "looks" then m.panelScrim.color = "0x00000000"
         m.panelBgNode.appendChild(uiRect(1240, 0, 680, 1080, "0x0B0D14FF"))
         m.panelBgNode.appendChild(uiRect(1240, 0, 2, 1080, "0xFFFFFF0F"))
     else if m.panel = "info"
@@ -7478,6 +7665,7 @@ sub buildPanelRows()
         rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
         rows.Push({ kind: "more-eq", label: "Equalizer", value: volSoundMenu(m.eqPrefs), icon: "equalizer", sel: false })
         rows.Push({ kind: "more-viz", label: "Music visuals", value: pbMusicVisuals()[pbMusicVisualIdx(m.eqPrefs.music_visual)].label, icon: "graphic_eq", sel: false })
+        rows.Push({ kind: "more-looks", label: "Skin", value: skinPicked(m.eqPrefs).name, icon: "album", sel: false })
         rows.Push({ kind: "more-sleep", label: "Sleep timer", value: sleepLabel(), icon: "bedtime", sel: false })
         rows.Push({ kind: "more-startover", label: "Play from the start", value: "", icon: "replay", sel: false })
         if item <> invalid and pbInfoServerType(item.itemType) <> "" and not item.missing
@@ -7487,6 +7675,13 @@ sub buildPanelRows()
             rows.Push({ kind: "more-report", label: "Report a problem", value: "", icon: "flag", sel: false })
         end if
         rows.Push({ kind: "more-stop", label: "Stop playing", value: "", icon: "stop", sel: false })
+    else if m.panel = "looks"
+        mine = skinPicked(m.eqPrefs).id
+        for each one in skinList()
+            words = ""
+            if one.from <> invalid then words = "From " + one.from
+            rows.Push({ kind: "more-look", skin: one.skin, label: one.skin.name, value: words, icon: "check", sel: one.skin.id = mine })
+        end for
     else if m.panel = "queue"
         st = quNow()
         for each r in quMenuRows(st, quPlaceOf(st, m.quPick), quUndoWords(), vaultVisitId() > 0)
@@ -7679,7 +7874,7 @@ function panelSelectable(kind as string) as boolean
 end function
 
 function panelMetrics() as object
-    if m.panel = "more" or m.panel = "queue"
+    if m.panel = "more" or m.panel = "queue" or m.panel = "looks"
         return { x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
     end if
     if m.panel = "eq"
@@ -7849,6 +8044,9 @@ sub paintPanelHead(group as object)
     else if m.panel = "more"
         group.appendChild(uiLabel("More", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         if m.cur <> invalid then group.appendChild(uiLabel(m.cur.title, 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
+    else if m.panel = "looks"
+        group.appendChild(uiLabel("Skins", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
+        group.appendChild(uiLabel("What Now Playing looks like on this Roku", 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
     else if m.panel = "queue"
         st = quNow()
         at = quPlaceOf(st, m.quPick)
@@ -7979,6 +8177,17 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
         parts.ring = invalid
         parts.icon = uiIcon(r.icon, 24, (r.h - 40) \ 2, 40, "0xFFFFFFE6")
         rg.appendChild(parts.icon)
+        if kind = "more-look"
+            ' its colours where the others have an icon, the tick
+            ' of the one that's picked at the end
+            parts.icon.translation = [r.w - 64, (r.h - 40) \ 2]
+            parts.icon.visible = r.sel
+            look = skLook(r.skin, skinColors())
+            cy = (r.h - 44) \ 2
+            rg.appendChild(uiRound(24, cy, 44, 44, 22, skHex(look.ground)))
+            rg.appendChild(uiRound(36, cy + 12, 20, 20, 10, skHex(look.accent)))
+            rg.appendChild(uiRing(24, cy, 44, 44, 22, 2, "0xFFFFFF59"))
+        end if
         if r.value <> ""
             parts.label = uiLabel(r.label, 88, 20, r.w - 112, 30, 14.5, "semibold", "0xFFFFFFFF", "left")
             rg.appendChild(parts.label)
@@ -9750,6 +9959,7 @@ sub panelMove(delta as integer)
         end if
         if nr.kind = "delaypills" then m.panelSubIdx = 0
         paintPanel()
+        if nr.kind = "more-look" then skinUse(nr.skin)
     end if
 end sub
 
@@ -9946,6 +10156,13 @@ sub panelActivate()
     else if r.kind = "more-eq"
         m.panelReturnIdx = m.panelIdx
         openPanel("eq")
+    else if r.kind = "more-looks"
+        m.panelReturnIdx = m.panelIdx
+        openLooks()
+    else if r.kind = "more-look"
+        skinPick(r.skin)
+        openPanel("more")
+        restoreMoreFocus()
     else if r.kind = "more-sleep"
         m.sleepChoice = m.sleepChoice + 1
         if m.sleepChoice >= sleepChoices().Count() then m.sleepChoice = 0
@@ -11197,6 +11414,7 @@ end sub
 ' own guards stay as backstops, and finishClose /
 ' stopSession keep their outright stops.
 sub updateVizTimer()
+    skinSay()
     want = m.showViz and not m.parked and m.cur <> invalid and not m.cur.isVideo
     if want
         m.vizTimer.control = "start"
@@ -11371,7 +11589,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if key = "back"
-            if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info" or m.panel = "queue")
+            if m.panel = "looks"
+                ' only looked at: the one from before comes back
+                openPanel("more")
+                skinUse(skinPicked(m.eqPrefs))
+                restoreMoreFocus()
+            else if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info" or m.panel = "queue")
                 ' a sheet opened from the More panel
                 ' dismisses back onto it (the sub-sheets
                 ' stack over the still-open panel)

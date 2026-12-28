@@ -40,6 +40,7 @@
 '            ~/workspace/soulsync-roku/source/player/homelogic.brs \
 '            ~/workspace/soulsync-roku/source/player/videologic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/spotlogic.brs \
 '            ~/workspace/soulsync-roku/source/player/subslogic.brs \
 '            ~/workspace/soulsync-roku/source/player/minilogic.brs \
 '            ~/workspace/soulsync-roku/source/player/volumelogic.brs \

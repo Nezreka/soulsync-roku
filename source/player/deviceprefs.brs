@@ -46,6 +46,8 @@ function dpDefaults() as object
         subtitle_size: "medium",
         subtitle_box: true,
         music_visual: "cover",
+        look: "cover",
+        look_file: "",
         hide_lyric_translation: false,
         eq_enabled: false,
         eq_preset: "flat",
@@ -108,6 +110,9 @@ function dpLoad() as object
     out.subtitle_size = dpStoredStr(sec, "subtitle_size", out.subtitle_size)
     out.subtitle_box = dpStoredBool(sec, "subtitle_box", out.subtitle_box)
     out.music_visual = dpVisual(dpStoredStr(sec, "music_visual", out.music_visual))
+    ' now playing's skin by its id, and the whole of one that isn't ours
+    out.look = dpStoredStr(sec, "look", out.look)
+    out.look_file = dpStoredStr(sec, "look_file", out.look_file)
     out.hide_lyric_translation = dpStoredBool(sec, "hide_lyric_translation", out.hide_lyric_translation)
     out.eq_enabled = dpStoredBool(sec, "eq_enabled", out.eq_enabled)
     out.eq_preset = dpStoredStr(sec, "eq_preset", out.eq_preset)
@@ -144,6 +149,10 @@ function dpSave(prefs as object) as boolean
     if not sec.Write("subtitle_size", prefs.subtitle_size) then ok = false
     if not sec.Write("subtitle_box", dpBoolText(prefs.subtitle_box)) then ok = false
     if not sec.Write("music_visual", prefs.music_visual) then ok = false
+    if prefs.look <> invalid
+        if not sec.Write("look", prefs.look) then ok = false
+        if not sec.Write("look_file", prefs.look_file) then ok = false
+    end if
     if not sec.Write("hide_lyric_translation", dpBoolText(prefs.hide_lyric_translation)) then ok = false
     if not sec.Write("eq_enabled", dpBoolText(prefs.eq_enabled)) then ok = false
     if not sec.Write("eq_preset", prefs.eq_preset) then ok = false

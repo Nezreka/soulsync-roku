@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  SkinArtTask: what a skin needs of the cover that a Poster can't give it.
+
+  it fetches the cover, reads its two colours, and paints what's behind the
+  page into a small picture: lights, a fade, or the cover out of focus. small
+  and stretched over the screen it's one thing to draw instead of five, and
+  soft things need no sharp pixels.
+-->
+<component name="SkinArtTask" extends="Task">
+  <interface>
+    <!-- { key, art: the cover's address or "", skin, base, token, path: where
+         to write the picture, stale: the one before it to delete, had: the
+         address of the cover the last run left in tmp } -->
+    <field id="ask" type="assocarray" />
+    <!-- { key, art, main, accent: [r, g, b, a] or invalid when there was no
+         cover to read, file: the picture, "" when there's none } -->
+    <field id="answer" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/skinlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/components/skin/SkinArtTask.brs" />
+</component>

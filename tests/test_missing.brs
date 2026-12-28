@@ -15,6 +15,7 @@
 '            ~/workspace/soulsync-roku/source/player/musiclogic.brs \
 '            ~/workspace/soulsync-roku/source/player/radiologic.brs \
 '            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/spotlogic.brs \
 '            ~/workspace/soulsync-roku/source/player/missinglogic.brs \
 '            ~/workspace/soulsync-roku/tests/test_missing.brs
 ' All files share one scope; this file's main() is the entry point.

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  SkinStage: now playing's looks. what's behind the page, and what stands
+  where the cover is: a record with its arm, a cassette, two big reels, needles
+  that move with the song.
+
+  skinlogic.brs says what goes where and how it moves; this makes the nodes and
+  runs the clock. SkinArtTask reads the cover's colours and paints the
+  background.
+-->
+<component name="SkinStage" extends="Group">
+  <interface>
+    <!-- the skin (skTake's shape) -->
+    <field id="skin" type="assocarray" onChange="onSkin" />
+    <!-- { title, artist, art, sec, levels } of what plays -->
+    <field id="song" type="assocarray" onChange="onSong" />
+    <!-- where the song is, in milliseconds -->
+    <field id="spot" type="longinteger" value="0" onChange="onSpot" />
+    <field id="playing" type="boolean" value="false" onChange="onRun" />
+    <!-- on screen. off: nothing moves and nothing is fetched -->
+    <field id="running" type="boolean" value="false" onChange="onRun" />
+    <!-- only what's behind the page: something else stands in the cover's place -->
+    <field id="bare" type="boolean" value="false" onChange="onBare" />
+    <!-- out: the skin with the song's colours in it (skLook), for the words around it -->
+    <field id="look" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <children>
+    <Rectangle id="ground" width="1920" height="1080" color="0x07070AFF" />
+    <Poster id="behind" width="1920" height="1080" visible="false" />
+    <Group id="poster" />
+    <Group id="grain" opacity="0.05" visible="false" />
+    <Group id="stage" translation="[112,96]" />
+    <Animation id="spin" repeat="true" easeFunction="linear" duration="1.8">
+      <FloatFieldInterpolator id="turner" key="[0,1]" keyValue="[0,-6.2831853]" fieldToInterp="turn.rotation" />
+    </Animation>
+    <Timer id="clock" repeat="true" duration="0.05" />
+    <Timer id="later" repeat="false" duration="0.25" />
+    <Timer id="swap" repeat="false" duration="0.4" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/skinlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/spotlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/components/skin/SkinStage.brs" />
+</component>
