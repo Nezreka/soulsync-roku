@@ -476,6 +476,14 @@ function pbIsHeaderStreamUrl(base as string, url as string) as boolean
     return left(url, len(prefix)) = prefix
 end function
 
+' a podcast episode's address on our own server: it plays only for a
+' signed in device, and nothing in the address says who asks
+function pbNeedsSignIn(base as string, url as string) as boolean
+    if url = "" or base = "" then return false
+    prefix = base + "/api/podcasts/"
+    return left(url, len(prefix)) = prefix
+end function
+
 ' The overlay's isHlsUrl: the URL before any query string
 ' ends with .m3u8 (any case).
 function pbIsHlsUrl(url as string) as boolean

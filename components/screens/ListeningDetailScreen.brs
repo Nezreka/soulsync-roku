@@ -1702,6 +1702,12 @@ sub rebuildYtRows()
     while m.ytRowsGroup.getChildCount() > 0
         m.ytRowsGroup.removeChildIndex(0)
     end while
+    ' where the remote stood in its row: a tick redraws the page, and the next
+    ' OK has to be on the tick again, not on the episode beside it
+    stood = invalid
+    if m.rowIdx >= 0 and m.rowIdx < m.rows.Count()
+        stood = { kind: m.rows[m.rowIdx].kind, at: m.rows[m.rowIdx].focusIdx }
+    end if
     m.rows = []
     m.lsFrom = 0
     m.lsTo = -1
@@ -1731,6 +1737,9 @@ sub rebuildYtRows()
                 exit for
             end if
         end for
+    end if
+    if stood <> invalid and m.rowIdx < m.rows.Count() and m.rows[m.rowIdx].kind = stood.kind
+        if stood.at > 0 and stood.at < detailRowStops(m.rows[m.rowIdx]) then m.rows[m.rowIdx].focusIdx = stood.at
     end if
     applyYtFocus(invalid)
 end sub

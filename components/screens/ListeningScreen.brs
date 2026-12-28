@@ -1987,15 +1987,17 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 nrow = m.rows[m.rowIdx]
                 if nrow.focusIdx > rowMaxFocus(nrow) then nrow.focusIdx = rowMaxFocus(nrow)
                 applyRowFocus(prev)
+                return true
             end if
-            return true
         end if
         if m.kind = "youtube" and not ytIsEmpty()
             m.focusZone = "tabs"
             applyRowFocus(row)
             buildTabs()
+            return true
         end if
-        return true
+        ' nothing above: the shell takes it to the mini player
+        return false
     end if
     if key = "down"
         if m.rowIdx < m.rows.Count() - 1

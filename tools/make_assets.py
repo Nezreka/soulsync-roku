@@ -142,6 +142,12 @@ def patches():
 
 # ---------------------------------------------------------------- masks
 MASKS = (
+    # youtube, podcasts and audiobooks (ListeningScreen): the show and book
+    # cards (158, 187 and 190 dp, r 10), the hero cover (200 dp, r 12), a
+    # channel's circle (112 dp), a category's still (118x68 dp, r 6) and a
+    # song page's cover. a merge once dropped these and every card went square
+    (316, 316, 20), (374, 374, 20), (380, 380, 20), (400, 400, 24),
+    (224, 224, 112), (236, 136, 12), (520, 520, 20), (528, 1024, 44),
     # TvCinemaPosterTile poster / wide / square (131x196, 224x126, 150x150 dp, r 11)
     (262, 392, 22), (448, 252, 22), (296, 296, 22),
     # avatars and person circles (26, 32, 48, 60, 64, 100, 120 dp)

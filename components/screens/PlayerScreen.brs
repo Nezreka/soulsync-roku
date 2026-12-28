@@ -2724,6 +2724,21 @@ sub setContent(item as object, url as string)
     ' seek below comes after a moment of the beginning
     straight = pbStartsAtSpot(url, m.playKind, m.vol.busy, item.resumeMs)
     if straight then content.PlayStart = item.resumeMs / 1000.0
+    ' an episode comes through our server, which asks who it is. a film's
+    ' address carries that itself (?ct=), this one doesn't
+    if pbNeedsSignIn(m.baseUrl, url)
+        agent = rkArtAgent()
+        if agent <> invalid then m.video.setHttpAgent(agent)
+        m.videoSignedIn = true
+    else if m.videoSignedIn = true
+        ' and the next thing may come from someone else's server: that one
+        ' must never see who we are
+        plain = CreateObject("roHttpAgent")
+        plain.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        plain.InitClientCertificates()
+        m.video.setHttpAgent(plain)
+        m.videoSignedIn = false
+    end if
     m.vol.known = true
     m.firstTrack = ""
     volMute()

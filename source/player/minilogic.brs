@@ -85,9 +85,11 @@ end function
 ' The bar's focus stops, left to right. At rest only the cover and
 ' the play/pause button show (and take focus); focus within the
 ' card reveals Next and Stop (Android :2931 composes them only
-' when focusedWithin), so the expanded walk is all four.
+' when focusedWithin), so the expanded walk is all four, in the
+' order they stand: Right went from the title over to pause at the
+' far end, and back from there to Next.
 function mnBarStops(focusedWithin as boolean) as object
-    if focusedWithin then return ["cover", "toggle", "next", "stop"]
+    if focusedWithin then return ["cover", "stop", "next", "toggle"]
     return ["cover", "toggle"]
 end function
 

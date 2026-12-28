@@ -113,6 +113,7 @@ sub init()
     m.miniRingNode = invalid
     m.miniCoverGroup = invalid
     m.miniCoverFill = invalid
+    m.miniCoverRing = invalid
     m.miniCoverPoster = invalid
     m.miniTitleLbl = invalid
     m.miniSubLbl = invalid
@@ -3517,11 +3518,11 @@ sub styleCredButtons()
     if m.credSubmitBtn = invalid then return
     if m.credSubmitBtn.hasFocus()
         m.credSubmitBg.getChild(0).color = "0xFFFFFFFF"
-        m.credSubmitRing.color = "0x00000000"
+        uiTint(m.credSubmitRing, "0x00000000")
         m.credSubmitLabel.color = m.theme.ink
     else
         m.credSubmitBg.getChild(0).color = thAlpha(m.theme.accent, "B3")
-        m.credSubmitRing.color = "0xFFFFFF1F"
+        uiTint(m.credSubmitRing, "0xFFFFFF1F")
         m.credSubmitLabel.color = "0xFFFFFFFF"
     end if
 end sub
@@ -4492,6 +4493,9 @@ sub buildMiniBar()
     m.miniCoverFill = uiRound(4, 4, 100, h - 8, 24, "0xFFFFFF14")
     m.miniCoverFill.visible = false
     cover.appendChild(m.miniCoverFill)
+    m.miniCoverRing = uiRing(4, 4, 100, h - 8, 24, 4, "0xFFFFFFFF")
+    m.miniCoverRing.visible = false
+    cover.appendChild(m.miniCoverRing)
     art = uiArt("", 14, 14, 76, 76, 16, "0xFFFFFF14")
     m.miniCoverPoster = art.poster
     cover.appendChild(art.group)
@@ -4567,6 +4571,9 @@ sub paintMiniBar()
     m.miniRingNode.width = w
     m.miniRingNode.height = h
     stops = mnBarStops(focused)
+    ' the one that's picked, by its name
+    on_ = ""
+    if focused and m.miniIdx < stops.Count() then on_ = stops[m.miniIdx]
     ' button geometry from the right edge: 12 px end padding,
     ' 72 px circles, 4 px gaps; at rest the toggle sits alone
     toggleX = w - 12 - 72
@@ -4575,10 +4582,15 @@ sub paintMiniBar()
     ' the cover stop: artwork + the two text lines (its click
     ' opens the full player, Android's cover/words onClick)
     coverW = toggleX - 8
-    if focused then coverW = nextX - 8
-    m.miniCoverFill.visible = focused and m.miniIdx = 0
+    if focused then coverW = stopX - 8
+    m.miniCoverFill.visible = (on_ = "cover")
     m.miniCoverFill.width = coverW - 4
     m.miniCoverFill.height = h - 8
+    ' the page under it keeps its own highlight, so this one has the same
+    ' white ring to say where the remote is
+    m.miniCoverRing.visible = (on_ = "cover")
+    m.miniCoverRing.width = coverW - 4
+    m.miniCoverRing.height = h - 8
     ' the cover's poster swaps only when the artwork itself
     ' changes — the same uri re-set every publish would
     ' re-decode the image every second
@@ -4598,7 +4610,7 @@ sub paintMiniBar()
     if info.playing then iconName = "pause"
     iconUri = "pkg:/images/icons/" + iconName + ".png"
     if m.miniToggleIcon.uri <> iconUri then m.miniToggleIcon.uri = iconUri
-    if focused and m.miniIdx = 1
+    if on_ = "toggle"
         uiTint(m.miniToggleBg, "0xFFFFFFFF")
         uiTint(m.miniToggleIcon, "0x14141CFF")
     else
@@ -4613,8 +4625,8 @@ sub paintMiniBar()
     m.miniNextGroup.translation = [nextX, 16]
     m.miniNextGroup.visible = focused
     m.miniNextGroup.focusable = focused
-    m.miniNextBg.visible = focused and m.miniIdx = 2
-    if focused and m.miniIdx = 2
+    m.miniNextBg.visible = (on_ = "next")
+    if on_ = "next"
         uiTint(m.miniNextIcon, "0x14141CFF")
     else
         uiTint(m.miniNextIcon, "0xFFFFFFFF")
@@ -4622,17 +4634,21 @@ sub paintMiniBar()
     m.miniStopGroup.translation = [stopX, 16]
     m.miniStopGroup.visible = focused
     m.miniStopGroup.focusable = focused
-    m.miniStopBg.visible = focused and m.miniIdx = 3
-    if focused and m.miniIdx = 3
+    m.miniStopBg.visible = (on_ = "stop")
+    if on_ = "stop"
         uiTint(m.miniStopIcon, "0x14141CFF")
     else
         uiTint(m.miniStopIcon, m.theme.text_soft)
     end if
-    m.miniStops = [{ id: "cover", node: m.miniCoverGroup }, { id: "toggle", node: m.miniToggleGroup }]
-    if focused
-        m.miniStops.Push({ id: "next", node: m.miniNextGroup })
-        m.miniStops.Push({ id: "stop", node: m.miniStopGroup })
-    end if
+    groups = {}
+    groups["cover"] = m.miniCoverGroup
+    groups["toggle"] = m.miniToggleGroup
+    groups["next"] = m.miniNextGroup
+    groups["stop"] = m.miniStopGroup
+    m.miniStops = []
+    for each id in stops
+        m.miniStops.Push({ id: id, node: groups[id] })
+    end for
     ' the progress line at the card's foot (inset, not
     ' full-bleed: the card is a plain group and does not
     ' clip its children, so a full-width line's square
@@ -4970,18 +4986,18 @@ sub styleExitButtons()
     ' (border #FCA5A5) when focused.
     if m.exitStayBg = invalid then return
     if m.exitChoice = "stay"
-        m.exitStayBg.color = "0xFFFFFFFF"
-        m.exitStayRing.color = "0xFFFFFFFF"
+        uiTint(m.exitStayBg, "0xFFFFFFFF")
+        uiTint(m.exitStayRing, "0xFFFFFFFF")
         m.exitStayLabel.color = m.theme.ink
-        m.exitExitBg.color = thAlpha(m.theme.danger, "28")
-        m.exitExitRing.color = thAlpha(m.theme.danger, "66")
+        uiTint(m.exitExitBg, thAlpha(m.theme.danger, "28"))
+        uiTint(m.exitExitRing, thAlpha(m.theme.danger, "66"))
         m.exitExitLabel.color = "0xFFFFFFFF"
     else
-        m.exitStayBg.color = "0xFFFFFF24"
-        m.exitStayRing.color = "0xFFFFFF47"
+        uiTint(m.exitStayBg, "0xFFFFFF24")
+        uiTint(m.exitStayRing, "0xFFFFFF47")
         m.exitStayLabel.color = "0xFFFFFFFF"
-        m.exitExitBg.color = m.theme.danger
-        m.exitExitRing.color = "0xFCA5A5FF"
+        uiTint(m.exitExitBg, m.theme.danger)
+        uiTint(m.exitExitRing, "0xFCA5A5FF")
         m.exitExitLabel.color = "0xFFFFFFFF"
     end if
 end sub

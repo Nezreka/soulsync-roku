@@ -30,6 +30,11 @@ function rkCoverSize(url as string) as string
     if instr(1, url, "mzstatic.com/") > 0 then return rkSizeIn(url, "/", 600)
     if instr(1, url, "dzcdn.net/") > 0 then return rkSizeIn(url, "/", 500)
     if instr(1, url, "beatport.com/image_size/") > 0 then return rkSizeIn(url, "/image_size/", 500)
+    ' spotify says the size with a code: 82c1 is the original (1400 px and
+    ' more), b273 the same picture at 640
+    if instr(1, url, "i.scdn.co/image/ab67616d000082c1") > 0
+        return url.Replace("/ab67616d000082c1", "/ab67616d0000b273")
+    end if
     if instr(1, url, "coverartarchive.org/") > 0
         for each side in ["/front", "/back"]
             if right(url, len(side)) = side then return url + "-500"

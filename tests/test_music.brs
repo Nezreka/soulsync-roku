@@ -581,6 +581,10 @@ sub mucTestCoverSize()
     caa = "https://coverartarchive.org/release-group/21159e3f/front"
     tmEq("cover: archive original", rkCoverSize(caa), caa + "-500")
     tmEq("cover: archive sized", rkCoverSize(caa + "-500"), caa + "-500")
+    sp = "https://i.scdn.co/image/ab67616d0000"
+    tmEq("cover: spotify original", rkCoverSize(sp + "82c19cd48ea5"), sp + "b2739cd48ea5")
+    tmEq("cover: spotify sized", rkCoverSize(sp + "b2739cd48ea5"), sp + "b2739cd48ea5")
+    tmEq("cover: spotify small", rkCoverSize(sp + "1e029cd48ea5"), sp + "1e029cd48ea5")
     tmEq("cover: ours untouched", rkCoverSize("http://192.168.1.2:8008/api/library/v2/artwork/album/5?size=thumb"), "http://192.168.1.2:8008/api/library/v2/artwork/album/5?size=thumb")
     tmEq("cover: none", rkCoverSize(""), "")
 end sub
