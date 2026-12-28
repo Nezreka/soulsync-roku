@@ -1405,6 +1405,22 @@ end function
 
 ' ------------------------------------------------------------ previous / history
 
+' over, though the node doesn't say so: a playlist can promise a moment
+' more than there is in its last piece, and a roku then stands on
+' "playing" there for good (an episode did for 18 hours, Dec 27). endMs is
+' where the node's stream ends, durMs the item's own length (0 unknown),
+' stillMs how long the spot hasn't moved. a wait for more data takes longer
+function pbEndStuck(itemType as string, state as string, posMs as longinteger, endMs as longinteger, durMs as longinteger, stillMs as longinteger) as boolean
+    if itemType = "live_tv" or itemType = "game_watch" then return false
+    wait_ = 5000&
+    if state = "buffering" then wait_ = 20000& else if state <> "playing" then return false
+    if stillMs < wait_ or posMs <= 0& then return false
+    if endMs <= 0& then endMs = durMs
+    if endMs <= 0& or posMs < endMs - 3000& then return false
+    ' a stream that's still being made ends where it has got to
+    return durMs <= 0& or posMs >= durMs - 15000&
+end function
+
 ' VideoPrevious.restartsInstead: past 5 s in, Previous starts
 ' this one over instead.
 function pbRestartsInstead(positionMs as longinteger) as boolean

@@ -335,6 +335,7 @@ sub init()
     m.selVersionFileId = "" ' the version the sheet marks current
     m.preview = invalid ' a scrub preview { targetMs, lastMs, repeats }
     m.bufferingSinceMs = 0& ' when the current buffering stretch began
+    m.still = { posMs: -1&, sinceMs: 0& } ' the spot the clock last saw, and since when (pbEndStuck)
     m.errorCard = invalid ' the error card { msg, idx } while it is up
     m.seekPillUntilMs = 0& ' the seek feedback pill's expiry
     m.popup = "" ' the focused over-picture popup: "", "skip", "undo", "upnext", "chip"
@@ -4003,6 +4004,22 @@ end sub
 ' The overlay's 400 ms loop + syncAudioProgress, on one
 ' 0.4 s tick: positions, beats, saves, the up-next card,
 ' the sleep timer, the ask sheet's autoplay answer.
+' the end is reached and the node didn't notice (pbEndStuck)
+function endStuck(item as object, now as longinteger) as boolean
+    if m.ended or m.preview <> invalid or m.vol.busy or m.landMs > 0& or m.errorCard <> invalid or m.posMs <> m.still.posMs
+        m.still = { posMs: m.posMs, sinceMs: now }
+        return false
+    end if
+    endMs = 0&
+    ' a conversion's own length grows while it loads
+    dur = m.video.duration
+    if m.playKind <> "transcode" and dur <> invalid and dur > 0
+        endMs = int(dur * 1000.0) * 1&
+        if m.playKind = "hls" then endMs = pbRealPosMs(m.hlsStartSec, endMs)
+    end if
+    return pbEndStuck(item.itemType, m.video.state, m.posMs, endMs, m.durMs, now - m.still.sinceMs)
+end function
+
 sub onTick()
     if m.tickTimer.control <> "start" and m.tickTimer.control <> "START" then return
     if m.closing
@@ -4032,6 +4049,14 @@ sub onTick()
     if m.ssDelaySave <> invalid and now >= m.ssDelaySave.dueMs then ssFireDelaySave()
     volTick(now)
     if m.trackAgain <> invalid and m.video.state = "playing" then pickTracksAgain()
+    if endStuck(item, now)
+        m.video.control = "stop"
+        m.playing = false
+        m.ended = true
+        onItemEnded()
+        paintTransport()
+        return
+    end if
     if item.isVideo then rateTick(now)
     if m.endRet <> invalid then endReturnTick(now)
     ' a song's levels asked once more, if it wasn't analysed yet
