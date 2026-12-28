@@ -27,14 +27,8 @@
 ' rendering and focus. Studies: docs/pages/youtube-channel.md,
 ' docs/pages/podcast-detail.md, docs/pages/audiobook-detail.md.
 '
-' DIVERGENCE (ambient colour): Android extracts a colour
-' from the backdrop bitmap and animates the page wash to
-' it (channel page) / ListenBackdrop's art-derived ambient
-' (listening pages). SceneGraph cannot sample a loaded
-' bitmap; the channel page sits on the theme canvas under
-' the baked gradient stack (DetailScreen's stand-in), and
-' the listening pages keep the art faded top-right, the
-' standing divergence of the other detail pages.
+' DIVERGENCE (ambient colour): Android takes the page's colour from the
+' art. Here the art lies faint at the top right on the theme's colour.
 ' DIVERGENCE (hero synopsis placement): Android's
 ' TvFocusableSynopsis sits in the hero text column above
 ' the buttons. Here the About block is an extra stop in
@@ -52,28 +46,12 @@
 ' take focus before the strip. Standing rows-model
 ' divergence, shared with the podcast/book pages.
 '
-' THE YTCHANNEL DESIGN LAYER (Dec 11, 2026): the channel
-' page is a full-bleed 1920 page on Android, so it draws
-' on its own full-frame layer in this component (the
-' ytGroup in the XML, shifted back to the frame origin —
-' the UtilityScreen guide precedent): gradient backdrop,
-' one scrolling column, TvShowTabs / TvHeroButton /
-' TvSeasonsShelf / TvSeasonStrip geometry at the house
-' x2 scale, built by the yt* functions below. Podcast
-' and audiobook keep the 1620 canvas and every builder
-' they use today; nothing on their paths changed.
+' ONE FRAME (Dec 27, 2026): all three draw on the same full 1920 frame (the
+' ytGroup in the xml): the art behind, one scrolling column, the round
+' buttons, the panels. the yt* functions are the channel's own and what they
+' share, the ls* functions the book's and the podcast's.
 
 sub init()
-    m.canvasRect = m.top.findNode("canvasRect")
-    m.backdropPoster = m.top.findNode("backdropPoster")
-    m.heroGroup = m.top.findNode("heroGroup")
-    m.rowsClip = m.top.findNode("rowsClip")
-    m.rowsGroup = m.top.findNode("rowsGroup")
-    m.loadingGroup = m.top.findNode("loadingGroup")
-    m.overlayGroup = m.top.findNode("overlayGroup")
-    m.overlayInner = m.top.findNode("overlayInner")
-    m.clockGroup = m.top.findNode("clockGroup")
-    m.clockLabel = m.top.findNode("clockLabel")
     ' the ytchannel full-frame layer (see the header)
     m.ytGroup = m.top.findNode("ytGroup")
     m.ytCanvasRect = m.top.findNode("ytCanvasRect")
@@ -116,10 +94,9 @@ sub onThemeData()
 end sub
 
 sub applyTheme()
-    if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
     if m.ytCanvasRect <> invalid then m.ytCanvasRect.color = m.theme.bg
     if m.loaded then buildHero()
-    if m.rows.Count() > 0 then rebuildRows()
+    if m.rows.Count() > 0 then rebuildYtRows()
 end sub
 
 ' the yt page's clock pill (TvDetailTopRightHud, built
@@ -151,7 +128,6 @@ sub updateClock()
     ms = iplIntStr(mins)
     if mins < 10 then ms = "0" + ms
     text = iplIntStr(h12) + ":" + ms + " " + ap
-    if m.clockLabel <> invalid then m.clockLabel.text = text
     if m.ytClockLabel <> invalid then m.ytClockLabel.text = text
 end sub
 
@@ -270,6 +246,10 @@ sub resetDetailState()
     m.finished = false
     m.durationSec = -1.0
     m.bookResumeMs = 0&
+    m.aboutFrom = 0
+    m.lsArt = ""
+    m.lsFrom = 0
+    m.lsTo = -1
 end sub
 
 ' ------------------------------------------------------------ load
@@ -291,24 +271,7 @@ sub startDetail()
     while right(m.baseUrl, 1) = "/"
         m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
     end while
-    if m.kind = "ytchannel"
-        ' the channel page lives on its full-frame
-        ' layer: the 1620 chrome stays hidden for the
-        ' whole visit and the centered spinner (no
-        ' skeleton — Android's LoadingBox) shows until
-        ' the channel lands
-        m.canvasRect.visible = false
-        m.backdropPoster.visible = false
-        m.heroGroup.visible = false
-        m.rowsClip.visible = false
-        m.loadingGroup.visible = false
-        m.clockGroup.visible = false
-        m.ytGroup.visible = true
-        m.ytLoadGroup.visible = true
-    else
-        m.loadingGroup.visible = true
-        m.rowsClip.visible = false
-    end if
+    m.ytLoadGroup.visible = true
     if m.kind = "ytchannel"
         ' TvYoutubeChannelDetail's two effects: the request
         ' options on their own, then the channel with the
@@ -344,7 +307,7 @@ sub startDetail()
 end sub
 
 sub firePodcastLoads()
-    fireApi("show", "get", "/api/podcasts/show?url=" + hmUrlEncode(m.sub.feedUrl), "")
+    fireApi("show", "get", "/api/podcasts/show?url=" + hmUrlEncode(m.sub.feedUrl) + "&brief=1", "")
     fireApi("podwatched", "get", "/api/player/watched?item_type=podcast_episode", "")
     fireApi("listening", "get", "/api/player/continue?item_type=audiobook,podcast_episode&limit=50", "")
 end sub
@@ -363,10 +326,9 @@ sub fireBookLoads()
     ' no loading state on this page: it draws from the
     ' book at once and the fetches fill in
     m.loaded = true
-    m.loadingGroup.visible = false
-    m.rowsClip.visible = true
+    m.ytLoadGroup.visible = false
     buildHero()
-    rebuildRows()
+    rebuildYtRows()
 end sub
 
 sub fireApi(tag as string, operation as string, path as string, body as string)
@@ -459,10 +421,9 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
         if m.sub = invalid
             m.failed = true
             m.loaded = true
-            m.loadingGroup.visible = false
-            m.rowsClip.visible = true
-            buildPodcastHero()
-            rebuildRows()
+            m.ytLoadGroup.visible = false
+            buildHero()
+            rebuildYtRows()
             return
         end if
         firePodcastLoads()
@@ -501,7 +462,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
                 if m.show <> invalid
                     refreshPodAgg("rows")
                 else
-                    rebuildRows()
+                    rebuildYtRows()
                 end if
             end if
         end if
@@ -522,7 +483,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
                     if m.show <> invalid
                         refreshPodAgg("rows")
                     else
-                        rebuildRows()
+                        rebuildYtRows()
                     end if
                 end if
             else if m.kind = "audiobook"
@@ -555,7 +516,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
             end if
             if m.loaded
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             end if
         end if
         return
@@ -565,7 +526,7 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
             m.chapters = lnParseBookChapters(m.baseUrl, data)
             if m.loaded
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             end if
         end if
         return
@@ -628,7 +589,7 @@ sub onProgressResult(tag as string, outcome as string, data as dynamic)
     if m.kind = "audiobook" then m.bookResumeMs = ms
     if changed and m.loaded
         buildHero()
-        if m.kind = "audiobook" then rebuildRows()
+        if m.kind = "audiobook" then rebuildYtRows()
     end if
 end sub
 
@@ -653,104 +614,9 @@ end sub
 
 ' ------------------------------------------------------------ shared node builders
 
-function buildDetailPill(label as string, primary as boolean) as object
-    w = len(label) * 11 + 56
-    g = CreateObject("roSGNode", "Group")
-    bg = CreateObject("roSGNode", "Rectangle")
-    bg.width = w
-    bg.height = 46
-    if primary
-        bg.color = m.theme.accent
-    else
-        bg.color = "0x00000057"
-    end if
-    g.appendChild(bg)
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = w
-    lab.height = 46
-    lab.horizAlign = "center"
-    lab.vertAlign = "center"
-    lab.font = "font:SmallBoldSystemFont"
-    lab.text = label
-    if primary
-        lab.color = m.theme.on_accent
-    else
-        lab.color = "0xFFFFFFFF"
-    end if
-    g.appendChild(lab)
-    return { group: g, bg: bg, label: lab, w: w }
-end function
-
-function buildDetailBorder(w as integer, h as integer, color as string, t as integer) as object
-    g = CreateObject("roSGNode", "Group")
-    top = CreateObject("roSGNode", "Rectangle")
-    top.width = w
-    top.height = t
-    top.color = color
-    g.appendChild(top)
-    bot = CreateObject("roSGNode", "Rectangle")
-    bot.width = w
-    bot.height = t
-    bot.translation = [0, h - t]
-    bot.color = color
-    g.appendChild(bot)
-    lft = CreateObject("roSGNode", "Rectangle")
-    lft.width = t
-    lft.height = h
-    lft.color = color
-    g.appendChild(lft)
-    rgt = CreateObject("roSGNode", "Rectangle")
-    rgt.width = t
-    rgt.height = h
-    rgt.translation = [w - t, 0]
-    rgt.color = color
-    g.appendChild(rgt)
-    g.visible = false
-    return g
-end function
-
-sub addHeroLabel(x as integer, y as integer, w as integer, h as integer, font as string, color as string, text as string) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.text = text
-    m.heroGroup.appendChild(lab)
-    return lab
-end sub
-
-sub addHeroPoster(x as integer, y as integer, w as integer, h as integer, uri as string)
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.translation = [x, y]
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = m.theme.panel_solid
-    m.heroGroup.appendChild(bgRect)
-    if uri <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.translation = [x, y]
-        poster.width = w
-        poster.height = h
-        poster.loadDisplayMode = "scaleToFit"
-        rkArt(poster, uri)
-        m.heroGroup.appendChild(poster)
-    end if
-end sub
-
 sub clearHero()
-    if m.kind = "ytchannel"
-        while m.ytHeroGroup.getChildCount() > 0
-            m.ytHeroGroup.removeChildIndex(0)
-        end while
-        m.actions = []
-        m.actionNodes = []
-        m.tabNodes = []
-        return
-    end if
-    while m.heroGroup.getChildCount() > 0
-        m.heroGroup.removeChildIndex(0)
+    while m.ytHeroGroup.getChildCount() > 0
+        m.ytHeroGroup.removeChildIndex(0)
     end while
     m.actions = []
     m.actionNodes = []
@@ -761,100 +627,10 @@ sub buildHero()
     if not m.loaded then return
     clearHero()
     if m.kind = "ytchannel" then buildYtHero()
-    if m.kind = "podcast" then buildPodcastHero()
-    if m.kind = "audiobook" then buildBookHero()
-    styleActions()
-    styleTabs()
-end sub
-
-' the actions row(s): pills flow left to right from x;
-' an "about" stop (isText) drops to its own line under
-' the pills, as the hero's synopsis sits under the
-' buttons on Android
-sub layoutActions(x0 as integer, y as integer)
-    x = x0
-    for i = 0 to m.actions.Count() - 1
-        act = m.actions[i]
-        if act.DoesExist("isText") and act.isText
-            node = buildAboutNode(act.label)
-            node.group.translation = [x0, y + 60]
-            m.heroGroup.appendChild(node.group)
-            m.actionNodes.Push(node)
-        else
-            node = buildDetailPill(act.label, act.primary)
-            if x + node.w > 1521 and x > x0
-                x = x0
-                y = y + 60
-            end if
-            node.group.translation = [x, y]
-            m.heroGroup.appendChild(node.group)
-            m.actionNodes.Push(node)
-            x = x + node.w + 14
-        end if
-    end for
-end sub
-
-function buildAboutNode(text as string) as object
-    g = CreateObject("roSGNode", "Group")
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = 800
-    lab.height = 72
-    lab.font = "font:SmallSystemFont"
-    lab.color = m.theme.text_soft
-    lab.wrap = true
-    lab.text = text
-    g.appendChild(lab)
-    border = buildDetailBorder(800, 72, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, bg: invalid, label: lab, border: border, w: 800 }
-end function
-
-sub styleActions()
-    if m.kind = "ytchannel"
-        layoutYtActions()
-        return
-    end if
-    for i = 0 to m.actionNodes.Count() - 1
-        node = m.actionNodes[i]
-        act = m.actions[i]
-        if node.bg = invalid
-            ' the About text stop: a focus border, no fill
-            if node.border <> invalid then node.border.visible = (m.focusZone = "actions" and m.actionIdx = i)
-        else if m.focusZone = "actions" and m.actionIdx = i
-            node.bg.color = "0xFFFFFFFF"
-            node.label.color = m.theme.ink
-        else if act.primary
-            node.bg.color = m.theme.accent
-            node.label.color = m.theme.on_accent
-        else if act.DoesExist("active") and act.active
-            node.bg.color = m.theme.accent
-            node.label.color = m.theme.on_accent
-        else
-            node.bg.color = "0x00000057"
-            node.label.color = "0xFFFFFFFF"
-        end if
-    end for
-end sub
-
-sub styleTabs()
-    if m.kind = "ytchannel"
-        styleYtTabs()
-        return
-    end if
-    for i = 0 to m.tabNodes.Count() - 1
-        node = m.tabNodes[i]
-        selected = (m.tabs[i].season = tabSeasonValue())
-        if m.focusZone = "tabs" and m.tabIdx = i
-            node.bg.color = "0xFFFFFFFF"
-            node.label.color = m.theme.ink
-        else if selected
-            node.bg.color = thAlpha(m.theme.accent, "52")
-            node.label.color = "0xFFFFFFFF"
-        else
-            node.bg.color = "0x00000057"
-            node.label.color = "0xFFFFFFFF"
-        end if
-    end for
+    if m.kind = "podcast" then m.ytRowsTop = buildPodcastHero()
+    if m.kind = "audiobook" then m.ytRowsTop = buildBookHero()
+    layoutYtActions()
+    styleYtTabs()
 end sub
 
 function tabSeasonValue() as integer
@@ -867,195 +643,9 @@ end function
 
 ' ------------------------------------------------------------ rows model
 
-function newRowGroup() as object
-    g = CreateObject("roSGNode", "Group")
-    g.translation = [93, 0]
-    return g
-end function
-
-sub addLabelRow(text as string, big as boolean)
-    g = newRowGroup()
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = 1428
-    lab.height = 36
-    if big
-        lab.font = "font:MediumBoldSystemFont"
-        lab.color = m.theme.text_primary
-    else
-        lab.font = "font:SmallSystemFont"
-        lab.color = m.theme.text_secondary
-    end if
-    lab.text = text
-    g.appendChild(lab)
-    m.rows.Push({
-        kind: "label", height: 44, group: g, inner: invalid,
-        nodes: [], items: [], focusIdx: 0, top: 0, focusable: false
-    })
-end sub
-
-' a rail of cards: heading + a horizontal inner group the
-' focus code pans (the MusicDetailScreen rail grain)
-sub addRailRow(heading as string, note as string, items as object, cardW as integer, builderName as string)
-    if items.Count() = 0 then return
-    g = newRowGroup()
-    inner = CreateObject("roSGNode", "Group")
-    inner.translation = [0, 44]
-    g.appendChild(inner)
-    titleLab = CreateObject("roSGNode", "Label")
-    titleLab.width = 1000
-    titleLab.height = 32
-    titleLab.font = "font:MediumBoldSystemFont"
-    titleLab.color = m.theme.text_primary
-    titleLab.text = heading
-    g.appendChild(titleLab)
-    if note <> ""
-        noteLab = CreateObject("roSGNode", "Label")
-        noteLab.translation = [len(heading) * 13 + 16, 4]
-        noteLab.width = 600
-        noteLab.height = 26
-        noteLab.font = "font:SmallSystemFont"
-        noteLab.color = m.theme.text_secondary
-        noteLab.text = note
-        g.appendChild(noteLab)
-    end if
-    nodes = []
-    x = 0
-    cardH = 0
-    for each item in items
-        node = invalid
-        if builderName = "book" then node = buildBookCard(item, cardW)
-        node.group.translation = [x, 0]
-        inner.appendChild(node.group)
-        nodes.Push(node)
-        x = x + node.w + 24
-        cardH = node.h
-    end for
-    rowKind = "rail"
-    if builderName = "strip" then rowKind = "strip"
-    m.rows.Push({
-        kind: rowKind, height: 44 + cardH + 8, group: g, inner: inner,
-        nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true
-    })
-end sub
-
-sub rebuildRows()
-    if m.kind = "ytchannel"
-        rebuildYtRows()
-        return
-    end if
-    while m.rowsGroup.getChildCount() > 0
-        m.rowsGroup.removeChildIndex(0)
-    end while
-    m.rows = []
-    if not m.loaded then return
-    if m.kind = "ytchannel" then buildYtRows()
-    if m.kind = "podcast" then buildPodcastRows()
-    if m.kind = "audiobook" then buildBookRows()
-    y = 6
-    for each row in m.rows
-        row.top = y
-        row.group.translation = [93, y]
-        m.rowsGroup.appendChild(row.group)
-        y = y + row.height + 12
-    end for
-    if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
-    if m.rowIdx < 0 then m.rowIdx = 0
-    if m.rows.Count() > 0 and not m.rows[m.rowIdx].focusable
-        for i = 0 to m.rows.Count() - 1
-            if m.rows[i].focusable
-                m.rowIdx = i
-                exit for
-            end if
-        end for
-    end if
-    applyDetailFocus(invalid)
-end sub
-
-sub applyDetailFocus(prevRow as dynamic)
-    if m.kind = "ytchannel"
-        applyYtFocus(prevRow)
-        return
-    end if
-    if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
-        styleDetailRow(prevRow, false)
-    end if
-    if m.rows.Count() = 0 then return
-    if m.rowIdx < 0 then m.rowIdx = 0
-    if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
-    row = m.rows[m.rowIdx]
-    if m.focusZone = "rows" then styleDetailRow(row, true)
-    winH = 1080 - m.rowsClip.translation[1]
-    top = row.top
-    bottom = top + row.height
-    if top - m.rowsScrollY < 0
-        m.rowsScrollY = top
-    else if bottom - m.rowsScrollY > winH
-        m.rowsScrollY = bottom - winH
-    end if
-    if m.rowsScrollY < 0 then m.rowsScrollY = 0
-    m.rowsGroup.translation = [0, -m.rowsScrollY]
-    if row.inner <> invalid and row.focusIdx < row.nodes.Count()
-        node = row.nodes[row.focusIdx]
-        x = node.group.translation[0]
-        w = node.w
-        shift = 0
-        if row.inner.translation <> invalid then shift = -row.inner.translation[0]
-        if x - shift < 0
-            shift = x
-        else if x + w - shift > 1428
-            shift = x + w - 1428
-        end if
-        innerY = 44
-        if row.kind = "strip" then innerY = 0
-        row.inner.translation = [-shift, innerY]
-    end if
-end sub
-
-sub styleDetailRow(row as object, focused as boolean)
-    if row.kind = "episode"
-        node = row.nodes[0]
-        if focused and row.focusIdx = 1
-            node.border.visible = false
-            if node.toggleBorder <> invalid then node.toggleBorder.visible = true
-            node.bgRect.color = "0x00000000"
-        else if focused
-            node.border.visible = true
-            if node.toggleBorder <> invalid then node.toggleBorder.visible = false
-            node.bgRect.color = m.theme.panel2
-        else
-            node.border.visible = false
-            if node.toggleBorder <> invalid then node.toggleBorder.visible = false
-            node.bgRect.color = "0x00000000"
-        end if
-        return
-    end if
-    if row.kind = "chips"
-        for i = 0 to row.nodes.Count() - 1
-            node = row.nodes[i]
-            on = focused and row.focusIdx = i
-            selected = (row.items[i].id = m.filter)
-            if on
-                node.bg.color = "0xFFFFFFFF"
-                node.label.color = m.theme.ink
-            else if selected
-                node.bg.color = thAlpha(m.theme.accent, "52")
-                node.label.color = "0xFFFFFFFF"
-            else
-                node.bg.color = "0x00000057"
-                node.label.color = "0xFFFFFFFF"
-            end if
-        end for
-        return
-    end if
-    for i = 0 to row.nodes.Count() - 1
-        node = row.nodes[i]
-        on = focused and row.focusIdx = i
-        if node.border <> invalid then node.border.visible = on
-    end for
-end sub
-
 function detailRowStops(row as object) as integer
-    if row.kind = "episode" then return row.nodes[0].stops
+    ' the row itself, and the check at its end
+    if row.kind = "episode" then return 2
     return row.items.Count()
 end function
 
@@ -1185,7 +775,7 @@ sub onDetailBuildDone(event as object)
             finishChannelLoad()
         else
             buildHero()
-            rebuildRows()
+            rebuildYtRows()
         end if
     else if mode = "poddetail"
         if task.showOut <> invalid then m.show = task.showOut
@@ -1195,24 +785,22 @@ sub onDetailBuildDone(event as object)
             ' drew it
             m.failed = true
             m.loaded = true
-            m.loadingGroup.visible = false
-            m.rowsClip.visible = true
-            buildPodcastHero()
-            rebuildRows()
+            m.ytLoadGroup.visible = false
+            buildHero()
+            rebuildYtRows()
         else
             applyPodAgg(task)
             if follow = "show"
                 m.failed = false
                 m.loaded = true
-                m.loadingGroup.visible = false
-                m.rowsClip.visible = true
+                m.ytLoadGroup.visible = false
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             else if follow = "herorows"
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             else
-                rebuildRows()
+                rebuildYtRows()
             end if
         end if
     else if mode = "bookresolve"
@@ -1273,7 +861,7 @@ sub finishChannelLoad()
         if s <> invalid then initFocusedEpisode(s)
     end if
     buildHero()
-    rebuildRows()
+    rebuildYtRows()
     ' Android's FocusOnOpen lands on Play, or on the
     ' Mark watched button when there is no next video
     if not m.heroFocusInit
@@ -1285,7 +873,7 @@ sub finishChannelLoad()
                 if m.actions[i].id = "markchannel" then m.actionIdx = i
             end for
         end if
-        styleActions()
+        layoutYtActions()
     end if
 end sub
 
@@ -1365,7 +953,7 @@ sub buildDetailInline(mode as string, follow as string)
             finishChannelLoad()
         else
             buildHero()
-            rebuildRows()
+            rebuildYtRows()
         end if
     else if mode = "poddetail"
         if m.pendingShowData <> invalid
@@ -1376,10 +964,9 @@ sub buildDetailInline(mode as string, follow as string)
         if m.show = invalid
             m.failed = true
             m.loaded = true
-            m.loadingGroup.visible = false
-            m.rowsClip.visible = true
-            buildPodcastHero()
-            rebuildRows()
+            m.ytLoadGroup.visible = false
+            buildHero()
+            rebuildYtRows()
         else
             ' the aggregates stay uncomputed: the pod*
             ' helpers compute fresh from the current
@@ -1388,15 +975,14 @@ sub buildDetailInline(mode as string, follow as string)
             if follow = "show"
                 m.failed = false
                 m.loaded = true
-                m.loadingGroup.visible = false
-                m.rowsClip.visible = true
+                m.ytLoadGroup.visible = false
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             else if follow = "herorows"
                 buildHero()
-                rebuildRows()
+                rebuildYtRows()
             else
-                rebuildRows()
+                rebuildYtRows()
             end if
         end if
     else if mode = "bookresolve"
@@ -1584,7 +1170,7 @@ sub openSeason(seasonNumber as integer, stripFocus as boolean)
     s = currentSeason()
     if s <> invalid then initFocusedEpisode(s)
     buildHero()
-    rebuildRows()
+    rebuildYtRows()
     if stripFocus
         ' opening from the shelf focuses the strip, on the
         ' focused episode
@@ -1596,9 +1182,9 @@ sub openSeason(seasonNumber as integer, stripFocus as boolean)
                 if row.items[i].intId = m.focusedIntId then row.focusIdx = i
             end for
         end if
-        styleActions()
-        styleTabs()
-        applyDetailFocus(invalid)
+        layoutYtActions()
+        styleYtTabs()
+        applyYtFocus(invalid)
     end if
 end sub
 
@@ -1606,7 +1192,7 @@ sub closeSeason()
     m.seasonTab = invalid
     m.ytScrollY = 0
     buildHero()
-    rebuildRows()
+    rebuildYtRows()
 end sub
 
 ' ------------------------------------------------------------ ytchannel: hero
@@ -1655,6 +1241,9 @@ sub ytBuildBackdrop(url as string)
     bd.translation = [422, 0]
     bd.width = 1498
     bd.height = 864
+    ' read at this size: a podcast's cover comes 3000 wide, 36 MB as it is
+    bd.loadWidth = 1498
+    bd.loadHeight = 864
     bd.loadDisplayMode = "scaleToZoom"
     rkArt(bd, url)
     g.appendChild(bd)
@@ -1667,11 +1256,11 @@ end sub
 
 sub ytApplyBackdropFade()
     if m.ytBackdropGroup = invalid then return
-    if m.ytScrollY > 280
-        m.ytBackdropGroup.opacity = 0.22
-    else
-        m.ytBackdropGroup.opacity = 1.0
-    end if
+    ' the art alone: with the shades over it faint too, its edges showed
+    rest = 1.0
+    if m.kind <> "ytchannel" then rest = 0.3
+    if m.ytScrollY > 280 then rest = rest * 0.22
+    m.ytBackdropGroup.getChild(0).opacity = rest
     if m.ytClockGroup <> invalid
         if m.ytScrollY > 120
             m.ytClockGroup.opacity = 0.0
@@ -1850,14 +1439,14 @@ end sub
 ' the About stop: Android's TvFocusableSynopsis text
 ' (14sp on a 20sp line height, 3 lines, 0.56 of the
 ' frame) with the white-12% focus fill
-function buildYtAboutNode(text as string) as object
+function buildYtAboutNode(text as string, wide = 1075 as integer) as object
     g = uiGroup(0, 0)
-    bg = uiRound(0, 0, 1075, 120, 16, "0xFFFFFF1F")
+    bg = uiRound(0, 0, wide, 120, 16, "0xFFFFFF1F")
     bg.visible = false
     g.appendChild(bg)
-    lab = uiParagraph(text, 0, 0, 1075, 14, 20, 3, "regular", "0xFFFFFFE0")
+    lab = uiParagraph(text, 0, 0, wide, 14, 20, 3, "regular", "0xFFFFFFE0")
     g.appendChild(lab)
-    return { kind: "about", group: g, bg: bg, label: lab, w: 1075 }
+    return { kind: "about", group: g, bg: bg, label: lab, w: wide }
 end function
 
 ' the channel hero (TvYoutubeChannelDetail's hero
@@ -2114,8 +1703,12 @@ sub rebuildYtRows()
         m.ytRowsGroup.removeChildIndex(0)
     end while
     m.rows = []
+    m.lsFrom = 0
+    m.lsTo = -1
     if not m.loaded then return
-    buildYtRows()
+    if m.kind = "ytchannel" then buildYtRows()
+    if m.kind = "podcast" then buildPodcastRows()
+    if m.kind = "audiobook" then buildBookRows()
     ' rows stack back to back: each row's height
     ' already carries the gap under it (the heading
     ' row's 54 = its 34 of text + the 20 above the
@@ -2139,7 +1732,7 @@ sub rebuildYtRows()
             end if
         end for
     end if
-    applyDetailFocus(invalid)
+    applyYtFocus(invalid)
 end sub
 
 sub buildYtRows()
@@ -2211,6 +1804,8 @@ sub applyYtFocus(prevRow as dynamic)
     if prevRow <> invalid and rkType(prevRow) = "roAssociativeArray"
         styleYtRow(prevRow, false)
     end if
+    ' the top buttons keep the page's top in view
+    if m.focusZone <> "rows" and m.seasonTab = invalid then m.ytScrollY = 0
     if m.rows.Count() = 0
         m.ytContent.translation = [0, -m.ytScrollY]
         return
@@ -2218,10 +1813,11 @@ sub applyYtFocus(prevRow as dynamic)
     if m.rowIdx < 0 then m.rowIdx = 0
     if m.rowIdx >= m.rows.Count() then m.rowIdx = m.rows.Count() - 1
     row = m.rows[m.rowIdx]
-    if m.focusZone = "rows" then styleYtRow(row, true)
     top = row.top
     bottom = top + row.height
-    if top - m.ytScrollY < 0
+    if m.focusZone <> "rows" and m.seasonTab = invalid
+        ' stays at the top
+    else if top - m.ytScrollY < 0
         m.ytScrollY = top
     else if bottom - m.ytScrollY > 1080
         m.ytScrollY = bottom - 1080
@@ -2232,6 +1828,8 @@ sub applyYtFocus(prevRow as dynamic)
     if m.ytScrollY < 0 then m.ytScrollY = 0
     m.ytContent.translation = [0, -m.ytScrollY]
     ytApplyBackdropFade()
+    lsFill()
+    if m.focusZone = "rows" then styleYtRow(row, true)
     if row.inner <> invalid and row.focusIdx < row.nodes.Count()
         node = row.nodes[row.focusIdx]
         x = node.group.translation[0]
@@ -2248,6 +1846,10 @@ sub applyYtFocus(prevRow as dynamic)
 end sub
 
 sub styleYtRow(row as object, focused as boolean)
+    if row.kind = "episode" or row.kind = "chips" or row.kind = "books"
+        lsStyleRow(row, focused)
+        return
+    end if
     for i = 0 to row.nodes.Count() - 1
         node = row.nodes[i]
         on = focused and row.focusIdx = i
@@ -2577,7 +2179,7 @@ sub onYtRequestResult(tag as string, outcome as string, response as string, http
     end if
     if m.loaded
         buildHero()
-        rebuildRows()
+        rebuildYtRows()
     end if
 end sub
 
@@ -2598,18 +2200,16 @@ sub onShowResult(outcome as string, data as dynamic)
     if m.show = invalid
         m.failed = true
         m.loaded = true
-        m.loadingGroup.visible = false
-        m.rowsClip.visible = true
-        buildPodcastHero()
-        rebuildRows()
+        m.ytLoadGroup.visible = false
+        buildHero()
+        rebuildYtRows()
         return
     end if
     m.failed = false
     m.loaded = true
-    m.loadingGroup.visible = false
-    m.rowsClip.visible = true
+    m.ytLoadGroup.visible = false
     buildHero()
-    rebuildRows()
+    rebuildYtRows()
 end sub
 
 function podEpisodes() as object
@@ -2686,31 +2286,28 @@ function podNextPos() as object
     return invalid
 end function
 
-sub buildPodcastHero()
+function buildPodcastHero() as integer
     subAA = m.sub
     if m.failed or m.show = invalid
-        ' RetryBox("Couldn't load {sub.title}"): the label
-        ' and one Retry pill, which bumps the attempt and
-        ' reloads. With no sub at all (the id-only push's
-        ' resolve failed) there is no title to name: the
-        ' generic label stands in, and Retry refires the
-        ' resolve rather than the show fetch
-        failTitle = "Podcast"
+        ' with no sub at all there is no title to name, and Retry
+        ' asks for the sub first
+        failTitle = "this podcast"
         failArt = ""
         if subAA <> invalid
             failTitle = subAA.title
             failArt = subAA.artworkUrl
         end if
-        addHeroLabel(93, 300, 1300, 40, "font:LargeBoldSystemFont", m.theme.text_primary, "Couldn't load " + failTitle)
+        lsBackdrop(hmResolveArtwork(m.baseUrl, failArt))
+        m.ytHeroGroup.appendChild(uiLabel("Couldn't load " + failTitle, 156, 420, 1600, 60, 24, "black", "0xFFFFFFFF", "left"))
         m.actions = [{ id: "retry", label: "Retry", primary: true }]
+        row = uiGroup(156, 510)
+        m.ytHeroGroup.appendChild(row)
+        m.actionNodes = ytFillButtons(row, [{ icon: "refresh", label: "Retry", primary: true, active: false, alwaysLabel: true }])
         m.focusZone = "actions"
         m.actionIdx = 0
-        layoutActions(93, 360)
-        styleActions()
-        rkArt(m.backdropPoster, hmResolveArtwork(m.baseUrl, failArt))
-        return
+        return 640
     end if
-    if subAA = invalid then return
+    if subAA = invalid then return 640
     show = m.show
     ' the hero's chains are presence chains (?:), not
     ' emptiness fallbacks: a present-but-empty show
@@ -2721,15 +2318,8 @@ sub buildPodcastHero()
     else
         art = hmResolveArtwork(m.baseUrl, subAA.artworkUrl)
     end if
-    rkArt(m.backdropPoster, art)
-    addHeroPoster(93, 40, 220, 220, art)
-    addHeroLabel(345, 44, 400, 22, "font:SmallestBoldSystemFont", m.theme.accent_light, "PODCAST")
-    addHeroLabel(345, 70, 1150, 44, "font:LargeBoldSystemFont", m.theme.text_primary, subAA.title)
     author = show.author
     if subAA.DoesExist("hasAuthor") and subAA.hasAuthor then author = subAA.author
-    if author <> ""
-        addHeroLabel(345, 122, 1150, 28, "font:MediumSystemFont", m.theme.text_soft, author)
-    end if
     eps = podEpisodes()
     parts = []
     if eps.Count() = 1
@@ -2746,261 +2336,335 @@ sub buildPodcastHero()
             if age <> "" then parts.Push("newest " + age)
         end if
     end if
-    addHeroLabel(345, 156, 1150, 26, "font:SmallSystemFont", m.theme.text_secondary, hmJoinParts(parts, "  ·  "))
     m.actions = []
+    defs = []
     nextEp = podNextEp()
     nextPos = podNextPos()
+    under = ""
     if nextEp <> invalid
         lbl = "Play"
-        if nextPos <> invalid then lbl = "Resume"
+        under = "Up next: " + nextEp.title
+        if nextPos <> invalid
+            lbl = "Resume"
+            under = "Resume: " + nextEp.title
+        end if
         m.actions.Push({ id: "playnext", label: lbl, primary: true })
+        defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
     end if
     if podKeys().Count() > 0
         allP = podAllPlayed()
-        m.actions.Push({ id: "markall", label: "Mark all played", primary: false, active: allP })
-        if allP then m.actions[m.actions.Count() - 1].label = "All played"
+        lbl = "Mark all played"
+        icon = "check"
+        if allP
+            lbl = "All played"
+            icon = "check_circle"
+        end if
+        m.actions.Push({ id: "markall", label: lbl, primary: false, active: allP })
+        defs.Push({ icon: icon, label: lbl, primary: false, active: allP, alwaysLabel: false })
     end if
-    ' DIVERGENCE: Android's "More" hero button opens the
-    ' show's context menu; the context-menu subsystem is
-    ' not in this milestone, so the button is not drawn
-    ' (no dead buttons)
     descRaw = subAA.description
     if show.hasDescription then descRaw = show.description
-    desc = lnPodcastTextPlain(descRaw)
-    if hmTrim(desc) <> ""
-        m.actions.Push({ id: "about", label: desc, primary: false, isText: true })
-    end if
-    if m.actionIdx >= m.actions.Count() then m.actionIdx = m.actions.Count() - 1
-    if m.actionIdx < 0 then m.actionIdx = 0
-    layoutActions(345, 200)
-    if nextEp <> invalid
-        line = "Up next: " + nextEp.title
-        if nextPos <> invalid then line = "Resume: " + nextEp.title
-        addHeroLabel(345, 330, 1150, 24, "font:SmallSystemFont", m.theme.text_secondary, line)
-    end if
-end sub
+    return lsHero({
+        art: art, side: 440, icon: "podcasts", eyebrow: "Podcast", title: subAA.title,
+        lines: [author, hmJoinParts(parts, "  ·  ")], frac: 0.0, left: "",
+        defs: defs, about: lnPodcastTextPlain(descRaw), under: under
+    })
+end function
 
 sub buildPodcastRows()
     if m.failed or m.show = invalid then return
     eps = podEpisodes()
     unplayed = podUnplayedCount()
-    ' the filter row: "Episodes" + the SortPill chips
-    g = newRowGroup()
-    lab = CreateObject("roSGNode", "Label")
-    lab.width = 200
-    lab.height = 36
-    lab.font = "font:MediumBoldSystemFont"
-    lab.color = m.theme.text_primary
-    lab.text = "Episodes"
-    g.appendChild(lab)
+    g = uiGroup(0, 0)
+    g.appendChild(uiLabel("Episodes", 156, 36, 300, 52, 18, "bold", "0xFFFFFFFF", "left"))
     chips = [{ id: "all", label: "All " + iplIntStr(eps.Count()) }]
     if unplayed > 0 and unplayed < eps.Count()
         chips.Push({ id: "unplayed", label: "Unplayed " + iplIntStr(unplayed) })
     end if
     nodes = []
-    x = 220
+    x = 156 + uiTextWidth("Episodes", 18, "bold") + 36
     for each chip in chips
-        node = buildDetailPill(chip.label, false)
-        node.group.translation = [x, 0]
-        g.appendChild(node.group)
-        nodes.Push(node)
-        x = x + node.w + 12
+        w = uiTextWidth(chip.label, 13, "semibold") + 56
+        pill = uiGroup(x, 36)
+        bg = uiRound(0, 0, w, 52, 26, "0xFFFFFF14")
+        pill.appendChild(bg)
+        ring = uiRing(0, 0, w, 52, 26, 2, m.theme.accent)
+        pill.appendChild(ring)
+        lab = uiLabel(chip.label, 0, 0, w, 52, 13, "semibold", "0xFFFFFFB3", "center")
+        pill.appendChild(lab)
+        g.appendChild(pill)
+        nodes.Push({ bg: bg, ring: ring, label: lab })
+        x = x + w + 20
     end for
-    m.rows.Push({
-        kind: "chips", height: 52, group: g, inner: invalid,
-        nodes: nodes, items: chips, focusIdx: 0, top: 0, focusable: true
-    })
-    shown = []
+    row = { kind: "chips", height: 108, group: g, inner: invalid, nodes: nodes, items: chips, focusIdx: 0, top: 0, focusable: true }
+    m.rows.Push(row)
+    lsStyleRow(row, false)
     for each ep in eps
-        if m.filter = "unplayed"
-            if not m.playedSet.DoesExist(lnEpisodeKey(ep)) then shown.Push(ep)
-        else
-            shown.Push(ep)
+        if m.filter <> "unplayed" or not m.playedSet.DoesExist(lnEpisodeKey(ep))
+            ' its picture and words come when it's near the screen (lsFill)
+            m.rows.Push({
+                kind: "episode", height: 200, group: uiGroup(0, 0), inner: invalid,
+                nodes: [], items: [{ kind: "episode", data: ep }], focusIdx: 0, top: 0, focusable: true
+            })
         end if
     end for
-    if shown.Count() = 0
-        addLabelRow("You've heard them all.", false)
-        return
+    if m.rows.Count() = 1
+        g2 = uiGroup(0, 0)
+        g2.appendChild(uiLabel("You've heard them all.", 156, 20, 1000, 40, 14, "regular", "0xFFFFFF99", "left"))
+        m.rows.Push({ kind: "label", height: 80, group: g2, inner: invalid, nodes: [], items: [], focusIdx: 0, top: 0, focusable: false })
     end if
-    inProg = lnInProgressKeys(m.progressRows)
-    for each ep in shown
-        item = { kind: "episode", data: ep }
-        g2 = newRowGroup()
-        node = buildEpisodeRowNode(ep, inProg)
-        g2.appendChild(node.group)
-        m.rows.Push({
-            kind: "episode", height: 96, group: g2, inner: invalid,
-            nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true
-        })
-    end for
 end sub
 
-function buildEpisodeRowNode(ep as object, inProg as object) as object
-    subAA = m.sub
-    w = 1428
-    h = 96
-    g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = h
-    bgRect.color = "0x00000000"
-    g.appendChild(bgRect)
+' a feed can have a thousand episodes: only the ones near the screen are
+' drawn, the rest are empty places
+sub lsFill()
+    if m.kind <> "podcast" or m.rows.Count() < 2 or m.rows[1].kind <> "episode" then return
+    n = m.rows.Count()
+    first = m.rows[1].top
+    want = lnRowsNear(m.ytScrollY, first, 200, n - 1)
+    a = want[0] + 1
+    b = want[1] + 1
+    for i = m.lsFrom to m.lsTo
+        if (i < a or i > b) and i < n and m.rows[i].nodes.Count() > 0
+            m.rows[i].group.removeChildIndex(0)
+            m.rows[i].nodes = []
+        end if
+    end for
+    inProg = invalid
+    for i = a to b
+        row = m.rows[i]
+        if row.nodes.Count() = 0
+            if inProg = invalid then inProg = lnInProgressKeys(m.progressRows)
+            node = lsEpisode(row.items[0].data, inProg)
+            node.group.translation = [136, 0]
+            row.group.appendChild(node.group)
+            row.nodes = [node]
+        end if
+    end for
+    m.lsFrom = a
+    m.lsTo = b
+end sub
+
+' one episode: art, when and how long, its title and first words, where you
+' are in it, and the check that marks it played
+function lsEpisode(ep as object, inProg as object) as object
+    g = uiGroup(0, 0)
     state = lnEpisodeState(ep, m.playedSet, inProg, m.nowSec)
-    playedNow = (state = "PLAYED")
-    ' episode art else the SUBSCRIPTION's art (never the
-    ' fetched show's — EpisodeRow's art read)
+    played = (state = "PLAYED")
+    ' the episode's own picture, else the show's
     art = hmResolveArtwork(m.baseUrl, ep.artworkUrl)
-    if not ep.hasArtwork then art = hmResolveArtwork(m.baseUrl, subAA.artworkUrl)
-    bgArt = CreateObject("roSGNode", "Rectangle")
-    bgArt.width = 76
-    bgArt.height = 76
-    bgArt.translation = [10, 10]
-    bgArt.color = m.theme.panel_solid
-    g.appendChild(bgArt)
+    if not ep.hasArtwork then art = hmResolveArtwork(m.baseUrl, m.sub.artworkUrl)
+    g.appendChild(uiRound(20, 20, 152, 152, 20, m.theme.panel2))
+    g.appendChild(uiIcon("podcasts", 68, 68, 56, "0xFFFFFF66"))
     if art <> ""
-        poster = CreateObject("roSGNode", "Poster")
-        poster.width = 76
-        poster.height = 76
-        poster.translation = [10, 10]
-        poster.loadDisplayMode = "scaleToFit"
-        rkArt(poster, art)
-        g.appendChild(poster)
+        pic = uiArt(art, 20, 20, 152, 152, 20, "")
+        if played then pic.group.opacity = 0.55
+        g.appendChild(pic.group)
     end if
-    if playedNow
-        ' played art is dimmed (Android: alpha 0.55)
-        dimRect = CreateObject("roSGNode", "Rectangle")
-        dimRect.translation = [10, 10]
-        dimRect.width = 76
-        dimRect.height = 76
-        dimRect.color = "0x00000073"
-        g.appendChild(dimRect)
-    end if
-    ' the meta line: NEW draws its 8dp dot before the text
-    metaX = 106
-    if state = "NEW"
-        dot = CreateObject("roSGNode", "Rectangle")
-        dot.translation = [106, 16]
-        dot.width = 8
-        dot.height = 8
-        dot.color = m.theme.accent_light
-        g.appendChild(dot)
-        metaX = 122
-    end if
-    parts = []
-    pub = lnPubEpoch(ep.pubDate)
-    age = ""
-    if pub.has then age = lnAge(pub.sec, m.nowSec, m.tzOffsetSec)
-    if age <> "" then parts.Push(age)
     row = invalid
     k = lnEpisodeKey(ep)
     if m.progressMap.DoesExist(k) then row = m.progressMap[k]
-    if state = "IN_PROGRESS" and row <> invalid
+    going = (state = "IN_PROGRESS" and row <> invalid)
+    parts = []
+    pub = lnPubEpoch(ep.pubDate)
+    if pub.has
+        age = lnAge(pub.sec, m.nowSec, m.tzOffsetSec)
+        if age <> "" then parts.Push(age)
+    end if
+    long_ = lnPodcastLength(ep.durationSeconds)
+    if going
         dur = row.durationSeconds
         if dur < 0 then dur = ep.durationSeconds
-        left = lnTimeLeft(row.positionSeconds, dur)
-        if left <> "" then parts.Push(left)
-    else
-        length = lnPodcastLength(ep.durationSeconds)
-        if length <> "" then parts.Push(length)
+        long_ = lnTimeLeft(row.positionSeconds, dur)
     end if
-    if playedNow then parts.Push("Played")
-    meta = CreateObject("roSGNode", "Label")
-    meta.translation = [metaX, 8]
-    meta.width = 1080
-    meta.height = 22
-    meta.font = "font:SmallestBoldSystemFont"
+    if long_ <> "" then parts.Push(long_)
+    if played then parts.Push("Played")
+    desc = hmTrim(lnPodcastTextPlain(ep.description))
+    y = 58
+    if desc <> "" then y = y - 20
+    if going then y = y - 8
+    x = 200
+    metaColor = "0xFFFFFF8C"
     if state = "NEW"
-        meta.color = m.theme.accent_light
-    else
-        meta.color = m.theme.text_secondary
+        metaColor = m.theme.accent_light
+        g.appendChild(uiRound(x, y + 7, 16, 16, 8, m.theme.accent_light))
+        x = 232
     end if
-    meta.text = hmJoinParts(parts, "  ·  ")
-    g.appendChild(meta)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [106, 32]
-    title.width = 1080
-    title.height = 26
-    title.font = "font:MediumSystemFont"
-    if playedNow
-        title.color = "0xFFFFFF99"
-    else
-        title.color = m.theme.text_primary
+    g.appendChild(uiLabel(hmJoinParts(parts, "  ·  "), x, y, 1360, 30, 12, "semibold", metaColor, "left"))
+    titleColor = "0xFFFFFFFF"
+    if played then titleColor = "0xFFFFFF99"
+    g.appendChild(uiLabel(ep.title, 200, y + 34, 1384, 38, 15.5, "semibold", titleColor, "left"))
+    if desc <> ""
+        ' one line of it: the first words, without its line breaks
+        cut = instr(1, desc, chr(10))
+        if cut > 1 then desc = left(desc, cut - 1)
+        g.appendChild(uiLabel(desc, 200, y + 76, 1384, 32, 12.5, "regular", "0xFFFFFF80", "left"))
     end if
-    title.text = ep.title
-    g.appendChild(title)
-    desc = lnPodcastTextPlain(ep.description)
-    if hmTrim(desc) <> ""
-        dLab = CreateObject("roSGNode", "Label")
-        dLab.translation = [106, 60]
-        dLab.width = 1080
-        dLab.height = 20
-        dLab.font = "font:SmallSystemFont"
-        dLab.color = "0xFFFFFF80"
-        dLab.text = desc
-        g.appendChild(dLab)
+    if going
+        lsBar(g, 200, y + 120, 320, 6, hmProgressFraction(row.positionSeconds, row.durationSeconds))
     end if
-    if state = "IN_PROGRESS" and row <> invalid
-        frac = hmProgressFraction(row.positionSeconds, row.durationSeconds)
-        track = CreateObject("roSGNode", "Rectangle")
-        track.translation = [106, 86]
-        track.width = 160
-        track.height = 3
-        track.color = "0xFFFFFF2E"
-        g.appendChild(track)
-        fill = CreateObject("roSGNode", "Rectangle")
-        fill.translation = [106, 86]
-        fill.width = int(160 * frac)
-        fill.height = 3
-        fill.color = m.theme.accent
-        g.appendChild(fill)
+    ring = uiRing(0, 0, 1616, 192, 24, 5, "0xFFFFFFFF")
+    ring.visible = false
+    g.appendChild(ring)
+    check = uiGroup(1640, 56)
+    bg = uiRound(0, 0, 80, 80, 40, "0xFFFFFF14")
+    check.appendChild(bg)
+    name = "check"
+    rest = "0xFFFFFFBF"
+    if played
+        name = "check_circle"
+        rest = m.theme.accent_light
     end if
-    ' the played toggle: Android's RoundIcon (40dp round
-    ' button) — a 40px rect stand-in with the check glyph
-    tBg = CreateObject("roSGNode", "Rectangle")
-    tBg.translation = [1360, 28]
-    tBg.width = 40
-    tBg.height = 40
-    tBg.color = "0xFFFFFF14"
-    g.appendChild(tBg)
-    tLab = CreateObject("roSGNode", "Label")
-    tLab.translation = [1360, 28]
-    tLab.width = 40
-    tLab.height = 40
-    tLab.horizAlign = "center"
-    tLab.vertAlign = "center"
-    tLab.font = "font:MediumSystemFont"
-    tLab.text = "✓"
-    if playedNow
-        tLab.color = m.theme.accent_light
-    else
-        tLab.color = "0xFFFFFFBF"
+    icon = uiIcon(name, 20, 20, 40, rest)
+    check.appendChild(icon)
+    g.appendChild(check)
+    return { group: g, border: ring, bg: bg, icon: icon, rest: rest, w: 1720 }
+end function
+
+sub lsBar(g as object, x as integer, y as integer, w as integer, h as integer, frac as float)
+    g.appendChild(uiRect(x, y, w, h, "0xFFFFFF2E"))
+    done = int(w * frac)
+    if done > w then done = w
+    if done > 0 then g.appendChild(uiRect(x, y, done, h, m.theme.accent))
+end sub
+
+sub lsStyleRow(row as object, focused as boolean)
+    for i = 0 to row.nodes.Count() - 1
+        node = row.nodes[i]
+        on = focused and row.focusIdx = i
+        if row.kind = "episode"
+            check = focused and row.focusIdx = 1
+            node.border.visible = on
+            if check
+                uiTint(node.bg, "0xFFFFFFFF")
+                uiTint(node.icon, m.theme.ink)
+            else
+                uiTint(node.bg, "0xFFFFFF14")
+                uiTint(node.icon, node.rest)
+            end if
+        else if row.kind = "chips"
+            picked = (row.items[i].id = m.filter)
+            node.ring.visible = picked and not on
+            if on
+                uiTint(node.bg, "0xFFFFFFFF")
+                node.label.color = m.theme.ink
+            else if picked
+                uiTint(node.bg, thAlpha(m.theme.accent, "52"))
+                node.label.color = "0xFFFFFFFF"
+            else
+                uiTint(node.bg, "0xFFFFFF14")
+                node.label.color = "0xFFFFFFB3"
+            end if
+        else
+            ' a book: the one you're on keeps a ring in the accent
+            node.border.visible = on or node.here
+            uiTint(node.border, "0xFFFFFFFF")
+            if node.here and not on then uiTint(node.border, m.theme.accent_light)
+            if on then node.group.scale = [1.05, 1.05] else node.group.scale = [1.0, 1.0]
+        end if
+    end for
+end sub
+
+' the art behind the page, faint and to the right. only made again for
+' another picture: the page redraws a few times while its parts come in
+sub lsBackdrop(url as string)
+    if m.lsArt = url and m.ytBackdropGroup <> invalid then return
+    m.lsArt = url
+    ytBuildBackdrop(url)
+    ytApplyBackdropFade()
+end sub
+
+' the top of a book or a podcast: its art and, beside it, what it is, how far
+' you are and what you can do. gives back where the rows start
+' w: art, side, icon, eyebrow, title, lines, frac, left, defs, about, under
+function lsHero(w as object) as integer
+    lsBackdrop(w.art)
+    x = 156 + w.side + 60
+    wide = 1840 - x
+    ' measured first: the art and the words are centred on each other
+    rowsOfTitle = int(uiTextWidth(w.title, 32, "black") / (wide - 90)) + 1
+    if rowsOfTitle > 2 then rowsOfTitle = 2
+    tall = rowsOfTitle * 76 + 10
+    if w.eyebrow <> "" then tall = tall + 42
+    if w.lines[0] <> "" then tall = tall + 50
+    if w.lines[1] <> "" then tall = tall + 46
+    if w.frac > 0.0 then tall = tall + 46
+    tall = tall + 14 + 68
+    about = hmTrim(w.about)
+    aboutH = 0
+    if about <> ""
+        aboutH = 40 * lnTextLines(about, uiTextWidth(left(about, 400), 14, "regular"), wide - 150, 3)
+        tall = tall + 24 + aboutH
     end if
-    g.appendChild(tLab)
-    toggleBorder = buildDetailBorder(40, 40, "0xFFFFFFEB", 3)
-    toggleBorder.translation = [1360, 28]
-    g.appendChild(toggleBorder)
-    ' DIVERGENCE: the row's trailing "More" round button
-    ' opens the episode's context menu (and is the only
-    ' route to its report dialog); the context-menu and
-    ' report subsystems are not in this milestone, so the
-    ' button is not drawn — the played toggle is
-    border = buildDetailBorder(w, h, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    return { group: g, border: border, toggleBorder: toggleBorder, bgRect: bgRect, w: w, h: h, stops: 2 }
+    if w.under <> "" then tall = tall + 54
+    high = w.side
+    if tall > high then high = tall
+    top = 104
+    if high < 560 then top = 116
+    artY = top + int((high - w.side) / 2)
+    frame = uiGroup(156, artY)
+    frame.appendChild(uiRound(0, 0, w.side, w.side, 32, m.theme.panel2))
+    frame.appendChild(uiIcon(w.icon, int(w.side / 2) - 70, int(w.side / 2) - 70, 140, "0xFFFFFF66"))
+    if w.art <> "" then frame.appendChild(uiArt(w.art, 0, 0, w.side, w.side, 32, "").group)
+    frame.appendChild(uiRing(0, 0, w.side, w.side, 32, 2, "0xFFFFFF2E"))
+    m.ytHeroGroup.appendChild(frame)
+    y = top + int((high - tall) / 2)
+    if w.eyebrow <> ""
+        m.ytHeroGroup.appendChild(uiLabel(ucase(w.eyebrow), x, y, wide, 30, 12, "bold", m.theme.accent_light, "left"))
+        y = y + 42
+    end if
+    m.ytHeroGroup.appendChild(uiParagraph(w.title, x, y, wide, 32, 36, 2, "black", "0xFFFFFFFF"))
+    y = y + rowsOfTitle * 76 + 10
+    if w.lines[0] <> ""
+        m.ytHeroGroup.appendChild(uiLabel(w.lines[0], x, y, wide, 40, 16, "semibold", "0xFFFFFFE0", "left"))
+        y = y + 50
+    end if
+    if w.lines[1] <> ""
+        m.ytHeroGroup.appendChild(uiLabel(w.lines[1], x, y, wide, 34, 13.5, "regular", "0xFFFFFF99", "left"))
+        y = y + 46
+    end if
+    if w.frac > 0.0
+        lsBar(m.ytHeroGroup, x, y + 13, 440, 8, w.frac)
+        if w.left <> "" then m.ytHeroGroup.appendChild(uiLabel(w.left, x + 460, y, wide - 460, 34, 12.5, "semibold", "0xFFFFFFC7", "left"))
+        y = y + 46
+    end if
+    y = y + 14
+    row = uiGroup(x, y)
+    m.ytHeroGroup.appendChild(row)
+    m.actionNodes = ytFillButtons(row, w.defs)
+    y = y + 68
+    if about <> ""
+        m.actions.Push({ id: "about", label: about, primary: false, isText: true })
+        node = buildYtAboutNode(about, wide - 140)
+        node.group.translation = [x, y + 24]
+        node.bg.translation = [-16, -8]
+        node.bg.width = wide - 108
+        node.bg.height = aboutH + 18
+        m.ytHeroGroup.appendChild(node.group)
+        m.actionNodes.Push(node)
+        y = y + 24 + aboutH
+    end if
+    if w.under <> ""
+        m.ytHeroGroup.appendChild(uiLabel(w.under, x, y + 20, wide, 34, 12.5, "regular", "0xFFFFFF99", "left"))
+    end if
+    if m.actionIdx >= m.actions.Count() then m.actionIdx = m.actions.Count() - 1
+    if m.actionIdx < 0 then m.actionIdx = 0
+    return top + high + 12
 end function
 
 sub onPodcastAction(id as string)
     if id = "retry"
         m.showAttempt = m.showAttempt + 1
         m.failed = false
-        m.loadingGroup.visible = true
+        clearHero()
+        m.ytLoadGroup.visible = true
         if m.sub = invalid
             ' the id-only push never resolved its sub:
             ' refire the resolve; the "subs" result runs
             ' the show fetch once a real sub exists
             fireApi("subs", "get", "/api/podcasts/watchlist", "")
         else
-            fireApi("show", "get", "/api/podcasts/show?url=" + hmUrlEncode(m.sub.feedUrl), "")
+            fireApi("show", "get", "/api/podcasts/show?url=" + hmUrlEncode(m.sub.feedUrl) + "&brief=1", "")
         end if
         return
     end if
@@ -3075,29 +2739,13 @@ end sub
 
 ' ------------------------------------------------------------ audiobook
 
-sub buildBookHero()
+function buildBookHero() as integer
     book = m.book
-    if book = invalid then return
-    cover = hmResolveArtwork(m.baseUrl, book.coverUrl)
-    rkArt(m.backdropPoster, cover)
-    addHeroPoster(93, 40, 236, 236, cover)
-    eyebrow = lnSeriesLine(book)
-    tx = 361
-    y = 44
-    if eyebrow <> ""
-        addHeroLabel(tx, y, 1150, 22, "font:SmallestBoldSystemFont", m.theme.accent_light, ucase(eyebrow))
-        y = y + 28
-    end if
-    addHeroLabel(tx, y, 1150, 44, "font:LargeBoldSystemFont", m.theme.text_primary, book.title)
-    y = y + 52
+    if book = invalid then return 640
     line1Parts = []
     if book.author <> "" then line1Parts.Push("By " + book.author)
     if book.narrator <> "" then line1Parts.Push("Narrated by " + book.narrator)
     line1 = hmJoinParts(line1Parts, "  ·  ")
-    if line1 <> ""
-        addHeroLabel(tx, y, 1150, 28, "font:MediumSystemFont", m.theme.text_soft, line1)
-        y = y + 34
-    end if
     story = invalid
     if m.about <> invalid then story = m.about.about
     metaParts = []
@@ -3118,58 +2766,47 @@ sub buildBookHero()
     if meta <> "" then line2Parts.Push(meta)
     if rating <> "" then line2Parts.Push(rating)
     line2 = hmJoinParts(line2Parts, "  ·  ")
-    if line2 <> ""
-        addHeroLabel(tx, y, 1150, 26, "font:SmallSystemFont", m.theme.text_secondary, line2)
-        y = y + 32
-    end if
     ' progress: no bar at all for a finished book
     resumeMs = m.bookResumeMs
     frac = 0.0
     if resumeMs > 0& and m.durationSec > 0 then frac = (resumeMs / 1000.0) / m.durationSec
-    if not m.finished and frac > 0
-        track = CreateObject("roSGNode", "Rectangle")
-        track.translation = [tx, y + 4]
-        track.width = 220
-        track.height = 4
-        track.color = "0xFFFFFF2E"
-        m.heroGroup.appendChild(track)
-        fill = CreateObject("roSGNode", "Rectangle")
-        fill.translation = [tx, y + 4]
-        fill.width = int(220 * frac)
-        fill.height = 4
-        fill.color = m.theme.accent
-        m.heroGroup.appendChild(fill)
-        cur = lnCurrentChapter(m.chapters, resumeMs)
-        lbl = ""
-        if cur >= 0 and m.chapters.Count() > 1
-            ' Android concatenates " · " + timeLeft even
-            ' when timeLeft reads "" — mirrored as written
-            lbl = "Chapter " + iplIntStr(cur + 1) + " of " + iplIntStr(m.chapters.Count()) + " · " + lnTimeLeft(resumeMs / 1000.0, m.durationSec)
-        else
-            lbl = lnTimeLeft(resumeMs / 1000.0, m.durationSec)
-        end if
-        if lbl <> "" then addHeroLabel(tx + 232, y, 800, 22, "font:SmallSystemFont", m.theme.text_soft, lbl)
-        y = y + 30
+    if m.finished then frac = 0.0
+    where = lnTimeLeft(resumeMs / 1000.0, m.durationSec)
+    cur = lnCurrentChapter(m.chapters, resumeMs)
+    if cur >= 0 and m.chapters.Count() > 1
+        chap = "Chapter " + iplIntStr(cur + 1) + " of " + iplIntStr(m.chapters.Count())
+        if where <> "" then where = chap + " · " + where else where = chap
     end if
     m.actions = []
-    playLbl = "Play"
-    if resumeMs > 0& and not m.finished then playLbl = "Resume"
-    m.actions.Push({ id: "play", label: playLbl, primary: true })
-    if resumeMs > 0& then m.actions.Push({ id: "startover", label: "Start over", primary: false })
-    if m.chapters.Count() > 1 then m.actions.Push({ id: "chapters", label: "Chapters", primary: false })
-    m.actions.Push({ id: "markfinished", label: "Mark finished", primary: false, active: m.finished })
-    if m.finished then m.actions[m.actions.Count() - 1].label = "Finished"
-    ' DIVERGENCE: Android's Rate button (TvRateButton) and
-    ' "More" button (the book's context menu) belong to
-    ' the ratings and context-menu subsystems, neither in
-    ' this milestone — neither button is drawn
-    if story <> invalid and hmTrim(story.summary) <> ""
-        m.actions.Push({ id: "about", label: story.summary, primary: false, isText: true })
+    defs = []
+    lbl = "Play"
+    if resumeMs > 0& and not m.finished then lbl = "Resume"
+    m.actions.Push({ id: "play", label: lbl, primary: true })
+    defs.Push({ icon: "play_arrow", label: lbl, primary: true, active: false, alwaysLabel: true })
+    if resumeMs > 0&
+        m.actions.Push({ id: "startover", label: "Start over", primary: false })
+        defs.Push({ icon: "replay", label: "Start over", primary: false, active: false, alwaysLabel: false })
     end if
-    if m.actionIdx >= m.actions.Count() then m.actionIdx = m.actions.Count() - 1
-    if m.actionIdx < 0 then m.actionIdx = 0
-    layoutActions(tx, y + 6)
-end sub
+    if m.chapters.Count() > 1
+        m.actions.Push({ id: "chapters", label: "Chapters", primary: false })
+        defs.Push({ icon: "format_list_bulleted", label: "Chapters", primary: false, active: false, alwaysLabel: false })
+    end if
+    lbl = "Mark finished"
+    icon = "check"
+    if m.finished
+        lbl = "Finished"
+        icon = "check_circle"
+    end if
+    m.actions.Push({ id: "markfinished", label: lbl, primary: false, active: m.finished })
+    defs.Push({ icon: icon, label: lbl, primary: false, active: m.finished, alwaysLabel: false })
+    about = ""
+    if story <> invalid then about = story.summary
+    return lsHero({
+        art: hmResolveArtwork(m.baseUrl, book.coverUrl), side: 472, icon: "headphones",
+        eyebrow: lnSeriesLine(book), title: book.title, lines: [line1, line2],
+        frac: frac, left: where, defs: defs, about: about, under: ""
+    })
+end function
 
 function bookOneDecimal(x as float) as string
     ' "%.1f" for the rating line (no ".0" strip here —
@@ -3192,7 +2829,7 @@ sub buildBookRows()
         for each b in series
             items.Push({ kind: "seriesbook", data: b })
         end for
-        addRailRow(heading, iplIntStr(series.Count()) + " on your shelf", items, 150, "book")
+        lsBooks(heading, iplIntStr(series.Count()) + " on your shelf", items)
     end if
     if m.about.byAuthor.Count() > 0
         author = m.book.author
@@ -3201,77 +2838,68 @@ sub buildBookRows()
         for each b in m.about.byAuthor
             items.Push({ kind: "authorbook", data: b })
         end for
-        addRailRow("More by " + author, "", items, 150, "book")
+        lsBooks("More by " + author, "", items)
     end if
 end sub
 
-function buildBookCard(item as object, w as integer) as object
+sub lsBooks(heading as string, note as string, items as object)
+    g = uiGroup(0, 0)
+    g.appendChild(uiLabel(heading, 156, 32, 1300, 44, 18, "bold", "0xFFFFFFFF", "left"))
+    if note <> ""
+        w = uiTextWidth(heading, 18, "bold")
+        if w > 1300 then w = 1300
+        g.appendChild(uiLabel(note, 156 + w + 20, 36, 500, 40, 12.5, "regular", "0xFFFFFF80", "left"))
+    end if
+    inner = uiGroup(156, 100)
+    g.appendChild(inner)
+    nodes = []
+    x = 0
+    for each item in items
+        node = buildBookCard(item)
+        node.group.translation = [x, 0]
+        inner.appendChild(node.group)
+        nodes.Push(node)
+        x = x + node.w + 36
+    end for
+    row = { kind: "books", height: 510, group: g, inner: inner, innerY: 100, nodes: nodes, items: items, focusIdx: 0, top: 0, focusable: true }
+    m.rows.Push(row)
+    lsStyleRow(row, false)
+end sub
+
+function buildBookCard(item as object) as object
     b = item.data
-    g = CreateObject("roSGNode", "Group")
-    bgRect = CreateObject("roSGNode", "Rectangle")
-    bgRect.width = w
-    bgRect.height = w
-    bgRect.color = m.theme.panel_solid
-    g.appendChild(bgRect)
-    poster = CreateObject("roSGNode", "Poster")
-    poster.width = w
-    poster.height = w
-    poster.loadDisplayMode = "scaleToFit"
+    g = uiGroup(0, 0)
+    g.scaleRotateCenter = [150, 190]
+    g.appendChild(uiRound(0, 0, 300, 300, 24, m.theme.panel2))
+    g.appendChild(uiIcon("headphones", 105, 105, 90, "0xFFFFFF66"))
     uri = hmResolveArtwork(m.baseUrl, b.coverUrl)
-    if uri <> "" then rkArt(poster, uri)
-    g.appendChild(poster)
+    if uri <> "" then g.appendChild(uiArt(uri, 0, 0, 300, 300, 24, "").group)
     here = (item.kind = "seriesbook" and b.asin = m.book.asin)
     seq = lnSequenceNumber(b.seriesSequence)
-    if seq.has
-        cornerBg = CreateObject("roSGNode", "Rectangle")
-        cornerBg.translation = [7, 7]
-        cornerBg.width = 44
-        cornerBg.height = 24
-        cornerBg.color = "0x0000009E"
-        g.appendChild(cornerBg)
-        corner = CreateObject("roSGNode", "Label")
-        corner.translation = [7, 7]
-        corner.width = 44
-        corner.height = 24
-        corner.horizAlign = "center"
-        corner.vertAlign = "center"
-        corner.font = "font:SmallestBoldSystemFont"
-        corner.color = "0xFFFFFFFF"
-        corner.text = "#" + lnFmtSeqNum(seq.value)
+    if item.kind = "seriesbook" and seq.has
+        n = "#" + lnFmtSeqNum(seq.value)
+        w = uiTextWidth(n, 11, "bold") + 28
+        corner = uiGroup(14, 14)
+        corner.appendChild(uiRound(0, 0, w, 40, 20, "0x000000A8"))
+        corner.appendChild(uiLabel(n, 0, 4, w, 32, 11, "bold", "0xFFFFFFFF", "center"))
         g.appendChild(corner)
     end if
-    border = buildDetailBorder(w, w, "0xFFFFFFEB", 3)
-    g.appendChild(border)
-    title = CreateObject("roSGNode", "Label")
-    title.translation = [0, w + 6]
-    title.width = w
-    title.height = 24
-    title.font = "font:SmallBoldSystemFont"
-    title.color = m.theme.text_primary
-    title.text = b.title
-    g.appendChild(title)
+    ring = uiRing(0, 0, 300, 300, 24, 5, "0xFFFFFFFF")
+    g.appendChild(ring)
+    g.appendChild(uiLabel(b.title, 0, 312, 300, 34, 13.5, "semibold", "0xFFFFFFFF", "left"))
     line = ""
-    lineColor = m.theme.text_secondary
-    if item.kind = "seriesbook"
-        if here
-            line = "You're here"
-            lineColor = m.theme.accent_light
-        else
-            line = lnBookLine(b)
-        end if
+    lineColor = "0xFFFFFF8F"
+    if here
+        line = "You're here"
+        lineColor = m.theme.accent_light
+    else if item.kind = "seriesbook"
+        line = lnBookLine(b)
     else
         line = lnSeriesLine(b)
         if line = "" then line = lnBookRuntime(b.runtimeMinutes)
     end if
-    subLab = CreateObject("roSGNode", "Label")
-    subLab.translation = [0, w + 30]
-    subLab.width = w
-    subLab.height = 20
-    subLab.font = "font:SmallSystemFont"
-    subLab.color = lineColor
-    subLab.text = line
-    g.appendChild(subLab)
-    return { group: g, border: border, w: w, h: w + 54 }
+    g.appendChild(uiLabel(line, 0, 350, 300, 30, 12, "regular", lineColor, "left"))
+    return { group: g, border: ring, here: here, w: 300 }
 end function
 
 sub onBookAction(id as string)
@@ -3327,74 +2955,20 @@ end sub
 
 sub closeOverlay()
     m.overlay = ""
-    m.overlayGroup.visible = false
-    while m.overlayInner.getChildCount() > 0
-        m.overlayInner.removeChildIndex(0)
+    m.ytOverlayGroup.visible = false
+    while m.ytOverlayInner.getChildCount() > 0
+        m.ytOverlayInner.removeChildIndex(0)
     end while
-    if m.ytOverlayGroup <> invalid
-        m.ytOverlayGroup.visible = false
-        while m.ytOverlayInner.getChildCount() > 0
-            m.ytOverlayInner.removeChildIndex(0)
-        end while
-    end if
 end sub
 
 sub buildOverlay()
-    if m.kind = "ytchannel"
-        ' the yt page's overlays draw on its own layer
-        ' at full-frame geometry
-        while m.ytOverlayInner.getChildCount() > 0
-            m.ytOverlayInner.removeChildIndex(0)
-        end while
-        m.ytOverlayGroup.visible = true
-        if m.overlay = "text" then buildTextPanel()
-        if m.overlay = "ask" then buildAskPanel()
-        return
-    end if
-    while m.overlayInner.getChildCount() > 0
-        m.overlayInner.removeChildIndex(0)
+    while m.ytOverlayInner.getChildCount() > 0
+        m.ytOverlayInner.removeChildIndex(0)
     end while
-    m.overlayGroup.visible = true
-    if m.overlay = "text" then buildTextPanel()
-    if m.overlay = "ask" then buildAskPanel()
+    m.ytOverlayGroup.visible = true
+    if m.overlay = "text" then buildYtTextPanel()
+    if m.overlay = "ask" then buildYtAskPanel()
     if m.overlay = "chapters" then buildChapterPanel()
-end sub
-
-function overlayPanel(x as integer, y as integer, w as integer, h as integer) as object
-    panel = CreateObject("roSGNode", "Rectangle")
-    panel.translation = [x, y]
-    panel.width = w
-    panel.height = h
-    panel.color = m.theme.panel2
-    m.overlayInner.appendChild(panel)
-    return panel
-end function
-
-sub addOverlayLabel(x as integer, y as integer, w as integer, h as integer, font as string, color as string, text as string, wrap as boolean) as object
-    lab = CreateObject("roSGNode", "Label")
-    lab.translation = [x, y]
-    lab.width = w
-    lab.height = h
-    lab.font = font
-    lab.color = color
-    lab.wrap = wrap
-    lab.text = text
-    m.overlayInner.appendChild(lab)
-    return lab
-end sub
-
-sub buildTextPanel()
-    if m.kind = "ytchannel"
-        buildYtTextPanel()
-        return
-    end if
-    p = m.textPanel
-    overlayPanel(310, 190, 1000, 700)
-    addOverlayLabel(350, 226, 920, 40, "font:LargeBoldSystemFont", m.theme.text_primary, p.title, false)
-    if p.subtitle <> ""
-        addOverlayLabel(350, 274, 920, 26, "font:SmallSystemFont", m.theme.text_secondary, p.subtitle, false)
-    end if
-    addOverlayLabel(350, 316, 920, 540, "font:MediumSystemFont", m.theme.text_soft, p.body, true)
 end sub
 
 ' the yt text panel (TvTextPanel): a right-docked
@@ -3412,25 +2986,6 @@ sub buildYtTextPanel()
         panel.appendChild(uiLabel(p.subtitle, 40, 100, 960, 32, 13, "regular", "0xFFFFFF99", "left"))
     end if
     panel.appendChild(uiParagraph(p.body, 40, 158, 960, 15, 23, 19, "regular", "0xFFFFFFE6"))
-end sub
-
-sub buildAskPanel()
-    if m.kind = "ytchannel"
-        buildYtAskPanel()
-        return
-    end if
-    a = m.ask
-    overlayPanel(410, 360, 800, 360)
-    addOverlayLabel(450, 396, 720, 36, "font:MediumBoldSystemFont", m.theme.text_primary, a.words.title, false)
-    addOverlayLabel(450, 444, 720, 90, "font:MediumSystemFont", m.theme.text_soft, a.name + ": " + a.words.body, true)
-    confirm = buildDetailPill(a.words.label, false)
-    confirm.group.translation = [450, 560]
-    m.overlayInner.appendChild(confirm.group)
-    cancel = buildDetailPill("Cancel", false)
-    cancel.group.translation = [450 + confirm.w + 16, 560]
-    m.overlayInner.appendChild(cancel.group)
-    m.askNodes = [confirm, cancel]
-    styleAsk()
 end sub
 
 ' the yt mark ask (YtMarkAsk): a centered Panel2
@@ -3458,20 +3013,7 @@ end sub
 
 sub styleAsk()
     if m.askNodes = invalid then return
-    if m.kind = "ytchannel"
-        ytLayoutButtons(m.askNodes, m.overlayFocus, true)
-        return
-    end if
-    for i = 0 to m.askNodes.Count() - 1
-        node = m.askNodes[i]
-        if m.overlayFocus = i
-            node.bg.color = "0xFFFFFFFF"
-            node.label.color = m.theme.ink
-        else
-            node.bg.color = "0x00000057"
-            node.label.color = "0xFFFFFFFF"
-        end if
-    end for
+    ytLayoutButtons(m.askNodes, m.overlayFocus, true)
 end sub
 
 sub onAskConfirm()
@@ -3511,70 +3053,46 @@ sub onAskConfirm()
 end sub
 
 sub buildChapterPanel()
-    overlayPanel(460, 120, 700, 840)
-    addOverlayLabel(500, 150, 620, 36, "font:LargeBoldSystemFont", m.theme.text_primary, "Chapters", false)
-    addOverlayLabel(500, 192, 620, 26, "font:SmallSystemFont", m.theme.text_secondary, m.book.title, false)
-    clip = CreateObject("roSGNode", "Group")
-    clip.translation = [460, 236]
-    clip.clippingRect = [0, 0, 700, 700]
-    m.overlayInner.appendChild(clip)
-    inner = CreateObject("roSGNode", "Group")
-    clip.appendChild(inner)
-    m.chapterInner = inner
+    panel = uiGroup(1000, 0)
+    panel.appendChild(uiRect(0, 0, 920, 1080, m.theme.panel2))
+    m.ytOverlayInner.appendChild(panel)
+    panel.appendChild(uiLabel("Chapters", 40, 44, 840, 48, 20, "black", "0xFFFFFFFF", "left"))
+    panel.appendChild(uiLabel(m.book.title, 40, 94, 840, 32, 13, "regular", "0xFFFFFF99", "left"))
+    clip = uiGroup(0, 148)
+    clip.clippingRect = [0, 0, 920, 932]
+    panel.appendChild(clip)
+    m.chapterInner = uiGroup(0, 0)
+    clip.appendChild(m.chapterInner)
     m.chapterNodes = []
     cur = lnCurrentChapter(m.chapters, m.bookResumeMs)
     for i = 0 to m.chapters.Count() - 1
         ch = m.chapters[i]
-        g = CreateObject("roSGNode", "Group")
-        g.translation = [12, i * 52]
-        bg = CreateObject("roSGNode", "Rectangle")
-        bg.width = 676
-        bg.height = 46
-        bg.color = "0x00000000"
+        n = iplIntStr(i + 1)
+        g = uiGroup(24, i * 76)
+        bg = uiRound(0, 2, 872, 72, 20, "0x00000000")
         g.appendChild(bg)
         name = lnChapterName(ch.title, i)
-        x = 12
-        if left(name, len("Chapter " + iplIntStr(i + 1))) <> "Chapter " + iplIntStr(i + 1)
-            numLab = CreateObject("roSGNode", "Label")
-            numLab.translation = [12, 10]
-            numLab.width = 40
-            numLab.height = 26
-            numLab.font = "font:SmallSystemFont"
-            numLab.color = m.theme.text_secondary
-            numLab.text = iplIntStr(i + 1)
+        x = 24
+        ' "1  Chapter 1" says it twice: the number only beside a real name
+        numLab = invalid
+        if left(name, len("Chapter " + n)) <> "Chapter " + n
+            numLab = uiLabel(n, 24, 2, 60, 72, 13, "regular", "0xFFFFFF99", "left")
             g.appendChild(numLab)
-            x = 52
+            x = 88
         end if
-        nameLab = CreateObject("roSGNode", "Label")
-        nameLab.translation = [x, 10]
-        nameLab.width = 440
-        nameLab.height = 26
-        nameLab.font = "font:MediumSystemFont"
-        nameLab.color = m.theme.text_primary
-        nameLab.text = name
+        weight = "regular"
+        if i = cur then weight = "bold"
+        nameLab = uiLabel(name, x, 2, 620 - x, 72, 14.5, weight, "0xFFFFFFFF", "left")
         g.appendChild(nameLab)
         nowLab = invalid
         if i = cur
-            nowLab = CreateObject("roSGNode", "Label")
-            nowLab.translation = [500, 10]
-            nowLab.width = 50
-            nowLab.height = 26
-            nowLab.font = "font:SmallBoldSystemFont"
-            nowLab.color = m.theme.accent_light
-            nowLab.text = "Now"
+            nowLab = uiLabel("Now", 632, 2, 70, 72, 12, "bold", m.theme.accent_light, "right")
             g.appendChild(nowLab)
         end if
-        timeLab = CreateObject("roSGNode", "Label")
-        timeLab.translation = [566, 10]
-        timeLab.width = 98
-        timeLab.height = 26
-        timeLab.horizAlign = "right"
-        timeLab.font = "font:SmallSystemFont"
-        timeLab.color = m.theme.text_secondary
-        timeLab.text = vdClock(ch.startMs)
+        timeLab = uiLabel(vdClock(ch.startMs), 708, 2, 140, 72, 12.5, "regular", "0xFFFFFF99", "right")
         g.appendChild(timeLab)
-        inner.appendChild(g)
-        m.chapterNodes.Push({ group: g, bg: bg, nameLab: nameLab, timeLab: timeLab, nowLab: nowLab })
+        m.chapterInner.appendChild(g)
+        m.chapterNodes.Push({ bg: bg, numLab: numLab, nameLab: nameLab, timeLab: timeLab, nowLab: nowLab })
     end for
     styleChapters()
 end sub
@@ -3584,30 +3102,29 @@ sub styleChapters()
     cur = lnCurrentChapter(m.chapters, m.bookResumeMs)
     for i = 0 to m.chapterNodes.Count() - 1
         node = m.chapterNodes[i]
-        if i = m.overlayFocus
-            node.bg.color = "0xFFFFFFFF"
-            node.nameLab.color = m.theme.ink
-            node.timeLab.color = m.theme.ink
-            if node.nowLab <> invalid then node.nowLab.color = m.theme.ink
+        on = (i = m.overlayFocus)
+        words = "0xFFFFFFFF"
+        small = "0xFFFFFF99"
+        nowColor = m.theme.accent_light
+        if on
+            uiTint(node.bg, "0xFFFFFFFF")
+            words = m.theme.ink
+            small = m.theme.ink
+            nowColor = m.theme.ink
         else if i = cur
-            node.bg.color = thAlpha(m.theme.accent, "38")
-            node.nameLab.color = m.theme.text_primary
-            node.timeLab.color = m.theme.text_secondary
-            if node.nowLab <> invalid then node.nowLab.color = m.theme.accent_light
+            uiTint(node.bg, thAlpha(m.theme.accent, "38"))
         else
-            node.bg.color = "0x00000000"
-            node.nameLab.color = m.theme.text_primary
-            node.timeLab.color = m.theme.text_secondary
-            if node.nowLab <> invalid then node.nowLab.color = m.theme.accent_light
+            uiTint(node.bg, "0x00000000")
         end if
+        node.nameLab.color = words
+        node.timeLab.color = small
+        if node.numLab <> invalid then node.numLab.color = small
+        if node.nowLab <> invalid then node.nowLab.color = nowColor
     end for
-    ' keep the focused row inside the 700px window
-    shift = 0
-    top = m.overlayFocus * 52
-    if top > 600 then shift = top - 300
-    maxShift = m.chapters.Count() * 52 - 700
-    if maxShift < 0 then maxShift = 0
+    shift = m.overlayFocus * 76 - 400
+    maxShift = m.chapters.Count() * 76 + 24 - 932
     if shift > maxShift then shift = maxShift
+    if shift < 0 then shift = 0
     if m.chapterInner <> invalid then m.chapterInner.translation = [0, -shift]
 end sub
 
@@ -3695,19 +3212,19 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if key = "left"
             if m.tabIdx = 0 then return false
             m.tabIdx = m.tabIdx - 1
-            styleTabs()
+            styleYtTabs()
             return true
         end if
         if key = "right"
             if m.tabIdx < m.tabs.Count() - 1 then m.tabIdx = m.tabIdx + 1
-            styleTabs()
+            styleYtTabs()
             return true
         end if
         if key = "down"
             if m.actions.Count() > 0
                 m.focusZone = "actions"
-                styleTabs()
-                styleActions()
+                styleYtTabs()
+                layoutYtActions()
             end if
             return true
         end if
@@ -3718,22 +3235,35 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
     if m.focusZone = "actions"
+        about = lsAboutAt()
         if key = "left"
-            if m.actionIdx = 0 then return false
+            if m.actionIdx = 0 or m.actionIdx = about then return false
             m.actionIdx = m.actionIdx - 1
-            styleActions()
+            layoutYtActions()
             return true
         end if
         if key = "right"
-            if m.actionIdx < m.actions.Count() - 1 then m.actionIdx = m.actionIdx + 1
-            styleActions()
+            if m.actionIdx < m.actions.Count() - 1 and m.actionIdx + 1 <> about then m.actionIdx = m.actionIdx + 1
+            layoutYtActions()
+            return true
+        end if
+        if key = "up" and m.actionIdx = about and about > 0
+            m.actionIdx = m.aboutFrom
+            if m.actionIdx >= about then m.actionIdx = 0
+            layoutYtActions()
+            return true
+        end if
+        if key = "down" and about > 0 and m.actionIdx < about
+            m.aboutFrom = m.actionIdx
+            m.actionIdx = about
+            layoutYtActions()
             return true
         end if
         if key = "up"
             if m.tabs.Count() > 0
                 m.focusZone = "tabs"
-                styleActions()
-                styleTabs()
+                layoutYtActions()
+                styleYtTabs()
                 return true
             end if
             return false
@@ -3741,8 +3271,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if key = "down"
             if m.rows.Count() > 0
                 m.focusZone = "rows"
-                styleActions()
-                applyDetailFocus(invalid)
+                layoutYtActions()
+                applyYtFocus(invalid)
             end if
             return true
         end if
@@ -3759,7 +3289,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if row.focusIdx > 0
             prev = row
             row.focusIdx = row.focusIdx - 1
-            applyDetailFocus(prev)
+            applyYtFocus(prev)
             if row.kind = "strip" then onStripFocus(row)
             return true
         end if
@@ -3769,7 +3299,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if row.focusIdx < detailRowStops(row) - 1
             prev = row
             row.focusIdx = row.focusIdx + 1
-            applyDetailFocus(prev)
+            applyYtFocus(prev)
             if row.kind = "strip" then onStripFocus(row)
         end if
         return true
@@ -3785,13 +3315,13 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 m.rowIdx = ni
                 nrow = m.rows[m.rowIdx]
                 if nrow.focusIdx > detailRowStops(nrow) - 1 then nrow.focusIdx = detailRowStops(nrow) - 1
-                applyDetailFocus(prev)
+                applyYtFocus(prev)
             end if
             return true
         end if
         m.focusZone = "actions"
-        applyDetailFocus(row)
-        styleActions()
+        applyYtFocus(row)
+        layoutYtActions()
         return true
     end if
     if key = "down"
@@ -3805,7 +3335,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 m.rowIdx = ni
                 nrow = m.rows[m.rowIdx]
                 if nrow.focusIdx > detailRowStops(nrow) - 1 then nrow.focusIdx = detailRowStops(nrow) - 1
-                applyDetailFocus(prev)
+                applyYtFocus(prev)
             end if
         end if
         return true
@@ -3817,12 +3347,19 @@ function onKeyEvent(key as string, press as boolean) as boolean
     return false
 end function
 
+' where the text under the buttons is among the actions, -1 when there's none
+function lsAboutAt() as integer
+    n = m.actions.Count() - 1
+    if n >= 0 and m.actions[n].id = "about" then return n
+    return -1
+end function
+
 sub onTabOK()
     if m.tabIdx < 0 or m.tabIdx >= m.tabs.Count() then return
     season = m.tabs[m.tabIdx].season
     if season = -9999
         if m.seasonTab <> invalid then closeSeason()
-        styleTabs()
+        styleYtTabs()
     else
         ' opening from a tab does NOT focus the strip
         ' (Android distinguishes it from the shelf open)
@@ -3832,7 +3369,7 @@ sub onTabOK()
         s = currentSeason()
         if s <> invalid then initFocusedEpisode(s)
         buildHero()
-        rebuildRows()
+        rebuildYtRows()
     end if
 end sub
 
@@ -3853,7 +3390,7 @@ sub onActionOK()
 end sub
 
 sub onRowOK(row as object)
-    if row.kind = "rail"
+    if row.kind = "rail" or row.kind = "books"
         if row.focusIdx < 0 or row.focusIdx >= row.items.Count() then return
         item = row.items[row.focusIdx]
         if m.kind = "ytchannel"
@@ -3882,8 +3419,8 @@ sub onRowOK(row as object)
                 if m.actions[i].id = "request"
                     m.focusZone = "actions"
                     m.actionIdx = i
-                    applyDetailFocus(row)
-                    styleActions()
+                    applyYtFocus(row)
+                    layoutYtActions()
                 end if
             end for
         end if
@@ -3893,7 +3430,7 @@ sub onRowOK(row as object)
         chip = row.items[row.focusIdx]
         if chip.id <> m.filter
             m.filter = chip.id
-            rebuildRows()
+            rebuildYtRows()
         end if
         return
     end if

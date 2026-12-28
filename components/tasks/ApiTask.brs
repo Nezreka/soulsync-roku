@@ -100,6 +100,7 @@ sub runTaskBody()
         clock.Mark()
         parsed = ParseJSON(result.body)
         parseMs = clock.TotalMilliseconds()
+        if apiShortShow(parsed, path) then m.top.response = ""
         if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
             m.top.data = parsed
         end if
@@ -108,6 +109,39 @@ sub runTaskBody()
         m.pendingOutcome = "http_error"
     end if
 end sub
+
+' a podcast's episodes with only what a page shows of them. an older server
+' sends each one's whole notes, 6 MB for some shows: cut here, before the
+' answer is handed over and copied. 22 shows of them at once closed the app
+' for want of memory. true when it was a show
+function apiShortShow(data as dynamic, path as string) as boolean
+    if left(path, 18) <> "/api/podcasts/show" then return false
+    if rkType(data) <> "roAssociativeArray" or rkType(data.show) <> "roAssociativeArray" then return false
+    if rkType(data.show.episodes) <> "roArray" then return false
+    most = 0
+    at = instr(1, path, "&limit=")
+    if at > 0 then most = val(mid(path, at + 7), 10)
+    out = []
+    whole = false
+    for each ep in data.show.episodes
+        if whole and most > 0 and out.Count() >= most then exit for
+        if rkType(ep) = "roAssociativeArray"
+            if ep.DoesExist("show_notes")
+                ' the server that can't answer short
+                whole = true
+                for each k in ["show_notes", "show_title", "author", "transcript_url", "chapter_url", "enclosure_type"]
+                    ep.Delete(k)
+                end for
+                words = ep.description
+                if (rkType(words) = "roString" or rkType(words) = "String") and len(words) > 600 then ep.description = left(words, 600)
+            end if
+            out.Push(ep)
+        end if
+    end for
+    data.show.episodes = out
+    if whole then data.whole = true
+    return true
+end function
 
 ' CertPinningOkHttp.isRevocation: the server's two unpairing
 ' markers, matched as QUOTED JSON string values over the raw

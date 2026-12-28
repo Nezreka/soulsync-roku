@@ -471,6 +471,8 @@ sub startFeeds()
     m.feedQueue = hmTake(m.subs, 24)
     m.feedOrder = m.feedQueue
     m.feedInFlight = 0
+    ' two until it's clear how big an answer is (onFeedResult)
+    m.feedsAtOnce = 2
     m.feedsPending = m.feedQueue.Count()
     m.feedSubs = {}
     m.feedResults = {}
@@ -481,7 +483,7 @@ sub startFeeds()
 end sub
 
 sub pumpFeeds()
-    while m.feedInFlight < 4 and m.feedQueue.Count() > 0
+    while m.feedInFlight < m.feedsAtOnce and m.feedQueue.Count() > 0
         s = m.feedQueue[0]
         rest = []
         for i = 1 to m.feedQueue.Count() - 1
@@ -489,7 +491,7 @@ sub pumpFeeds()
         end for
         m.feedQueue = rest
         m.feedInFlight = m.feedInFlight + 1
-        fireApi("feed:" + s.idStr, "get", "/api/podcasts/show?url=" + hmUrlEncode(s.feedUrl), "")
+        fireApi("feed:" + s.idStr, "get", "/api/podcasts/show?url=" + hmUrlEncode(s.feedUrl) + "&limit=40&brief=1", "")
     end while
 end sub
 
@@ -505,6 +507,9 @@ sub onFeedResult(tag as string, outcome as string, data as dynamic)
             ' absent from the shelves; its grid card
             ' still draws
             m.feedResults[idStr] = { sub: s, data: data }
+            ' whole feeds come one by one, short ones four at a time
+            m.feedsAtOnce = 4
+            if data.DoesExist("whole") then m.feedsAtOnce = 1
         end if
     end if
     m.feedInFlight = m.feedInFlight - 1

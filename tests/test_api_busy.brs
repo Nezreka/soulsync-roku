@@ -2,7 +2,7 @@
 ' waited out on reads, never on writes.
 '
 ' Run from the harness directory:
-'   node.exe node_modules/brs/bin/cli.js -r .pkgroot ../../components/tasks/ApiTask.brs ../../tests/test_api_busy.brs
+'   node.exe node_modules/brs/bin/cli.js -r .pkgroot ../../components/tasks/ApiTask.brs ../../source/player/nodeutil.brs ../../tests/test_api_busy.brs
 
 sub tbEq(st as object, name as string, got as dynamic, want as dynamic)
     if got = want
@@ -44,5 +44,25 @@ sub main()
     tbEq(st, "an unset field is the usual 10 s", apiDeadlineMs(invalid), 10000)
     tbEq(st, "a tune's long deadline", apiDeadlineMs(130000), 130000)
     tbEq(st, "never past three minutes", apiDeadlineMs(999999), 180000)
+    ' a podcast from a server that can only send all of it
+    notes = string(5000, "n")
+    eps = []
+    for i = 1 to 5
+        eps.Push({ guid: "g" + i.toStr(), title: "t", description: notes, show_notes: notes, author: "x" })
+    end for
+    whole = { show: { title: "s", episodes: eps } }
+    tbEq(st, "a show is cut", apiShortShow(whole, "/api/podcasts/show?url=a&limit=3&brief=1"), true)
+    tbEq(st, "to the newest", whole.show.episodes.Count(), 3)
+    tbEq(st, "without its notes", whole.show.episodes[0].DoesExist("show_notes"), false)
+    tbEq(st, "and a short description", len(whole.show.episodes[0].description), 600)
+    tbEq(st, "and says so", whole.DoesExist("whole"), true)
+    ' and from one that can answer short: an older episode you're in comes along
+    short = { show: { title: "s", episodes: [{ guid: "a", title: "t" }, { guid: "b", title: "t" }, { guid: "old", title: "t" }] } }
+    tbEq(st, "a short show stays", apiShortShow(short, "/api/podcasts/show?url=a&limit=2&brief=1"), true)
+    tbEq(st, "with the one you're in", short.show.episodes.Count(), 3)
+    tbEq(st, "and isn't called whole", short.DoesExist("whole"), false)
+    tbEq(st, "every episode on its own page", apiShortShow({ show: { episodes: eps } }, "/api/podcasts/show?url=a&brief=1"), true)
+    tbEq(st, "nothing else is touched", apiShortShow({ show: { episodes: [] } }, "/api/video/show"), false)
+    tbEq(st, "nor an answer without a show", apiShortShow({ success: false }, "/api/podcasts/show?url=a"), false)
     print "api busy: "; st.pass; " passed, "; st.fail; " failed"
 end sub

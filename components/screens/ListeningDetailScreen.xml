@@ -3,11 +3,7 @@
      pages — a YouTube channel (a show whose seasons are
      years), a podcast show, an audiobook — one component,
      as the shell pushes one MusicDetailScreen for music.
-     Static chrome only: the canvas, the faded backdrop art
-     top-right, the hero group the .brs fills per kind, the
-     rows clip, the loading skeleton, the overlay group
-     (text panel / mark ask / chapter sheet) and the clock
-     pill; the .brs builds the rest. -->
+     Static chrome only; the .brs builds the rest. -->
 <component name="ListeningDetailScreen" extends="Group">
   <interface>
     <!-- "ytchannel", "podcast" or "audiobook" -->
@@ -38,41 +34,10 @@
     <function name="startDetail" />
   </interface>
   <children>
-    <Rectangle id="canvasRect" width="1620" height="1080" color="0x07070AFF" />
-    <Poster id="backdropPoster" translation="[700,0]" width="920" height="700" loadDisplayMode="scaleToFill" opacity="0.3" />
-    <Group id="heroGroup" />
-    <Group id="rowsClip" translation="[0,470]" clippingRect="[0,0,1620,610]">
-      <Group id="rowsGroup" />
-    </Group>
-    <Group id="loadingGroup">
-      <Rectangle translation="[93,40]" width="220" height="220" color="0x14141CFF" />
-      <Rectangle translation="[345,48]" width="700" height="40" color="0x14141CFF" />
-      <Rectangle translation="[345,104]" width="420" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,520]" width="1428" height="24" color="0x14141CFF" />
-      <Rectangle translation="[93,570]" width="1428" height="60" color="0x14141CFF" />
-      <Rectangle translation="[93,646]" width="1428" height="60" color="0x14141CFF" />
-    </Group>
-    <Group id="overlayGroup" visible="false">
-      <Rectangle width="1620" height="1080" color="0x000000B8" />
-      <Group id="overlayInner" />
-    </Group>
-    <Group id="clockGroup" translation="[1330,27]">
-      <Rectangle width="242" height="44" color="0x00000057" />
-      <Label id="clockLabel" width="242" height="44" horizAlign="center" vertAlign="center" color="0xFFFFFFEB" font="font:MediumSystemFont" text="" />
-    </Group>
-    <!-- the ytchannel page's own full-frame surface
-         (TvYoutubeChannelDetail is a full-bleed 1920 page):
-         the component is placed at +300 by the shell like
-         every non-full-bleed screen, so this group shifts
-         back to the frame origin — the UtilityScreen guide
-         precedent. Podcast and audiobook never show it;
-         their 1620 chrome above stays exactly as it was.
-         Inside: the backdrop stack, ONE scrolling column
-         (hero group + rows group under a full-frame clip),
-         the centered loading spinner, the HUD clock, and
-         the page's own overlay layer (text sheet / mark
-         ask), drawn at full-frame geometry. -->
-    <Group id="ytGroup" translation="[-300,0]" visible="false">
+    <!-- the page's full frame. the shell places this screen at +300,
+         this shifts back. the backdrop, one scrolling column (the top
+         and its rows), the loading wheel, the clock, the panels -->
+    <Group id="ytGroup" translation="[-300,0]">
       <Rectangle id="ytCanvasRect" width="1920" height="1080" color="0x151326FF" />
       <Group id="ytBgGroup" />
       <Group clippingRect="[0,0,1920,1080]">

@@ -7,7 +7,8 @@ googlefonts/roboto-3-classic) and MaterialIcons-Regular.ttf /
 MaterialIconsOutlined-Regular.otf with their .codepoints files
 (google/material-design-icons, font/). writes:
 
-  fonts/Roboto-*.ttf         subset to the characters the app shows
+  fonts/Roboto-*.ttf         latin, cyrillic, greek and vietnamese: titles and
+                             lyrics come in all of them
   images/icons/<name>.png    every Icons.* the android app uses, white on
                              clear, tinted on roku with blendColor
   images/ui/r<px>.9.png      rounded rect 9-patches (white, tint them)
@@ -40,7 +41,7 @@ def out(*p):
 # ---------------------------------------------------------------- fonts
 def fonts():
     from fontTools import subset
-    unicodes = "U+0020-007E,U+00A0-024F,U+2000-206F,U+20AC,U+2116,U+2122,U+2190-2199,U+2212,U+25B6,U+25C0"
+    unicodes = "U+0020-007E,U+00A0-024F,U+0300-036F,U+0370-03FF,U+0400-052F,U+1E00-1EFF,U+2000-206F,U+20A0-20BF,U+2116,U+2122,U+2190-2199,U+2212,U+25B6,U+25C0"
     for w in ("Regular", "Medium", "Bold", "Black"):
         src = os.path.join(FONTS, "Roboto-%s.ttf" % w)
         args = [src, "--unicodes=" + unicodes, "--layout-features=*",
@@ -225,6 +226,9 @@ MASKS = (
     (104, 104, 16),
     # the tv calendar shelf card (TvCinemaCalendarCard: 248x142 dp, r 12 dp)
     (496, 284, 24),
+    # a book's and a podcast's page (236, 220 dp art, r 16; episodes 76 dp,
+    # r 10; cards 150 dp, r 12)
+    (472, 472, 32), (440, 440, 32), (152, 152, 20), (300, 300, 24),
     # the mini player (TvTopRightMiniPlayer): the cover (38 dp, r 8 dp)
     (76, 76, 16),
 )

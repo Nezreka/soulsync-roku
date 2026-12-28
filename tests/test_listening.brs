@@ -916,4 +916,17 @@ sub tlTestMarkResets()
     lnResetVideoPlaces(vids, ["a"])
     tlEq("video place reset", vids[0].positionSeconds, 0.0)
     tlEq("other video place kept", vids[1].positionSeconds, 30.0)
+
+    ' the podcast page draws the episodes near the screen only
+    near = lnRowsNear(0, 800, 200, 500)
+    tlEq("from the first one", near[0], 0)
+    tlEq("to a bit past the screen", near[1], 4)
+    near = lnRowsNear(50000, 800, 200, 500)
+    tlEq("further down, from", near[0], 242)
+    tlEq("and to", near[1], 254)
+    tlEq("never past the last", lnRowsNear(99500, 800, 200, 500)[1], 499)
+    tlEq("a short text", lnTextLines("a few words", 160, 900, 3), 1)
+    tlEq("a longer one", lnTextLines("more words", 1300, 900, 3), 2)
+    tlEq("its own line breaks count", lnTextLines("one" + chr(10) + "two", 90, 900, 3), 2)
+    tlEq("three at most", lnTextLines("long", 9000, 900, 3), 3)
 end sub

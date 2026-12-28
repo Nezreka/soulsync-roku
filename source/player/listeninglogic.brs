@@ -2263,3 +2263,26 @@ sub lnResetVideoPlaces(videos as object, ids as object)
         if want.DoesExist(v.id) then v.positionSeconds = 0.0
     end for
 end sub
+
+' which of count rows (each high px, the first at first) are on the screen
+' or a bit past it when the page is scrolled to scrolled: [from, to]
+function lnRowsNear(scrolled as integer, first as integer, high as integer, count as integer) as object
+    a = int((scrolled - 700 - first) / high)
+    b = int((scrolled + 1080 + 700 - first) / high)
+    if a < 0 then a = 0
+    if b > count - 1 then b = count - 1
+    return [a, b]
+end function
+
+' how many lines a text takes: wide px long when it's one line, room px to
+' write in, its own line breaks count too, at most most
+function lnTextLines(text as string, wide as integer, room as integer, most as integer) as integer
+    n = int(wide / room) + 1
+    at = instr(1, text, chr(10))
+    while at > 0 and n < most
+        n = n + 1
+        at = instr(at + 1, text, chr(10))
+    end while
+    if n > most then n = most
+    return n
+end function
