@@ -541,6 +541,13 @@ sub tmTestDetailDerivations()
     tmEq("disc groups", muDiscGroups(ad).Count(), 2)
     tmEq("artist hero fallback id", muArtistHeroUrl("http://srv:8008", ad), "http://srv:8008/api/library/v2/artwork/album/1?size=thumb")
     ald = muParseAlbumDetail(ParseJSON("{""album"":{""id"":9,""title"":""AL"",""album_type"":""album"",""year"":1999,""total_size_bytes"":524288000,""primary_artist"":{""id"":5,""name"":""N""},""tracks"":[{""id"":1,""title"":""T1"",""file_count"":1,""duration"":180000,""disc_number"":1,""file"":{""format"":""FLAC"",""bitrate"":1000000}},{""id"":2,""title"":""T2"",""duration"":240000,""disc_number"":2,""file"":{""format"":""FLAC"",""bitrate"":900000}},{""title"":""T3"",""disc_number"":2}]}}"))
+    tmCheck("an ep is an EP", muAlbumKind("ep") = "EP" and muAlbumKind("album") = "Album" and muAlbumKind("Single") = "Single")
+    today = { y: 2026, m: 1, d: 1 }
+    before = { y: 2025, m: 12, d: 31 }
+    tmEq("last played today", muLastPlayed(today, today, before), "Last played today")
+    tmEq("last played yesterday, another year", muLastPlayed(before, today, before), "Last played yesterday")
+    tmEq("last played this year", muLastPlayed({ y: 2026, m: 3, d: 9 }, { y: 2026, m: 5, d: 2 }, { y: 2026, m: 5, d: 1 }), "Last played Mar 9")
+    tmEq("last played long ago", muLastPlayed({ y: 2024, m: 3, d: 9 }, today, before), "Last played Mar 9, 2024")
     tmEq("album meta line", muAlbumMetaLine(ald, 1), "Album · 1999 · 1/3 tracks · 7 min · 500 MB")
     badge = muAudioBadge(ald.tracks)
     tmEq("audio badge lossless", badge.text, "LOSSLESS · FLAC · 950 kbps")

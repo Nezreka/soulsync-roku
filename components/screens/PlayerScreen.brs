@@ -3859,6 +3859,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onInfoResult(outcome, data)
         return
     end if
+    if tag = "songartist"
+        onSongArtist(outcome, data)
+        return
+    end if
     if tag = "infowatched"
         ' fire-and-forget (the pill flips first)
         return
@@ -7783,6 +7787,10 @@ sub buildPanelRows()
         isTrack = item <> invalid and item.itemType = "track"
         ' a friend's song stays theirs: no list of yours takes it, and only
         ' their server could build a radio from it
+        if isTrack and pbSongAlbum(item) <> ""
+            rows.Push({ kind: "more-album", label: "Go to album", value: "", icon: "album", sel: false })
+            rows.Push({ kind: "more-artist", label: "Go to artist", value: "", icon: "person", sel: false })
+        end if
         if isTrack and vaultVisitId() = 0 and not item.missing
             rows.Push({ kind: "more-playlist", label: "Add to a playlist", value: "", icon: "playlist_add", sel: false })
             rows.Push({ kind: "more-radio", label: "Start a radio from this song", value: "Replaces what's queued after it", icon: "radio", sel: false })
@@ -10232,6 +10240,12 @@ sub panelActivate()
         updateVizTimer()
         buildPanelRows()
         paintPanel()
+    else if r.kind = "more-album"
+        openSongAlbum(pbSongAlbum(m.cur))
+    else if r.kind = "more-artist"
+        ' a song only knows its album, and the album knows whose it is
+        m.artistOf = pbSongAlbum(m.cur)
+        fireApi("songartist", "get", "/api/library/v2/albums/" + m.artistOf + "?resolve=1", "", m.attempt)
     else if r.kind = "more-info"
         m.panelReturnIdx = m.panelIdx
         openInfoPanel()
@@ -10925,6 +10939,29 @@ end sub
 
 ' Song info (ItemInfoSheet): the info fetch for the
 ' current item, its watched pill riding the sheet.
+' the pages a song leads to. the shell parks the player and opens them,
+' the music plays on
+sub openSongAlbum(album as string)
+    if album = "" then return
+    song = -1
+    if m.cur <> invalid and hmIsIntText(m.cur.itemId) then song = int(val(m.cur.itemId))
+    m.top.navigateRequest = { destination: "AlbumDetail", id: album, season: -1, episode: -1, highlightTrackId: song, channelName: "" }
+end sub
+
+sub onSongArtist(outcome as string, data as dynamic)
+    ' closed while the server looked: they went on to something else
+    if m.panel <> "more" or m.artistOf = invalid then return
+    album = m.artistOf
+    m.artistOf = invalid
+    page = invalid
+    if outcome = "success" then page = muParseAlbumDetail(data)
+    if page = invalid or page.primaryArtistId < 0
+        openSongAlbum(album)
+        return
+    end if
+    m.top.navigateRequest = { destination: "ArtistDetail", id: iplIntStr(page.primaryArtistId), season: -1, episode: -1, highlightTrackId: -1, channelName: "", seedTitle: page.primaryArtistName, seedArtist: "", seedArt: "" }
+end sub
+
 sub openInfoPanel()
     item = m.cur
     if item = invalid then return

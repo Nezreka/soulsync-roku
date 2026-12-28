@@ -3083,6 +3083,20 @@ end function
 ' visualizer pair, Song info, Report a problem. The pure
 ' halves live here; PlayerScreen drives them.
 
+' the album a song is on, "" for none: it carries the id, and a song from
+' a radio only has it in its cover's address
+function pbSongAlbum(item as dynamic) as string
+    if item = invalid or item.itemType <> "track" or item.missing = true then return ""
+    if item.parentId <> invalid and hmIsIntText(item.parentId) then return item.parentId
+    if item.artwork = invalid then return ""
+    mark = "/artwork/album/"
+    at = instr(1, item.artwork, mark)
+    if at = 0 then return ""
+    id = mid(item.artwork, at + len(mark)).Split("?")[0].Split("/")[0]
+    if hmIsIntText(id) then return id
+    return ""
+end function
+
 ' ItemInfoTypes.serverType: the app's type names to the
 ' info route's; "" when the kind has no info sheet (a
 ' whole show, season, album or artist).

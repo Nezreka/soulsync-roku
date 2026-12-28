@@ -1719,7 +1719,7 @@ sub addYouRow()
     panelG.appendChild(uiRing(0, 0, 1700, panelH, 36, 2, "0xFFFFFF1F"))
     panelG.appendChild(uiLabel("You & " + d.name, 36, 28, 900, 40, 17, "extrabold", m.theme.text_primary, "left"))
     if yp.lastPlayed <> ""
-        panelG.appendChild(uiLabel("Last played " + left(yp.lastPlayed, 10), 1000, 36, 664, 28, 11.5, "regular", "0xFFFFFF8F", "right"))
+        panelG.appendChild(uiLabel(lastPlayedWords(yp.lastPlayed), 1000, 36, 664, 28, 11.5, "regular", "0xFFFFFF8F", "right"))
     end if
     tileGap = 24
     tileW = (1700 - 72 - (stats.Count() - 1) * tileGap) \ stats.Count()
@@ -2664,3 +2664,21 @@ sub onDetailRowOK(row as object)
         return
     end if
 end sub
+
+function lastPlayedWords(stamp as string) as string
+    if len(stamp) < 19 then return "Last played " + left(stamp, 10)
+    dt = CreateObject("roDateTime")
+    now = dt.AsSeconds()
+    today = localDay(dt)
+    dt = CreateObject("roDateTime")
+    dt.FromSeconds(now - 86400)
+    before = localDay(dt)
+    dt = CreateObject("roDateTime")
+    dt.FromISO8601String(left(stamp, 10) + "T" + mid(stamp, 12, 8) + "Z")
+    return muLastPlayed(localDay(dt), today, before)
+end function
+
+function localDay(dt as object) as object
+    dt.ToLocalTime()
+    return { y: dt.GetYear(), m: dt.GetMonth(), d: dt.GetDayOfMonth() }
+end function

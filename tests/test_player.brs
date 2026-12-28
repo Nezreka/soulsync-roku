@@ -1669,6 +1669,10 @@ end sub
 ' and the adventure are in test_radio.brs)
 sub tpTestMusicMore()
     ' --- info type map ---
+    art = "http://h/api/library/v2/artwork/album/"
+    tpCheck("a song knows its album", pbSongAlbum({ itemType: "track", parentId: "12", artwork: "" }) = "12")
+    tpCheck("or its cover does", pbSongAlbum({ itemType: "track", parentId: "", artwork: art + "34?size=thumb" }) = "34" and pbSongAlbum({ itemType: "track", artwork: art + "34" }) = "34")
+    tpCheck("and else there's no page", pbSongAlbum({ itemType: "track", parentId: "", artwork: "http://h/cover.jpg" }) = "" and pbSongAlbum({ itemType: "track", parentId: "x", artwork: invalid }) = "" and pbSongAlbum({ itemType: "track", parentId: "12", artwork: "", missing: true }) = "" and pbSongAlbum({ itemType: "podcast_episode", parentId: "12", artwork: "" }) = "" and pbSongAlbum(invalid) = "")
     tpCheck("info server types", pbInfoServerType("track") = "track" and pbInfoServerType("song") = "track" and pbInfoServerType("podcast") = "podcast_episode" and pbInfoServerType("tv_episode") = "episode" and pbInfoServerType("home_video") = "home" and pbInfoServerType("show") = "" and pbInfoServerType(" Track ") = "track")
     tpCheck("info watched gate", pbInfoCanWatch("audiobook") and pbInfoCanWatch("podcast_episode") and not pbInfoCanWatch("track"))
     ' --- visualizer ---

@@ -2282,12 +2282,29 @@ function muDiscSubtitle(a as object) as string
     return hmJoinParts(parts, " · ")
 end function
 
+' "album" -> "Album", but an ep is an EP
+function muAlbumKind(kind as string) as string
+    if lcase(kind) = "ep" then return "EP"
+    return hmCapitalizeFirst(kind)
+end function
+
+' "Last played today" from two days {y, m, d} on this device's clock, and
+' yesterday's. the server's own text is utc: in the evening it's tomorrow
+function muLastPlayed(on as object, today as object, before as object) as string
+    if on.y = today.y and on.m = today.m and on.d = today.d then return "Last played today"
+    if on.y = before.y and on.m = before.m and on.d = before.d then return "Last played yesterday"
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    words = "Last played " + months[on.m - 1] + " " + iplIntStr(on.d)
+    if on.y <> today.y then words = words + ", " + iplIntStr(on.y)
+    return words
+end function
+
 function muAlbumRailSubtitle(a as object) as string
     ' The More by / Albums Like tile subtitle: "year ·
     ' AlbumType" (the type capitalized), parts dropped.
     parts = []
     if a.year > 0 then parts.Push(iplIntStr(a.year))
-    if a.albumType <> "" then parts.Push(hmCapitalizeFirst(a.albumType))
+    if a.albumType <> "" then parts.Push(muAlbumKind(a.albumType))
     return hmJoinParts(parts, " · ")
 end function
 
@@ -2296,7 +2313,7 @@ function muAlbumMetaLine(d as object, playableCount as integer) as string
     ' the track count ("playable/total" unless all are
     ' playable), total runtime, total size.
     parts = []
-    if d.albumType <> "" then parts.Push(hmCapitalizeFirst(d.albumType))
+    if d.albumType <> "" then parts.Push(muAlbumKind(d.albumType))
     if d.year > 0 then parts.Push(iplIntStr(d.year))
     total = d.tracks.Count()
     if playableCount = total
