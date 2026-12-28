@@ -185,6 +185,14 @@ sub decks()
     end for
     tsNear("a needle gets there", n.at, 0.7, 0.01)
     tsCheck("a hair too far first", top > 0.7 and top < 0.76)
+    st = skMotion()
+    skStep(st, "polaroid", 1.0, true, 0.0, 0.5, skGear("polaroid", tsPlaces()))
+    pose = skPose("polaroid", st, { places: {} })
+    tsNear("a photo comes up", pose[0][2], 0.58, 0.01)
+    tsCheck("and isn't done yet", not skAtRest(st, "polaroid"))
+    skStep(st, "polaroid", 4.0, false, 0.0, 0.5, skGear("polaroid", tsPlaces()))
+    tsNear("then it's there, playing or not", skPose("polaroid", st, { places: {} })[0][2], 0.0, 0.0001)
+    tsCheck("and nothing moves any more", skAtRest(st, "polaroid"))
     tsNear("0 db", skVuPlace(0.2238721), 0.708, 0.001)
     tsNear("nothing", skVuPlace(0.0), 0.0, 0.001)
 
@@ -282,6 +290,7 @@ sub everySkin()
         have["skins/round_" + name] = true
     end for
     have["skins/orbit-ray_accent"] = true
+    have["skins/cover-shadow"] = true
     for each s in shelf
         for each song in [{ title: "Midnight City", artist: "M83", sec: 244, levels: [0.2, 0.9] }, { title: "", artist: "", sec: 0, levels: invalid }]
             look = skLook(s, tsRed())

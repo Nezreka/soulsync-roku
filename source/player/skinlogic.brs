@@ -211,14 +211,16 @@ end function
 ' the strongest lively colour of a small cover, and a second one that is
 ' clearly another. px: red, green, blue, solid for every pixel (a byte array).
 ' invalid when it's all black, white or empty
+' px: r, g, b, a over black. the fourth is left alone: a roku says 0 there for
+' a picture that has no see-through parts
 function skCoverColors(px as object) as object
     bins = {}
     for i = 0 to px.Count() - 4 step 16
         r = px[i]
         g = px[i + 1]
         b = px[i + 2]
-        if px[i + 3] >= 128
-            sum = r + g + b
+        sum = r + g + b
+        if sum > 0
             ' next to black and next to white say nothing
             if sum >= 72 and sum <= 720
                 top = r
@@ -503,7 +505,7 @@ end function
 
 ' what moves, and how fast it goes now
 function skMotion() as object
-    st = { pace: 0.0, turned: 0.0, a: { at: 0.0, speed: 0.0 }, b: { at: 0.0, speed: 0.0 }, arm: skArmRest(), reel_a: 0.0, reel_b: 0.6, bands: [], x: [], y: [], vx: [], vy: [], size: [], at: 0.0, off: true }
+    st = { pace: 0.0, turned: 0.0, a: { at: 0.0, speed: 0.0 }, b: { at: 0.0, speed: 0.0 }, arm: skArmRest(), reel_a: 0.0, reel_b: 0.6, open: 0.0, bands: [], x: [], y: [], vx: [], vy: [], size: [], at: 0.0, off: true }
     for i = 0 to 23
         st.bands.Push(0.0)
     end for
@@ -539,6 +541,7 @@ sub skStep(st as object, stage as string, dt as float, playing as boolean, at as
     st.turned = st.turned + dt * st.pace
     st.at = at
     st.off = not playing
+    st.open = st.open + dt
     loud = level
     if loud < 0.0 then loud = 0.6
     t = st.turned
@@ -604,6 +607,7 @@ end function
 
 ' nothing moves any more: the clock can stop
 function skAtRest(st as object, stage as string) as boolean
+    if stage = "polaroid" then return st.open >= 4.2
     if st.pace > 0.0 or st.a.at > 0.002 or st.b.at > 0.002 then return false
     if stage = "vinyl" then return abs(st.arm - skArmRest()) < 0.001
     return true
@@ -622,7 +626,7 @@ function skGear(stage as string, places as object) as object
         g.every = 0.05
     else if stage = "vinyl"
         g.every = 0.05
-    else if stage = "orbit" or stage = "globe"
+    else if stage = "orbit" or stage = "globe" or stage = "polaroid"
         g.every = 0.1
     end if
     return g
@@ -694,9 +698,7 @@ function skStage(look as object, song as object, set as object) as object
     at = set.places
     out = []
     if stage = "cover"
-        shadow = "0x00000059"
-        if look.light then shadow = "0x0000002E"
-        if look.skin.back.kind <> "flat" or look.light then out.Push({ k: "round", x: 0, y: 22, w: 800, h: 800, r: int(look.skin.corner * 800 / 360), color: shadow })
+        if look.skin.back.kind <> "flat" or look.light then out.Push(skPic("skins/cover-shadow", -80, -80, 960, 960, "0xFFFFFFFF"))
         out.Push(skCover(0, 0, 800, skCornerCut(look.skin.corner)))
     else if stage = "polaroid"
         paper = skPart(look, "paper", "#F7F3EA", ground)
@@ -757,6 +759,8 @@ function skStage(look as object, song as object, set as object) as object
             pane.kids.Push(g)
         end for
         out.Push(pane)
+        ' the box that cuts them has square corners, the window doesn't
+        skPiece(out, set, "tape-frame", { shell: shell, label: label, lines: lines })
         for each side in ["a", "b"]
             c = t.left
             if side = "b" then c = t.right
@@ -1037,6 +1041,9 @@ function skPose(stage as string, st as object, set as object) as object
         if i > t.eyes - 1 then i = t.eyes - 1
         out.Push(["eye_at", "translation", [-(i mod t.eyewide) * t.eye, -(i \ t.eyewide) * t.eye]])
         out.Push(["dark", "visible", st.off])
+    else if stage = "polaroid"
+        left_ = 1.0 - skClamp(st.open / 4.2, 0.0, 1.0)
+        out.Push(["veil", "opacity", left_ * left_])
     else if stage = "orbit"
         o = at.orbit
         a = 6.2831853 * skClamp(now, 0.0, 1.0)

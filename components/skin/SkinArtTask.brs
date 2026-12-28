@@ -1,23 +1,27 @@
 ' SkinArtTask.brs: see SkinArtTask.xml.
 
 sub init()
+    m.steps = 0
     m.top.functionName = "skinArt"
 end sub
 
 sub skinArt()
     ask = m.top.ask
     if ask = invalid then return
-    out = { key: ask.key, art: ask.art, main: invalid, accent: invalid, file: "" }
+    out = { key: ask.key, art: ask.art, main: invalid, accent: invalid, file: "", missed: false }
     if ask.stale <> "" then DeleteFile(ask.stale)
     cover = invalid
     if ask.art <> ""
         if ask.had = ask.art or skFetch(ask)
             cover = CreateObject("roBitmap", "tmp:/skin-cover")
+        else
+            out.missed = true
         end if
     end if
     colors = skOurs()
     if cover <> invalid
-        read = skCoverRead(cover)
+        cover = skSized(cover, 160, 160)
+        if cover <> invalid then read = skCoverRead(cover) else read = invalid
         if read <> invalid
             colors = read
             out.main = read.main
@@ -48,7 +52,7 @@ function skFetch(ask as object) as boolean
     if ask.token <> "" then xfer.AddHeader("Authorization", "Bearer " + ask.token)
     DeleteFile("tmp:/skin-cover")
     if not xfer.AsyncGetToFile("tmp:/skin-cover") then return false
-    msg = wait(8000, port)
+    msg = wait(15000, port)
     if type(msg) <> "roUrlEvent"
         xfer.AsyncCancel()
         return false
@@ -62,23 +66,27 @@ function skSmooth(pic as object) as object
     return r
 end function
 
-' pic as w by h
+' pic as w by h. a roku that is told to draw does it later: a picture that was
+' just drawn is empty for the next one that's made from it, and for reading
+' its pixels, whatever Finish says. as a png it is there for sure
 function skSized(pic as object, w as integer, h as integer) as object
-    out = CreateObject("roBitmap", { width: w, height: h, AlphaEnable: false })
+    out = CreateObject("roBitmap", { width: w, height: h, AlphaEnable: true })
     if out = invalid then return invalid
+    out.Clear(255)
     out.DrawScaledObject(0, 0, w / pic.GetWidth(), h / pic.GetHeight(), skSmooth(pic))
     out.Finish()
-    return out
+    png = out.GetPng(0, 0, w, h)
+    if png = invalid or png.Count() = 0 then return invalid
+    m.steps = m.steps + 1
+    file = "tmp:/skin-step-" + m.steps.toStr() + ".png"
+    if not png.WriteFile(file) then return invalid
+    made = CreateObject("roBitmap", file)
+    DeleteFile(file)
+    return made
 end function
 
 function skCoverRead(cover as object) as object
-    ' halved a few times, so every part of a big cover has its say
-    small = cover
-    while small.GetWidth() > 256 and small.GetHeight() > 256
-        small = skSized(small, small.GetWidth() \ 2, small.GetHeight() \ 2)
-        if small = invalid then return invalid
-    end while
-    small = skSized(small, 64, 64)
+    small = skSized(cover, 64, 64)
     if small = invalid then return invalid
     px = small.GetByteArray(0, 0, 64, 64)
     if px = invalid then return invalid
@@ -117,14 +125,14 @@ function skBackdrop(look as object, cover as object) as object
         end for
         ' the buttons keep a calm ground
         for y = int(h * 0.55) to h - 1
-            pic.DrawRect(0, y, w, 1, skInt(skAlpha(first, 0.72 * (y / h - 0.55) / 0.45)))
+            pic.DrawRect(0, y, w, 1, skInt(skAlpha(first, skClamp(0.72 * (y / h - 0.55) / 0.45, 0.0, 1.0))))
         end for
     else
         if cover = invalid then return invalid
         soft = cover
         if kind = "blur"
             ' down to a few pixels, then up again step by step
-            for each side in [160, 48, 18, 36, 72, 144]
+            for each side in [48, 18, 36, 72, 144]
                 soft = skSized(soft, side, side)
                 if soft = invalid then return invalid
             end for

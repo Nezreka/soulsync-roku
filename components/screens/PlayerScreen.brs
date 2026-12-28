@@ -1017,8 +1017,12 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.popup = ""
     m.errorCard = invalid
     m.errGroup.visible = false
-    m.panel = ""
-    m.panelGroup.visible = false
+    ' the skins aren't about the song: that list stays while you look
+    ' through it
+    if m.panel <> "looks" or it.isVideo
+        m.panel = ""
+        m.panelGroup.visible = false
+    end if
     m.chapGroup.visible = false
     m.vm = invalid
     dropVmDecodeTask()

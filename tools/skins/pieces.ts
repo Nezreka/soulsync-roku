@@ -145,6 +145,15 @@ const tape: Piece[] = [
     disc(g, C.full, C.full, C.full, [59, 36, 23, 1]);
     for (let q = C.full; q > C.hub * 1.25; q -= S * 0.007) hoop(g, C.full, C.full, q, S * 0.0022, alpha(WHITE, 0.055));
   } },
+  { name: 'tape-frame', w: Math.ceil(C.window.w + 2), h: Math.ceil(C.window.h + 2), parts: ['shell', 'label', 'lines'], at: [C.window.x, TAPE_Y + C.window.y], paint: (g, look) => {
+    g.save();
+    g.translate(-C.window.x, -C.window.y);
+    body(g, C, look as never);
+    g.restore();
+    g.globalCompositeOperation = 'destination-out';
+    slab(g, 0, 0, C.window.w, C.window.h, S * 0.02, WHITE);
+    g.globalCompositeOperation = 'source-over';
+  } },
   { name: 'tape-hub', w: 90, h: 90, parts: ['reel'], at: [0, 0], pivot: [45, 45], paint: (g, look) => hub(g, 45, 45, C.hub, look.part('reel', ''), 0) },
   { name: 'tape-shine', w: Math.ceil(C.window.w + 4), h: Math.ceil(C.window.h + 4), parts: [], at: [C.window.x - 2, TAPE_Y + C.window.y - 2], paint: (g) => {
     const b = C.window;

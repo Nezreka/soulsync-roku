@@ -29,6 +29,7 @@ sub init()
     m.task = invalid
     m.asked = "" ' the art and the skin the background was last painted for
     m.had = "" ' the cover the task has in tmp
+    m.tries = 0 ' how often this cover didn't come
     m.turn = 0
     m.file = ""
     m.waiting = false ' the art is asked for in a moment (m.later)
@@ -56,6 +57,10 @@ sub onSong()
     other = song.art <> m.song.art
     m.song = song
     m.motion.at = 0.0
+    if other
+        m.tries = 0
+        m.motion.open = 0.0
+    end if
     if m.skin = invalid then return
     stBuild()
     if other then askForArt()
@@ -72,6 +77,7 @@ end sub
 sub askForArt()
     m.waiting = false
     m.later.control = "stop"
+    m.later.duration = 0.25
     if m.skin = invalid or not m.top.running then return
     key = m.song.art + "|" + FormatJson(m.skin.back) + m.skin.ink + m.skin.accent
     if key = m.asked then return
@@ -99,6 +105,14 @@ sub onArt()
         m.colors = { main: got.main, accent: got.accent }
     else
         m.colors = skOurs()
+    end if
+    ' the server was busy: once more in a while, a few times
+    if got.missed and m.tries < 3
+        m.tries = m.tries + 1
+        m.asked = ""
+        m.waiting = true
+        m.later.duration = 4
+        m.later.control = "start"
     end if
     old = m.file
     m.file = got.file
@@ -409,7 +423,7 @@ sub onClock()
     level = pbVizLevelAt(m.song.levels, stSpot(), m.song.sec * 1000&)
     skStep(m.motion, m.kind, dt, m.top.playing, at, level, m.gear)
     stPose()
-    if not m.top.playing and skAtRest(m.motion, m.kind) then m.clock.control = "stop"
+    if (m.kind = "polaroid" or not m.top.playing) and skAtRest(m.motion, m.kind) then m.clock.control = "stop"
 end sub
 
 sub stPose()

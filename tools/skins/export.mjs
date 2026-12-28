@@ -170,6 +170,16 @@ const all = await page.evaluate(() => {
       g.roundRect(0, 0, 800, 800, (n / 360) * 800);
       g.fill();
     });
+  // what the cover throws on the page, a quarter of its size (it's all blur)
+  files['cover-shadow'] = sheet(240, 240, (g) => {
+    g.shadowColor = 'rgba(0, 0, 0, 0.4)';
+    g.shadowBlur = 16;
+    g.shadowOffsetX = 1000;
+    g.shadowOffsetY = 4;
+    g.beginPath();
+    g.roundRect(-980, 20, 200, 200, 12);
+    g.fill();
+  });
   // the poster runs out before the words beside and under it
   files.round_poster = sheet(557, 540, (g) => {
     const over = (to, from, till) => {
