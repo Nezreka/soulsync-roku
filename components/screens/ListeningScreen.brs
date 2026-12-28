@@ -69,6 +69,12 @@ sub init()
     m.visitGen = 0
     m.visitBase = 0
     m.taskNodes = []
+    m.artNew = []
+    m.artWait = []
+    m.artTimer = CreateObject("roSGNode", "Timer")
+    m.artTimer.duration = 1.5
+    m.artTimer.observeField("fire", "onArtTimer")
+    m.top.appendChild(m.artTimer)
     m.clockTimer = CreateObject("roSGNode", "Timer")
     m.clockTimer.duration = 15
     m.clockTimer.repeat = true
@@ -823,6 +829,58 @@ sub stylePill(node as object, focused as boolean)
     if node.icon <> invalid then uiTint(node.icon, ink)
 end sub
 
+' A card's picture, asked for later (askArt): a stick loads the
+' ones asked for last first, one after another, so with a
+' page's hundred asked at once the ones in sight came last,
+' twelve seconds in.
+function lateArt(url as string, x as integer, y as integer, w as integer, h as integer, radius as integer) as object
+    a = uiArt("", x, y, w, h, radius, "")
+    m.artNew.Push({ poster: a.poster, url: url })
+    return a
+end function
+
+' what the cards made since the last call wait for, with where they are
+sub artPlaced(row as object)
+    for each a in m.artNew
+        a.row = row
+        m.artWait.Push(a)
+    end for
+    m.artNew = []
+end sub
+
+' the pictures in sight (and a row and a card further) now, the
+' rest when those had their time. all: whatever still waits
+sub askArt(all as boolean)
+    rest = []
+    for i = m.artWait.Count() - 1 to 0 step -1
+        a = m.artWait[i]
+        if all or lnArtNear(a.row.top - m.rowsScrollY, a.row.height, artLeft(a))
+            rkArt(a.poster, a.url)
+        else
+            rest.Unshift(a)
+        end if
+    end for
+    m.artWait = rest
+    if rest.Count() > 0 and not all
+        m.artTimer.control = "stop"
+        m.artTimer.control = "start"
+    end if
+end sub
+
+' how far from the left of the page a picture's card stands now
+function artLeft(a as object) as integer
+    x = 0
+    card = a.poster.getParent()
+    if card <> invalid then card = card.getParent()
+    if card <> invalid then x = int(card.translation[0])
+    if a.row.inner <> invalid then x = x + int(a.row.inner.translation[0])
+    return x
+end function
+
+sub onArtTimer()
+    askArt(true)
+end sub
+
 function buildSquareCard(item as object, wDp as integer) as object
     ' SquareMediaCard / ListenCard at 2 px per dp: rounded square
     ' art, a bold title under it, one quiet line under that
@@ -832,7 +890,7 @@ function buildSquareCard(item as object, wDp as integer) as object
     g = uiGroup(0, 0)
     g.appendChild(uiRound(0, 0, w, w, r, m.theme.panel_solid))
     if item.art <> ""
-        art = uiArt(item.art, 0, 0, w, w, r, "")
+        art = lateArt(item.art, 0, 0, w, w, r)
         g.appendChild(art.group)
     end if
     if item.fraction > 0.0 and not item.done then addProgressBar(g, 16, w - 22, w - 32, item.fraction)
@@ -858,7 +916,7 @@ function buildWideCard(item as object) as object
     g = uiGroup(0, 0)
     g.appendChild(uiRound(0, 0, w, artH, 22, m.theme.panel_solid))
     if item.art <> ""
-        art = uiArt(item.art, 0, 0, w, artH, 22, "")
+        art = lateArt(item.art, 0, 0, w, artH, 22)
         g.appendChild(art.group)
     end if
     if item.fraction > 0.0 then addProgressBar(g, 16, artH - 22, w - 32, item.fraction)
@@ -882,7 +940,7 @@ function buildYtListRowNode(item as object) as object
     g = uiGroup(0, 0)
     g.appendChild(uiRound(0, 0, w, h, 24, m.theme.panel_solid))
     if item.art <> ""
-        art = uiArt(item.art, 16, 16, 236, 136, 12, "")
+        art = lateArt(item.art, 16, 16, 236, 136, 12)
         g.appendChild(art.group)
     end if
     if item.fraction > 0.0 then addProgressBar(g, 28, 136, 212, item.fraction)
@@ -1184,6 +1242,9 @@ sub drawRows()
         m.rowsGroup.removeChildIndex(0)
     end while
     m.rows = []
+    m.artNew = []
+    m.artWait = []
+    m.artTimer.control = "stop"
     m.heroVideo = invalid
     m.heroSub = invalid
     m.heroEp = invalid
@@ -1269,6 +1330,7 @@ sub addRailRow(title as string, note as string, actionLabel as string, actionId 
     }
     if actionNode <> invalid then row.actionIdx = items.Count()
     m.rows.Push(row)
+    artPlaced(row)
 end sub
 
 sub addGridRows(items as object, cols as integer, cardW as integer, gap as integer)
@@ -1297,6 +1359,7 @@ sub addGridRows(items as object, cols as integer, cardW as integer, gap as integ
             nodes: nodes, items: rowItems, focusIdx: 0, top: 0, focusable: true,
             actionNode: invalid, actionId: "", actionIdx: -1, actionTitle: ""
         })
+        artPlaced(m.rows[m.rows.Count() - 1])
         i = i + cols
     end while
 end sub
@@ -1441,6 +1504,7 @@ sub buildYtDownloadedRows()
             nodes: [node], items: [item], focusIdx: 0, top: 0, focusable: true,
             actionNode: invalid, actionId: "", actionIdx: -1, actionTitle: ""
         })
+        artPlaced(m.rows[m.rows.Count() - 1])
     end for
 end sub
 
@@ -1897,6 +1961,7 @@ sub applyRowFocus(prevRow as dynamic)
         end if
         row.inner.translation = [-shift, 64]
     end if
+    askArt(false)
 end sub
 
 sub styleRowFocus(row as object, focused as boolean)

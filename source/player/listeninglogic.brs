@@ -2092,6 +2092,12 @@ function lnResumeMsOrZero(resumeMs as longinteger) as longinteger
     return 0&
 end function
 
+' is a card in sight, or a row and a card away from it? top and
+' left are where it stands on the page as it's scrolled now
+function lnArtNear(top as integer, height as integer, left_ as integer) as boolean
+    return top + height > -320 and top < 1320 and left_ > -640 and left_ < 2200
+end function
+
 function lnYtThumb(base as string, video as object) as string
     ' YouTubeScreen.thumbOf: the resolved thumbnail, else
     ' the guaranteed YouTube fallback art.

@@ -917,6 +917,11 @@ sub tlTestMarkResets()
     tlEq("video place reset", vids[0].positionSeconds, 0.0)
     tlEq("other video place kept", vids[1].positionSeconds, 30.0)
 
+    ' pictures in sight are asked for first
+    tlCheck("in sight", lnArtNear(0, 400, 0) and lnArtNear(1200, 400, 1700))
+    tlCheck("a row down waits", not lnArtNear(1400, 400, 0))
+    tlCheck("so does the end of a row", not lnArtNear(0, 400, 2400) and not lnArtNear(-900, 400, 0))
+
     ' the podcast page draws the episodes near the screen only
     near = lnRowsNear(0, 800, 200, 500)
     tlEq("from the first one", near[0], 0)

@@ -321,7 +321,7 @@ def gradients():
     # #FA141828 over #FA0B0E18 — a two-color ramp cannot be tinted
     # in-scene, so the colors (alpha included) are baked directly,
     # at the panel's exact frame (840x480).
-    grad_rgb(840, 480, [(0, (0x14, 0x18, 0x28, 0xFA)), (1, (0x0B, 0x0E, 0x18, 0xFA))], out("images", "ui", "exit_panel.png"))
+    grad_rgb(840, 480, [(0, (0x14, 0x18, 0x28, 0xFA)), (1, (0x0B, 0x0E, 0x18, 0xFA))], out("images", "ui", "exit_panel.png"), 48)
     # the search top result's shade over its (unblurred) artwork: android
     # runs a horizontal brush over the blurred art, 0xD610121E at the
     # left, 0xC2131626 at .55, 0xE80C0E18 at the right; the png carries
@@ -460,7 +460,7 @@ def radial_stops(stops, path, n=512):
     im.save(path, optimize=True)
 
 
-def grad_rgb(w, h, stops, path):
+def grad_rgb(w, h, stops, path, r=0):
     # a vertical two-color (RGBA) ramp: each channel ramps
     # between the stops independently.
     chans = []
@@ -472,6 +472,9 @@ def grad_rgb(w, h, stops, path):
         pxrow = tuple(round(chans[ch][y] * 255) for ch in range(4))
         for x in range(w):
             px[x, y] = pxrow
+    if r:
+        # its own round corners: the ring over it is only a line
+        im.putalpha(ImageChops.multiply(im.getchannel("A"), rounded(w, h, r)))
     im.save(path, optimize=True)
 
 
