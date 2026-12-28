@@ -1310,10 +1310,11 @@ function dtBuildHeroSection(y as integer) as integer
         lines2 = dtWrapCount(d.overview, 14, "regular", 1075 - 24)
         if lines2 > 3 then lines2 = 3
         synH = lines2 * 40 + 16
-        bg = uiRound(156, y, 1075, synH, 16, "0xFFFFFFFF")
+        ' its words begin where the rest of the page does, the frame a little before them
+        bg = uiRound(144, y, 1075, synH, 16, "0xFFFFFFFF")
         bg.opacity = 0.0
         g.appendChild(bg)
-        g.appendChild(uiParagraph(d.overview, 168, y + 8, 1051, 14, 20, 3, "regular", "0xFFFFFFE0"))
+        g.appendChild(uiParagraph(d.overview, 156, y + 8, 1051, 14, 20, 3, "regular", "0xFFFFFFE0"))
         m.rows.Push({ id: "synopsis", section: "hero", y: y, height: synH, nodes: [{ kind: "synopsis", group: g, bg: bg }], inner: invalid, winR: 1848 })
         y = y + synH
     end if
