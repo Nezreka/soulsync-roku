@@ -277,6 +277,7 @@ sub resetState()
     m.focusCardIdx = 0
     m.focusCardKey = ""
     m.activeKey = ""
+    m.keyed = false
     ' a reset (profile switch) empties the published libraries
     ' with the catalog: the sidebar re-derives from nothing
     ' until the new profile's catalog lands
@@ -336,6 +337,11 @@ sub beginLoad()
     m.pageGroup.visible = false
     m.results = {}
     m.revoked = false
+    kept = thKeptColours(record.profile_id)
+    if kept <> invalid
+        m.theme = thThemeFor(kept)
+        applyTheme()
+    end if
     drawSnapshot(record)
 
     ' The primary trio gates the screen. A catalog under 120 s
@@ -1272,6 +1278,8 @@ sub onStoreHome(event as object)
     m.firstDrawDone = true
     if out.unchanged and m.drawnSig <> ""
         homeMark("unchanged, kept")
+        ' the same rows, in another colour now
+        if m.drawnAccent <> m.theme.accent_id then drawContent(true)
     else
         m.shelves = out.shelves
         m.drawnSig = out.shelvesSig
@@ -1314,6 +1322,7 @@ sub onBuildDone(event as object)
     m.firstDrawDone = true
     if task.unchanged and m.drawnSig <> ""
         homeMark("unchanged, kept")
+        if m.drawnAccent <> m.theme.accent_id then drawContent(true)
     else
         m.shelves = task.shelves
         m.drawnSig = task.shelvesSig
@@ -1331,6 +1340,11 @@ end sub
 ' + shelves nodes from m.shelves, restoring the remembered
 ' focus anchor when preserveFocus is set.
 sub drawContent(preserveFocus as boolean)
+    ' rows come in one after the other. as long as nobody pressed a key the
+    ' remote waits at the top: it stood on the first row that was there, and
+    ' home opened three rows down when that was the music
+    if m.keyed <> true then preserveFocus = false
+    m.drawnAccent = m.theme.accent_id
     m.loadingGroup.visible = false
     m.pageGroup.visible = true
 
@@ -1928,6 +1942,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if key = "back" then return false
+    m.keyed = true
     if key = "options"
         if not m.bellFocused then openCardMenu(hmContinueSpec(activeCard()))
         return true

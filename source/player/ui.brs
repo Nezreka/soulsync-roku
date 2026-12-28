@@ -68,13 +68,17 @@ function uiTextWidth(text as string, sp as float, weight as string) as integer
     if m.uiMeasure = invalid
         m.uiMeasure = CreateObject("roSGNode", "Label")
     end if
+    ' our font has no star: the roku draws one of its own, and measures it at
+    ' half its width. "★ 6.3" ran into the box behind it
+    star = "★"
+    plain = text.Replace(star, "")
     m.uiMeasure.font = uiFont(sp, weight)
-    m.uiMeasure.text = text
+    m.uiMeasure.text = plain
     m.uiMeasure.wrap = false
     m.uiMeasure.width = 0
     m.uiMeasure.height = 0
     r = m.uiMeasure.boundingRect()
-    return int(r.width + 0.5)
+    return int(r.width + 0.5) + int((len(text) - len(plain)) / len(star) * sp * 2.1)
 end function
 
 ' a material icon (pkg:/images/icons, white) tinted with color, size px

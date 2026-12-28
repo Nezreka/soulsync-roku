@@ -286,8 +286,9 @@ def gradient(stops, horizontal, path, n=512):
 
 
 def gradients():
-    # TvSpotlightHome feathering (horizontal, ambient alpha)
-    gradient([(0, 1), (.32, .96), (.54, .52), (.76, 0), (1, 0)], True, out("images", "ui", "grad_spot_h.png"))
+    # TvSpotlightHome feathering (horizontal, ambient alpha). solid up to where the
+    # picture begins (.24 of the frame), or its edge is a line down the page
+    gradient([(0, 1), (.26, 1), (.32, .96), (.54, .52), (.76, 0), (1, 0)], True, out("images", "ui", "grad_spot_h.png"))
     # its vertical brush is black at both ends and ambient in the middle:
     # two layers, one tinted black, one tinted with the ambient
     gradient([(0, .16), (.36, 0), (.56, 0), (.70, 0), (1, .24)], False, out("images", "ui", "grad_spot_v_black.png"))

@@ -352,6 +352,23 @@ end sub
 sub proceedShell()
     m.pairingScreen.visible = false
     m.sidebar.visible = true
+    ' before home: it draws its saved rows at once, and their pictures want
+    ' the sign-in. it came after, so they stayed black until the whole
+    ' library was in, 15 seconds on a big one
+    record = vaultLoad()
+    if record <> invalid
+        base = record.last_working_base_url
+        while right(base, 1) = "/"
+            base = left(base, len(base) - 1)
+        end while
+        rkPublishArtAccess(base, record.device_token)
+        kept = thKeptColours(record.profile_id)
+        if kept <> invalid
+            m.shellSettings.accent_color = kept.accent_color
+            m.shellSettings.canvas_theme = kept.canvas_theme
+            applyShellTheme()
+        end if
+    end if
     ensureHome()
     if m.homeScreen <> invalid
         m.homeScreen.visible = true
@@ -574,6 +591,7 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
     if tag = "sbSettings"
         if outcome = "success"
             m.shellSettings = hmParseSettings(data)
+            thKeepColours(m.profileId, m.shellSettings)
             applyShellTheme()
             m.serverPrefs = sbParseServerPrefs(data)
             if m.serverPrefs.name <> "" then m.serverName = m.serverPrefs.name

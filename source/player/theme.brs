@@ -118,6 +118,28 @@ end function
 ' SoulSyncColors' own initial value), and SoulSyncColors'
 ' fixed tokens, which no canvas swaps.
 
+' a profile's colours as this roku last saw them: the saved rows are on screen
+' before the server answers, and they were drawn in green until then. invalid
+' when it was never here
+function thKeptColours(profileId as dynamic) as dynamic
+    if profileId = invalid or profileId = "" then return invalid
+    sec = CreateObject("roRegistrySection", "soulsync_device_prefs")
+    if sec = invalid then return invalid
+    kept = sec.Read("colours_" + profileId)
+    if kept = invalid or instr(1, kept, "|") = 0 then return invalid
+    cut = instr(1, kept, "|")
+    return { accent_color: left(kept, cut - 1), canvas_theme: mid(kept, cut + 1) }
+end function
+
+sub thKeepColours(profileId as dynamic, settings as dynamic)
+    if profileId = invalid or profileId = "" then return
+    t = thThemeFor(settings)
+    now = t.accent_id + "|" + t.canvas_id
+    sec = CreateObject("roRegistrySection", "soulsync_device_prefs")
+    if sec = invalid or sec.Read("colours_" + profileId) = now then return
+    if sec.Write("colours_" + profileId, now) then sec.Flush()
+end sub
+
 function thThemeFor(settings as dynamic) as object
     accentKey = invalid
     canvasKey = invalid
