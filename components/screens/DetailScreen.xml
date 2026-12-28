@@ -23,6 +23,10 @@
          the ShowDetail wrapper converts it to an ID once
          the show loads. highlightEpisodeId wins when set. -->
     <field id="highlightEpisodeNumber" type="integer" value="0" />
+    <!-- opened by a link from Roku: plays by itself once it knows where it
+         was left, and says so when there's no such title -->
+    <field id="playWhenReady" type="boolean" value="false" />
+    <field id="notHere" type="boolean" value="false" alwaysNotify="true" />
     <!-- the active profile theme AA (theme.brs), set by the shell -->
     <field id="themeData" type="assocarray" onChange="onThemeData" />
     <!-- guest profiles hide the watchlist + watched actions -->

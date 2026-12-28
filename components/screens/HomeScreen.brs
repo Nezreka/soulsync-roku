@@ -441,6 +441,7 @@ sub drawSnapshot(record as object)
     drawContent(false)
     m.snapDrawn = true
     homeMark("snapshot drawn")
+    m.top.drawn = true
 end sub
 
 function catalogCacheFresh() as boolean
@@ -1285,6 +1286,7 @@ sub onStoreHome(event as object)
         m.drawnSig = out.shelvesSig
         drawContent(m.buildPreserve or m.snapDrawn or m.earlyDrawn)
         homeMark("drawn")
+        m.top.drawn = true
     end if
     m.snapDrawn = false
     m.earlyDrawn = false
@@ -1329,6 +1331,7 @@ sub onBuildDone(event as object)
         ' the saved rows were on screen: keep the place in them
         drawContent(m.buildPreserve or m.snapDrawn or m.earlyDrawn)
         homeMark("drawn")
+        m.top.drawn = true
     end if
     m.snapDrawn = false
     m.earlyDrawn = false

@@ -67,6 +67,9 @@ sub init()
     m.background = m.top.findNode("background")
     m.guideWarmTimer = invalid
     m.guideWarmPending = false
+    m.launchTold = false
+    m.launchAsking = false
+    m.linkPlace = invalid
     ' the session's one video catalog (CatalogStoreTask.xml): Home and
     ' the library pages ask it instead of fetching + decoding their own
     m.catalogStore = CreateObject("roSGNode", "CatalogStoreTask")
@@ -309,6 +312,7 @@ sub publishSidesOff(off as object)
 end sub
 
 sub showPairing()
+    launchAsks()
     m.weatherTimer.control = "stop"
     m.sidebar.visible = false
     m.pairingScreen.visible = true
@@ -384,6 +388,45 @@ sub proceedShell()
     applySidebarModel()
     m.weatherTimer.control = "start"
     focusContent()
+    openLinked()
+end sub
+
+' roku measures how long a launch takes: from the start until home's rows are
+' on screen, without the time somebody spends pairing or picking a profile
+sub launchAsks()
+    if m.launchTold or m.launchAsking then return
+    m.launchAsking = true
+    m.top.signalBeacon("AppDialogInitiate")
+end sub
+
+sub launchDone()
+    if m.launchTold then return
+    if m.launchAsking then m.top.signalBeacon("AppDialogComplete")
+    m.launchTold = true
+    m.launchAsking = false
+    m.top.signalBeacon("AppLaunchComplete")
+end sub
+
+' the title a link from Roku asked for (linklogic.brs), once there's a shell to
+' open it in: before that it waits for the pairing or the profile
+sub openLinked()
+    place = m.linkPlace
+    if place = invalid or m.homeScreen = invalid or m.gateOpen = true or not isPaired() then return
+    m.linkPlace = invalid
+    if m.saverOpen = true then closeSaver()
+    teardownPlayer()
+    if m.baseKind <> "home" or m.screenStack.Count() > 0
+        m.currentDest = { dest: "Home", id: "", mediaType: "" }
+        showHomeScreen()
+        applySidebarModel()
+    end if
+    pushDetail(place.kind, place.id, place.season, 0, place.episode, place.play)
+end sub
+
+' no such title: home is what's left
+sub onLinkNotHere(event as object)
+    n = m.screenStack.Count()
+    if n > 0 and rkSameNode(m.screenStack[n - 1].node, event.getRoSGNode()) then popScreen()
 end sub
 
 ' The profile-switch epoch reset for the shell: the
@@ -889,6 +932,7 @@ sub ensureHome()
     home.observeField("playRequest", "onPlayEvent")
     home.observeField("ownPageLibraries", "onOwnPageLibraries")
     home.observeField("miniAction", "onHomeMiniAction")
+    home.observeField("drawn", "launchDone")
     m.homeScreen = home
     ' a session parked before Home existed (a play straight
     ' from a cold start's first screen) reserves its HUD room
@@ -1514,7 +1558,7 @@ sub pushListeningDetail(kind as string, req as object)
 end sub
 
 ' A DetailScreen pushed over the current screen.
-sub pushDetail(kind as string, itemId as string, initialSeason as integer, highlightEpisodeId as integer, highlightEpisodeNumber as integer)
+sub pushDetail(kind as string, itemId as string, initialSeason as integer, highlightEpisodeId as integer, highlightEpisodeNumber as integer, plays = false as boolean)
     det = CreateObject("roSGNode", "DetailScreen")
     if det = invalid then return
     det.visible = false
@@ -1526,6 +1570,8 @@ sub pushDetail(kind as string, itemId as string, initialSeason as integer, highl
     det.themeData = m.theme
     det.guestFlag = personalOff()
     det.episodeBadges = m.shellSettings.show_episode_badges
+    det.playWhenReady = plays
+    det.observeField("notHere", "onLinkNotHere")
     msPlaceScreen(det)
     m.contentRoot.appendChild(det)
     det.observeField("deviceRevoked", "onScreenRevoked")
@@ -1956,6 +2002,7 @@ end sub
 ' ------------------------------------------------------------ the gate
 
 sub beginGate(record as object)
+    launchAsks()
     m.gateOpen = true
     m.gateMode = "loading"
     m.gateProfiles = []
@@ -4877,6 +4924,7 @@ end sub
 
 sub handleDeepLink(args as dynamic)
     if rkType(args) = "roAssociativeArray" and args.demo <> invalid
+        m.linkPlace = lkPlace(args)
         startDemo()
         return
     end if
@@ -4924,8 +4972,12 @@ sub handleDeepLink(args as dynamic)
         m.pairingScreen.callFunc("applyPairingLink", raw)
         return
     end if
-    ' TODO(milestone: deeplink): route contentId/mediaType like the Android
-    ' TV app's deep-link scroll-to handling.
+    place = lkPlace(args)
+    if place <> invalid
+        m.linkPlace = place
+        openLinked()
+        return
+    end if
     ' The args are logged scrubbed: a launch argument can
     ' carry an address, and a ?ct= value is a credential
     ' (pbScrubCt cuts it) — raw args never reach print.

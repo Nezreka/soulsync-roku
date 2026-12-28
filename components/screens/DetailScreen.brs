@@ -680,6 +680,10 @@ sub dtOnProgress(outcome as string, data as dynamic)
     end if
     if m.loaded then dtBuildPage()
     if m.view = "season" then ensureEpProgress()
+    if m.top.playWhenReady and m.loaded and m.progressInFlight = ""
+        m.top.playWhenReady = false
+        playPrimary(false)
+    end if
 end sub
 
 ' The season view's focused-episode progress, fetched
@@ -693,6 +697,10 @@ sub ensureEpProgress()
 end sub
 
 sub showLoadError()
+    if m.top.playWhenReady
+        m.top.notHere = true
+        return
+    end if
     m.loadError = true
     m.loadingGroup.visible = false
     while m.errorGroup.getChildCount() > 0

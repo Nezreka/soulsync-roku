@@ -31,6 +31,8 @@
     <field id="openEditorInitially" type="boolean" value="false" onChange="onOpenEditorInitially" />
     <!-- the unread notifications: the bell's badge (the shell sets it) -->
     <field id="notifyCount" type="integer" value="0" onChange="onNotifyCount" />
+    <!-- its first rows are on screen -->
+    <field id="drawn" type="boolean" value="false" />
     <!-- the parked audio session (the shell's mini player):
          while set, the HUD row makes room for the shell's
          mini bar at the frame's right edge (Android's Home

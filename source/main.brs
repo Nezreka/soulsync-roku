@@ -27,12 +27,20 @@ sub Main(args as dynamic)
     if args <> invalid and (args.contentId <> invalid or args.pair <> invalid or args.demo <> invalid)
         scene.callFunc("handleDeepLink", args)
     end if
+    ' the same while the channel is open already
+    asked = CreateObject("roInput")
+    asked.SetMessagePort(m.port)
 
     while true
         msg = wait(0, m.port)
         msgType = rkType(msg)
         if msgType = "roSGScreenEvent"
             if msg.isScreenClosed() then return
+        else if msgType = "roInputEvent"
+            said = msg.GetInfo()
+            if said <> invalid and (said.contentId <> invalid or said.pair <> invalid or said.demo <> invalid)
+                scene.callFunc("handleDeepLink", said)
+            end if
         else if msgType = "roSGNodeEvent"
             if msg.getField() = "exitApp" and msg.getData() = true then return
             if msg.getField() = "saverPoke" and appMgr <> invalid then appMgr.UpdateLastKeyPressTime()

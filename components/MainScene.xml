@@ -107,6 +107,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/animlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/citylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/minilogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/linklogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/profilelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
