@@ -3512,6 +3512,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         end if
         return
     end if
+    if tag = "watched"
+        if m.closePending <> invalid then m.closePending.markDone = true
+        return
+    end if
     if tag = "closeProgress"
         if m.closePending <> invalid
             m.closePending.progressDone = true
@@ -4822,14 +4826,19 @@ sub checkClose()
             ' saveOrQueue's markWatched rides a successful
             ' progress save; with no save to make (the guide)
             ' it fires on its own
+            cp.markDone = true
             if cp.decision.markWatched and (cp.progressOk or not cp.decision.save)
+                cp.markDone = false
                 markWatchedNow(cp.item)
             end if
+            ' the page beneath asks the server as soon as this
+            ' closes: the mark is there first, or a second goes by
+            cp.markUntilMs = now + 1200&
             if m.sessionId <> "" then fireApi("clearpres", "delete", pbClearPresencePath(m.sessionId), "", m.attempt)
             cp.stage = 2
             m.closeDeadlineMs = now + 400&
         end if
-    else if now >= m.closeDeadlineMs
+    else if pbCloseReady(now, m.closeDeadlineMs, cp.markDone, cp.markUntilMs)
         m.closePending = invalid
         m.closing = false
         finishClose()

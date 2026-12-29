@@ -176,6 +176,8 @@ sub init()
     ' the shell the way Android's object holds it
     m.partyStartPoints = {}
     m.screenStack = []
+    ' how often something was played over the pages (msCatchUp)
+    m.playedCount = 0
     m.playerScreen = invalid
     m.baseKind = "home"
     m.activeNode = invalid
@@ -1145,6 +1147,8 @@ sub clearStack()
 end sub
 
 sub pushScreen(node as object, kind as string)
+    if not node.hasField("playedSeen") then node.addField("playedSeen", "integer", false)
+    node.playedSeen = m.playedCount
     m.screenStack.Push({ node: node, kind: kind })
     activateNode(node)
 end sub
@@ -1163,7 +1167,26 @@ sub popScreen()
     end if
     if entry.kind = "share" then m.shareScreen = invalid
     activateNode(activeScreenNode())
+    msCatchUp()
     focusContent()
+end sub
+
+' Something was played: every title page open under the
+' player is out of date from here on.
+sub msPlayed()
+    m.playedCount = m.playedCount + 1
+end sub
+
+' The page that's back in sight asks the server again when
+' something was played since it opened or last asked.
+sub msCatchUp()
+    node = activeScreenNode()
+    if node = invalid then return
+    kind = node.subtype()
+    if kind <> "DetailScreen" and kind <> "ListeningDetailScreen" then return
+    if not node.hasField("playedSeen") or node.playedSeen = m.playedCount then return
+    node.playedSeen = m.playedCount
+    node.callFunc("playedSince")
 end sub
 
 sub showHomeScreen()
@@ -4333,6 +4356,7 @@ sub onPlayerClosed(event as object)
         destroyParkedPlayer()
         return
     end if
+    msPlayed()
     ' an ended video's page (pbEndReturn), read before the
     ' pop and cleared so a later close doesn't reuse it
     ret = node.endReturn
@@ -4458,6 +4482,8 @@ sub parkPlayer()
     ' it), which is Android's sheet dismissal: the page
     ' simply is there again, unanimated.
     activateNodeSilent(activeScreenNode())
+    msPlayed()
+    msCatchUp()
     paintMiniBar()
     applyMiniHome()
     focusContent()
@@ -4494,6 +4520,8 @@ sub destroyParkedPlayer()
     hideMiniBar()
     applyMiniHome()
     tellMusicPlaying()
+    msPlayed()
+    msCatchUp()
     if hadFocus then focusContent()
 end sub
 

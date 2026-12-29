@@ -32,6 +32,8 @@
     <!-- play hand-off for the shell -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
     <function name="startDetail" />
+    <!-- a video of this channel was played over the page -->
+    <function name="playedSince" />
   </interface>
   <children>
     <!-- the page's full frame. the shell places this screen at +300,

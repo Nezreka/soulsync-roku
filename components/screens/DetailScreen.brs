@@ -213,6 +213,10 @@ sub resetDetailState()
     ' progress keys a watched mark reset while their fetch
     ' was in flight (dtForgetPlaces)
     m.placeReset = {}
+    ' marks made here, and how many there were when
+    ' playedSince asked
+    m.marks = 0
+    m.marksAsked = 0
     m.heroResumeMs = 0&
     m.view = "show"
     m.seasonTab = -1
@@ -304,6 +308,39 @@ sub startDetail()
     fireApi("watchlist", "get", "/api/player/watchlist", "")
 end sub
 
+' The player lay over this page and is gone: the page
+' under it still says what it said before you pressed
+' play. The title once more, for its watched checks, its
+' bars and what's up next.
+sub playedSince()
+    if not m.loaded or m.revoked then return
+    m.marksAsked = m.marks
+    fireApi("places", "get", "/api/video/detail/" + m.top.kind + "/" + m.top.itemId, "")
+end sub
+
+sub dtOnPlaces(outcome as string, data as dynamic)
+    if outcome <> "success" or data = invalid or not m.loaded then return
+    if m.marks <> m.marksAsked
+        ' marked something since: this answer is older
+        playedSince()
+        return
+    end if
+    fresh = invalid
+    if m.top.kind = "movie" then fresh = vdParseMovieDetail(data) else fresh = vdParseShowDetail(data)
+    if fresh = invalid then return
+    m.detail = fresh
+    if m.top.kind = "movie" then m.movieWatched = fresh.watched
+    m.overrides = {}
+    m.progressCache = {}
+    m.epResumeMs = 0&
+    ep = invalid
+    if m.view = "season" then ep = focusedEpisode()
+    if ep <> invalid and ep.owned then m.epResumeMs = vdResumePointMs(seasonEpFallback(ep), false)
+    startHeroProgress()
+    ensureEpProgress()
+    dtBuildPage()
+end sub
+
 sub fireApi(tag as string, operation as string, path as string, body as string)
     task = CreateObject("roSGNode", "ApiTask")
     if task = invalid
@@ -368,6 +405,10 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         else
             showLoadError()
         end if
+        return
+    end if
+    if tag = "places"
+        dtOnPlaces(outcome, data)
         return
     end if
     if tag = "watchlist"
@@ -3072,6 +3113,7 @@ end sub
 ' may have moved next up) and asks its place again. Play,
 ' Resume and Start over then read the fresh place.
 sub dtForgetPlaces(keys as object)
+    m.marks = m.marks + 1
     for each k in keys
         m.progressCache[k] = 0&
         if m.progressInFlight = k then m.placeReset[k] = true

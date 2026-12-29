@@ -40,6 +40,9 @@
          Android's startIntent (AUTO / RESUME / START_OVER / SAVED) -->
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
     <function name="startDetail" />
+    <!-- something was played over this page: its checks, bars and
+         what's up next come from the server again -->
+    <function name="playedSince" />
   </interface>
   <children>
     <Rectangle id="canvasRect" width="1920" height="1080" color="0x151326FF" />

@@ -295,6 +295,11 @@ sub tpTestSaves()
     tpCheck("mid-play watched not guide episode", not pbMarksWatchedMidPlay(guideEp, 950000&, 1000000&))
     tpCheck("mid-play watched not audio", not pbMarksWatchedMidPlay(pod, 990000&, 1000000&))
 
+    ' the page under the player reads the title again as it closes
+    tpCheck("close waits for its last calls to go out", not pbCloseReady(1000&, 1400&, true, 2200&))
+    tpCheck("close waits for the watched mark", not pbCloseReady(1500&, 1400&, false, 2200&))
+    tpCheck("the mark is in: it closes", pbCloseReady(1500&, 1400&, true, 2200&))
+    tpCheck("a server that never answers doesn't hold it", pbCloseReady(2200&, 1400&, false, 2200&))
     cs = pbCloseSave(movie, 500000&, 1000000&)
     tpCheck("close mid saves", cs.save and not cs.finished and not cs.markWatched)
     cs = pbCloseSave(movie, 950000&, 1000000&)

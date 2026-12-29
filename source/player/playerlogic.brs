@@ -1678,6 +1678,14 @@ function pbCloseSave(item as object, positionMs as longinteger, durationMs as lo
     return out
 end function
 
+' The closed player leaves once its last calls are out (readyAt)
+' and the server has the watched mark, or took too long over it.
+' The page under it reads the title again right after.
+function pbCloseReady(now as longinteger, readyAt as longinteger, markDone as boolean, markUntil as longinteger) as boolean
+    if now < readyAt then return false
+    return markDone or now >= markUntil
+end function
+
 ' saveOrQueue's gate: trailers never; the start-over hold
 ' blocks a save below its mark unless the save finishes or
 ' marks watched (finished || markWatched in the call).

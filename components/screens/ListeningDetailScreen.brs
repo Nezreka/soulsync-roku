@@ -388,6 +388,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, response as s
         onChannelResult(outcome, data)
         return
     end if
+    if tag = "ytplaces"
+        if outcome = "success" and data <> invalid
+            m.watchedOverrides = {}
+            m.pendingPageData = data
+            requestDetailBuild("ytchannel", "redraw")
+        end if
+        return
+    end if
     if tag = "ytwatched"
         if outcome = "success" and data <> invalid
             m.watchedIds = lnParseWatchedSet(data)
@@ -993,6 +1001,15 @@ sub buildDetailInline(mode as string, follow as string)
 end sub
 
 ' ------------------------------------------------------------ ytchannel: state
+
+' A video was played over the channel's page: its checks and
+' bars once more. The page stays as it is until the answer
+' is in, and when there is none.
+sub playedSince()
+    if m.kind <> "ytchannel" or not m.channelLoaded or m.revoked then return
+    fireApi("ytplaces", "get", "/api/player/youtube/channel/" + m.top.channelId, "")
+    fireApi("ytwatched", "get", "/api/player/watched?item_type=youtube", "")
+end sub
 
 sub onChannelResult(outcome as string, data as dynamic)
     ' TvYoutubeChannelDetail: a Success fills channel +
