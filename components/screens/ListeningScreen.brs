@@ -1984,6 +1984,7 @@ function rowMaxFocus(row as object) as integer
 end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     if key = "back" then return false
     if m.focusZone = "tabs"

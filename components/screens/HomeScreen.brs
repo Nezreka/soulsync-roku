@@ -1936,6 +1936,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if m.editorOpen then return true
     if not press then return true
     if not m.loaded and not m.snapDrawn

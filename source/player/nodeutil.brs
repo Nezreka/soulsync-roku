@@ -157,3 +157,33 @@ sub rkFitLogo(p as object)
     end if
 end sub
 
+' a left right behind another left is still the same run along a row: at the
+' row's start it stays there. after a short rest a left opens the sidebar.
+' was / answer: { at (ms), running }. another key starts over
+function rkLeftRun(was as object, key as string, press as boolean, at as longinteger) as object
+    if key <> "left"
+        if press then return { at: 0&, running: false }
+        return was
+    end if
+    running = was.running
+    if press then running = was.at > 0 and at >= was.at and at - was.at < 350
+    return { at: at, running: running }
+end function
+
+' every page says which key it got, before anything else: the scene only hears
+' the lefts a page has no use for
+sub rkPageKey(key as string, press as boolean)
+    if m.global = invalid or not m.global.hasField("leftRun") then return
+    m.global.leftRun = rkLeftRun(m.global.leftRun, key, press, rkNowMs())
+end sub
+
+' the left that just came belongs to a run: the sidebar stays shut
+function rkLeftStays() as boolean
+    last = m.global.leftRun
+    return last <> invalid and last.running and rkNowMs() - last.at < 350
+end function
+
+function rkNowMs() as longinteger
+    dt = CreateObject("roDateTime")
+    return dt.asSeconds() * 1000& + dt.getMilliseconds()
+end function

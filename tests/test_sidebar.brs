@@ -90,7 +90,34 @@ function tpLib(id as integer, kind as string, name as string, ownPage as boolean
     return { id: id, idStr: iplIntStr(id), kind: kind, name: name, ownPage: ownPage, isMain: false, inGuide: true, uhd: -1 }
 end function
 
+' one click at `at`: true when it would open the sidebar on a first card
+function tpClickOpens(keys as object, at as longinteger) as boolean
+    now = rkLeftRun(keys.v, "left", true, at)
+    keys.v = rkLeftRun(now, "left", false, at + 60)
+    return not now.running
+end function
+
+sub tpTestLeftRun()
+    keys = { v: { at: 0&, running: false } }
+    t = 1800000000000&
+    tpCheck("one left on the first card opens the sidebar", tpClickOpens(keys, t))
+    stayed = true
+    for n = 1 to 12
+        if tpClickOpens(keys, t + n * 220) then stayed = false
+    end for
+    tpCheck("fast clicks stop at the first card, however many", stayed)
+    tpCheck("after a short rest one opens it", tpClickOpens(keys, t + 12 * 220 + 60 + 350))
+    tpClickOpens(keys, t + 9000)
+    keys.v = rkLeftRun(keys.v, "down", true, t + 9100)
+    keys.v = rkLeftRun(keys.v, "down", false, t + 9150)
+    tpCheck("a row further down: its first left opens it", tpClickOpens(keys, t + 9200))
+    ' the clock was set back in between: no run
+    tpCheck("a clock set back is no run", tpClickOpens(keys, t))
+end sub
+
 sub main()
+    print "== left along a row =="
+    tpTestLeftRun()
     print "== nav arrange =="
     tpTestArrange()
     print "== server prefs / effective order+hidden =="

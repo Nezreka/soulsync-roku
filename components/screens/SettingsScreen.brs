@@ -2319,6 +2319,7 @@ end function
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     if m.eqOpen then return eqKey(key)
     if m.modalOpen then return modalKey(key)

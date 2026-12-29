@@ -1732,6 +1732,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     if m.textDialog <> invalid then return true
     if m.makeForm <> invalid and key = "back"

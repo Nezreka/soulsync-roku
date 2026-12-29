@@ -81,6 +81,7 @@ sub init()
     end if
     ' a video is playing or filling its buffer: the guide's
     ' background build waits for it (UtilityBuildTask)
+    if not m.global.hasField("leftRun") then m.global.addFields({ leftRun: { at: 0&, running: false } })
     if not m.global.hasField("videoBusy") then m.global.addFields({ videoBusy: false })
     ' the sides off for the server (soulsync #2783): screens read it to
     ' skip calls into a side that's off (sdGlobalOff)
@@ -4880,10 +4881,11 @@ end sub
 ' to the page at the last stop, Down and Back return to the
 ' page, OK activates.
 function miniBarKey(key as string) as boolean
+    rkPageKey(key, true)
     if key = "left"
         if m.miniIdx > 0
             m.miniStops[m.miniIdx - 1].node.setFocus(true)
-        else
+        else if not rkLeftStays()
             focusSidebar()
         end if
         return true
@@ -5245,7 +5247,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
     ' across — expanding the drawer on the way in, collapsing
     ' it on the way out, as Android TV's rail does.
     if key = "left" and m.focusTarget = "content"
-        focusSidebar()
+        ' clicked fast along a row: it ends at the first card
+        if not rkLeftStays() then focusSidebar()
         return true
     end if
     if key = "right" and m.focusTarget = "sidebar"

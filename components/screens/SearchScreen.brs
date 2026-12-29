@@ -2020,6 +2020,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return true
     if m.textDialog <> invalid then return true
     if key = "back" then return false

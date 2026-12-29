@@ -1164,6 +1164,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     if m.sheet <> invalid then return sheetKey(key)
     if m.stops.count() = 0 then return false

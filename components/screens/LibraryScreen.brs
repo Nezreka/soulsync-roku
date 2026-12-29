@@ -1636,6 +1636,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return true
     if not m.loaded
         if key = "back" then return false

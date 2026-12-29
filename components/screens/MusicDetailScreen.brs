@@ -2134,6 +2134,7 @@ function detailRowStops(row as object) as integer
 end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     if m.failed
         if m.focusZone = "retry"

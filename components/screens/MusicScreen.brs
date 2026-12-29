@@ -2337,6 +2337,7 @@ function rowMaxFocus(row as object) as integer
 end function
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return false
     ' SettledRows: the first key press on the page freezes
     ' the late rows at the set present right now

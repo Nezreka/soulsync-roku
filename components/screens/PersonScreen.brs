@@ -1248,6 +1248,7 @@ end sub
 ' ------------------------------------------------------------ keys
 
 function onKeyEvent(key as string, press as boolean) as boolean
+    rkPageKey(key, press)
     if not press then return true
     if m.viewer <> invalid
         if key = "back"
