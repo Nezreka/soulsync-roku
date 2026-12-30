@@ -67,6 +67,20 @@ function dsFilm(lib as object, id as integer) as dynamic
     return lib.films[id - 1]
 end function
 
+function dsShow(lib as object, id as integer) as dynamic
+    if id < 1 or id > lib.shows.Count() then return invalid
+    return lib.shows[id - 1]
+end function
+
+function dsEpisode(lib as object, id as integer) as dynamic
+    for each s in lib.shows
+        for each e in s.episodes
+            if e.id = id then return e
+        end for
+    end for
+    return invalid
+end function
+
 function dsAnswer(state as object, ask as object) as object
     path = ask.path
     lib = state.lib
@@ -84,6 +98,7 @@ function dsAnswer(state as object, ask as object) as object
     if path = "/api/player/home-layout" then return dsYes({ scope: invalid, catalog: { version: 1, rows: [] }, layout: { version: 1, billboard: true, rows: [
         { id: "continue", style: "wide", on: true }
         { id: "recent-movies", style: "standard", on: true }
+        { id: "recent-shows", style: "standard", on: true }
         { id: "recent-music", style: "standard", on: true }
         { id: "collections", style: "standard", on: true }
     ] } })
@@ -117,11 +132,36 @@ function dsAnswer(state as object, ask as object) as object
         if film = invalid then return dsNo()
         return dsPicture(film.wide)
     end if
+    if left(path, 23) = "/api/video/detail/show/"
+        show = dsShow(lib, dsTail(path, "/api/video/detail/show/"))
+        if show = invalid then return dsNo()
+        if right(path, 7) = "/extras" then return dsYes({})
+        return dsShowPage(state, show)
+    end if
+    ' the season wears the show's poster
+    for each kind in ["poster/show/", "poster/season/", "backdrop/show/"]
+        if left(path, 11 + len(kind)) = "/api/video/" + kind
+            show = dsShow(lib, dsTail(path, "/api/video/" + kind))
+            if show = invalid then return dsNo()
+            if left(kind, 4) = "back" then return dsPicture(show.wide)
+            return dsPicture(show.art)
+        end if
+    end for
+    if left(path, 26) = "/api/video/poster/episode/"
+        episode = dsEpisode(lib, dsTail(path, "/api/video/poster/episode/"))
+        if episode = invalid then return dsNo()
+        return dsPicture(episode.art)
+    end if
     if path = "/api/player/progress" then return dsYes({ progress: state.places[dcText(ask.query["item_type"]) + "/" + dcText(ask.query["item_id"])] })
     if left(path, 27) = "/api/player/playable/movie/"
         film = dsFilm(lib, dsTail(path, "/api/player/playable/movie/"))
         if film = invalid then return dsNo()
         return dsYes({ mode: "external", mime: "video/mp4", url: film.stream })
+    end if
+    if left(path, 29) = "/api/player/playable/episode/"
+        episode = dsEpisode(lib, dsTail(path, "/api/player/playable/episode/"))
+        if episode = invalid then return dsNo()
+        return dsYes({ mode: "external", mime: "video/mp4", url: episode.stream })
     end if
     if left(path, 27) = "/api/player/playable/track/"
         song = lib.songs[mid(path, 28)]
@@ -145,7 +185,7 @@ end function
 
 ' the places the demo has nothing for
 function dsHidden() as object
-    return ["/player/tv", "/player/youtube", "/player/video-playlists", "/player/calendar", "/player/watching", "/player/ratings", "/player/music/playlists", "/player/podcasts", "/player/audiobooks", "/player/games"]
+    return ["/player/youtube", "/player/video-playlists", "/player/calendar", "/player/watching", "/player/ratings", "/player/music/playlists", "/player/podcasts", "/player/audiobooks", "/player/games"]
 end function
 
 function dsCatalog(state as object) as object
@@ -161,12 +201,27 @@ function dsCatalog(state as object) as object
         place = state.places[key]
         if place <> invalid and not place.finished then places[f.id.toStr()] = { position_seconds: place.position_seconds, duration_seconds: place.duration_seconds, watched: false }
     end for
+    shows = []
+    fresh = []
+    seenEpisodes = []
+    for each s in state.lib.shows
+        own = []
+        for each e in s.episodes
+            own.Push([e.id, 1, e.n, e.seconds, e.title])
+            place = dsEpisodePlace(state, e)
+            if place.watched then seenEpisodes.Push(e.id)
+            fresh.Push({ id: e.id, show_id: s.id, show_title: s.title, season_number: 1, episode_number: e.n, title: e.title, has_still: true, added_at: "2026-12-0" + e.n.toStr() + "T12:00:00", season_id: s.id, has_season_poster: true
+                air_date: e.aired, runtime_seconds: e.seconds, overview: e.about, new_in_show: s.episodes.Count(), position_seconds: place.at, duration_seconds: e.seconds, watched: place.watched })
+        end for
+        shows.Push([s.id, s.title, s.year, s.genres, "2026-12-09T12:00:00", true, true, s.episodes.Count(), own, 2])
+    end for
     return dsYes({
-        fields: { movie: ["id", "title", "year", "runtime_seconds", "genres", "added_at", "has_poster", "has_backdrop", "library_id"], show: ["id", "title"] }
-        genres: {}, movies: rows, shows: [], recent_episodes: [], youtube: []
-        kinds: { movies: true, shows: false, youtube: false }
-        libraries: [{ id: 1, kind: "movie", name: "Movies", main: true, own_page: false, in_guide: true }]
-        watched: { movie: seen, episode: [], youtube: [] }
+        fields: { movie: ["id", "title", "year", "runtime_seconds", "genres", "added_at", "has_poster", "has_backdrop", "library_id"]
+            show: ["id", "title", "year", "genres", "added_at", "has_poster", "has_backdrop", "episode_count", "episodes", "library_id"] }
+        genres: {}, movies: rows, shows: shows, recent_episodes: fresh, youtube: []
+        kinds: { movies: true, shows: shows.Count() > 0, youtube: false }
+        libraries: [{ id: 1, kind: "movie", name: "Movies", main: true, own_page: false, in_guide: true }, { id: 2, kind: "show", name: "TV Shows", main: true, own_page: false, in_guide: true }]
+        watched: { movie: seen, episode: seenEpisodes, youtube: [] }
         progress: { movie: places, episode: {}, youtube: {} }
     })
 end function
@@ -183,6 +238,33 @@ function dsPage(state as object, film as object) as object
         genres: film.genres, runtime_minutes: film.minutes, has_poster: film.art <> "", has_backdrop: film.wide <> ""
         cast: cast, crew: crew, watched: state.seen["movie/" + film.id.toStr()] = true, files: [], subtitle_langs: []
     })
+end function
+
+' how far an episode was watched
+function dsEpisodePlace(state as object, e as object) as object
+    key = "episode/" + e.id.toStr()
+    place = state.places[key]
+    out = { at: 0, watched: state.seen[key] = true }
+    if place = invalid then return out
+    if place.finished then out.watched = true else out.at = place.position_seconds
+    return out
+end function
+
+function dsShowPage(state as object, show as object) as object
+    own = []
+    up = invalid
+    begun = false
+    for each e in show.episodes
+        place = dsEpisodePlace(state, e)
+        if place.watched or place.at > 15 then begun = true
+        if up = invalid and not place.watched then up = { episode_id: e.id, season_number: 1, episode_number: e.n, resume: place.at > 15, view_offset_ms: int(place.at) * 1000 }
+        own.Push({ id: e.id, episode_number: e.n, title: e.title, overview: e.about, air_date: e.aired, runtime_minutes: cint(e.seconds / 60), has_still: true, owned: true
+            watched: place.watched, position_seconds: place.at, duration_seconds: e.seconds })
+    end for
+    out = { id: show.id, title: show.title, year: show.year, overview: show.about, tagline: show.credit, genres: show.genres, has_poster: true, has_backdrop: true
+        cast: [], crew: [{ name: show.by, job: "Creator" }], seasons: [{ id: show.id, season_number: 1, title: "Season 1", has_poster: true, episode_total: own.Count(), episode_owned: own.Count(), episodes: own }] }
+    if begun and up <> invalid then out.next_up = up
+    return dsYes(out)
 end function
 
 function dsShelves(lib as object) as object
@@ -233,6 +315,9 @@ function dsGuide(lib as object, query as object) as object
     for each g in kinds
         if of[g].Count() > 1 then dsAir(channels, "kind-" + channels.Count().toStr(), g, "genre", g + " films, all day.", of[g], from, till)
     end for
+    for each s in lib.shows
+        dsAir(channels, "show-" + s.id.toStr(), s.title, "show", s.about, s.episodes, from, till)
+    end for
     songs = []
     for each a in lib.albums
         for each s in a.songs
@@ -274,6 +359,8 @@ sub dsAir(channels as object, id as string, name as string, kind as string, abou
             if ends > from and at < till
                 if music
                     rows.Push([at - from, ends - from, "track", one.id, one.albumId, one.title, one.artist, "/api/library/v2/artwork/album/" + one.albumId.toStr(), 0])
+                else if kind = "show"
+                    rows.Push([at - from, ends - from, "episode", one.id, one.showId, one.show, "S1 E" + one.n.toStr() + " · " + one.title, "/api/video/poster/episode/" + one.id.toStr(), 0])
                 else
                     face = "poster"
                     if one.wide <> "" then face = "backdrop"

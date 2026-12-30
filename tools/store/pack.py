@@ -6,7 +6,7 @@ packs them smaller:
   still names the right line
 - a picture is written as the smallest png with the very same pixels
 - a drawing gets a palette of its own. soft light never does, it gets rings
-- the splash screens become jpgs
+- the splash screens and the icon become jpgs
 """
 import io
 import os
@@ -26,7 +26,7 @@ LIMIT = 4 * 1024 * 1024
 FOLDERS = ("manifest", "source", "components", "images", "fonts")
 # drawings with hard edges and thousands of colours
 DRAWN = re.compile(r"images/(ui/prop_\w+|logo_mark|pairing_logo)\.png$")
-SPLASH = re.compile(r"images/splash_\w+\.png$")
+PHOTO = re.compile(r"images/(splash|icon_focus)_\w+\.png$")
 
 
 def files():
@@ -128,7 +128,7 @@ def own_palette(raw):
 
 def jpg(raw):
     out = io.BytesIO()
-    Image.open(io.BytesIO(raw)).convert("RGB").save(out, "JPEG", quality=92, optimize=True, subsampling=0)
+    Image.open(io.BytesIO(raw)).convert("RGB").save(out, "JPEG", quality=90, optimize=True, subsampling=1)
     return out.getvalue()
 
 
@@ -137,8 +137,8 @@ def packed(name, raw):
     if name.endswith(".brs"):
         return name, bare(raw.decode("utf-8")).encode("utf-8")
     if name == "manifest":
-        return name, re.sub(rb"(images/splash_\w+)\.png", rb"\1.jpg", raw)
-    if SPLASH.search(name):
+        return name, re.sub(rb"(images/(?:splash|icon_focus)_\w+)\.png", rb"\1.jpg", raw)
+    if PHOTO.search(name):
         return name[:-4] + ".jpg", jpg(raw)
     if name.endswith(".png"):
         small = own_palette(raw) if DRAWN.search(name) else same_pixels(raw)

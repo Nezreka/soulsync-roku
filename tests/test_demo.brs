@@ -113,6 +113,30 @@ sub main()
     tdAsk(state, "DELETE", "/api/player/watchlist?item_type=movie&item_id=1")
     tdEq("and off it", tdAsk(state, "GET", "/api/player/watchlist").data.items.Count(), 0)
 
+    ' the show
+    films = hmDecodeCatalog(tdAsk(state, "GET", "/api/player/video-catalog").data)
+    tdEq("a show with its episodes", films.shows.Count().toStr() + " " + films.shows[0].title + " " + films.shows[0].episodes.Count().toStr(), "1 Caminandes 3")
+    tdEq("and what's new", films.recentEpisodes.Count(), 3)
+    show = vdParseShowDetail(tdAsk(state, "GET", "/api/video/detail/show/1").data)
+    tdEq("its page: a season, an episode", show.seasons.Count().toStr() + " " + show.seasons[0].episodes[1].title, "1 Gran Dillama")
+    tdEq("nothing begun yet", show.nextUp = invalid, true)
+    tdEq("no such show", tdAsk(state, "GET", "/api/video/detail/show/2").code, 404)
+    for each where in ["poster/show/1?w=342", "poster/season/1", "backdrop/show/1", "poster/episode/3"]
+        tdEq("a picture from the app: " + where, left(tdAsk(state, "GET", "/api/video/" + where).picture, 17), "pkg:/images/demo/")
+    end for
+    tdEq("an episode plays", right(tdAsk(state, "GET", "/api/player/playable/episode/2").data.url, 25), "02_gran_dillama_1080p.mp4")
+    tdEq("and no other", tdAsk(state, "GET", "/api/player/playable/episode/9").code, 404)
+    tdAsk(state, "POST", "/api/player/progress", "{""item_type"": ""episode"", ""item_id"": ""1"", ""position_seconds"": 88, ""duration_seconds"": 90, ""finished"": true}")
+    tdAsk(state, "POST", "/api/player/progress", "{""item_type"": ""episode"", ""item_id"": ""2"", ""position_seconds"": 40.5, ""duration_seconds"": 146}")
+    show = vdParseShowDetail(tdAsk(state, "GET", "/api/video/detail/show/1").data)
+    tdEq("on to the next one, where it was left", show.nextUp.episodeId.toStr() + " " + show.nextUp.viewOffsetMs.toStr(), "2 40000")
+    tdEq("the first is seen", show.seasons[0].episodes[0].watched and not show.seasons[0].episodes[1].watched, true)
+    place = lkPlace({ contentId: "1-s1-e2", mediaType: "episode" })
+    tdEq("a link to an episode names it", place.id + " " + place.season.toStr() + " " + place.episode.toStr(), "1 1 2")
+    guide = tdAsk(state, "GET", "/api/player/guide/schedule?from=1797197400000&to=1797211800000&ids=show-1").data
+    ch = utServerChannel(guide.channels[0], utServerBaseSec(guide), "http://127.0.0.1:1")
+    tdEq("a channel of its own", ch.programs.Count() = guide.channels[0].programs.Count() and ch.programs.Count() > 100, true)
+
     ' made-up friends, as the page for them reads them
     now = CreateObject("roDateTime").AsSeconds() * 1&
     tdEq("the page is there", soOpen(tdAsk(state, "GET", "/api/player/settings").data), true)

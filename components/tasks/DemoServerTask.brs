@@ -71,6 +71,12 @@ sub serve()
 end sub
 
 sub bringPicture(url as string, caller as object)
+    ' one that's in the app already
+    if left(url, 5) = "pkg:/"
+        say(caller.sock, caller.ask, { code: 200, file: url })
+        caller.sock.Close()
+        return
+    end if
     known = m.pictures[url]
     if known <> invalid
         if known.waiting = invalid
@@ -141,6 +147,7 @@ sub say(sock as object, ask as object, answer as object)
     if answer.file <> invalid
         body.ReadFile(answer.file)
         kind = "image/jpeg"
+        if right(answer.file, 5) = ".webp" then kind = "image/webp"
     else if answer.data <> invalid
         body.FromAsciiString(FormatJson(answer.data))
     end if

@@ -12,7 +12,7 @@ function dcRead(text as dynamic) as dynamic
     if text = invalid or text = "" then return invalid
     raw = ParseJson(text)
     if raw = invalid or rkType(raw) <> "roAssociativeArray" or rkType(raw.movies) <> "roArray" then return invalid
-    lib = { films: [], albums: [], artists: [], songs: {}, shelves: [] }
+    lib = { films: [], shows: dcShows(), albums: [], artists: [], songs: {}, shelves: [] }
     for each one in raw.movies
         if one.title <> invalid and one.stream <> invalid
             more = dcMore(one.id)
@@ -47,6 +47,31 @@ function dcRead(text as dynamic) as dynamic
     dcShelf(lib, 1, "Blender Open Movies", "Films made in the open, by artists for everyone.", "credit", "CC BY 3.0")
     dcShelf(lib, 2, "Midnight Movies", "Monsters, mad science and flying saucers.", "genre", "Horror")
     return lib
+end function
+
+' the demo's show: three short films about a llama, made as a series by the
+' Blender Foundation. its pictures are frames of them, and they're in the app
+function dcShows() as object
+    from = "https://archive.org/download/"
+    show = {
+        id: 1, title: "Caminandes", year: 2013, credit: "CC BY 3.0", by: "Pablo Vazquez", genres: ["Animation", "Comedy"], art: dcPacked("show_poster"), wide: dcPacked("show_wide")
+        about: "Koro the llama wants what's on the other side: of the road, of the fence, of a hungry penguin. Three short cartoons from Patagonia."
+        episodes: [
+            { id: 1, n: 1, title: "Llama Drama", seconds: 90, aired: "2013-01-01", about: "All that's between Koro and the other side is a road.", stream: from + "Caminandes1LlamaDrama/01_llama_drama_1080p.mp4" }
+            { id: 2, n: 2, title: "Gran Dillama", seconds: 146, aired: "2013-11-01", about: "The greener grass is behind an electric fence.", stream: from + "Caminandes2GranDillama/02_gran_dillama_1080p.mp4" }
+            { id: 3, n: 3, title: "Llamigos", seconds: 150, aired: "2016-01-29", about: "Winter, one berry left, and Oti the penguin saw it too.", stream: from + "CaminandesLlamigos/Caminandes_%20Llamigos-1080p.mp4" }
+        ]
+    }
+    for each e in show.episodes
+        e.art = dcPacked("show_e" + e.n.toStr())
+        e.show = show.title
+        e.showId = show.id
+    end for
+    return [show]
+end function
+
+function dcPacked(name as string) as string
+    return "pkg:/images/demo/" + name + ".webp"
 end function
 
 sub dcShelf(lib as object, id as integer, name as string, about as string, how as string, what as string)
