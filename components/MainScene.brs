@@ -471,42 +471,7 @@ function refreshShell() as boolean
     m.currentDest = { dest: "Home", id: "", mediaType: "" }
     m.onStub = false
     clearStack()
-    if m.baseLibrary <> invalid
-        m.contentRoot.removeChild(m.baseLibrary)
-        m.baseLibrary = invalid
-    end if
-    if m.baseMusic <> invalid
-        m.contentRoot.removeChild(m.baseMusic)
-        m.baseMusic = invalid
-    end if
-    if m.baseListening <> invalid
-        m.contentRoot.removeChild(m.baseListening)
-        m.baseListening = invalid
-    end if
-    if m.baseUtility <> invalid
-        m.contentRoot.removeChild(m.baseUtility)
-        m.baseUtility = invalid
-    end if
-    if m.baseDownloads <> invalid
-        m.contentRoot.removeChild(m.baseDownloads)
-        m.baseDownloads = invalid
-    end if
-    if m.baseSettings <> invalid
-        m.contentRoot.removeChild(m.baseSettings)
-        m.baseSettings = invalid
-    end if
-    if m.baseSearch <> invalid
-        m.contentRoot.removeChild(m.baseSearch)
-        m.baseSearch = invalid
-    end if
-    if m.baseVideoPlaylists <> invalid
-        m.contentRoot.removeChild(m.baseVideoPlaylists)
-        m.baseVideoPlaylists = invalid
-    end if
-    if m.baseSocial <> invalid
-        m.contentRoot.removeChild(m.baseSocial)
-        m.baseSocial = invalid
-    end if
+    dropKeptPages("")
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -1131,6 +1096,44 @@ sub kickGuideWarm()
     if m.baseUtility = invalid then return
     m.baseUtility.callFunc("warmGuide")
 end sub
+
+' the pages that stay alive behind the others, by what m.baseKind
+' calls them
+function keptPages() as object
+    return {
+        library: "baseLibrary", music: "baseMusic", listening: "baseListening",
+        utility: "baseUtility", downloads: "baseDownloads", settings: "baseSettings",
+        search: "baseSearch", videoplaylists: "baseVideoPlaylists", social: "baseSocial"
+    }
+end function
+
+' lets them go, all but one. each is made again when it's opened
+function dropKeptPages(keep as string) as integer
+    gone = 0
+    pages = keptPages()
+    for each kind in pages
+        page = m[pages[kind]]
+        if kind <> keep and page <> invalid
+            m.contentRoot.removeChild(page)
+            m[pages[kind]] = invalid
+            gone = gone + 1
+        end if
+    end for
+    return gone
+end function
+
+' main.brs passes on roku's word that the memory runs full. the page
+' somebody is on and what plays are never touched
+function memoryTight(percent as integer) as boolean
+    todo = mlStep(percent, m.memoryAt)
+    m.memoryAt = percent
+    if not todo.pages and not todo.catalog then return false
+    gone = 0
+    if todo.pages then gone = dropKeptPages(m.baseKind)
+    if todo.catalog and m.catalogStore <> invalid then m.catalogStore.request = { id: "memory", op: "release" }
+    print "[memory] "; percent; "% full, let go of "; gone; " pages, catalog "; todo.catalog
+    return true
+end function
 
 function activeScreenNode() as object
     if m.screenStack.Count() > 0 then return m.screenStack[m.screenStack.Count() - 1].node
@@ -3971,42 +3974,7 @@ sub backToPairing()
         m.contentRoot.removeChild(m.stubScreen)
         m.stubScreen = invalid
     end if
-    if m.baseLibrary <> invalid
-        m.contentRoot.removeChild(m.baseLibrary)
-        m.baseLibrary = invalid
-    end if
-    if m.baseMusic <> invalid
-        m.contentRoot.removeChild(m.baseMusic)
-        m.baseMusic = invalid
-    end if
-    if m.baseListening <> invalid
-        m.contentRoot.removeChild(m.baseListening)
-        m.baseListening = invalid
-    end if
-    if m.baseUtility <> invalid
-        m.contentRoot.removeChild(m.baseUtility)
-        m.baseUtility = invalid
-    end if
-    if m.baseDownloads <> invalid
-        m.contentRoot.removeChild(m.baseDownloads)
-        m.baseDownloads = invalid
-    end if
-    if m.baseSettings <> invalid
-        m.contentRoot.removeChild(m.baseSettings)
-        m.baseSettings = invalid
-    end if
-    if m.baseSearch <> invalid
-        m.contentRoot.removeChild(m.baseSearch)
-        m.baseSearch = invalid
-    end if
-    if m.baseVideoPlaylists <> invalid
-        m.contentRoot.removeChild(m.baseVideoPlaylists)
-        m.baseVideoPlaylists = invalid
-    end if
-    if m.baseSocial <> invalid
-        m.contentRoot.removeChild(m.baseSocial)
-        m.baseSocial = invalid
-    end if
+    dropKeptPages("")
     m.baseKind = "home"
     m.activeNode = invalid
     m.onStub = false

@@ -6,6 +6,8 @@
     <!-- re-derive every profile-scoped shell value (the
          profile-switch epoch reset; see MainScene.brs) -->
     <function name="refreshShell" />
+    <!-- how full the channel's memory is, in percent -->
+    <function name="memoryTight" />
     <!-- the exit-confirm dialog's Exit App choice: main.brs
          observes this and ends the channel (Android's
          Activity.finish()) -->
@@ -112,6 +114,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/profilelogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sociallogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/memorylogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
