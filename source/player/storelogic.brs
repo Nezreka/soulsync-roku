@@ -83,6 +83,7 @@ function slHttpOnce(url as string, token as string) as object
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
     xfer.SetUrl(url)
+    xfer.RetainBodyOnError(true)
     if lcase(left(url, 8)) = "https://"
         xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
         xfer.EnablePeerVerification(true)

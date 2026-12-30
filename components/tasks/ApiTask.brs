@@ -173,6 +173,9 @@ function apiHttp(method as string, url as string, body as string, token as strin
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
     xfer.SetUrl(url)
+    ' without this the answer to a 4xx or 5xx comes empty: no words of the
+    ' server's, and a device that was taken off never notices
+    xfer.RetainBodyOnError(true)
 
     if lcase(left(url, 8)) = "https://"
         xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")

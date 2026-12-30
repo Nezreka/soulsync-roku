@@ -365,6 +365,8 @@ function atHttp(method as string, url as string, body as string, token as string
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
     xfer.SetUrl(url)
+    ' "device_pick_expired" comes with a 409
+    xfer.RetainBodyOnError(true)
 
     isHttps = lcase(left(url, 8)) = "https://"
     if isHttps

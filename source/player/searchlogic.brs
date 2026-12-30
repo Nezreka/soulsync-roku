@@ -902,12 +902,13 @@ function seHttpErrorText(httpCode as integer, responseBody as string) as string
     ' executeSaying(useErrorField = true): the body's
     ' error text when the server sent one, else
     ' "Server returned HTTP <code>"
-    if responseBody <> ""
+    if left(responseBody, 1) = "{"
         parsed = ParseJson(responseBody)
         if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
             e = parsed.error
             if rkType(e) = "String" or rkType(e) = "roString"
-                if e <> "" then return e
+                ' "device_not_allowed" is a name for a machine
+                if e <> "" and instr(1, e, "_") = 0 then return e
             else if rkType(e) = "roAssociativeArray"
                 if rkType(e.message) = "String" or rkType(e.message) = "roString"
                     if e.message <> "" then return e.message

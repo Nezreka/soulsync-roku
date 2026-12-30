@@ -2,7 +2,7 @@
 ' waited out on reads, never on writes.
 '
 ' Run from the harness directory:
-'   node.exe node_modules/brs/bin/cli.js -r .pkgroot ../../components/tasks/ApiTask.brs ../../source/player/nodeutil.brs ../../tests/test_api_busy.brs
+'   node.exe node_modules/brs/bin/cli.js -r ../.. ../../components/tasks/ApiTask.brs ../../source/player/nodeutil.brs ../../tests/test_api_busy.brs
 
 sub tbEq(st as object, name as string, got as dynamic, want as dynamic)
     if got = want
@@ -64,5 +64,14 @@ sub main()
     tbEq(st, "every episode on its own page", apiShortShow({ show: { episodes: eps } }, "/api/podcasts/show?url=a&brief=1"), true)
     tbEq(st, "nothing else is touched", apiShortShow({ show: { episodes: [] } }, "/api/video/show"), false)
     tbEq(st, "nor an answer without a show", apiShortShow({ success: false }, "/api/podcasts/show?url=a"), false)
+    ' what the server says along with a 4xx only comes when it's asked for.
+    ' without it no page had the server's words, and a device that was taken
+    ' off stayed on its error pages
+    for each file in ["components/tasks/ApiTask.brs", "components/tasks/AdmitTask.brs", "components/tasks/RendezvousTask.brs", "components/tasks/DeviceCodeTask.brs", "source/player/storelogic.brs"]
+        text = ReadAsciiFile("pkg:/" + file)
+        made = text.split("CreateObject(" + chr(34) + "roUrlTransfer").Count()
+        kept = text.split("xfer.RetainBodyOnError(true)").Count()
+        tbEq(st, "an error's own words are kept in " + file, made > 1 and made = kept, true)
+    end for
     print "api busy: "; st.pass; " passed, "; st.fail; " failed"
 end sub

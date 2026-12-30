@@ -288,6 +288,8 @@ function rtHttp(method as string, url as string, body as string) as object
     xfer = CreateObject("roUrlTransfer")
     xfer.SetMessagePort(port)
     xfer.SetUrl(url)
+    ' why the code didn't work comes with the 4xx (rtMapError)
+    xfer.RetainBodyOnError(true)
     xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
     xfer.EnablePeerVerification(true)
     xfer.EnableHostVerification(true)

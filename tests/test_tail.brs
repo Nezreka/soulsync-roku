@@ -373,6 +373,8 @@ sub testLinks()
     ' http error words + the links-missing gate
     ttEq("http error field", seHttpErrorText(500, "{""error"":""Boom happened""}"), "Boom happened")
     ttEq("http error nested", seHttpErrorText(500, "{""error"":{""message"":""Nested boom""}}"), "Nested boom")
+    ttEq("http error a machine's name", seHttpErrorText(403, "{""error"":""device_not_allowed"",""message"":""Paired devices can't use this.""}"), "Paired devices can't use this.")
+    ttEq("http error only a machine's name", seHttpErrorText(403, "{""error"":""device_not_allowed""}"), "Server returned HTTP 403")
     ttEq("http error fallback", seHttpErrorText(503, ""), "Server returned HTTP 503")
     ttEq("http error junk body", seHttpErrorText(400, "not json"), "Server returned HTTP 400")
     ttEq("links missing 404", seLinksMissing(404, ""), true)
