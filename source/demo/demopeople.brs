@@ -65,6 +65,15 @@ function dpOverview(state as object, nowS as longinteger) as object
     return dsYes(out)
 end function
 
+' whoever has the words in their name
+function dpNamed(state as object, query as object, nowS as longinteger) as object
+    found = []
+    for each p in dpPeople()
+        if dsFound(lcase(dcText(query["q"])), [p.name, p.handle]) then found.Push(dpCard(state.lib, p, nowS))
+    end for
+    return dsYes({ results: found })
+end function
+
 ' everybody's plays are the same list from another place, so no two pages look alike
 function dpSpan(lib as object, turn as integer, times as integer) as object
     songs = []

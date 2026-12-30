@@ -130,6 +130,7 @@ function dsAnswer(state as object, ask as object) as object
     end if
     ' friends and the playlist catalog (demopeople.brs)
     if path = "/api/social/overview" then return dpOverview(state, dsNow())
+    if path = "/api/social/search" then return dpNamed(state, ask.query, dsNow())
     if left(path, 17) = "/api/social/view/" then return dpView(state, mid(path, 18), dsNow())
     if path = "/api/playlist-catalog/search" then return dpSearch(lib, ask.query)
     if left(path, 30) = "/api/playlist-catalog/entries/" then return dpWhole(lib, mid(path, 31))

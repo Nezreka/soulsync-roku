@@ -208,6 +208,26 @@ function soCode(typed as string) as string
     return "SS-" + mid(out, 3, 4) + "-" + mid(out, 7, 4)
 end function
 
+' the name to look for: people write the @ too
+function soName(typed as string) as string
+    out = hmTrim(typed)
+    if left(out, 1) = "@" then out = hmTrim(mid(out, 2))
+    return out
+end function
+
+function soPeoplePath(words as string) as string
+    return "/api/social/search?q=" + hmUrlEncode(words)
+end function
+
+' the ones who go by exactly this name
+function soNamed(people as object, name as string) as object
+    out = []
+    for each p in people
+        if lcase(hmTrim(p.name)) = lcase(hmTrim(name)) and out.Count() < 3 then out.Push(p)
+    end for
+    return out
+end function
+
 ' ------------------------------------------------------------ a person's page
 
 ' a song they play a lot, as a playlist has its songs: yours when you have it
@@ -410,6 +430,15 @@ function soEntries(raw as dynamic) as object
             seen[e.key] = true
             out.Push(e)
         end if
+    end for
+    return out
+end function
+
+' the catalog looks in names and songs too: only what this one published
+function soBy(entries as object, owner as string) as object
+    out = []
+    for each e in entries
+        if lcase(hmTrim(e.owner)) = lcase(hmTrim(owner)) then out.Push(e)
     end for
     return out
 end function

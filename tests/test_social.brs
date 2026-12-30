@@ -94,6 +94,12 @@ sub main()
         if soCode(typed) <> "SS-7KQ2-M9XD" then good = false
     end for
     check(st, "a code however it was typed", good)
+    check(st, "a name to look for", soName(" @mara ") = "mara" and soName("Juno Vale") = "Juno Vale" and soPeoplePath("juno & vale") = "/api/social/search?q=juno%20%26%20vale")
+    people = [{ name: "Juno Vale", handle: "a" }, { name: "Juno", handle: "b" }, { name: " juno vale", handle: "c" }]
+    check(st, "somebody by exactly that name", handles(soNamed(people, "Juno Vale")) = "a c ")
+    lists = [{ owner: "Juno Vale", key: "1" }, { owner: "Theo", key: "2" }, { owner: "juno vale ", key: "3" }]
+    by = soBy(lists, "Juno Vale")
+    check(st, "only what they published", by.Count() = 2 and by[0].key = "1" and by[1].key = "3")
     check(st, "not a code", soCode("mara") = "" and soCode("sssssssss") = "" and soCode("SS-7KQ2") = "" and soCode("SS-7KQ0-M9XD") = "")
 
     page = soPage({

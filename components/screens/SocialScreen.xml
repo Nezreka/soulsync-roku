@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- SocialScreen: friends on other SoulSync servers, the playlist
      catalog and what comes from somebody else's server. One screen,
-     four pages: "social" is the base with its three lists, and
-     "profile", "entry" and "followed" are pushed over it. Full 1920
-     frame; the .brs builds the rows. -->
+     five pages: "social" is the base with its three lists, and
+     "profile", "entry", "by" and "followed" are pushed over it. Full
+     1920 frame; the .brs builds the rows. -->
 <component name="SocialScreen" extends="Group">
   <interface>
     <field id="page" type="string" value="social" />
-    <!-- a profile: whose, and what the list already knew of them -->
+    <!-- a profile: whose, and what the list already knew of them. by: the
+         name on the playlists -->
     <field id="handle" type="string" value="" />
     <!-- the person, the catalog's entry or the follow that was picked -->
     <field id="seed" type="assocarray" />

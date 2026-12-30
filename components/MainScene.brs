@@ -4303,6 +4303,8 @@ sub onNavigateEvent(event as object)
         pushSocial("profile", req)
     else if dest = "CatalogPlaylist"
         pushSocial("entry", req)
+    else if dest = "CatalogBy"
+        pushSocial("by", req)
     else if dest = "FollowedPlaylist"
         pushSocial("followed", req)
     else if dest = "CollectionDetail"

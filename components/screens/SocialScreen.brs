@@ -3,7 +3,8 @@
 ' it's connected to metasync. the rules are in source/player/sociallogic.brs,
 ' this file asks, draws and moves the focus.
 '
-' GET /api/social/overview, /api/social/view/<handle>; POST /api/social/
+' GET /api/social/overview, /api/social/view/<handle>, /api/social/search;
+' POST /api/social/
 ' friends/request|respond|remove, /api/social/blend; GET /api/playlist-catalog/
 ' search, /entries/<key>; GET, POST /api/playlist-follows, POST .../copy,
 ' GET .../<id>/songs, DELETE .../<id>.
@@ -39,6 +40,9 @@ sub soReset()
     m.tab = "friends"
     m.ov = invalid
     m.ovWhy = ""
+    ' who was looked for by name, and who was found
+    m.look = invalid
+    m.lookN = 0
     m.cat = { words: "", genre: "", entries: [], more: false, note: "", asked: false, busy: false, n: 0 }
     m.follows = invalid
     m.followsWhy = ""
@@ -119,6 +123,10 @@ sub startSocial()
         if m.top.playMissing then ask("mzopen", "get", mzOpenPath(), "")
     else if m.top.page = "entry"
         ask("whole", "get", "/api/playlist-catalog/entries/" + hmUrlEncode(m.top.seed.key), "")
+    else if m.top.page = "by"
+        m.cat.words = m.top.handle
+        askCatalog(false)
+        lookFor(m.top.handle)
     else if m.top.page = "followed"
         ask("songs", "get", "/api/playlist-follows/" + iplIntStr(m.top.seed.id) + "/songs", "")
     end if
@@ -195,6 +203,25 @@ sub onAnswer(event as object)
         end for
         m.cat.more = good and hmBoolOrDef(data.more, false) and found.Count() > 0
         buildRows()
+    else if left(tag, 6) = "people"
+        if m.look = invalid or tag <> "people" + iplIntStr(m.lookN) then return
+        if good then m.look.people = soPeople(data.results, nowS())
+        m.look.note = ""
+        if not good
+            m.look.note = soWhy(outcome, body)
+        else if m.look.people.Count() = 0
+            m.look.note = "Nobody by that name. People who only go by their code don't show up here."
+        end if
+        at = ""
+        if m.focusRowIdx < m.rows.Count() then at = m.rows[m.focusRowIdx].id
+        buildRows()
+        ' the remote goes on to who was found, unless it's somewhere else by now
+        if m.top.page = "social" and (at = "tabs" or at = "lookend")
+            for i = 0 to m.rows.Count() - 1
+                if m.rows[i].id = "l0" then m.focusRowIdx = i
+            end for
+            showFocus()
+        end if
     else if tag = "follows"
         if good then m.follows = soFollows(data)
         if m.follows = invalid then m.followsWhy = soWhy(outcome, body)
@@ -272,7 +299,7 @@ sub onShown()
     if not m.top.visible then return
     if m.baseUrl = "" or m.turn = m.global.socialTurn then return
     m.turn = m.global.socialTurn
-    if m.top.page = "followed" or m.top.page = "entry" then return
+    if m.top.page = "followed" or m.top.page = "entry" or m.top.page = "by" then return
     ask("overview", "get", "/api/social/overview", "")
     if m.top.page = "profile"
         ask("view", "get", "/api/social/view/" + hmUrlEncode(m.top.handle), "")
@@ -297,6 +324,12 @@ sub askCatalog(more as boolean)
     m.cat.busy = true
     m.cat.n = m.cat.n + 1
     ask("catalog" + iplIntStr(m.cat.n), "get", soCatalogPath(m.cat.words, m.cat.genre, m.cat.entries.Count()), "")
+end sub
+
+sub lookFor(words as string)
+    m.lookN = m.lookN + 1
+    m.look = { words: words, people: [], note: "One moment." }
+    ask("people" + iplIntStr(m.lookN), "get", soPeoplePath(words), "")
 end sub
 
 sub send(tag as string, key as string, path as string, what as object)
@@ -476,6 +509,8 @@ sub buildRows()
         buildEntry()
     else if m.top.page = "followed"
         buildTheirs()
+    else if m.top.page = "by"
+        buildBy()
     else
         buildSocial()
     end if
@@ -513,7 +548,9 @@ sub buildSocial()
         x = addPill(row, x, 0, t[1], "", { do: "tab", id: t[0] }, m.tab = t[0])
     end for
     x = x + 24
-    if m.tab = "friends" and m.ov <> invalid and m.ov.mine and m.ov.configured then x = addPill(row, x, 0, "Add a friend", "person_add", { do: "add" })
+    if m.tab = "friends" and m.ov <> invalid and m.ov.mine and m.ov.configured then
+        x = addPill(row, x, 0, "Find people", "person_add", { do: "add" })
+    end if
     if m.tab = "friends" and m.ov <> invalid and m.ov.me <> invalid and m.ov.me.handle <> "" and m.ov.mine then x = addPill(row, x, 0, "Your page", "", { do: "person", person: m.ov.me })
     ' below the player's little window, which sits in the corner above
     if m.tab = "friends" and m.ov <> invalid and m.ov.code <> "" then row.group.appendChild(uiLabel("Your friend code: " + m.ov.code, 1360, 0, 480, 72, 14, "medium", m.c.faint, "right"))
@@ -542,6 +579,13 @@ sub buildFriends()
         end if
         return
     end if
+    if m.look <> invalid
+        addHeading("People called " + chr(34) + m.look.words + chr(34))
+        if m.look.people.Count() > 0 then personGrid("l", m.look.people) else addNote("Find people", m.look.note)
+        row = addRow("lookend", 72, 32, 0)
+        addPill(row, 156, 0, "Look for somebody else", "search", { do: "add" })
+        addPill(row, 156 + 20 + row.nodes[0].w, 0, "Close", "close", { do: "nopeople" })
+    end if
     if not m.ov.configured
         addNote("Your server isn't connected to MetaSync", "Connect it in SoulSync's settings, and friends on other servers can find you.")
     else if not m.ov.mine
@@ -559,7 +603,7 @@ sub buildFriends()
         addHeading("Friends")
         personGrid("f", m.ov.friends)
     else if m.ov.mine and m.ov.configured and m.ov.trouble = ""
-        addNote("No friends yet", "Give somebody your friend code, or add them with theirs. You see what they're playing when they share it.")
+        addNote("No friends yet", "Look for somebody by name, or swap friend codes. You see what they're playing when they share it.")
     end if
     if m.ov.house.Count() > 0
         addHeading("In this house")
@@ -967,6 +1011,7 @@ sub buildEntry()
         if m.busy = "copy" then label = "One moment…"
         x = addPill(row, x, 0, label, "content_copy", { do: "copy" }, false, dull)
     end if
+    if e.owner <> "" and e.playlistId < 0 then x = addPill(row, x, 0, "More by " + e.owner, "person", { do: "by", name: e.owner })
     if row.nodes.Count() = 0 then m.y = m.y - 86
     line = addRow("", 40, 20, 0)
     line.group.appendChild(uiLabel(hint, 156, 0, 1684, 40, 13.5, "regular", m.c.faint, "left"))
@@ -985,6 +1030,40 @@ sub buildEntry()
     if n <= m.shown and e.songs > n
         row = addRow("", 60, 20, 0)
         row.group.appendChild(uiLabel(muPlural(e.songs - n, "song") + " more on their server.", 156, 0, 1684, 60, 14, "regular", m.c.faint, "left"))
+    end if
+end sub
+
+' everything somebody published. a playlist only says its owner's name, so
+' whoever goes by the same one is shown with it
+sub buildBy()
+    owner = m.top.handle
+    row = addRow("", 66, 8, 0)
+    row.group.appendChild(uiLabel(owner, 156, 0, 1150, 66, 30, "extrabold", m.c.ink, "left"))
+    row = addRow("", 40, 36, 0)
+    row.group.appendChild(uiLabel("Playlists they published", 156, 0, 1150, 40, 15, "regular", m.c.faint, "left"))
+    lists = soBy(m.cat.entries, owner)
+    if lists.Count() = 0
+        if m.cat.busy
+            addNote("The catalog", "One moment.")
+        else if m.cat.note <> ""
+            addNote("Nothing to show", m.cat.note)
+        else
+            addNote("Nothing to show", "Nothing of theirs is in the catalog right now.")
+        end if
+    end if
+    for i = 0 to lists.Count() - 1 step 5
+        row = addRow("c" + iplIntStr(i), 416, 28, 0)
+        for k = 0 to 4
+            if i + k < lists.Count() then entryCard(row, 156 + k * 347, lists[i + k])
+        end for
+    end for
+    ' the playlists come first, also when the people answered before them: the
+    ' remote stands on whatever was there first
+    if m.look = invalid or m.cat.busy then return
+    people = soNamed(m.look.people, owner)
+    if people.Count() > 0
+        addHeading("People by this name")
+        personGrid("l", people)
     end if
 end sub
 
@@ -1150,8 +1229,13 @@ sub press(nd as object)
         if m.tab = "following" and m.follows = invalid then m.followsWhy = ""
         buildRows()
     else if a.do = "add"
-        m.typing = "code"
-        uiOpenTextDialog("Their friend code (SS-XXXX-XXXX)", "SS-", ["Add", "Cancel"])
+        m.typing = "somebody"
+        uiOpenTextDialog("A name, @handle or friend code", "", ["Search", "Cancel"])
+    else if a.do = "nopeople"
+        m.look = invalid
+        buildRows()
+    else if a.do = "by"
+        go("CatalogBy", { id: a.name })
     else if a.do = "search"
         m.typing = "words"
         uiOpenTextDialog("Search playlists, people and artists", "", ["Search", "Cancel"])
@@ -1281,7 +1365,12 @@ sub onTextDialogClosed()
     end if
     code = soCode(typed)
     if code = ""
-        say("That isn't a friend code. They look like SS-7KQ2-M9XD.")
+        if len(soName(typed)) < 2
+            say("Two letters at least.")
+            return
+        end if
+        lookFor(soName(typed))
+        buildRows()
         return
     end if
     send("Asked. They're your friend once they say yes.", "answer", "/api/social/friends/request", { "target_code": code })
