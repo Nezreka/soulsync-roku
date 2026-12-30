@@ -854,8 +854,8 @@ function cyArtFor(devinfo as dynamic) as string
 end function
 
 ' the web's holiday windows (holidays.ts): about two weeks with the day in
-' the middle. christmas dec 18-28, new year dec 29-jan 4, halloween oct
-' 24-nov 7, the fourth jun 27-jul 11, thanksgiving a week either side of
+' the middle. christmas dec 18-28, halloween oct 24-nov 7, fireworks for
+' the fourth jun 27-jul 11 (not for new year), thanksgiving a week either side of
 ' the fourth thursday of november. weekday: sunday = 0
 function cySeason(month as integer, day as integer, weekday as integer) as string
     if month = 11 or month = 12
@@ -868,7 +868,6 @@ function cySeason(month as integer, day as integer, weekday as integer) as strin
     md = month * 100 + day
     if md >= 1218 and md <= 1228 then return "christmas"
     if md >= 1024 and md <= 1107 then return "halloween"
-    if md >= 1229 or md <= 104 then return "fireworks"
     if md >= 627 and md <= 711 then return "fireworks"
     return "normal"
 end function

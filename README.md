@@ -179,7 +179,7 @@ How it's built:
 
 What's simplified against the web. Since 0.3.0 the native scene also
 draws your weather (rain, snow, wind), the holiday districts (Halloween, Thanksgiving,
-Christmas, New Year fireworks, two weeks around each day), walkers and
+Christmas, fireworks for the Fourth of July, two weeks around each day), walkers and
 birds that follow the camera, light masks, water ripples, chimney and
 ship smoke, the sea serpent and the theater marquee with what's playing.
 Still simpler on a Roku:

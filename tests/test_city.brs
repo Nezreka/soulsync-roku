@@ -294,7 +294,7 @@ sub ctLandmarks(plan as object)
     ' is far right of the middle (clamped), then drifts
     ctCheck("holiday dates", cySeason(12, 24, 4) = "christmas" and cySeason(11, 26, 4) = "thanksgiving" and cySeason(11, 18, 3) = "normal")
     ctCheck("thanksgiving runs a week either side", cySeason(11, 19, 4) = "thanksgiving" and cySeason(12, 3, 4) = "thanksgiving" and cySeason(12, 4, 5) = "normal")
-    ctCheck("two week windows", cySeason(11, 7, 6) = "halloween" and cySeason(12, 28, 1) = "christmas" and cySeason(12, 29, 2) = "fireworks" and cySeason(1, 4, 1) = "fireworks" and cySeason(1, 5, 2) = "normal" and cySeason(6, 27, 6) = "fireworks" and cySeason(7, 12, 0) = "normal")
+    ctCheck("two week windows", cySeason(11, 7, 6) = "halloween" and cySeason(12, 28, 1) = "christmas" and cySeason(12, 31, 4) = "normal" and cySeason(1, 1, 5) = "normal" and cySeason(7, 4, 6) = "fireworks" and cySeason(6, 27, 6) = "fireworks" and cySeason(7, 12, 0) = "normal")
     ctCheck("seasonal water", cyWaterTile(36, 42) = 30 and cyWaterTile(24, 42) = -1 and cyWaterTile(30, 36) = 30)
     clearSky = cySky(12,1920,0)
     wetSky = cySky(12,1920,1)
