@@ -222,6 +222,8 @@ sub onModelData()
     if input.DoesExist("isGuest") then isGuest = input.isGuest = true
     if input.DoesExist("watchingCount") then watchingCount = input.watchingCount
     if input.DoesExist("notifyCount") then notifyCount = input.notifyCount
+    asksCount = 0
+    if input.DoesExist("asksCount") then asksCount = input.asksCount
     if input.DoesExist("profileName") then m.profileName = hmPrimStr(input.profileName)
     if input.DoesExist("avatarUrl") then m.avatarUrl = hmPrimStr(input.avatarUrl)
     if input.DoesExist("serverName") and hmPrimStr(input.serverName) <> "" then m.serverName = hmPrimStr(input.serverName)
@@ -249,7 +251,7 @@ sub onModelData()
         watchingCount: watchingCount, notifyCount: notifyCount,
         hasProfile: m.hasProfile, profileName: m.profileName,
         railHidden: m.railHidden, current: current,
-        sidesOff: sidesOff, visit: visit, demo: input.demo = true
+        sidesOff: sidesOff, visit: visit, demo: input.demo = true, social: input.social = true, asksCount: asksCount
     }
     m.model = sbBuildModel(modelInput)
     rebuildAll()

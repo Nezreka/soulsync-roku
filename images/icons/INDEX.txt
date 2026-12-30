@@ -31,6 +31,7 @@ content_copy
 delete
 delete_outline
 delete_outline_outlined
+diversity_3
 done_all
 download
 download_done
@@ -77,6 +78,7 @@ notifications_none
 open_in_new
 pause
 person
+person_add
 phone_android
 photo_library
 play_arrow
@@ -110,6 +112,7 @@ stop
 subscriptions
 subtitles
 swap_vert
+sync
 theaters
 tune
 tv

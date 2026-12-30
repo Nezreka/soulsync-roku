@@ -1,0 +1,156 @@
+' test_social.brs: friends, their pages, the playlist catalog and what comes
+' from other servers (sociallogic.brs), and its place in the sidebar.
+'
+' Run from the harness directory:
+'   ./run.sh ~/workspace/soulsync-roku/source/connect/codecs.brs \
+'            ~/workspace/soulsync-roku/source/connect/iplabel.brs \
+'            ~/workspace/soulsync-roku/source/connect/vault.brs \
+'            ~/workspace/soulsync-roku/source/player/nodeutil.brs \
+'            ~/workspace/soulsync-roku/source/player/homelogic.brs \
+'            ~/workspace/soulsync-roku/source/player/listeninglogic.brs \
+'            ~/workspace/soulsync-roku/source/player/musiclogic.brs \
+'            ~/workspace/soulsync-roku/source/player/videologic.brs \
+'            ~/workspace/soulsync-roku/source/player/sidebarlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/utilitylogic.brs \
+'            ~/workspace/soulsync-roku/source/player/missinglogic.brs \
+'            ~/workspace/soulsync-roku/source/player/playerlogic.brs \
+'            ~/workspace/soulsync-roku/source/player/sociallogic.brs \
+'            ~/workspace/soulsync-roku/tests/test_social.brs
+
+sub check(st as object, name as string, ok as boolean)
+    if ok
+        st.pass = st.pass + 1
+        print "PASS  "; name
+    else
+        st.fail = st.fail + 1
+        print "FAIL  "; name
+    end if
+end sub
+
+function handles(people as object) as string
+    out = ""
+    for each p in people
+        out = out + p.handle + " "
+    end for
+    return out
+end function
+
+function ids(rows as object) as string
+    out = ""
+    for each r in rows
+        if r.id <> "" then out = out + r.id + " "
+    end for
+    return out
+end function
+
+sub main()
+    st = { pass: 0, fail: 0 }
+    q = chr(34)
+
+    check(st, "the server says it's there", soOpen({ settings: {}, server: { name: "x", social: true } }))
+    check(st, "an older server says nothing", not soOpen({ settings: {}, server: { name: "x" } }) and not soOpen(invalid) and not soOpen({}))
+    rows = ids(sbBuildModel({ hasProfile: true, social: true }).rows)
+    check(st, "after watching now in the sidebar", instr(1, rows, "/player/watching /player/social ") > 0)
+    check(st, "and not there without it", instr(1, ids(sbBuildModel({ hasProfile: true }).rows), "social") = 0)
+    check(st, "a profile can hide it", instr(1, ids(sbBuildModel({ hasProfile: true, social: true, hiddenSet: { "/player/social": true } }).rows), "social") = 0)
+    check(st, "gone with music", instr(1, ids(sbBuildModel({ hasProfile: true, social: true, sidesOff: { music: true } }).rows), "social") = 0)
+    check(st, "not for a guest", instr(1, ids(sbBuildModel({ hasProfile: true, social: true, isGuest: true }).rows), "social") = 0)
+    check(st, "gone at a friend's place", instr(1, ids(sbBuildModel({ hasProfile: true, social: true, visit: { name: "Bo", home: "Mine", movies: true, tv: true, music: true } }).rows), "social") = 0)
+    lit = false
+    for each r in sbBuildModel({ hasProfile: true, social: true, current: { dest: "Social", id: "", mediaType: "" } }).rows
+        if r.id = "/player/social" and r.selected and r.dest = "Social" and r.badge = 0 then lit = true
+    end for
+    check(st, "lit on its own page", lit)
+
+    now = 1766900000&
+    check(st, "a time in text", soWhen("2025-12-28T05:33:20Z") = now)
+    check(st, "with an hour of its own", soWhen("2025-12-28T07:33:20.123456+02:00") = now and soWhen("2025-12-28T05:33:20.123+00:00") = now)
+    check(st, "in seconds and in milliseconds", soWhen(1766900000&) = now and soWhen(1766900000000&) = now)
+    check(st, "to the second", soWhen(ParseJson("{""a"":1798633451}").a) = 1798633451& and soWhen(1798633451&) = 1798633451& and soWhen(1798633451999&) = 1798633451&)
+    check(st, "no time", soWhen(invalid) = 0 and soWhen("soon") = 0)
+    on = { track_title: "Low Tide", artist_name: "Ada", paused: false, updated_at: "2025-12-28T05:33:20Z" }
+    check(st, "what they play", soPlays(soPresence(on, now + 60)) = "Low Tide · Ada")
+    check(st, "old news is none", soPresence(on, now + 301) = invalid and soPresence(on, now - 151) = invalid and soPresence({ track_title: "", updated_at: now }, now) = invalid)
+
+    p = soPerson({ handle: "mara", display_name: " ", avatar_data_url: "https://evil.example/x.png", avatar_color: "url(x)", taste_match: 87.4 }, now)
+    check(st, "no name: the handle", p.name = "@mara")
+    check(st, "an address is never loaded", p.face = "" and p.color = "0x3B4252FF")
+    check(st, "a picture of ours is", soPerson({ handle: "a", avatar_data_url: "tmp:/face_1.webp", avatar_color: "#1d6f5a" }, now).face = "tmp:/face_1.webp" and soColor("#1d6f5a") = "0x1D6F5AFF")
+    check(st, "how close", soMatch(p.match) = "87% match" and soMatch(-1) = "" and soMatch(0.2) = "1% match" and soMatch(180) = "100% match")
+
+    ov = soOverview({
+        configured: true, profile: { handle: "you", enabled: true, friend_code: "SS-7KQ2-M9XD" }, household: [{ handle: "sam" }]
+        friends: [{ handle: "a" }, { handle: "b", presence: { track_title: "x", paused: true, updated_at: now } }, { handle: "c", presence: { track_title: "y", updated_at: now } }, { display_name: "nobody" }]
+        incoming: [{ friendship_id: 7, profile: { handle: "noor" } }, { friendship_id: 8, profile: {} }], outgoing: [{ friendship_id: "f2", profile: { handle: "orla" } }], trouble: invalid
+    }, now)
+    check(st, "who plays something first", handles(ov.friends) = "c b a ")
+    check(st, "your code and your page", ov.mine and ov.code = "SS-7KQ2-M9XD")
+    check(st, "what they are to you", soTie(ov, "you") = "you" and soTie(ov, "sam") = "house" and soTie(ov, "a") = "friend" and soTie(ov, "orla") = "asked" and soTie(ov, "noor") = "asks" and soTie(ov, "x") = "none" and soTie(invalid, "a") = "none")
+    check(st, "the request to answer", soAskId(ov, "noor") = "7" and soAskId(ov, "a") = "" and ov.asks.Count() = 1)
+    check(st, "no page of your own yet", not soOverview({ configured: true, profile: invalid }, now).mine and soOverview(invalid, now) = invalid)
+
+    good = true
+    for each typed in ["SS-7KQ2-M9XD", "ss-7kq2-m9xd", " ss 7kq2 m9xd ", "SS7KQ2M9XD"]
+        if soCode(typed) <> "SS-7KQ2-M9XD" then good = false
+    end for
+    check(st, "a code however it was typed", good)
+    check(st, "not a code", soCode("mara") = "" and soCode("sssssssss") = "" and soCode("SS-7KQ2") = "" and soCode("SS-7KQ0-M9XD") = "")
+
+    page = soPage({
+        profile: { handle: "mara", display_name: "Mara", stats_snapshot: { period_30d: { minutes: 1807, play_count: 428, unique_artists: 47, top_artists: [], top_tracks: [] }
+            period_6m: { minutes: 90, play_count: 1, unique_artists: 1, top_artists: [{ name: "Ada", play_count: 3, artist_id: 4 }, { play_count: 2 }], top_tracks: [{ title: "One", artist: "Ada", track_id: 9, album_id: 2, duration_ms: 1000 }], top_genres: [{ name: "dub", share: 0.314 }] }
+            top_albums: [{ title: "Low", artist: "Ada", album_id: 5 }] } }
+        taste_match: 64, shared: [{ name: "Ada", mine: 3, theirs: 9 }], shared_genres: ["dub"], playlists: [{ key: "k", name: "Mix" }]
+    }, now)
+    check(st, "a page", page.person.match = 64 and page.shared[0].theirs = 9 and page.playlists.Count() = 1 and page.albums[0].id = 5 and not page.own)
+    check(st, "only the time with something in it", page.spans.Count() = 1 and page.spans[0].label = "Last 6 months" and page.spans[0].artists.Count() = 1)
+    check(st, "its numbers", soNumbers(page.spans[0]) = "1 play · 2 hours · 1 artist" and soNumbers(invalid) = "")
+    check(st, "its genres", soGenreLine(page.spans[0].genres) = "dub 31%")
+    check(st, "one that keeps its plays", not soPage({ profile: { handle: "noor" } }, now).plays and soPage({}, now) = invalid)
+
+    readable = ""
+    for each look in ["midnight", "sunset_vinyl", "clean_light", "neon_nights", "paper", "mono", "from_next_year"]
+        for each accent in ["", "green", "purple", "blue", "cyan", "orange", "pink", "red", "yellow", "white", "none of these"]
+            d = soDress(look, accent)
+            if soContrast(mid(d.ink, 3, 6), mid(d.card, 3, 6)) < 7 or soContrast(mid(d.onAccent, 3, 6), mid(d.accent, 3, 6)) < 4.5 then readable = readable + look + "/" + accent + " "
+        end for
+    end for
+    check(st, "every look can be read: " + readable, readable = "")
+    check(st, "a look nobody knows, and mono", soDress("from_next_year", "").id = "midnight" and soDress("mono", "red").accent = "0xFFFFFFFF")
+
+    e = soEntry({ key: "k", name: "Lamplight", mode: "mirror", artists: 18, artists_here: 14, share_url: "https://b.invalid/s/1", genres: ["dub"] })
+    check(st, "nothing to you yet", soYours(e) = "" and soFits(e) = "14 of 18 artists here" and e.playlistId = -1)
+    mirrored = soEntry({ key: "k", name: "x", mode: "mirror", follow: { id: 4, mode: "mirror", playlist_id: 12 } })
+    check(st, "mirrored", soYours(mirrored) = "Mirrored" and mirrored.playlistId = 12 and mirrored.followId = -1)
+    streamed = soEntry({ key: "k", name: "x", mode: "stream", follow: { id: 5, mode: "stream" } })
+    check(st, "followed", soYours(streamed) = "Following" and streamed.followId = 5)
+    check(st, "your own", soYours(soEntry({ key: "k", name: "x", playlist_id: 3, from_here: true })) = "Yours" and soYours(soEntry({ key: "k", name: "x", from_here: true })) = "From this server")
+    check(st, "all of them", soFits(soEntry({ key: "k", name: "x", artists: 3, artists_here: 3 })) = "All 3 artists here" and soFits(soEntry({ key: "k", name: "x" })) = "")
+    check(st, "the same one twice, and one without a name", soEntries([{ key: "a", name: "x" }, { key: "a", name: "x" }, { key: "b" }, 5]).Count() = 1)
+    found = soEntries([{ key: "a", name: "x", genres: ["Pop", "Rock"] }, { key: "b", name: "y", genres: ["rock"] }])
+    check(st, "the common ones first", hmJoinParts(soGenres(found, "Jazz"), ",") = "Jazz,Rock,Pop" and hmJoinParts(soGenres(found, "rock"), ",") = "Rock,Pop")
+    check(st, "asked for", soCatalogPath("night & day", "R&B", 48) = "/api/playlist-catalog/search?q=night%20%26%20day&limit=48&offset=48&genre=R%26B")
+    check(st, "why it's empty", instr(1, soCatalogNote("success", { results: [], error: "no_catalog" }, ""), "needs an update") > 0 and soCatalogNote("success", { results: [{}] }, "") = "" and instr(1, soCatalogNote("success", { results: [] }, "dub"), "dub") > 0 and instr(1, soCatalogNote("success", { configured: false }, ""), "connected") > 0 and instr(1, soCatalogNote("unreachable", invalid, ""), "didn't answer") > 0)
+    whole = soWhole({ entry: { key: "k", name: "x", tracks: [{ title: "a" }, { title: "b" }] }, have: [true, false] })
+    check(st, "whole", whole.haveCount = 1 and whole.entry.tracks.Count() = 2 and soWhole({ entry: {} }) = invalid)
+    said = ParseJSON(soLinkBody("https://b.invalid/s/1"))
+    check(st, "a link out of the catalog says so", said.url = "https://b.invalid/s/1" and said.from_catalog = true)
+
+    follows = soFollows({ follows: [{ id: 4, name: "Sunday", mode: "mirror", origin: "https://harbour.invalid/", playlist_id: 12, state: "ok", track_count: 31 }, { id: 5, name: "Dub", mode: "stream", origin: "https://j.invalid", state: "unreachable", track_count: 1 }, {}] })
+    check(st, "what you follow", follows.Count() = 2 and follows[0].host = "harbour.invalid" and soFollowLine(follows[0]) = "Mirrored · 31 songs" and soFollowLine(follows[1]) = "Can't reach that server")
+    theirs = soFollowPage({ follow: { id: 5, name: "Dub", mode: "stream" }, songs: [{ id: 7, title: "One", artist: "Ada", duration_ms: 9000 }, { id: invalid, title: "Gone" }, { id: 8, title: "" }] })
+    plays = soTheirsAll("http://h", theirs, "/art/1")
+    check(st, "only what they can play", theirs.songs.Count() = 2 and plays.Count() = 1)
+    check(st, "through your own server", plays[0].streamUrl = "http://h/api/playlist-follows/5/songs/7/sound" and plays[0].artwork = "http://h/art/1")
+    norm = pbNormalizePlayable(plays[0])
+    check(st, "no play of yours", norm.missing and norm.streamUrl <> "" and mzLine(norm) = "Ada")
+    hit = mzKnown({}, norm, 5&)
+    check(st, "it's not looked for, its address is there", hit <> invalid and hit.url = norm.streamUrl and not hit.clip)
+    check(st, "one that isn't here still is", mzKnown({}, pbNormalizePlayable(mzItem({ title: "a", artist: "b", durationMs: 0&, album: "" }, "")), 5&) = invalid)
+    check(st, "asked as this roku", pbNeedsSignIn("http://h", norm.streamUrl) and not pbNeedsSignIn("http://h", "https://other.example/api/playlist-follows/5"))
+
+    check(st, "the server's words", soWhy("http_error", "{" + q + "error" + q + ":" + q + "claimed" + q + "," + q + "message" + q + ":" + q + "another server follows this link" + q + "}") = "Another server follows this link.")
+    check(st, "never a name for a machine", soWhy("http_error", "{" + q + "error" + q + ":" + q + "invalid_handle" + q + "}") = "That didn't work. Try again in a moment." and soWhy("http_error", "<html>") = "That didn't work. Try again in a moment.")
+
+    print "TOTAL "; st.pass; " passed, "; st.fail; " failed"
+end sub

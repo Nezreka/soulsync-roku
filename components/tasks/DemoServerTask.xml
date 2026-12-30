@@ -15,6 +15,7 @@
   <script type="text/brightscript" uri="pkg:/components/tasks/DemoServerTask.brs" />
   <script type="text/brightscript" uri="pkg:/source/demo/democatalog.brs" />
   <script type="text/brightscript" uri="pkg:/source/demo/demoserver.brs" />
+  <script type="text/brightscript" uri="pkg:/source/demo/demopeople.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
 </component>

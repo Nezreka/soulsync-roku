@@ -53,6 +53,11 @@ one sideloaded channel at a time.
   same as the web guide to the minute, instead of being built on the Roku.
 - **Watch parties**, send to, reactions, and watching someone's live game
   from Watching Now (a Roku watches games, it doesn't play them).
+- **Social**, once the server is connected to MetaSync: your friends and
+  what they're playing, their pages in the look they picked, friend
+  requests, a blend of both your tastes, and the public playlist catalog to
+  mirror, copy or follow playlists from. Your own page is made in the web
+  player.
 - **Downloads**: manage your other devices' downloads and send things to a
   phone.
 - **Watched or unwatched** at every level, and either way it starts from

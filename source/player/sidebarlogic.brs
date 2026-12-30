@@ -253,6 +253,7 @@ function sbIsSelected(placeId as string, placeKind as string, current as object,
     if placeId = "/player/watchlist" then return dest = "Watchlist"
     if placeId = "/player/ratings" then return dest = "YourRatings"
     if placeId = "/player/watching" then return dest = "WatchingNow"
+    if placeId = "/player/social" then return dest = "Social"
     if placeId = "/player/movies"
         return dest = "Movies" or dest = "MovieDetail" or (dest = "CollectionDetail" and mediaType = "movie")
     end if
@@ -300,6 +301,7 @@ function sbGlyphFor(placeId as string, placeKind as string) as string
     if placeId = "/player/watchlist" then return "bookmark"
     if placeId = "/player/ratings" then return "star_border"
     if placeId = "/player/watching" then return "group"
+    if placeId = "/player/social" then return "diversity_3"
     if placeId = "/player/movies" then return "movie"
     if placeId = "/player/tv" then return "tv"
     if placeId = "/player/youtube" then return "smart_display"
@@ -357,6 +359,8 @@ function sbBuildModel(input as object) as object
     isGuest = false
     watchingCount = 0
     notifyCount = 0
+    social = false
+    asksCount = 0
     hasProfile = false
     profileName = ""
     railHidden = false
@@ -375,6 +379,8 @@ function sbBuildModel(input as object) as object
         if input.DoesExist("isGuest") then isGuest = input.isGuest = true
         if input.DoesExist("watchingCount") then watchingCount = input.watchingCount
         if input.DoesExist("notifyCount") then notifyCount = input.notifyCount
+        if input.DoesExist("social") then social = input.social = true
+        if input.DoesExist("asksCount") then asksCount = input.asksCount
         if input.DoesExist("hasProfile") then hasProfile = input.hasProfile = true
         if input.DoesExist("profileName") then profileName = hmPrimStr(input.profileName)
         if input.DoesExist("railHidden") then railHidden = input.railHidden = true
@@ -409,6 +415,9 @@ function sbBuildModel(input as object) as object
     end if
     if sbNavShown("/player/watching", hiddenSet)
         rows.Push(sbItemRow(sbFixedPlace("/player/watching", "Watching now", "WatchingNow"), current, isAdmin, watchingCount))
+    end if
+    if sbNavShown("/player/social", hiddenSet) and social and not isGuest and visit = invalid and not sdIsOff(sidesOff, "music")
+        rows.Push(sbItemRow(sbFixedPlace("/player/social", "Social", "Social"), current, isAdmin, asksCount))
     end if
 
     ' the two sections, drawn in the profile's own order with

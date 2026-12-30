@@ -2,7 +2,7 @@
 ' library, what it answers, and what it remembers while somebody looks round.
 '
 ' Run from the harness directory with the same files as
-' test_utility.brs, the two in source/demo, this file last.
+' test_utility.brs, player/sociallogic.brs, the three in source/demo, this file last.
 
 function tdState() as object
     if m.td = invalid then m.td = { pass: 0, fail: 0 }
@@ -112,6 +112,32 @@ sub main()
     tdEq("on the watchlist", tdAsk(state, "GET", "/api/player/watchlist").data.items.Count(), 1)
     tdAsk(state, "DELETE", "/api/player/watchlist?item_type=movie&item_id=1")
     tdEq("and off it", tdAsk(state, "GET", "/api/player/watchlist").data.items.Count(), 0)
+
+    ' made-up friends, as the page for them reads them
+    now = CreateObject("roDateTime").AsSeconds() * 1&
+    tdEq("the page is there", soOpen(tdAsk(state, "GET", "/api/player/settings").data), true)
+    ov = soOverview(tdAsk(state, "GET", "/api/social/overview").data, now)
+    tdEq("friends, a request and your own page", ov.friends.Count().toStr() + " " + ov.asks.Count().toStr() + " " + ov.me.handle, "4 1 you")
+    tdEq("somebody plays a song that can be played", ov.friends[0].on.song.trackId > 0 and tdAsk(state, "GET", "/api/player/playable/track/" + ov.friends[0].on.song.trackId.toStr()).code = 200, true)
+    readable = ""
+    for each p in dpPeople()
+        page = soPage(tdAsk(state, "GET", "/api/social/view/" + p.handle).data, now)
+        if page = invalid or page.plays = (p.quiet = true) then readable = readable + p.handle + " "
+    end for
+    tdEq("everybody's page opens", readable, "")
+    mara = soPage(tdAsk(state, "GET", "/api/social/view/mara").data, now)
+    tdEq("with songs, artists and a playlist", mara.spans.Count() = 2 and mara.spans[0].songs.Count() > 0 and mara.shared.Count() > 0 and mara.playlists.Count() = 1, true)
+    tdEq("nobody by that name", tdAsk(state, "GET", "/api/social/view/zoe").code, 404)
+    found = soEntries(tdAsk(state, "GET", "/api/playlist-catalog/search?q=train&limit=48&offset=0").data.results)
+    tdEq("a song by its name and who plays it", tdAsk(state, "GET", "/api/library/v2/songs?q=mazurka%20chopin").data.songs.Count(), 1)
+    tdEq("a playlist by its name", found.Count().toStr() + " " + found[0].name, "1 Night train")
+    tdEq("and by its genre", soEntries(tdAsk(state, "GET", "/api/playlist-catalog/search?genre=Jazz").data.results).Count(), 1)
+    tdEq("all of it", soWhole(tdAsk(state, "GET", "/api/playlist-catalog/entries/demo-1").data).haveCount, 2)
+    tdAsk(state, "POST", "/api/social/friends/respond", "{""friendship_id"": ""ida"", ""action"": ""accept""}")
+    ov = soOverview(tdAsk(state, "GET", "/api/social/overview").data, now)
+    tdEq("a request is answered", ov.friends.Count().toStr() + " " + ov.asks.Count().toStr(), "5 0")
+    no = tdAsk(state, "POST", "/api/social/blend", "{""target_handle"": ""mara""}")
+    tdEq("what needs a real server says so", no.code = 409 and instr(1, soWhy("http_error", FormatJson(no.data)), "server of your own") > 0, true)
 
     for each place in dsHidden()
         tdEq("nothing to see at " + place, left(place, 8), "/player/")

@@ -100,7 +100,7 @@ sub runTaskBody()
         clock.Mark()
         parsed = ParseJSON(result.body)
         parseMs = clock.TotalMilliseconds()
-        if apiShortShow(parsed, path) then m.top.response = ""
+        if apiShortShow(parsed, path) or apiFaces(parsed, path) then m.top.response = ""
         if parsed <> invalid and rkType(parsed) = "roAssociativeArray"
             m.top.data = parsed
         end if
@@ -109,6 +109,52 @@ sub runTaskBody()
         m.pendingOutcome = "http_error"
     end if
 end sub
+
+' people come with their picture in the answer, as text. it becomes a file
+' here, off the screen's thread, and the page gets the file's name: a Poster
+' can't draw from text, and the answer is copied without it. true for a social one
+function apiFaces(data as dynamic, path as string) as boolean
+    if left(path, 12) <> "/api/social/" then return false
+    apiFacesIn(data, 0)
+    return true
+end function
+
+sub apiFacesIn(data as dynamic, depth as integer)
+    if depth > 6 then return
+    if rkType(data) = "roArray"
+        for each one in data
+            apiFacesIn(one, depth + 1)
+        end for
+    else if rkType(data) = "roAssociativeArray"
+        for each k in data
+            if k = "avatar_data_url"
+                data[k] = apiFaceFile(data[k])
+            else
+                apiFacesIn(data[k], depth + 1)
+            end if
+        end for
+    end if
+end sub
+
+' "data:image/webp;base64,…" as a file. named by what's in it, so the same
+' face is written once
+function apiFaceFile(raw as dynamic) as string
+    if rkType(raw) <> "String" and rkType(raw) <> "roString" then return ""
+    if left(raw, 11) <> "data:image/" or len(raw) > 400000 then return ""
+    semi = instr(1, raw, ";base64,")
+    if semi < 12 or semi > 20 then return ""
+    kind = lcase(mid(raw, 12, semi - 12))
+    if kind <> "webp" and kind <> "png" and kind <> "jpeg" then return ""
+    bytes = CreateObject("roByteArray")
+    bytes.FromBase64String(mid(raw, semi + 8))
+    if bytes.Count() < 16 then return ""
+    digest = CreateObject("roEVPDigest")
+    digest.Setup("md5")
+    file = "tmp:/face_" + digest.Process(bytes) + "." + kind
+    if CreateObject("roFileSystem").Exists(file) then return file
+    if not bytes.WriteFile(file) then return ""
+    return file
+end function
 
 ' a podcast's episodes with only what a page shows of them. an older server
 ' sends each one's whole notes, 6 MB for some shows: cut here, before the

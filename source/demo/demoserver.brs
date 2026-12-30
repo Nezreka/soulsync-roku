@@ -5,7 +5,7 @@
 ' the library, and what changes while somebody tries it: how far a film was
 ' watched, what's been seen, what's on the watchlist. gone when the app closes
 function dsFresh(lib as object) as object
-    return { lib: lib, places: {}, order: [], seen: {}, list: {} }
+    return { lib: lib, places: {}, order: [], seen: {}, list: {}, ties: {} }
 end function
 
 ' one request, or invalid while it isn't all there yet
@@ -74,7 +74,7 @@ function dsAnswer(state as object, ask as object) as object
 
     if path = "/api/player/video-catalog" then return dsCatalog(state)
     if path = "/api/player/settings" then return dsYes({ settings: {}, server: {
-        name: "SoulSync demo", sidebar_order: [], sidebar_hidden: dsHidden() } })
+        name: "SoulSync demo", sidebar_order: [], sidebar_hidden: dsHidden(), social: lib.albums.Count() > 0 } })
     if path = "/api/devices/me" then return dsYes({ device: { id: 1, name: "Demo" }, profile: { id: 1, name: "Demo", guest: false }, server: { name: "SoulSync demo" } })
     if path = "/api/devices/me/switch-profiles" or path = "/api/devices/me/profiles" then return dsYes({ profiles: [{ id: 1, name: "Demo", current: true }] })
     if path = "/api/sides"
@@ -128,8 +128,18 @@ function dsAnswer(state as object, ask as object) as object
         if song = invalid then return dsNo()
         return dsYes({ mode: "external", mime: "audio/mpeg", url: song.stream, duration: song.seconds })
     end if
+    ' friends and the playlist catalog (demopeople.brs)
+    if path = "/api/social/overview" then return dpOverview(state, dsNow())
+    if left(path, 17) = "/api/social/view/" then return dpView(state, mid(path, 18), dsNow())
+    if path = "/api/playlist-catalog/search" then return dpSearch(lib, ask.query)
+    if left(path, 30) = "/api/playlist-catalog/entries/" then return dpWhole(lib, mid(path, 31))
+    if path = "/api/playlist-follows" then return dsYes({ follows: [] })
     if left(path, 16) = "/api/library/v2/" then return dsMusic(lib, ask, mid(path, 17))
     return dsNo()
+end function
+
+function dsNow() as longinteger
+    return CreateObject("roDateTime").AsSeconds() * 1&
 end function
 
 ' the places the demo has nothing for
@@ -305,6 +315,7 @@ function dsTold(state as object, ask as object) as object
         state.list.Delete(dcText(ask.query["item_type"]) + "/" + dcText(ask.query["item_id"]))
         return dsYes({})
     end if
+    if left(path, 12) = "/api/social/" or left(path, 21) = "/api/playlist-follows" then return dpTold(state, path, said)
     if said = invalid or rkType(said) <> "roAssociativeArray" then return dsYes({})
     id = dcText(said.item_id)
     if id = "" then id = dcNum(said.item_id).toStr()
@@ -351,11 +362,15 @@ function dsAlbumRows(albums as object) as object
 end function
 
 function dsFound(word as string, texts as object) as boolean
-    if word = "" then return true
-    for each t in texts
-        if instr(1, lcase(t), word) > 0 then return true
+    ' every word, in any of them: "nocturne chopin"
+    for each w in word.split(" ")
+        here = w = ""
+        for each t in texts
+            if instr(1, lcase(t), w) > 0 then here = true
+        end for
+        if not here then return false
     end for
-    return false
+    return true
 end function
 
 function dsMusic(lib as object, ask as object, path as string) as object

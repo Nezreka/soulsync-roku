@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- SocialScreen: friends on other SoulSync servers, the playlist
+     catalog and what comes from somebody else's server. One screen,
+     four pages: "social" is the base with its three lists, and
+     "profile", "entry" and "followed" are pushed over it. Full 1920
+     frame; the .brs builds the rows. -->
+<component name="SocialScreen" extends="Group">
+  <interface>
+    <field id="page" type="string" value="social" />
+    <!-- a profile: whose, and what the list already knew of them -->
+    <field id="handle" type="string" value="" />
+    <!-- the person, the catalog's entry or the follow that was picked -->
+    <field id="seed" type="assocarray" />
+    <!-- songs that aren't in the library may be looked for (settings) -->
+    <field id="playMissing" type="boolean" value="false" />
+    <!-- the active profile theme AA (theme.brs), set by the shell -->
+    <field id="themeData" type="assocarray" onChange="onThemeData" />
+    <!-- a 401 with a revocation marker on any call: the shell unpairs -->
+    <field id="deviceRevoked" type="boolean" value="false" />
+    <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
+    <field id="playRequest" type="assocarray" alwaysNotify="true" />
+    <!-- how many friend requests wait: the sidebar's badge -->
+    <field id="asksCount" type="integer" value="0" />
+    <function name="startSocial" />
+  </interface>
+  <children>
+    <Rectangle id="canvasRect" width="1920" height="1080" color="0x07070AFF" />
+    <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
+      <Group id="rowsGroup" translation="[0,48]" />
+    </Group>
+    <!-- how something went: there's no toast here -->
+    <Group id="saidGroup" visible="false" />
+  </children>
+  <script type="text/brightscript" uri="SocialScreen.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/hpke.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/iplabel.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/pairingcode.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/vault.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/verifier.brs" />
+  <script type="text/brightscript" uri="pkg:/source/connect/x25519.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/homelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/listeninglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/missinglogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/musiclogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/searchlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/sociallogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/textdialog.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/theme.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/ui.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/uimasks.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/utilitylogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/videologic.brs" />
+</component>

@@ -172,6 +172,7 @@ sub init()
     m.baseDownloads = invalid
     m.baseSettings = invalid
     m.baseVideoPlaylists = invalid
+    m.baseSocial = invalid
     ' PartyStartPoints (WatchPartyText.kt): this
     ' device's remembered start point per party, held by
     ' the shell the way Android's object holds it
@@ -295,6 +296,9 @@ sub resetShellState()
     m.isGuest = false
     m.watchingCount = 0
     m.notifyCount = 0
+    ' friends and the playlist catalog: the server says so with the settings
+    m.socialOn = false
+    m.asksCount = 0
     m.profileName = ""
     m.profileId = ""
     m.baseUrl = ""
@@ -499,6 +503,10 @@ function refreshShell() as boolean
         m.contentRoot.removeChild(m.baseVideoPlaylists)
         m.baseVideoPlaylists = invalid
     end if
+    if m.baseSocial <> invalid
+        m.contentRoot.removeChild(m.baseSocial)
+        m.baseSocial = invalid
+    end if
     m.baseKind = "home"
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     if m.homeScreen <> invalid
@@ -529,6 +537,7 @@ sub applyShellTheme()
     if m.baseSettings <> invalid then m.baseSettings.themeData = m.theme
     if m.baseSearch <> invalid then m.baseSearch.themeData = m.theme
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.themeData = m.theme
+    if m.baseSocial <> invalid then m.baseSocial.themeData = m.theme
     for each entry in m.screenStack
         entry.node.themeData = m.theme
     end for
@@ -643,6 +652,7 @@ sub onShellApiResult(tag as string, outcome as string, data as dynamic, epoch as
             m.shellSettings = hmParseSettings(data)
             thKeepColours(m.profileId, m.shellSettings)
             applyShellTheme()
+            m.socialOn = soOpen(data)
             m.serverPrefs = sbParseServerPrefs(data)
             if m.serverPrefs.name <> "" then m.serverName = m.serverPrefs.name
             m.settingsAttempt = 0
@@ -816,6 +826,8 @@ sub applySidebarModel()
         visit: sidebarVisit(),
         watchingCount: m.watchingCount,
         notifyCount: m.notifyCount,
+        social: m.socialOn,
+        asksCount: m.asksCount,
         profileName: m.profileName,
         avatarUrl: m.avatarUrl,
         serverName: placeName(),
@@ -1130,6 +1142,7 @@ function activeScreenNode() as object
     if m.baseKind = "settings" and m.baseSettings <> invalid then return m.baseSettings
     if m.baseKind = "search" and m.baseSearch <> invalid then return m.baseSearch
     if m.baseKind = "videoplaylists" and m.baseVideoPlaylists <> invalid then return m.baseVideoPlaylists
+    if m.baseKind = "social" and m.baseSocial <> invalid then return m.baseSocial
     if m.baseKind = "stub" and m.stubScreen <> invalid then return m.stubScreen
     return m.homeScreen
 end function
@@ -1201,6 +1214,7 @@ sub showHomeScreen()
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.stubScreen <> invalid then m.stubScreen.visible = false
     m.baseKind = "home"
     m.onStub = false
@@ -1225,6 +1239,7 @@ sub showStub(label as string)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "stub"
     m.stubScreen.labelText = label
@@ -1259,6 +1274,7 @@ sub showLibraryBase(kind as string, libraryId as integer, title as string)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "library"
     m.onStub = false
@@ -1300,6 +1316,7 @@ sub showMusicBase(startOnPlaylists as boolean)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "music"
     m.onStub = false
@@ -1339,6 +1356,7 @@ sub showListeningBase(kind as string)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "listening"
     m.onStub = false
@@ -1395,6 +1413,7 @@ sub showUtilityBase(mode as string)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "utility"
     m.onStub = false
@@ -1432,6 +1451,7 @@ sub showDownloadsBase(mode as string)
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
     m.baseKind = "downloads"
     m.onStub = false
@@ -1692,11 +1712,77 @@ sub showVideoPlaylistsBase()
     if m.baseSettings <> invalid then m.baseSettings.visible = false
     if m.baseSearch <> invalid then m.baseSearch.visible = false
     if m.homeScreen <> invalid then m.homeScreen.visible = false
+    if m.baseSocial <> invalid then m.baseSocial.visible = false
     m.baseKind = "videoplaylists"
     m.onStub = false
     m.baseVideoPlaylists.themeData = m.theme
     activateNode(m.baseVideoPlaylists)
     m.baseVideoPlaylists.callFunc("startVideoPlaylists")
+end sub
+
+' Social: friends, the playlist catalog and what comes from other
+' servers. one instance, like the video playlists. three pages are
+' pushed over it: somebody's own, a published playlist and one that
+' plays from its owner's server
+sub showSocialBase()
+    if m.baseSocial = invalid
+        scr = CreateObject("roSGNode", "SocialScreen")
+        if scr = invalid
+            showHomeScreen()
+            return
+        end if
+        scr.visible = false
+        msPlaceScreen(scr)
+        m.contentRoot.appendChild(scr)
+        watchSocial(scr)
+        m.baseSocial = scr
+    end if
+    clearStack()
+    if m.stubScreen <> invalid then m.stubScreen.visible = false
+    if m.baseLibrary <> invalid then m.baseLibrary.visible = false
+    if m.baseMusic <> invalid then m.baseMusic.visible = false
+    if m.baseListening <> invalid then m.baseListening.visible = false
+    if m.baseUtility <> invalid then m.baseUtility.visible = false
+    if m.baseDownloads <> invalid then m.baseDownloads.visible = false
+    if m.baseSettings <> invalid then m.baseSettings.visible = false
+    if m.baseSearch <> invalid then m.baseSearch.visible = false
+    if m.baseVideoPlaylists <> invalid then m.baseVideoPlaylists.visible = false
+    if m.homeScreen <> invalid then m.homeScreen.visible = false
+    m.baseKind = "social"
+    m.onStub = false
+    m.baseSocial.themeData = m.theme
+    activateNode(m.baseSocial)
+    m.baseSocial.callFunc("startSocial")
+end sub
+
+sub watchSocial(scr as object)
+    scr.observeField("deviceRevoked", "onScreenRevoked")
+    scr.observeField("navigateRequest", "onNavigateEvent")
+    scr.observeField("playRequest", "onPlayEvent")
+    scr.observeField("asksCount", "onAsksCount")
+end sub
+
+' answered on the page: the sidebar's number goes with it
+sub onAsksCount(event as object)
+    m.asksCount = event.getData()
+    applySidebarModel()
+end sub
+
+sub pushSocial(page as string, req as object)
+    scr = CreateObject("roSGNode", "SocialScreen")
+    if scr = invalid then return
+    scr.visible = false
+    scr.page = page
+    if req.DoesExist("id") then scr.handle = req.id
+    if req.DoesExist("seed") and req.seed <> invalid then scr.seed = req.seed
+    if m.shellSettings <> invalid and m.shellSettings.play_missing_songs = true then scr.playMissing = true
+    scr.themeData = m.theme
+    msPlaceScreen(scr)
+    m.contentRoot.appendChild(scr)
+    watchSocial(scr)
+    pushScreen(scr, "social")
+    scr.callFunc("startSocial")
+    focusContent()
 end sub
 
 ' CollectionDetail (LibraryScreen.kt's collection
@@ -3835,7 +3921,7 @@ function isLiveScreen(node as object) as boolean
     ' the parked player is live too: its late events (a play
     ' hand-off it surfaces, a navigation ask) still count
     if m.playerParked and m.playerScreen <> invalid and rkSameNode(node, m.playerScreen) then return true
-    if rkSameNode(node, m.homeScreen) or rkSameNode(node, m.baseLibrary) or rkSameNode(node, m.baseMusic) or rkSameNode(node, m.baseListening) or rkSameNode(node, m.baseUtility) or rkSameNode(node, m.baseDownloads) or rkSameNode(node, m.baseSettings) or rkSameNode(node, m.baseSearch) or rkSameNode(node, m.baseVideoPlaylists) or rkSameNode(node, m.stubScreen) then return true
+    if rkSameNode(node, m.homeScreen) or rkSameNode(node, m.baseLibrary) or rkSameNode(node, m.baseMusic) or rkSameNode(node, m.baseListening) or rkSameNode(node, m.baseUtility) or rkSameNode(node, m.baseDownloads) or rkSameNode(node, m.baseSettings) or rkSameNode(node, m.baseSearch) or rkSameNode(node, m.baseVideoPlaylists) or rkSameNode(node, m.baseSocial) or rkSameNode(node, m.stubScreen) then return true
     for each entry in m.screenStack
         if rkSameNode(entry.node, node) then return true
     end for
@@ -3917,6 +4003,10 @@ sub backToPairing()
         m.contentRoot.removeChild(m.baseVideoPlaylists)
         m.baseVideoPlaylists = invalid
     end if
+    if m.baseSocial <> invalid
+        m.contentRoot.removeChild(m.baseSocial)
+        m.baseSocial = invalid
+    end if
     m.baseKind = "home"
     m.activeNode = invalid
     m.onStub = false
@@ -3982,6 +4072,9 @@ sub onDestinationSelected()
     else if dest = "VideoPlaylists"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showVideoPlaylistsBase()
+    else if dest = "Social"
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showSocialBase()
     else if dest = "YouTube"
         m.currentDest = { dest: dest, id: "", mediaType: "" }
         showListeningBase("youtube")
@@ -4238,6 +4331,12 @@ sub onNavigateEvent(event as object)
         showVideoPlaylistsBase()
         applySidebarModel()
         focusContent()
+    else if dest = "SocialProfile"
+        pushSocial("profile", req)
+    else if dest = "CatalogPlaylist"
+        pushSocial("entry", req)
+    else if dest = "FollowedPlaylist"
+        pushSocial("followed", req)
     else if dest = "CollectionDetail"
         pushCollection(req)
     else if dest = "WatchPartyCreate"
@@ -5301,7 +5400,7 @@ end sub
 ' 300 px sidebar zone until their own pass
 sub msPlaceScreen(node as object)
     if node = invalid then return
-    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true, PersonScreen: true, UnownedScreen: true, CollectionScreen: true, VideoPlaylistsScreen: true, ShareScreen: true, SearchScreen: true, PartyStartScreen: true, PartyRoomScreen: true, MusicScreen: true, MusicDetailScreen: true, DownloadsScreen: true, SettingsScreen: true, ListeningScreen: true }
+    full = { HomeScreen: true, DetailScreen: true, LibraryScreen: true, PersonScreen: true, UnownedScreen: true, CollectionScreen: true, VideoPlaylistsScreen: true, SocialScreen: true, ShareScreen: true, SearchScreen: true, PartyStartScreen: true, PartyRoomScreen: true, MusicScreen: true, MusicDetailScreen: true, DownloadsScreen: true, SettingsScreen: true, ListeningScreen: true }
     if full.DoesExist(node.subtype())
         node.translation = [0, 0]
     else

@@ -371,6 +371,14 @@ rejected — it resets the whole profile. Full mechanism in
       raw-rating stars, review lines, RateLinks tap-through
       through the NotificationRoutes table)
 - [ ] Reviews/ratings surfaces on detail pages (also under Movies & TV)
+- [x] Social (friends, their pages, the playlist catalog, followed
+      playlists), built Dec 30, 2026 (SocialScreen, sociallogic.brs). In
+      the sidebar only when the server says it's connected to MetaSync
+      (`social` in the player settings). A look's banner is one solid jpg
+      (tools/social_looks.py), and faces come in the answer as text and are
+      written to tmp: by ApiTask. Making and editing your own page stays in
+      the web player. Seen on a stick in the demo; not yet with a real
+      server's friends.
 
 ## More
 
