@@ -496,8 +496,11 @@ end function
 ' signed in device, and nothing in the address says who asks
 function pbNeedsSignIn(base as string, url as string) as boolean
     if url = "" or base = "" then return false
-    prefix = base + "/api/podcasts/"
-    return left(url, len(prefix)) = prefix
+    for each path in ["/api/podcasts/", "/api/playlist-follows/"]
+        prefix = base + path
+        if left(url, len(prefix)) = prefix then return true
+    end for
+    return false
 end function
 
 ' The overlay's isHlsUrl: the URL before any query string

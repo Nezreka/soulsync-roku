@@ -94,6 +94,8 @@ end function
 
 ' what's known about it, invalid when it has to be asked (again)
 function mzKnown(found as object, item as object, nowMs as longinteger) as dynamic
+    ' a song of a playlist you follow (soTheirs) brings its address along
+    if item.streamUrl <> "" then return { url: item.streamUrl, mime: "", clip: false, durationMs: item.durationMs, image: "", atMs: nowMs }
     hit = found[item.itemId]
     if hit = invalid or nowMs - hit.atMs > mzLimits().keepMs then return invalid
     return hit
@@ -132,7 +134,7 @@ function mzPass(queue as object, order as object, orderPos as integer, passed as
         end if
         p = queue[order[at]]
         if p.missing <> true then return { at: at, passed: passed, dir: dir }
-        if not off
+        if not off or p.streamUrl <> ""
             hit = mzKnown(found, p, nowMs)
             if hit = invalid or hit.url <> "" then return { at: at, passed: passed, dir: dir }
         end if
@@ -142,7 +144,7 @@ end function
 
 ' the line under its name
 function mzLine(item as object) as string
-    if item.missing <> true then return item.subtitle
+    if item.missing <> true or item.streamUrl <> "" then return item.subtitle
     if item.clip = true then return hmJoinParts([item.subtitle, "30 s clip"], " · ")
     return hmJoinParts([item.subtitle, "Not in your library"], " · ")
 end function

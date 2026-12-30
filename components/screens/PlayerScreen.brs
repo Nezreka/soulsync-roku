@@ -2799,6 +2799,8 @@ end sub
 sub setContent(item as object, url as string)
     showLoading(false)
     if url = ""
+        ' an advert that's gone doesn't stop its channel
+        if passAdvert(item) then return
         showErrorCard(pbNoAddressText(m.playableOutcome))
         return
     end if
@@ -4082,13 +4084,7 @@ sub onVideoError()
     ' a guide commercial that won't decode is skipped into
     ' the next programme, never an error card (Android's
     ' VideoPlayerOverlay does the same)
-    if item <> invalid and item.isLiveGuide and item.itemType = "commercial"
-        if not m.ended
-            m.ended = true
-            onItemEnded()
-        end if
-        return
-    end if
+    if passAdvert(item) then return
     if item <> invalid and item.missing
         passMissing()
         return
@@ -4118,6 +4114,17 @@ sub onVideoError()
     print "[player] video error "; m.video.errorCode; " "; msg
     showErrorCard(msg)
 end sub
+
+' true for an advert on a guide channel: over it, into what follows. until
+' that has started nothing passes twice
+function passAdvert(item as dynamic) as boolean
+    if item = invalid or not item.isLiveGuide or item.itemType <> "commercial" then return false
+    if not m.ended
+        m.ended = true
+        onItemEnded()
+    end if
+    return true
+end function
 
 ' The overlay's 400 ms loop + syncAudioProgress, on one
 ' 0.4 s tick: positions, beats, saves, the up-next card,
@@ -10575,7 +10582,8 @@ end sub
 
 sub startMissing(item as object)
     hit = invalid
-    if m.miss.off
+    ' one of a playlist you follow (soTheirs) has its address and isn't looked up
+    if m.miss.off and item.streamUrl = ""
         hit = mzParse("", invalid, psNowMs())
     else
         hit = mzKnown(m.miss.found, item, psNowMs())
