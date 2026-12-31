@@ -248,5 +248,30 @@ sub main()
     check(st, "tones and joined ones count once", soPlain(em[3]) = "(thumbs up)" and soPlain(em[4]) = "(emoji)" and soPlain(em[5]) = "(flag)")
     check(st, "other letters stay", soPlain(em[6] + " ok") = em[6] + " ok" and soPlain("plain") = "plain")
 
+    first = FormatJson({ "code": "rules", "message": "Sharing has a few rules to agree to first." })
+    check(st, "the rules are what's missing", soRulesFirst(409, first))
+    check(st, "any other no isn't", not soRulesFirst(409, FormatJson({ "code": "handle_taken" })) and not soRulesFirst(503, first) and not soRulesFirst(409, "<html>") and not soRulesFirst(409, ""))
+    r = soRules({ version: 2, title: "T", intro: "I", rules: ["one", "two"], outro: "O", terms_url: "https://ssync.net/terms/", reasons: [{ id: "spam", words: "Spam" }, { id: "x" }, 4], note_max: 400, messages_max: 3 })
+    check(st, "the rules in the server's words", r.version = 2 and r.rules.Count() = 2 and r.terms = "ssync.net/terms" and r.reasons.Count() = 1 and r.noteMost = 400 and r.messagesMost = 3)
+    check(st, "a server without any", soRules(invalid) = invalid and soRules({ success: true }) = invalid)
+    can = soReportable([soMsg({ id: "a", n: 1, kind: "text", text: "first" }), soMsg({ id: "b", n: 2, kind: "sticker" }), soMsg({ id: "c", n: 3, kind: "text", text: " " }), soMsg({ id: "d", n: 4, kind: "text", text: "last", mine: true }), soMsg({ id: "e", n: 0, kind: "text", text: "on its way" })])
+    check(st, "the newest first, only words the server has", can.Count() = 2 and can[0].id = "d" and can[1].id = "a")
+    two = soTicked(soTicked([], "a", 2), "b", 2)
+    check(st, "ticked, full, and taken back", two.Count() = 2 and soTicked(two, "c", 2).Count() = 2 and soTicked(two, "a", 2).Count() = 1 and soTicked(two, "a", 2)[0] = "b")
+    o = { about: "messages", handle: "ada", id: "pl_1", picked: ["a", "b"], reason: "spam", note: "n" }
+    what = soReport(o)
+    said = ParseJson(what.body)
+    check(st, "messages go to their own route", what.path = "/api/social/messages/report" and said.handle = "ada" and said.ids.Count() = 2 and said.reason = "spam" and said.note = "n")
+    o.about = "playlist"
+    what = soReport(o)
+    said = ParseJson(what.body)
+    check(st, "a playlist by the catalog's name for it", what.path = "/api/playlist-catalog/report" and said.catalog_id = "pl_1" and not said.DoesExist("ids"))
+    o.about = "person"
+    what = soReport(o)
+    check(st, "a person by the handle", what.path = "/api/social/report" and ParseJson(what.body).target_handle = "ada")
+    gone = soOverview({ blocked: [{ friendship_id: "7", profile: { handle: "bo" } }], outgoing: [{ friendship_id: "8", profile: { handle: "bo" } }] }, now)
+    check(st, "somebody you blocked", soTie(gone, "bo") = "blocked" and soBlockId(gone, "bo") = "7" and soBlockId(gone, "x") = "" and soBlockId(invalid, "bo") = "")
+    check(st, "the catalog's own name comes along", soEntry({ key: "k", name: "n", catalog_id: "pl_9" }).catalogId = "pl_9" and soEntry({ key: "k", name: "n" }).catalogId = "")
+
     print "TOTAL "; st.pass; " passed, "; st.fail; " failed"
 end sub

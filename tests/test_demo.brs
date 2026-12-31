@@ -188,6 +188,17 @@ sub main()
     ov.own.handle = "robin"
     ov.own.look = "paper"
     ov.own.enabled = false
+    no = tdAsk(state, "POST", "/api/social/profile/save", FormatJson(soOwnBody(ov.own, ov.own)))
+    tdEq("the rules come before the first thing that's shared", soRulesFirst(no.code, FormatJson(no.data)), true)
+    rules = soRules(tdAsk(state, "GET", "/api/social/rules").data)
+    tdEq("four rules and nine reasons", rules.rules.Count() * 10 + rules.reasons.Count(), 49)
+    tdAsk(state, "POST", "/api/social/rules/accept", "{""version"": 1}")
+    tdAsk(state, "POST", "/api/social/friends/block", "{""target_handle"": ""noor""}")
+    tdEq("somebody blocked", soTie(soOverview(tdAsk(state, "GET", "/api/social/overview").data, now), "noor"), "blocked")
+    tdAsk(state, "POST", "/api/social/friends/remove", "{""friendship_id"": ""noor""}")
+    tdEq("and let back", soTie(soOverview(tdAsk(state, "GET", "/api/social/overview").data, now), "noor"), "none")
+    tdEq("a report is taken", tdAsk(state, "POST", "/api/social/report", "{""target_handle"": ""noor"", ""reason"": ""spam""}").code, 200)
+    tdEq("a playlist's too", tdAsk(state, "POST", "/api/playlist-catalog/report", "{""catalog_id"": ""pl_demo-1"", ""reason"": ""spam""}").code, 200)
     said = tdAsk(state, "POST", "/api/social/profile/save", FormatJson(soOwnBody(ov.own, ov.own)))
     tdEq("saved", soSaved(said.data, false), "Saved. Nothing is shared any more.")
     ov = soOverview(tdAsk(state, "GET", "/api/social/overview").data, now)

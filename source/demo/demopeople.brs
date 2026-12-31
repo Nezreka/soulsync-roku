@@ -49,7 +49,7 @@ function dpCard(lib as object, p as object, nowS as longinteger) as object
 end function
 
 function dpOverview(state as object, nowS as longinteger) as object
-    out = { configured: true, friends: [], household: [], incoming: [], outgoing: [], trouble: invalid }
+    out = { configured: true, friends: [], household: [], incoming: [], outgoing: [], blocked: [], trouble: invalid }
     for each p in dpPeople()
         tie = p.tie
         if state.ties.DoesExist(p.handle) then tie = state.ties[p.handle]
@@ -57,6 +57,7 @@ function dpOverview(state as object, nowS as longinteger) as object
         if tie = "friend" then out.friends.Push(card)
         if tie = "asks" then out.incoming.Push({ friendship_id: p.handle, profile: card })
         if tie = "asked" then out.outgoing.Push({ friendship_id: p.handle, profile: card })
+        if tie = "blocked" then out.blocked.Push({ friendship_id: p.handle, profile: card })
         if tie = "you" then out.profile = dpMine(state, nowS)
     end for
     return dsYes(out)
@@ -152,7 +153,7 @@ function dpEntries(lib as object) as object
             for each s in a.songs
                 songs.Push(dpSong(lib, a, s))
             end for
-            out.Push({ key: e.key, handle: e.handle, name: e.name, owner_name: e.owner, server_name: e.server, description: e.about, genres: e.genres, mode: e.mode
+            out.Push({ key: e.key, catalog_id: "pl_" + e.key, handle: e.handle, name: e.name, owner_name: e.owner, server_name: e.server, description: e.about, genres: e.genres, mode: e.mode
                 cover: dpCover(a), track_count: songs.Count(), artists: 1, artists_here: 1, share_url: "https://demo.invalid/s/" + e.key, tracks: songs })
         end if
     end for
@@ -286,10 +287,41 @@ function dpWrote(state as object, what as string, said as object, nowS as longin
     return dsYes({})
 end function
 
+' the same words a real server has
+function dpRules(state as object) as object
+    return dsYes({ accepted: state.agreed, version: 1, title: "Before you share", terms_url: "https://ssync.net/terms/", note_max: 500, messages_max: 10
+        intro: "Your profile, your playlists and your messages reach people on other servers. Going on means you agree to these rules."
+        rules: ["Be kind. No harassment, no threats, no hate.", "Nothing sexual, nothing violent, and nothing that harms a child.", "Be yourself. Don't pretend to be somebody else, and no spam or scams.", "Only share what's yours to share."]
+        outro: "You can report or block anybody. The people who run MetaSync read every report, and breaking the rules can cost you your profile or your playlist."
+        reasons: [
+            { id: "spam", words: "Spam or a scam" }
+            { id: "harassment", words: "Harassment or threats" }
+            { id: "hate", words: "Hate" }
+            { id: "sexual", words: "Sexual content" }
+            { id: "violence", words: "Violence" }
+            { id: "child_safety", words: "Harms a child" }
+            { id: "impersonation", words: "Pretends to be somebody else" }
+            { id: "copyright", words: "It isn't theirs to share" }
+            { id: "other", words: "Something else" }
+        ] })
+end function
+
 ' answering a friend works, writing to one and your own page too. what would
 ' need another server says so
 function dpTold(state as object, path as string, said as dynamic, nowS as longinteger) as object
     if rkType(said) <> "roAssociativeArray" then said = {}
+    if path = "/api/social/rules/accept"
+        state.agreed = true
+        return dsYes({})
+    end if
+    if right(path, 7) = "/report" then return dsYes({})
+    if not state.agreed and (path = "/api/social/profile/save" or path = "/api/social/friends/request" or path = "/api/social/messages/send")
+        return { code: 409, data: { success: false, code: "rules", message: "Sharing has a few rules to agree to first." } }
+    end if
+    if path = "/api/social/friends/block" and dpFind(dcText(said.target_handle)) <> invalid
+        state.ties[said.target_handle] = "blocked"
+        return dsYes({})
+    end if
     if left(path, 21) = "/api/social/messages/" then return dpWrote(state, mid(path, 22), said, nowS)
     if path = "/api/social/profile/save"
         for each k in ["enabled", "handle", "display_name", "bio", "avatar_data_url", "avatar_color", "template_id", "accent", "visibility", "show_now_playing", "show_top_plays", "show_playlists"]

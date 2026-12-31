@@ -9,7 +9,8 @@
 ' rotate-code; GET /api/social/messages, .../unread, .../with/<handle>, POST
 ' .../send|again|read|clear|settings; GET /api/playlist-catalog/
 ' search, /entries/<key>; GET, POST /api/playlist-follows, POST .../copy,
-' GET .../<id>/songs, DELETE .../<id>.
+' GET .../<id>/songs, DELETE .../<id>. reports, blocks and the rules are in
+' SocialSafety.brs.
 '
 ' your own picture is picked on a phone or in the web player: a roku has none.
 
@@ -76,7 +77,11 @@ sub soReset()
     m.draft = invalid
     m.before = invalid
     m.leaving = false
+    ' the rules or a report in front of the page, and what waits for a yes
+    m.over = invalid
+    m.waiting = []
     m.goTo = ""
+    m.goIdx = 0
     m.inset = 0
     m.headGroup.visible = false
     m.rows = []
@@ -191,6 +196,7 @@ sub onAnswer(event as object)
     body = task.response
     code = task.httpCode
     epoch = task.epoch
+    asked = { tag: tag, operation: task.operation, path: task.path, body: task.body }
     m.top.removeChild(task)
     if epoch <> m.attempt then return
     if outcome = "unauthorized"
@@ -201,6 +207,11 @@ sub onAnswer(event as object)
         return
     end if
     good = outcome = "success"
+    if not good and soRulesFirst(code, body)
+        rulesWanted(asked)
+        return
+    end if
+    if onSafety(tag, good, code, soWhy(outcome, body), data) then return
     if tag = "overview"
         if good
             m.ov = soOverview(data, nowS())
@@ -319,6 +330,12 @@ sub onDone(tag as string, good as boolean, why as string, data as dynamic)
         return
     end if
     turnOn()
+    ' blocked, or let back: the page they came from says so now
+    if m.over <> invalid and m.over.kind = "person"
+        m.goTo = m.over.back
+        m.goIdx = m.over.backIdx
+        m.over = invalid
+    end if
     if tag = "saved"
         was = m.draft
         if rkType(data) = "roAssociativeArray" and rkType(data.profile) = "roAssociativeArray"
@@ -552,7 +569,10 @@ function addPill(row as object, x as integer, y as integer, text as string, icon
         rest = m.c.onAccent
         fill = m.c.accent
     end if
-    if dull then rest = left(rest, 8) + "73"
+    if dull
+        rest = left(m.c.ink, 8) + "73"
+        if main then fill = left(fill, 8) + "4D"
+    end if
     bg = uiRound(0, 0, w, 72, 36, fill)
     g.appendChild(bg)
     ic = invalid
@@ -633,7 +653,9 @@ sub buildRows()
     end while
     m.rows = []
     m.y = 48
-    if m.top.page = "profile"
+    if m.over <> invalid
+        buildOver()
+    else if m.top.page = "profile"
         buildProfile()
     else if m.top.page = "entry"
         buildEntry()
@@ -653,8 +675,9 @@ sub buildRows()
     if m.focusRowIdx < 0 then m.focusRowIdx = 0
     if m.goTo <> ""
         keepId = m.goTo
-        keepIdx = 0
+        keepIdx = m.goIdx
         m.goTo = ""
+        m.goIdx = 0
     end if
     if keepId <> ""
         for i = 0 to m.rows.Count() - 1
@@ -1209,6 +1232,7 @@ sub buildTalk()
         if m.sure then label = "Really clear my copy?"
         x = addPill(row, x, 0, label, "", { do: "clear" }, false, dull)
     end if
+    addPill(row, x, 0, "Report or block", "flag", { do: "more" })
 end sub
 
 ' what somebody said. a very long one goes on in the next, so the remote can
@@ -1577,8 +1601,12 @@ sub profileButtons()
             x = addPill(row, x, 0, label, "", { do: "unfriend" }, false, dull)
         else if tie = "none"
             x = addPill(row, x, 0, "Add friend", "person_add", { do: "askfriend" }, true, dull)
+        else if tie = "blocked"
+            x = addPill(row, x, 0, "Blocked", "", { do: "none" }, false, true)
         end if
     end if
+    ' somebody from this house isn't MetaSync's to judge
+    if m.ov <> invalid and m.ov.configured and soTie(m.ov, p.person.handle) <> "house" then x = addPill(row, x, 0, "Report or block", "flag", { do: "more" })
     ' nothing to press: the page still starts at its top
     if row.nodes.Count() = 0 then m.y = m.y - 104
 end sub
@@ -1704,6 +1732,7 @@ sub buildEntry()
         x = addPill(row, x, 0, label, "content_copy", { do: "copy" }, false, dull)
     end if
     if e.owner <> "" and e.playlistId < 0 then x = addPill(row, x, 0, "More by " + e.owner, "person", { do: "by", name: e.owner })
+    if e.catalogId <> "" and not e.fromHere and (e.playlistId < 0 or e.followed) then x = addPill(row, x, 0, "Report", "flag", { do: "reportlist" })
     if row.nodes.Count() = 0 then m.y = m.y - 86
     line = addRow("", 40, 20, 0)
     line.group.appendChild(uiLabel(hint, 156, 0, 1684, 40, 13.5, "regular", m.c.faint, "left"))
@@ -1921,6 +1950,7 @@ end sub
 sub press(nd as object)
     a = nd.act
     if a.do = "none" or (nd.DoesExist("dull") and nd.dull) then return
+    if pressSafety(a) then return
     if a.do = "tab"
         if m.tab = a.id then return
         m.tab = a.id
@@ -2106,6 +2136,11 @@ sub onTextDialogClosed()
     what = m.typing
     done = uiFinishTextDialog() = 0
     if what = "message" and not done then m.unsent = typed
+    if what = "note" and done
+        if m.over <> invalid then m.over.note = typed
+        buildRows()
+        return
+    end if
     ' a bio may be nothing
     if what = "bio" and done
         m.draft.bio = typed
@@ -2159,6 +2194,10 @@ function onKeyEvent(key as string, press1 as boolean) as boolean
         if m.sure
             m.sure = false
             buildRows()
+            return true
+        end if
+        if m.over <> invalid
+            overBack()
             return true
         end if
         if m.top.page = "edit" and m.draft <> invalid and not soSame(m.draft, m.before) and not m.leaving

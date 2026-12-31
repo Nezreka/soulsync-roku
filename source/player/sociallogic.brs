@@ -304,12 +304,13 @@ function soHas(people as object, handle as string) as boolean
     return false
 end function
 
-' what somebody is to you: you, house, friend, asked, asks, or none
+' what somebody is to you: you, house, friend, blocked, asked, asks, or none
 function soTie(ov as dynamic, handle as string) as string
     if ov = invalid then return "none"
     if ov.me <> invalid and ov.me.handle = handle then return "you"
     if soHas(ov.house, handle) then return "house"
     if soHas(ov.friends, handle) then return "friend"
+    if soBlockId(ov, handle) <> "" then return "blocked"
     for each p in ov.asked
         if p.person.handle = handle then return "asked"
     end for
@@ -322,6 +323,15 @@ end function
 function soAskId(ov as dynamic, handle as string) as string
     if ov <> invalid
         for each p in ov.asks
+            if p.person.handle = handle then return p.id
+        end for
+    end if
+    return ""
+end function
+
+function soBlockId(ov as dynamic, handle as string) as string
+    if ov <> invalid
+        for each p in ov.blocked
             if p.person.handle = handle then return p.id
         end for
     end if
@@ -504,9 +514,9 @@ end function
 
 function soMsg(raw as dynamic) as dynamic
     if rkType(raw) <> "roAssociativeArray" then return invalid
-    out = { id: hmIdStr(raw.id), n: hmIntOrDef(raw.n, 0), mine: hmBoolOrDef(raw.mine, false), text: hmStrOrNull(raw.text), at: soWhen(raw.at), unread: hmBoolOrDef(raw.unread, false), state: hmStrOrNull(raw.state), why: hmStrOrNull(raw.why_not) }
+    out = { id: hmIdStr(raw.id), n: hmIntOrDef(raw.n, 0), mine: hmBoolOrDef(raw.mine, false), kind: hmStrOrNull(raw.kind), text: hmStrOrNull(raw.text), at: soWhen(raw.at), unread: hmBoolOrDef(raw.unread, false), state: hmStrOrNull(raw.state), why: hmStrOrNull(raw.why_not) }
     if out.id = "" then return invalid
-    if hmStrOrNull(raw.kind) <> "text"
+    if out.kind <> "text"
         out.text = "Something this app can't show yet. A newer one can."
     end if
     return out
@@ -895,7 +905,7 @@ end function
 
 function soEntry(raw as dynamic) as dynamic
     if rkType(raw) <> "roAssociativeArray" then return invalid
-    out = { key: hmStrOrNull(raw.key), name: hmStrOrNull(raw.name), about: hmTrim(hmStrOrNull(raw.description)), owner: hmStrOrNull(raw.owner_name), server: hmStrOrNull(raw.server_name)
+    out = { key: hmStrOrNull(raw.key), catalogId: hmStrOrNull(raw.catalog_id), name: hmStrOrNull(raw.name), about: hmTrim(hmStrOrNull(raw.description)), owner: hmStrOrNull(raw.owner_name), server: hmStrOrNull(raw.server_name)
         mirrors: hmStrOrNull(raw.mode) <> "stream", genres: hmStringList(raw.genres), songs: hmIntOrDef(raw.track_count, 0), cover: hmStrOrNull(raw.cover)
         artists: hmIntOrDef(raw.artists, 0), here: hmIntOrDef(raw.artists_here, 0), link: hmStrOrNull(raw.share_url), followed: hmBoolOrDef(raw.already_followed, false)
         fromHere: hmBoolOrDef(raw.from_here, false), playlistId: hmIntOrDef(raw.playlist_id, -1), followId: -1, tracks: soSongs(raw.tracks) }
@@ -1088,6 +1098,74 @@ function soTheirsAll(base as string, page as object, cover as string) as object
         if s.id <> "" then out.Push(soTheirs(base, page.follow.id, cover, s))
     end for
     return out
+end function
+
+' ------------------------------------------------------------ rules and reports
+
+' the server wants a yes to its rules before this one goes out
+function soRulesFirst(code as integer, body as string) as boolean
+    if code <> 409 then return false
+    said = ParseJSON(body)
+    if rkType(said) <> "roAssociativeArray" then return false
+    return hmStrOrNull(said.code) = "rules"
+end function
+
+function soNotNow() as string
+    return "Nothing was shared. It needs a yes to the rules first."
+end function
+
+' the rules and the reasons in the server's words, invalid when it has none
+function soRules(data as dynamic) as dynamic
+    if rkType(data) <> "roAssociativeArray" then return invalid
+    out = { version: hmIntOrDef(data.version, 0), title: hmStrOrNull(data.title), intro: hmStrOrNull(data.intro), rules: hmStringList(data.rules), outro: hmStrOrNull(data.outro)
+        terms: hmStrOrNull(data.terms_url), noteMost: hmIntOrDef(data.note_max, 500), messagesMost: hmIntOrDef(data.messages_max, 10), reasons: [] }
+    if left(out.terms, 8) = "https://" then out.terms = mid(out.terms, 9)
+    if right(out.terms, 1) = "/" then out.terms = left(out.terms, len(out.terms) - 1)
+    for each one in soList(data.reasons)
+        if rkType(one) = "roAssociativeArray"
+            id = hmStrOrNull(one.id)
+            words = hmStrOrNull(one.words)
+            if id <> "" and words <> "" then out.reasons.Push({ id: id, words: words })
+        end if
+    end for
+    if out.version < 1 or out.reasons.Count() = 0 then return invalid
+    return out
+end function
+
+' the messages a report can take along, the newest first: words the server has
+function soReportable(messages as object) as object
+    out = []
+    for i = messages.Count() - 1 to 0 step -1
+        one = messages[i]
+        if one.n > 0 and one.kind = "text" and hmTrim(one.text) <> "" then out.Push(one)
+    end for
+    return out
+end function
+
+' ticked, or not any more. never more than fit in one report
+function soTicked(picked as object, id as string, most as integer) as object
+    out = []
+    was = false
+    for each one in picked
+        if one = id then was = true else out.Push(one)
+    end for
+    if not was and out.Count() < most then out.Push(id)
+    return out
+end function
+
+' where a report goes and what's in it
+function soReport(o as object) as object
+    said = { "reason": o.reason, "note": o.note }
+    if o.about = "playlist"
+        said["catalog_id"] = o.id
+        return { path: "/api/playlist-catalog/report", body: FormatJson(said) }
+    else if o.about = "messages"
+        said["handle"] = o.handle
+        said["ids"] = o.picked
+        return { path: "/api/social/messages/report", body: FormatJson(said) }
+    end if
+    said["target_handle"] = o.handle
+    return { path: "/api/social/report", body: FormatJson(said) }
 end function
 
 ' ------------------------------------------------------------ when it didn't work

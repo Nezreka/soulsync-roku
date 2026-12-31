@@ -37,6 +37,7 @@
     <Group id="saidGroup" visible="false" />
   </children>
   <script type="text/brightscript" uri="SocialScreen.brs" />
+  <script type="text/brightscript" uri="SocialSafety.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />
