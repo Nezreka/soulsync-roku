@@ -923,7 +923,10 @@ sub buildArtistHero()
     ]
     addMoreAction()
     layoutActions(492, y)
-    setDetailClip(m.actionsBottom + 28)
+    ' an artist without genres has few lines: the round picture is the taller one then
+    clipY = m.actionsBottom + 28
+    if clipY < 364 then clipY = 364
+    setDetailClip(clipY)
 end sub
 
 sub buildAlbumHero()
