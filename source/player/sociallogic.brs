@@ -1110,6 +1110,14 @@ function soRulesFirst(code as integer, body as string) as boolean
     return hmStrOrNull(said.code) = "rules"
 end function
 
+' what goes with your page and what doesn't. two paragraphs
+function soGoneWords(handle as string) as object
+    name = ""
+    if handle <> "" then name = "Nobody else gets @" + handle + " for 90 days. "
+    return ["Your name, bio, picture, friend code and friends are gone for good, here and on MetaSync. So are your messages on your server. Your friends keep their own copy."
+        name + "Playlists you published stay in the catalog until you take them out in the web player."]
+end function
+
 function soNotNow() as string
     return "Nothing was shared. It needs a yes to the rules first."
 end function

@@ -273,5 +273,8 @@ sub main()
     check(st, "somebody you blocked", soTie(gone, "bo") = "blocked" and soBlockId(gone, "bo") = "7" and soBlockId(gone, "x") = "" and soBlockId(invalid, "bo") = "")
     check(st, "the catalog's own name comes along", soEntry({ key: "k", name: "n", catalog_id: "pl_9" }).catalogId = "pl_9" and soEntry({ key: "k", name: "n" }).catalogId = "")
 
+    bye = soGoneWords("ada")
+    check(st, "what goes with your page", bye.Count() = 2 and instr(1, bye[1], "@ada for 90 days") > 0 and instr(1, soGoneWords("")[1], "Playlists") = 1)
+
     print "TOTAL "; st.pass; " passed, "; st.fail; " failed"
 end sub

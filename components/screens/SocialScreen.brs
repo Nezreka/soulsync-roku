@@ -6,7 +6,7 @@
 ' GET /api/social/overview, /api/social/view/<handle>, /api/social/search;
 ' POST /api/social/
 ' friends/request|respond|remove, /api/social/blend, /api/social/profile/save|
-' rotate-code; GET /api/social/messages, .../unread, .../with/<handle>, POST
+' rotate-code|delete; GET /api/social/messages, .../unread, .../with/<handle>, POST
 ' .../send|again|read|clear|settings; GET /api/playlist-catalog/
 ' search, /entries/<key>; GET, POST /api/playlist-follows, POST .../copy,
 ' GET .../<id>/songs, DELETE .../<id>. reports, blocks and the rules are in
@@ -33,6 +33,8 @@ sub init()
     m.top.observeField("visible", "onShown")
     ' a page on top that changed something tells the ones below
     if not m.global.hasField("socialTurn") then m.global.addField("socialTurn", "integer", false)
+    ' what the page before this one had to say, when it's not there to say it
+    if not m.global.hasField("socialSaid") then m.global.addField("socialSaid", "string", false)
     m.attempt = 0
     soReset()
 end sub
@@ -170,6 +172,10 @@ sub startSocial()
         ask("songs", "get", "/api/playlist-follows/" + iplIntStr(m.top.seed.id) + "/songs", "")
     end if
     buildRows()
+    if m.top.page = "social" and m.global.socialSaid <> ""
+        say(m.global.socialSaid)
+        m.global.socialSaid = ""
+    end if
 end sub
 
 ' behind most of these other servers are asked, one after another
@@ -1409,6 +1415,11 @@ sub buildEdit()
     end if
     field("most", "What I play most", soMostHelp(listening), value, act)
     field("lists", "My playlists", "The ones you published to the catalog.", onOff(d.lists), { do: "set", key: "lists" })
+    if not d.isNew
+        m.y = m.y + 28
+        row = addRow("bye", 72, 32, 0)
+        addPill(row, 156, 0, "Delete your page", "", { do: "gone?" }, false, dull)
+    end if
 end sub
 
 ' a line to change: what it is, what it means, and how it stands

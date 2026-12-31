@@ -51,16 +51,35 @@ end function
 function dpOverview(state as object, nowS as longinteger) as object
     out = { configured: true, friends: [], household: [], incoming: [], outgoing: [], blocked: [], trouble: invalid }
     for each p in dpPeople()
-        tie = p.tie
-        if state.ties.DoesExist(p.handle) then tie = state.ties[p.handle]
+        tie = dpTie(state, p.handle)
         card = dpCard(state.lib, p, nowS)
         if tie = "friend" then out.friends.Push(card)
         if tie = "asks" then out.incoming.Push({ friendship_id: p.handle, profile: card })
         if tie = "asked" then out.outgoing.Push({ friendship_id: p.handle, profile: card })
         if tie = "blocked" then out.blocked.Push({ friendship_id: p.handle, profile: card })
-        if tie = "you" then out.profile = dpMine(state, nowS)
+        if tie = "you" and not state.gone then out.profile = dpMine(state, nowS)
     end for
     return dsYes(out)
+end function
+
+function dpTie(state as object, handle as string) as string
+    if state.ties.DoesExist(handle) then return state.ties[handle]
+    return dpFind(handle).tie
+end function
+
+' your page is deleted: nobody knows you, and nothing you wrote is left. the
+' next one is a page like any new one
+function dpGone(state as object) as object
+    state.gone = true
+    state.me = { friend_code: "SS-DEMS-4567" }
+    state.talks = {}
+    for each p in dpPeople()
+        if p.tie <> "you"
+            state.ties[p.handle] = "none"
+            state.talks[p.handle] = []
+        end if
+    end for
+    return dsYes({})
 end function
 
 ' your own page with what was changed in here. gone when the app closes
@@ -237,7 +256,7 @@ function dpTalks(state as object, nowS as longinteger) as object
     for each handle in ["mara", "theo", "junovale", "kitsune"]
         who = dpTalker(state, handle, nowS)
         list = talks[handle]
-        out.friends.Push(who)
+        if dpTie(state, handle) = "friend" then out.friends.Push(who)
         if list.Count() > 0
             who.last = list[list.Count() - 1]
             i = out.conversations.Count()
@@ -327,8 +346,10 @@ function dpTold(state as object, path as string, said as dynamic, nowS as longin
         for each k in ["enabled", "handle", "display_name", "bio", "avatar_data_url", "avatar_color", "template_id", "accent", "visibility", "show_now_playing", "show_top_plays", "show_playlists"]
             if said.DoesExist(k) then state.me[k] = said[k]
         end for
+        state.gone = false
         return dsYes({ sent: true, profile: dpMine(state, nowS) })
     end if
+    if path = "/api/social/profile/delete" then return dpGone(state)
     if path = "/api/social/profile/rotate-code"
         state.me.friend_code = "SS-DEMR-6789"
         return dsYes({})

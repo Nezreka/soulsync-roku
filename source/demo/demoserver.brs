@@ -5,7 +5,7 @@
 ' the library, and what changes while somebody tries it: how far a film was
 ' watched, what's been seen, what's on the watchlist. gone when the app closes
 function dsFresh(lib as object) as object
-    return { lib: lib, places: {}, order: [], seen: {}, list: {}, ties: {}, me: {}, talks: invalid, standing: { state: "on", read_receipts: true }, agreed: false }
+    return { lib: lib, places: {}, order: [], seen: {}, list: {}, ties: {}, me: {}, gone: false, talks: invalid, standing: { state: "on", read_receipts: true }, agreed: false }
 end function
 
 ' one request, or invalid while it isn't all there yet

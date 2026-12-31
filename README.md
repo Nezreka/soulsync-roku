@@ -57,8 +57,9 @@ one sideloaded channel at a time.
   what they're playing, their pages in the look they picked, friend
   requests, a blend of both your tastes, and the public playlist catalog to
   mirror, copy or follow playlists from, by a link too. Write with your
-  friends (only the two of you can read it), and make or change your own
-  page. A picture for it is picked on your phone or in the web player.
+  friends (only the two of you can read it), and make, change or delete
+  your own page. A picture for it is picked on your phone or in the web
+  player.
 - **Music by genre, mood, label and folder**: every genre and mood your
   library has enough songs of, each with a page of its albums and artists and
   a shuffle over all of it. A label's page opens from an album's **More**, and

@@ -4,7 +4,7 @@
 ' the one that's open, m.over says which.
 '
 ' GET /api/social/rules, POST .../rules/accept, .../friends/block,
-' .../report, .../messages/report, /api/playlist-catalog/report.
+' .../profile/delete, .../report, .../messages/report, /api/playlist-catalog/report.
 
 sub overOpen(over as object)
     over.back = ""
@@ -33,6 +33,9 @@ end sub
 sub overBack()
     if m.over.kind = "rules"
         rulesDone(false)
+    else if m.over.kind = "gone" and m.over.busy
+        ' it can't be called back, and the answer needs this page
+        say("One moment. Your page is being deleted.")
     else if m.over.kind = "report" and m.over.about = "messages" and m.over.at = "what"
         m.over.at = "which"
         buildRows()
@@ -52,6 +55,8 @@ sub buildOver()
         buildRules()
     else if m.over.kind = "person"
         buildChoices()
+    else if m.over.kind = "gone"
+        buildGone()
     else if m.over.at = "which"
         buildWhich()
     else
@@ -119,6 +124,51 @@ sub buildRules()
     x = 156
     if r <> invalid then x = addPill(row, x, 0, "I agree", "check", { do: "agree" }, true, m.over.busy)
     addPill(row, x, 0, "Not now", "", { do: "overback" })
+end sub
+
+' ------------------------------------------------------------ deleting your page
+
+' says what goes and what stays. nothing is gone before the second press
+sub buildGone()
+    o = m.over
+    if o.older
+        addTitle("Your server is older")
+        addWords("It can't do this from a TV yet. In a browser it works: open SoulSync's player, then Social, then Your profile. Delete your profile is at the bottom.", m.c.soft, 28)
+        addWords("The steps are on ssync.net/delete too.", m.c.soft, 40)
+        row = addRow("ovgone", 72, 32, 0)
+        addPill(row, 156, 0, "Close", "", { do: "overback" }, true)
+        return
+    end if
+    addTitle("Delete your page?")
+    for each words in soGoneWords(o.handle)
+        addWords(words, m.c.soft, 28)
+    end for
+    if o.why <> "" then addWords(o.why, m.c.ink, 28)
+    m.y = m.y + 12
+    row = addRow("ovgone", 72, 32, 0)
+    ' first, so it's what the remote stands on
+    x = addPill(row, 156, 0, "Keep it", "", { do: "overback" }, true, o.busy)
+    label = "Delete my page"
+    if o.busy then label = "Deleting…"
+    addPill(row, x, 0, label, "", { do: "gone" }, false, o.busy)
+end sub
+
+' the pages under this one are about somebody who isn't there any more: Social
+' starts over, and says so
+sub onGone(good as boolean, code as integer, why as string)
+    if good
+        turnOn()
+        m.global.socialSaid = "Your page is gone."
+        go("Social", {})
+        return
+    end if
+    o = m.over
+    if o = invalid or o.kind <> "gone" then return
+    o.busy = false
+    ' a server up to 3.8.0 only lets a browser do it
+    if code = 403 then o.older = true else o.why = why
+    m.goTo = "ovgone"
+    buildRows()
 end sub
 
 ' ------------------------------------------------------------ report or block
@@ -276,11 +326,18 @@ function pressSafety(a as object) as boolean
     else if a.do = "reportlist"
         reportOpen("playlist", theEntry().catalogId, theEntry().name, [])
         return true
+    else if a.do = "gone?"
+        overOpen({ kind: "gone", handle: m.before.handle, why: "", busy: false, older: false })
+        return true
     end if
     if o = invalid then return false
     if a.do = "agree"
         o.busy = true
         ask("agree", "post", "/api/social/rules/accept", FormatJson({ "version": o.rules.version }))
+    else if a.do = "gone"
+        o.busy = true
+        o.why = ""
+        ask("gone", "post", "/api/social/profile/delete", "{}")
     else if a.do = "overback"
         overBack()
         return true
@@ -330,6 +387,10 @@ end sub
 
 ' true: the answer was for one of these pages
 function onSafety(tag as string, good as boolean, code as integer, why as string, data as dynamic) as boolean
+    if tag = "gone"
+        onGone(good, code, why)
+        return true
+    end if
     if tag <> "rules" and tag <> "agree" and tag <> "reported" then return false
     o = m.over
     if o = invalid then return true
