@@ -26,7 +26,13 @@
     <field id="musicPlaying" type="boolean" value="false" />
     <!-- what became of songs this page added -->
     <field id="queueSaid" type="string" alwaysNotify="true" onChange="onQueueSaid" />
+    <!-- the small player sits in the top corner: the tabs make room -->
+    <field id="miniRoom" type="boolean" value="false" onChange="onMiniRoom" />
+    <!-- a page of its own for one genre, mood or label:
+         {kind, name, channel} (startShelf) -->
+    <field id="shelf" type="assocarray" />
     <function name="startMusic" />
+    <function name="startShelf" />
     <!-- one was pinned on its own page -->
     <function name="refreshPlaylists" />
   </interface>
@@ -46,6 +52,7 @@
     <Group id="clockGroup" />
   </children>
   <script type="text/brightscript" uri="MusicScreen.brs" />
+  <script type="text/brightscript" uri="MusicShelf.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/chacha.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/codecs.brs" />
   <script type="text/brightscript" uri="pkg:/source/connect/ed25519.brs" />

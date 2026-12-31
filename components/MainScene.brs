@@ -1309,6 +1309,7 @@ sub showMusicBase(startOnPlaylists as boolean)
         mus.observeField("playRequest", "onPlayEvent")
         mus.musicPlaying = m.musicOn
         m.baseMusic = mus
+        applyMiniHome()
     end if
     clearStack()
     if m.stubScreen <> invalid then m.stubScreen.visible = false
@@ -1562,6 +1563,25 @@ sub pushMusicDetail(kind as string, req as object)
     det.musicPlaying = m.musicOn
     pushScreen(det, "musicdetail")
     det.callFunc("startDetail")
+    focusContent()
+end sub
+
+' everything of one genre, mood or label: a MusicScreen of its own, which has
+' the rows and cards for it (MusicShelf.brs)
+sub pushMusicShelf(req as object)
+    page = CreateObject("roSGNode", "MusicScreen")
+    if page = invalid then return
+    page.visible = false
+    page.shelf = req
+    page.themeData = m.theme
+    msPlaceScreen(page)
+    m.contentRoot.appendChild(page)
+    page.observeField("deviceRevoked", "onScreenRevoked")
+    page.observeField("navigateRequest", "onNavigateEvent")
+    page.observeField("playRequest", "onPlayEvent")
+    page.musicPlaying = m.musicOn
+    pushScreen(page, "musicdetail")
+    page.callFunc("startShelf")
     focusContent()
 end sub
 
@@ -4194,6 +4214,8 @@ sub onNavigateEvent(event as object)
         pushMusicDetail("playlist", req)
     else if dest = "DiscoverPlaylistDetail"
         pushMusicDetail("discover", req)
+    else if dest = "MusicShelf"
+        pushMusicShelf(req)
     else if dest = "YouTubeChannel"
         pushListeningDetail("ytchannel", req)
     else if dest = "PodcastDetail"
@@ -4633,7 +4655,9 @@ end sub
 ' (onMiniCardFocus syncs it), so the reserve always matches
 ' the bar's current width.
 sub applyMiniHome()
-    if m.baseUtility <> invalid then m.baseUtility.miniRoom = m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
+    shows = m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
+    if m.baseUtility <> invalid then m.baseUtility.miniRoom = shows
+    if m.baseMusic <> invalid then m.baseMusic.miniRoom = shows
     if m.homeScreen = invalid then return
     if m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
         m.homeScreen.miniSession = m.miniInfo

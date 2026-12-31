@@ -76,6 +76,26 @@ sub main()
     tdEq("an artist by name", tdAsk(state, "GET", "/api/library/v2/artists?search=chop").data.artists.Count(), 1)
     tdEq("no word, everything", tdAsk(state, "GET", "/api/library/v2/songs").data.songs.Count(), 3)
     tdEq("an album's songs", tdAsk(state, "GET", "/api/library/v2/albums/101").data.album.tracks.Count(), 2)
+    ' genres, a label's page and the folders
+    stations = tdAsk(state, "GET", "/api/player/music-channels").data.channels
+    genre = stations[1]
+    tdEq("a mood comes first", stations[0].kind, "vibe")
+    tdEq("a genre has its songs", genre.kind + " " + (genre.count = genre.tracks.Count()).toStr(), "genre true")
+    tdEq("a genre's albums", tdAsk(state, "GET", "/api/library/v2/albums?page=1&genre=" + genre.name).data.pagination.total_count > 0, true)
+    tdEq("no albums of another genre", tdAsk(state, "GET", "/api/library/v2/albums?genre=Polka").data.albums.Count(), 0)
+    old = tdAsk(state, "GET", "/api/library/v2/albums?sort=year_asc").data.albums
+    young = tdAsk(state, "GET", "/api/library/v2/albums?sort=year_desc").data.albums
+    tdEq("the oldest album first, or the newest", old[0].year <= old[1].year and young[0].year >= young[1].year, true)
+    abc = tdAsk(state, "GET", "/api/library/v2/songs?sort=title").data.songs
+    tdEq("songs from a to z", lcase(abc[0].title) <= lcase(abc[1].title), true)
+    tdEq("a label's albums", tdAsk(state, "GET", "/api/library/v2/albums?label=SoulSync%20Demo").data.albums.Count(), 2)
+    top = tdAsk(state, "GET", "/api/library/v2/folders?path=&page=1").data
+    tdEq("the top folder", top.name + " " + top.folders.Count().toStr(), "Music 1")
+    artist = tdAsk(state, "GET", "/api/library/v2/folders?path=" + hmUrlEncode(top.folders[0].path)).data
+    album = tdAsk(state, "GET", "/api/library/v2/folders?path=" + hmUrlEncode(artist.folders[0].path)).data
+    tdEq("an album's folder", album.up.Count().toStr() + " " + album.songs.Count().toStr(), "2 2")
+    tdEq("everything below a folder", tdAsk(state, "GET", "/api/library/v2/folders/songs?path=music&count=500").data.songs.Count() > 2, true)
+    tdEq("a folder that isn't there", tdAsk(state, "GET", "/api/library/v2/folders?path=music/Nobody").code, 404)
 
     ' the guide: 1797197400 is the half hour before
     guide = tdAsk(state, "GET", "/api/player/guide/schedule?from=1797197400000&to=1797211800000&offset=0&limit=24").data

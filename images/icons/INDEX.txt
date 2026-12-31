@@ -42,6 +42,7 @@ favorite
 favorite_border
 filter_list
 flag
+folder
 format_list_bulleted
 forward_10
 forward_30
@@ -60,6 +61,7 @@ keyboard_arrow_down
 keyboard_arrow_left
 keyboard_arrow_right
 keyboard_arrow_up
+label
 layers
 live_tv
 location_on

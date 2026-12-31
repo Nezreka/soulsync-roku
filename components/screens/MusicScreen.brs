@@ -89,7 +89,13 @@ end sub
 
 sub applyTheme()
     if m.canvasRect <> invalid then m.canvasRect.color = m.theme.bg
-    if m.washRect <> invalid then uiTint(m.washRect, thAlpha(m.theme.accent, "24"))
+    if m.washRect <> invalid
+        if m.shelf <> invalid
+            uiTint(m.washRect, thAlpha(muShelfColour(m.shelf.name), "8C"))
+        else
+            uiTint(m.washRect, thAlpha(m.theme.accent, "24"))
+        end if
+    end if
     if m.loaded then rebuildAll()
 end sub
 
@@ -204,8 +210,21 @@ sub resetMusicState()
     m.likePendings = {}
     ' enrichment state machine
     m.enrich = invalid
+    ' genres, folders and a page of one genre (MusicShelf.brs)
+    if m.channelTimer <> invalid then m.channelTimer.control = "stop"
+    m.shelf = invalid
+    m.channelsAre = "asked"
+    m.channelTries = 0
+    m.genresShown = 60
+    m.folder = invalid
+    m.folderTrail = []
+    m.folderAsk = invalid
+    m.folderSaid = ""
+    m.foldersShown = 60
+    m.folderSongsShown = 60
     ' rows / focus
     m.rows = []
+    m.rowsTab = ""
     m.rowIdx = 0
     m.rowsScrollY = 0
     m.utilItems = []
@@ -221,18 +240,13 @@ sub startMusic()
     ' generation (see fireApi / onApiOutcomeField)
     m.visitGen = m.visitGen + 1
     m.visitBase = m.visitGen * 1000000
-    record = vaultLoad()
-    if record = invalid
-        m.top.deviceRevoked = true
-        return
-    end if
-    m.baseUrl = vaultPlaceBase(record)
-    while right(m.baseUrl, 1) = "/"
-        m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
-    end while
+    if not msReadBase() then return
     if m.top.startOnPlaylists
         m.tab = "playlists"
-        m.tabIdx = 4
+        defs = tabDefs()
+        for i = 0 to defs.Count() - 1
+            if defs[i].id = "playlists" then m.tabIdx = i
+        end for
         m.titleLabel.text = "Playlists"
     else
         m.titleLabel.text = "Music"
@@ -257,6 +271,20 @@ sub startMusic()
     fireApi("channels", "get", "/api/player/music-channels", "")
     ensureLikedLoaded()
 end sub
+
+' where the server is. false: this Roku isn't paired any more
+function msReadBase() as boolean
+    record = vaultLoad()
+    if record = invalid
+        m.top.deviceRevoked = true
+        return false
+    end if
+    m.baseUrl = vaultPlaceBase(record)
+    while right(m.baseUrl, 1) = "/"
+        m.baseUrl = left(m.baseUrl, len(m.baseUrl) - 1)
+    end while
+    return true
+end function
 
 function albumsPath(page as integer, sortKey as string, genre as string) as string
     return albumsPathLimit(page, sortKey, genre, 40)
@@ -315,6 +343,7 @@ sub onApiOutcomeField(event as object)
     outcome = task.outcome
     data = task.data
     epoch = task.epoch
+    m.lastCode = task.httpCode
     m.top.removeChild(task)
     if m.taskNodes <> invalid
         kept = []
@@ -489,10 +518,15 @@ sub onApiResult(tag as string, outcome as string, data as dynamic)
         return
     end if
     if tag = "channels"
-        if outcome = "success" and data <> invalid
-            m.channels = muParseMusicChannels(data)
-        end if
-        if m.tab = "foryou" then rebuildRows()
+        onChannels(outcome, data)
+        return
+    end if
+    if left(tag, 5) = "shelf"
+        onShelfResult(tag, outcome, data)
+        return
+    end if
+    if left(tag, 6) = "folder"
+        onFolderResult(tag, outcome, data)
         return
     end if
     if tag = "enrichArtist" or tag = "enrichGenre"
@@ -936,7 +970,9 @@ function tabDefs() as object
         { id: "artists", label: "Artists" },
         { id: "albums", label: "Albums" },
         { id: "songs", label: "Tracks" },
-        { id: "playlists", label: "Playlists" }
+        { id: "genres", label: "Genres" },
+        { id: "playlists", label: "Playlists" },
+        { id: "folders", label: "Folders" }
     ]
 end function
 
@@ -944,13 +980,26 @@ sub buildTabs()
     while m.tabsGroup.getChildCount() > 0
         m.tabsGroup.removeChildIndex(0)
     end while
-    titleW = uiTextWidth(m.titleLabel.text, 24, "extrabold")
-    m.tabsGroup.translation = [156 + titleW + 24, 40]
     m.tabNodes = []
+    if m.shelf <> invalid then return
+    ' the small player takes the right of this line: the page's name goes, and
+    ' the tabs stand closer
+    tight = m.top.miniRoom
+    m.titleLabel.visible = not tight
+    pad = 56
+    gap = 16
+    if tight
+        pad = 36
+        gap = 6
+        m.tabsGroup.translation = [156, 40]
+    else
+        titleW = uiTextWidth(m.titleLabel.text, 24, "extrabold")
+        m.tabsGroup.translation = [156 + titleW + 24, 40]
+    end if
     defs = tabDefs()
     x = 0
     for i = 0 to defs.Count() - 1
-        w = uiTextWidth(defs[i].label, 12.5, "bold") + 56
+        w = uiTextWidth(defs[i].label, 12.5, "bold") + pad
         g = CreateObject("roSGNode", "Group")
         g.translation = [x, 0]
         focused = (m.focusZone = "tabs" and m.tabIdx = i)
@@ -975,7 +1024,7 @@ sub buildTabs()
         g.appendChild(lab)
         m.tabsGroup.appendChild(g)
         m.tabNodes.Push({ group: g, bg: bg, ring: ring, label: lab, w: w })
-        x = x + w + 16
+        x = x + w + gap
     end for
 end sub
 
@@ -1000,6 +1049,8 @@ sub setTab(tabId as string, focusContent as boolean)
     if tabId = "playlists" and not m.discoverLoaded
         fireApi("discover", "get", "/api/player/discover-playlists", "")
     end if
+    if tabId = "genres" and m.channelsAre = "failed" then askChannels()
+    if tabId = "folders" and m.folder = invalid and m.folderAsk = invalid then askFolder("", false)
     m.rowIdx = 0
     m.rowsScrollY = 0
     buildTabs()
@@ -1024,7 +1075,19 @@ sub buildUtility()
     m.utilItems = []
     m.utilNodes = []
     m.utilityGroup.visible = false
-    if m.tab = "foryou" then return
+    if m.shelf <> invalid then return
+    ' the small player reaches a little into this line
+    low = 0
+    if m.top.miniRoom then low = 28
+    m.utilityGroup.translation = [0, low]
+    if m.tab = "foryou" or m.tab = "genres" then low = 0
+    m.rowsClip.translation = [0, 176 + low]
+    m.rowsClip.clippingRect = [0, 0, 1920, 904 - low]
+    if m.tab = "foryou" or m.tab = "genres" then return
+    if m.tab = "folders"
+        buildFolderLine()
+        return
+    end if
     ' count label (not a focus stop): 11 sp SemiBold,
     ' uppercase, at the utility row's 18 dp inset
     countTxt = ""
@@ -1056,22 +1119,16 @@ sub buildUtility()
         if m.tab = "artists" then grid = m.gridViewArtists
         addViewToggle(grid)
     end if
-    if m.tab = "songs"
-        shuffleW = miniPillWidth("Shuffle")
-        addUtilPill("shuffle", "Shuffle", 1888 - shuffleW, false, "shuffle")
-        addUtilPill("play", "Play", 1888 - shuffleW - 12 - miniPillWidth("Play"), true, "play_arrow")
-        ' the focus order follows the visual order
-        if m.utilNodes.Count() = 3
-            swapNode = m.utilNodes[1]
-            m.utilNodes[1] = m.utilNodes[2]
-            m.utilNodes[2] = swapNode
-            swapItem = m.utilItems[1]
-            m.utilItems[1] = m.utilItems[2]
-            m.utilItems[2] = swapItem
-        end if
-    end if
+    if m.tab = "songs" then addPlayPills()
     m.utilityGroup.visible = true
     styleUtility()
+end sub
+
+' Play and Shuffle at the right edge
+sub addPlayPills()
+    shuffleX = 1888 - miniPillWidth("Shuffle")
+    addUtilPill("play", "Play", shuffleX - 12 - miniPillWidth("Play"), true, "play_arrow")
+    addUtilPill("shuffle", "Shuffle", shuffleX, false, "shuffle")
 end sub
 
 function miniPillWidth(label as string) as integer
@@ -1079,8 +1136,15 @@ function miniPillWidth(label as string) as integer
 end function
 
 sub addUtilPill(id as string, label as string, x as integer, primary as boolean, iconName as string)
+    node = buildMiniPill(label, x, 118, primary, iconName)
+    m.utilityGroup.appendChild(node.group)
+    m.utilItems.Push({ id: id, label: label })
+    m.utilNodes.Push(node)
+end sub
+
+function buildMiniPill(label as string, x as integer, y as integer, primary as boolean, iconName as string) as object
     w = miniPillWidth(label)
-    g = uiGroup(x, 118)
+    g = uiGroup(x, y)
     bgColor = m.theme.card
     ringColor = m.theme.line_strong
     fgColor = "0xFFFFFFFF"
@@ -1097,9 +1161,26 @@ sub addUtilPill(id as string, label as string, x as integer, primary as boolean,
     g.appendChild(icon)
     lab = uiLabel(label, 60, 8, w - 72, 30, 12, "semibold", fgColor, "left")
     g.appendChild(lab)
-    m.utilityGroup.appendChild(g)
-    m.utilItems.Push({ id: id, label: label })
-    m.utilNodes.Push({ group: g, bg: bg, ring: ring, icon: icon, label: lab, primary: primary })
+    return { group: g, bg: bg, ring: ring, icon: icon, label: lab, primary: primary, w: w, h: 46 }
+end function
+
+sub styleMiniPill(n as object, focused as boolean)
+    if focused
+        uiTint(n.bg, "0xFFFFFFFF")
+        uiTint(n.ring, m.theme.accent_light)
+        uiTint(n.icon, m.theme.ink)
+        n.label.color = m.theme.ink
+    else if n.primary
+        uiTint(n.bg, m.theme.accent)
+        uiTint(n.ring, thAlpha(m.theme.accent_light, "8C"))
+        uiTint(n.icon, m.theme.on_accent)
+        n.label.color = m.theme.on_accent
+    else
+        uiTint(n.bg, m.theme.card)
+        uiTint(n.ring, m.theme.line_strong)
+        uiTint(n.icon, "0xFFFFFFFF")
+        n.label.color = "0xFFFFFFFF"
+    end if
 end sub
 
 sub addViewToggle(grid as boolean)
@@ -1154,21 +1235,8 @@ sub styleUtility()
                     uiTint(n.viewListIcon, m.theme.accent_light)
                 end if
             end if
-        else if focused
-            uiTint(n.bg, "0xFFFFFFFF")
-            uiTint(n.ring, m.theme.accent_light)
-            uiTint(n.icon, m.theme.ink)
-            n.label.color = m.theme.ink
-        else if n.primary
-            uiTint(n.bg, m.theme.accent)
-            uiTint(n.ring, thAlpha(m.theme.accent_light, "8C"))
-            uiTint(n.icon, m.theme.on_accent)
-            n.label.color = m.theme.on_accent
         else
-            uiTint(n.bg, m.theme.card)
-            uiTint(n.ring, m.theme.line_strong)
-            uiTint(n.icon, "0xFFFFFFFF")
-            n.label.color = "0xFFFFFFFF"
+            styleMiniPill(n, focused)
         end if
     end for
 end sub
@@ -1194,6 +1262,8 @@ sub onUtilityOK()
         if m.tab = "artists" then m.gridViewArtists = not m.gridViewArtists
         buildUtility()
         rebuildRows()
+    else if m.tab = "folders"
+        playFolder(id = "shuffle")
     else if id = "play"
         playPlayables(muSongsPlayables(m.baseUrl, m.songs))
     else if id = "shuffle"
@@ -1226,6 +1296,8 @@ sub applyDim()
     if m.tab = "albums" and m.albumsSortedBy <> "" and m.albumsSortedBy <> m.albumsSort then dimmed = true
     if m.tab = "artists" and m.artistsSortedBy <> "" and m.artistsSortedBy <> m.artistsSort then dimmed = true
     if m.tab = "songs" and m.songsSortedBy <> "" and m.songsSortedBy <> m.songsSort then dimmed = true
+    if m.tab = "folders" and m.folder <> invalid and m.folderAsk <> invalid then dimmed = true
+    if m.shelf <> invalid and m.shelf.sortedBy <> "" and m.shelf.sortedBy <> m.shelf.sort then dimmed = true
     if dimmed
         m.rowsGroup.opacity = 0.35
     else
@@ -1392,8 +1464,10 @@ function buildStationCardNode(item as object) as object
         ' multi-stop brush, so the veil is a uniform dark
         ' round at the stops' average weight plus a grad_h
         ' accent ramp rising to 0.22 at the right edge.
-        g.appendChild(uiRound(0, 0, w, h, 36, "0x0E111DE3"))
-        g.appendChild(uiGradient("grad_h", 268, 0, 268, h, thAlpha(m.theme.accent, "38")))
+        ' both inside the picture's mask: laid over it, the ramp
+        ' made the card's right corners square
+        wash.group.appendChild(uiRect(0, 0, w, h, "0x0E111DE3"))
+        wash.group.appendChild(uiGradient("grad_h", 268, 0, 268, h, thAlpha(m.theme.accent, "38")))
     end if
     ' the mosaic box: CardRaised fill under the tiles, then
     ' Android's 1 dp white 0.14 border (r12 dp) on top
@@ -1638,6 +1712,11 @@ sub rebuildAll()
 end sub
 
 sub rebuildRows()
+    ' the same line drawn again (a heart, more of the list, another order)
+    ' keeps the place in it
+    was = invalid
+    if m.rowsTab = m.tab and m.rowIdx < m.rows.Count() then was = { kind: m.rows[m.rowIdx].kind, at: m.rows[m.rowIdx].focusIdx }
+    m.rowsTab = m.tab
     while m.rowsGroup.getChildCount() > 0
         m.rowsGroup.removeChildIndex(0)
     end while
@@ -1647,6 +1726,10 @@ sub rebuildRows()
     if m.tab = "artists" then buildArtistsRows()
     if m.tab = "songs" then buildSongsRows()
     if m.tab = "playlists" then buildPlaylistsRows()
+    if m.tab = "genres" then buildGenreRows()
+    if m.tab = "folders" then buildFolderRows()
+    if m.tab = "shelf" then buildShelfRows()
+    paintWait()
     ' lay out across the full-bleed frame: each row builder
     ' places its content at the Android edge; tops accumulate
     ' with the row's own gap
@@ -1669,6 +1752,13 @@ sub rebuildRows()
                 exit for
             end if
         end for
+    end if
+    if was <> invalid and m.rowIdx < m.rows.Count()
+        row = m.rows[m.rowIdx]
+        if row.kind = was.kind and (was.kind = "track" or was.kind = "head" or was.kind = "grid" or was.kind = "chips")
+            row.focusIdx = was.at
+            if row.focusIdx > rowMaxFocus(row) then row.focusIdx = rowMaxFocus(row)
+        end if
     end if
     applyRowFocus(invalid)
     applyDim()
@@ -1765,7 +1855,11 @@ sub addGridRows(items as object, cols as integer, cardW as integer, gapX as inte
         for c = 0 to cols - 1
             if i + c < items.Count()
                 item = items[i + c]
-                node = buildSquareCard(item, cardW)
+                if item.kind = "genre"
+                    node = buildGenreTile(item, cardW)
+                else
+                    node = buildSquareCard(item, cardW)
+                end if
                 node.group.translation = [x, 0]
                 g.appendChild(node.group)
                 nodes.Push(node)
@@ -1960,7 +2054,7 @@ sub buildForYouRows()
         for each a in rail.albums
             items.Push(albumCardItem(a))
         end for
-        addRailRow("More in " + rail.genre, "", "", items, 296)
+        addRailRow("More in " + rail.genre, "See all", "genre:" + rail.genre, items, 296)
     end for
     era = muEraRail(m.albums)
     if era <> invalid
@@ -2168,8 +2262,13 @@ sub applyRowFocus(prevRow as dynamic)
     if m.focusZone = "rows" then styleRowFocus(row, true)
     ' vertical scroll: keep the focused row in the window
     winH = 1080 - m.rowsClip.translation[1]
-    top = row.top
-    bottom = top + row.height
+    bottom = row.top + row.height
+    ' with the heading over it
+    lead = m.rowIdx
+    while lead > 0 and not m.rows[lead - 1].focusable
+        lead = lead - 1
+    end while
+    top = m.rows[lead].top
     if top - m.rowsScrollY < 0
         m.rowsScrollY = top
     else if bottom - m.rowsScrollY > winH
@@ -2258,6 +2357,7 @@ sub styleRowFocus(row as object, focused as boolean)
             node.sub.color = m.theme.ink
             node.right.color = m.theme.ink
             uiTint(node.chevron, m.theme.ink)
+            if node.DoesExist("icon") then uiTint(node.icon, m.theme.ink)
         else
             node.bgRect.color = "0x00000000"
             node.title.color = m.theme.text_primary
@@ -2268,7 +2368,14 @@ sub styleRowFocus(row as object, focused as boolean)
                 node.right.color = m.theme.text_secondary
             end if
             uiTint(node.chevron, m.theme.text_secondary)
+            if node.DoesExist("icon") then uiTint(node.icon, m.theme.accent_light)
         end if
+        return
+    end if
+    if row.kind = "head"
+        for i = 0 to row.nodes.Count() - 1
+            styleMiniPill(row.nodes[i], focused and row.focusIdx = i)
+        end for
         return
     end if
     if row.kind = "hero"
@@ -2339,6 +2446,7 @@ end function
 function onKeyEvent(key as string, press as boolean) as boolean
     rkPageKey(key, press)
     if not press then return false
+    if key = "back" and m.tab = "folders" and m.focusZone <> "tabs" and folderBack() then return true
     ' SettledRows: the first key press on the page freezes
     ' the late rows at the set present right now
     if m.settledHeld = invalid and m.tab = "foryou"
@@ -2357,7 +2465,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             if key = "left" then d = -1
             nt = m.tabIdx + d
             if nt < 0 then nt = 0
-            if nt > 4 then nt = 4
+            if nt > tabDefs().Count() - 1 then nt = tabDefs().Count() - 1
             if nt <> m.tabIdx
                 m.tabIdx = nt
                 setTab(tabDefs()[nt].id, false)
@@ -2455,9 +2563,11 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 nrow = m.rows[m.rowIdx]
                 if nrow.focusIdx > rowMaxFocus(nrow) then nrow.focusIdx = rowMaxFocus(nrow)
                 applyRowFocus(prev)
+                return true
             end if
-            return true
         end if
+        ' a page of one genre has nothing above its own buttons
+        if m.shelf <> invalid then return true
         if m.utilItems.Count() > 0
             m.focusZone = "utility"
             applyRowFocus(row)
@@ -2662,19 +2772,30 @@ sub onRowOK(row as object)
             return
         end if
         ' play from this song to the end of the loaded list
+        songs = m.songs
+        if m.tab = "folders" then songs = m.folder.songs
+        if m.shelf <> invalid then songs = m.shelf.songs
         idx = 0
-        for i = 0 to m.songs.Count() - 1
-            if m.songs[i].idStr = song.idStr then idx = i
+        for i = 0 to songs.Count() - 1
+            if songs[i].idStr = song.idStr then idx = i
         end for
         playables = []
-        for i = idx to m.songs.Count() - 1
-            playables.Push(muSongPlayable(m.baseUrl, m.songs[i]))
+        for i = idx to songs.Count() - 1
+            playables.Push(muSongPlayable(m.baseUrl, songs[i]))
         end for
         playPlayables(playables)
         return
     end if
+    if row.kind = "head"
+        onShelfButton(row.items[row.focusIdx].id)
+        return
+    end if
     if row.kind = "loadmore"
         tabId = row.items[0].tab
+        if left(tabId, 5) = "more:"
+            showMore(mid(tabId, 6))
+            return
+        end if
         if tabId = "albums" then fireApi("albumsMore", "get", albumsPath(m.albumsPage + 1, m.albumsSortedBy, ""), "")
         if tabId = "artists" then fireApi("artistsMore", "get", artistsPath(m.artistsPage + 1, m.artistsSortedBy), "")
         if tabId = "songs" then fireApi("songsMore", "get", songsPath(m.songsPage + 1, m.songsSortedBy), "")
@@ -2690,6 +2811,10 @@ sub onRowOK(row as object)
     if row.actionIdx >= 0 and row.focusIdx = row.actionIdx
         if row.actionId = "gotoAlbums" then setTab("albums", true)
         if row.actionId = "gotoPlaylists" then setTab("playlists", true)
+        if left(row.actionId, 6) = "genre:"
+            name = mid(row.actionId, 7)
+            openShelf("genre", name, muShelfChannel(m.channels, name))
+        end if
         if left(row.actionId, 7) = "filter:"
             m.plFilter = mid(row.actionId, 8)
             m.rowIdx = 0
@@ -2767,14 +2892,11 @@ sub activateItem(item as object, row as object)
             resolveAndPlay(st, "toptrack", "", hmResolveArtwork(m.baseUrl, st.imageUrl))
         end if
     else if item.kind = "station"
-        ch = item.data
-        playables = []
-        for each t in ch.trackItems
-            art = ""
-            if t.albumId >= 0 then art = hmAlbumArtwork(m.baseUrl, t.albumId)
-            playables.Push(muPlayable(m.baseUrl, t.idStr, t.title, t.artist, art, t.albumIdStr, t.durationSec * 1000&))
-        end for
-        playPlayables(hmTake(muShuffle(playables, shuffleSeed()), 100))
+        shuffleChannel(item.data)
+    else if item.kind = "genre"
+        openShelf(item.shelf, item.data.name, item.data)
+    else if item.kind = "folder"
+        askFolder(item.data.path, true)
     else if item.kind = "shuffle"
         shuffleLibrary()
     end if

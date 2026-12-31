@@ -214,18 +214,38 @@ end function
 function hmUrlEncode(s as string) as string
     ' Percent-encode everything outside the RFC 3986 unreserved
     ' set, for query parameter values (OkHttp addQueryParameter
-    ' parity for the ids DELETE calls carry).
+    ' parity for the ids DELETE calls carry). a letter past ascii goes as its
+    ' utf-8 bytes: "é" went as %E9, and "Beyoncé" was found nowhere.
     out = ""
-    for i = 1 to len(s)
+    i = 1
+    while i <= len(s)
         c = mid(s, i, 1)
-        if (c >= "A" and c <= "Z") or (c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c = "-" or c = "_" or c = "." or c = "~"
+        code = asc(c)
+        if (code >= 65 and code <= 90) or (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or c = "-" or c = "_" or c = "." or c = "~"
             out = out + c
         else
-            code = asc(c)
-            out = out + "%" + mid("0123456789ABCDEF", (code \ 16) + 1, 1) + mid("0123456789ABCDEF", (code mod 16) + 1, 1)
+            ' half of an emoji: the other half is the next one
+            if code >= 55296 and code <= 56319 and i < len(s)
+                low = asc(mid(s, i + 1, 1))
+                if low >= 56320 and low <= 57343
+                    code = 65536 + (code - 55296) * 1024 + (low - 56320)
+                    i = i + 1
+                end if
+            end if
+            for each b in hmUtf8(code)
+                out = out + "%" + mid("0123456789ABCDEF", (b \ 16) + 1, 1) + mid("0123456789ABCDEF", (b mod 16) + 1, 1)
+            end for
         end if
-    end for
+        i = i + 1
+    end while
     return out
+end function
+
+function hmUtf8(code as integer) as object
+    if code < 128 then return [code]
+    if code < 2048 then return [192 + code \ 64, 128 + code mod 64]
+    if code < 65536 then return [224 + code \ 4096, 128 + (code \ 64) mod 64, 128 + code mod 64]
+    return [240 + code \ 262144, 128 + (code \ 4096) mod 64, 128 + (code \ 64) mod 64, 128 + code mod 64]
 end function
 
 function hmTake(items as object, n as integer) as object

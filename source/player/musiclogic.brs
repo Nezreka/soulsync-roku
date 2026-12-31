@@ -2408,3 +2408,263 @@ function muShowsQueueActions(playableCount as integer, hasActiveItem as boolean,
     ' AudioQueueEdit.showsPlaylistQueueActions.
     return playableCount > 0 and hasActiveItem and (not activeIsVideo)
 end function
+
+' ------------------------------------------------------------ genres, moods, labels (android's GenreShelf)
+
+' one genre however it's spelled ("Rap/Hip Hop", "Hip-Hop/Rap"), the way the
+' server puts them together
+function muShelfKey(name as string) as string
+    words = []
+    w = ""
+    low = lcase(name)
+    for i = 1 to len(low) + 1
+        c = mid(low, i, 1)
+        if (c >= "a" and c <= "z") or (c >= "0" and c <= "9")
+            w = w + c
+        else if w <> ""
+            at = 0
+            while at < words.Count() and words[at] <= w
+                at = at + 1
+            end while
+            before = []
+            for j = 0 to words.Count() - 1
+                if j = at then before.Push(w)
+                before.Push(words[j])
+            end for
+            if at = words.Count() then before.Push(w)
+            words = before
+            w = ""
+        end if
+    end for
+    return hmJoinParts(words, " ")
+end function
+
+' the channels of one kind that have songs: "genre" or "vibe" (a mood)
+function muShelfOf(channels as object, kind as string) as object
+    out = []
+    for each c in channels
+        if c.kind = kind and c.trackItems.Count() > 0 then out.Push(c)
+    end for
+    return out
+end function
+
+' a genre's channel, which has songs of it from all over the library.
+' invalid: too few songs for one
+function muShelfChannel(channels as object, name as string) as dynamic
+    key = muShelfKey(name)
+    if key = "" then return invalid
+    for each c in muShelfOf(channels, "genre")
+        if muShelfKey(c.name) = key then return c
+    end for
+    return invalid
+end function
+
+' the same colour for a name on every screen and every day, and the app's:
+' java's hashCode of the key, as a hue
+function muShelfHue(name as string) as integer
+    h = 0&
+    key = muShelfKey(name)
+    for i = 1 to len(key)
+        h = (h * 31& + asc(mid(key, i, 1))) mod 4294967296&
+    end for
+    if h >= 2147483648& then h = 4294967296& - h
+    return int(h mod 360&)
+end function
+
+function muHsv(hue as integer, sat as float, value as float) as string
+    part = (hue mod 360) / 60
+    c = value * sat
+    ' how far between two of the six corners
+    off = part - 2 * int(part / 2) - 1
+    if off < 0 then off = -off
+    x = c * (1 - off)
+    low = value - c
+    rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][int(part)]
+    out = "0x"
+    for each v in rgb
+        b = int((v + low) * 255 + 0.5)
+        out = out + mid("0123456789ABCDEF", (b \ 16) + 1, 1) + mid("0123456789ABCDEF", (b mod 16) + 1, 1)
+    end for
+    return out + "FF"
+end function
+
+' dark enough for white words
+function muShelfColour(name as string) as string
+    return muHsv(muShelfHue(name), 0.62, 0.46)
+end function
+
+' who made these albums, the ones with the most of them first
+function muShelfArtists(albums as object, most as integer) as object
+    by = {}
+    out = []
+    for each a in albums
+        if a.artistId >= 0 and hmTrim(a.artistName) <> "" and lcase(a.artistName) <> "various artists"
+            id = iplIntStr(a.artistId)
+            if not by.DoesExist(id)
+                by[id] = { id: a.artistId, idStr: id, name: a.artistName, imageUrl: "/api/library/v2/artwork/artist/" + id, remoteImageUrl: "", albumCount: 0, trackCount: 0, genres: [] }
+                out.Push(by[id])
+            end if
+            by[id].albumCount = by[id].albumCount + 1
+        end if
+    end for
+    ranked = []
+    for each one in out
+        at = ranked.Count()
+        while at > 0 and ranked[at - 1].albumCount < one.albumCount
+            at = at - 1
+        end while
+        kept = []
+        for i = 0 to ranked.Count()
+            if i = at then kept.Push(one)
+            if i < ranked.Count() then kept.Push(ranked[i])
+        end for
+        ranked = kept
+    end for
+    return hmTake(ranked, most)
+end function
+
+' "412 albums · 96 artists". total: -1 when the server didn't say. every: all
+' of them are loaded, so the artists can be counted
+function muShelfLine(total as integer, loaded as integer, artists as integer, every as boolean) as string
+    n = total
+    if n < 0 then n = loaded
+    word = muMany(n, "album")
+    if total < 0 and not every then word = muThousands(loaded) + "+ albums"
+    if every and artists > 1 then return word + " · " + muMany(artists, "artist")
+    return word
+end function
+
+' some albums to shuffle it from when it has no channel. only what can be played
+function muShelfSome(albums as object, most as integer, seed as longinteger) as object
+    here = []
+    for each a in albums
+        if a.tracksPresent > 0 then here.Push(a)
+    end for
+    return hmTake(muShuffle(here, seed), most)
+end function
+
+' how many there are of it altogether, or -1
+function muPageTotal(data as dynamic) as integer
+    if data = invalid or rkType(data) <> "roAssociativeArray" then return -1
+    if rkType(data.pagination) <> "roAssociativeArray" then return -1
+    return hmIntOrDef(data.pagination.total_count, -1)
+end function
+
+function muShelfPath(kind as string, name as string, page as integer, sortKey as string) as string
+    return "/api/library/v2/albums?page=" + iplIntStr(page) + "&limit=40&sort=" + hmUrlEncode(sortKey) + "&" + kind + "=" + hmUrlEncode(name)
+end function
+
+' a channel's songs the way a list of songs has them
+function muChannelSongs(channel as object) as object
+    out = []
+    for each t in channel.trackItems
+        out.Push({
+            id: t.id, idStr: t.idStr, title: t.title,
+            artistName: t.artist, hasArtist: t.artist <> "",
+            albumTitle: "", hasAlbum: false, albumId: t.albumId,
+            duration: t.durationSec * 1000&
+        })
+    end for
+    return out
+end function
+
+function muThousands(n as integer) as string
+    t = iplIntStr(n)
+    out = ""
+    while len(t) > 3
+        out = "," + right(t, 3) + out
+        t = left(t, len(t) - 3)
+    end while
+    return t + out
+end function
+
+function muMany(n as integer, one as string) as string
+    if n = 1 then return "1 " + one
+    return muThousands(n) + " " + one + "s"
+end function
+
+' a name in pieces a line may end after: at a space, a dash and a slash
+function muNamePieces(name as string) as object
+    out = []
+    w = ""
+    for i = 1 to len(name)
+        c = mid(name, i, 1)
+        w = w + c
+        if c = " " or c = "-" or c = "/"
+            out.Push(w)
+            w = ""
+        end if
+    end for
+    if w <> "" then out.Push(w)
+    return out
+end function
+
+' ------------------------------------------------------------ folders (core/library2/folders.py)
+
+function muFolderPath(path as string, page as integer) as string
+    return "/api/library/v2/folders?path=" + hmUrlEncode(path) + "&page=" + iplIntStr(page)
+end function
+
+' every song in it and in the folders in it, 500 at the most
+function muFolderSongsPath(path as string, mixed as boolean) as string
+    p = "/api/library/v2/folders/songs?path=" + hmUrlEncode(path) + "&count=500"
+    if mixed then return p + "&shuffle=1"
+    return p + "&after=0"
+end function
+
+' one folder: the folders in it (a page of them) and the songs right in it.
+' path is the server's own name for the place, "" is the list of music folders
+function muParseFolder(data as dynamic) as dynamic
+    if data = invalid or rkType(data) <> "roAssociativeArray" or rkType(data.folders) <> "roArray" then return invalid
+    folders = []
+    for each f in data.folders
+        if rkType(f) = "roAssociativeArray" and hmPrimStr(f.path) <> ""
+            folders.Push({ name: hmPrimStr(f.name), path: hmPrimStr(f.path), songs: hmIntOrDef(f.songs, 0) })
+        end if
+    end for
+    up = []
+    if rkType(data.up) = "roArray"
+        for each f in data.up
+            if rkType(f) = "roAssociativeArray" then up.Push(hmPrimStr(f.name))
+        end for
+    end if
+    songs = muParseSongsPage(data).items
+    return {
+        name: hmPrimStr(data.name), path: hmPrimStr(data.path), up: up, folders: folders,
+        folderCount: hmIntOrDef(data.folder_count, folders.Count()),
+        page: hmIntOrDef(data.page, 1), pages: hmIntOrDef(data.pages, 1),
+        songs: songs, songCount: hmIntOrDef(data.song_count, songs.Count())
+    }
+end function
+
+' "12 folders · 1 song here"
+function muFolderLine(f as object) as string
+    parts = []
+    if f.folderCount > 0 then parts.Push(muMany(f.folderCount, "folder"))
+    if f.songCount > 0
+        word = muMany(f.songCount, "song")
+        if f.folderCount > 0 then word = word + " here"
+        parts.Push(word)
+    end if
+    return hmJoinParts(parts, " · ")
+end function
+
+' the way there: "Music › Rock › 1999", only its end when it's long
+function muFolderTrail(f as object, most as integer) as string
+    names = []
+    for each n in f.up
+        names.Push(n)
+    end for
+    names.Push(f.name)
+    out = hmJoinParts(names, " › ")
+    cut = 0
+    while len(out) > most and cut < names.Count() - 1
+        cut = cut + 1
+        rest = ["…"]
+        for i = cut to names.Count() - 1
+            rest.Push(names[i])
+        end for
+        out = hmJoinParts(rest, " › ")
+    end while
+    return out
+end function

@@ -35,7 +35,8 @@ function dcRead(text as dynamic) as dynamic
             names[a.artist] = who
             lib.artists.Push(who)
         end if
-        album = { id: 101 + lib.albums.Count(), title: a.album, year: dcNum(a.year), art: dcArt(a.cover), artist: who.name, artistId: who.id, songs: [] }
+        album = { id: 101 + lib.albums.Count(), title: a.album, year: dcNum(a.year), art: dcArt(a.cover), artist: who.name, artistId: who.id, songs: [], genres: dcGenres(a), label: dcText(a.label) }
+        if album.label = "" then album.label = "SoulSync Demo"
         for each t in a.tracks
             song = { id: album.id * 100 + dcNum(t.n), n: dcNum(t.n), title: t.title, seconds: dcNum(t.duration_sec), stream: t.stream, album: album.title, albumId: album.id, artist: who.name }
             album.songs.Push(song)
@@ -106,6 +107,13 @@ function dcMore(id as dynamic) as object
     }
     if id <> invalid and known.DoesExist(id) then return known[id]
     return { seconds: 0, genres: [], by: "", cast: [] }
+end function
+
+' what kind of music an album is. the catalog may say it
+function dcGenres(album as object) as object
+    if rkType(album.genres) = "roArray" then return album.genres
+    if instr(1, lcase(dcText(album.album)), "jazz") > 0 then return ["Jazz"]
+    return ["Classical", "Piano"]
 end function
 
 function dcText(v as dynamic) as string

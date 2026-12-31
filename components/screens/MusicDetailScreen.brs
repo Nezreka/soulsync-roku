@@ -2508,6 +2508,9 @@ end sub
 sub onSheetPicked()
     id = m.sheet.picked.id
     if id = "shufflelocal" then playArtistTop(true)
+    if left(id, 6) = "genre:" or left(id, 6) = "label:"
+        m.top.navigateRequest = { destination: "MusicShelf", kind: left(id, 5), name: mid(id, 7) }
+    end if
     if id = "playnext" or id = "queue" then addPageSongs(id)
     if (id = "pin" or id = "unpin") and m.kind = "playlist" and m.detail <> invalid
         m.pinTo = (id = "pin")
@@ -2543,6 +2546,9 @@ function setSpec() as object
     else if m.kind = "album" and d <> invalid
         ' its songs are here already. an artist's page has only some of them
         spec.ownPage = true
+        spec.links = rdShelfLinks(d.genres, d.label)
+    else if m.kind = "artist" and d <> invalid
+        spec.links = rdShelfLinks(d.genres, "")
     end if
     ' its place in the list is the playlists page's to change
     if m.kind = "playlist" and d <> invalid and d.canPin and not d.liked then spec.rows = [poPinRow(d.pinned)]

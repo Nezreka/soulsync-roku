@@ -253,6 +253,12 @@ rejected — it resets the whole profile. Full mechanism in
       MusicDetailScreen (Play / Shuffle, MISSING rows, the
       nothing-to-download notes; the queue buttons wait on the
       playback coordinator, as does playback itself)
+- [x] Genres, moods, labels and folders (Dec 30, 2026): two more tabs on the
+      Music page and a page of its own for one genre, mood or label
+      (components/screens/MusicShelf.brs, in MusicScreen's component; the
+      app's GenresTab, ShelfScreen and FolderScreen). An album's and an
+      artist's More menu leads to their genres and the label. Folders walk
+      in one page, Back goes a folder up. Seen in the demo on a Roku.
 - [x] Discover mixes — the discover playlists ride the Music
       page's For You rail and the Playlists hub (above)
 - [x] Radio from anything (Dec 22, 2026): Start radio on a song, an

@@ -564,6 +564,21 @@ function rdMenuRows(spec as object, visiting as boolean) as object
         out.Push(rdRow("radio", "Start radio", detail, "radio"))
     end if
     if song then out.Push(rdRow("adventure", "Sonic adventure", "A path from this song to another", "explore"))
+    if spec.links <> invalid
+        for each r in spec.links
+            out.Push(r)
+        end for
+    end if
+    return out
+end function
+
+' an album's or an artist's genres and its label: each has a page
+function rdShelfLinks(genres as object, label as string) as object
+    out = []
+    for each g in hmTake(genres, 4)
+        if hmTrim(g) <> "" then out.Push(rdRow("genre:" + g, g, "Everything here of this genre", "music_note"))
+    end for
+    if hmTrim(label) <> "" then out.Push(rdRow("label:" + label, label, "Everything here from this label", "label"))
     return out
 end function
 

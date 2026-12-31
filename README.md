@@ -59,6 +59,10 @@ one sideloaded channel at a time.
   mirror, copy or follow playlists from, by a link too. Write with your
   friends (only the two of you can read it), and make or change your own
   page. A picture for it is picked on your phone or in the web player.
+- **Music by genre, mood, label and folder**: every genre and mood your
+  library has enough songs of, each with a page of its albums and artists and
+  a shuffle over all of it. A label's page opens from an album's **More**, and
+  **Folders** shows your music the way its files lie on the disk.
 - **Downloads**: manage your other devices' downloads and send things to a
   phone.
 - **Watched or unwatched** at every level, and either way it starts from

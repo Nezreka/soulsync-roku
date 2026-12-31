@@ -103,6 +103,7 @@ function dsAnswer(state as object, ask as object) as object
         { id: "collections", style: "standard", on: true }
     ] } })
     if path = "/api/player/continue" then return dsContinue(state)
+    if path = "/api/player/music-channels" then return dsStations(lib)
     if path = "/api/player/watchlist" then return dsList(state)
     if path = "/api/player/guide/schedule" then return dsGuide(lib, ask.query)
     if path = "/api/player/guide/favorites" then return dsYes({ favorites: [] })
@@ -433,7 +434,7 @@ end function
 ' ------------------------------------------------------------ music
 
 function dsAlbumRow(a as object) as object
-    return { id: a.id, title: a.title, year: a.year, album_type: "album", image_url: a.art, artist_id: a.artistId, artist_name: a.artist, track_count: a.songs.Count(), tracks_present: a.songs.Count() }
+    return { id: a.id, title: a.title, year: a.year, album_type: "album", image_url: a.art, artist_id: a.artistId, artist_name: a.artist, track_count: a.songs.Count(), tracks_present: a.songs.Count(), genres: a.genres, label: a.label }
 end function
 
 function dsArtistRow(who as object) as object
@@ -464,6 +465,132 @@ function dsFound(word as string, texts as object) as boolean
     return true
 end function
 
+function dsSongRow(s as object, a as object) as object
+    return { id: s.id, title: s.title, artist_name: s.artist, album_title: s.album, album_id: s.albumId, duration: s.seconds * 1000, image_url: a.art }
+end function
+
+' in the order that's asked for. "added" is the one they're in
+function dsSorted(rows as object, query as object) as object
+    fields = { title: "title", name: "name", year_desc: "year", year_asc: "year", year: "year", artist: "artist_name", album: "album_title", albums: "album_count", tracks: "track_count" }
+    order = dcText(query["sort"])
+    if not fields.DoesExist(order) then return rows
+    field = fields[order]
+    ' newest and most first
+    down = (order = "year" or order = "year_desc" or order = "albums" or order = "tracks")
+    out = []
+    for each one in rows
+        if one[field] = invalid then return rows
+        at = out.Count()
+        while at > 0 and dsBefore(one[field], out[at - 1][field], down)
+            at = at - 1
+        end while
+        kept = []
+        for i = 0 to out.Count()
+            if i = at then kept.Push(one)
+            if i < out.Count() then kept.Push(out[i])
+        end for
+        out = kept
+    end for
+    return out
+end function
+
+function dsBefore(a as dynamic, b as dynamic, down as boolean) as boolean
+    if down then return a > b
+    if rkType(a) = "String" or rkType(a) = "roString" then return lcase(a) < lcase(b)
+    return a < b
+end function
+
+' an album of the genre or the label that's asked for
+function dsOfShelf(a as object, query as object) as boolean
+    if dcText(query["label"]) <> "" and dcText(query["label"]) <> a.label then return false
+    if dcText(query["genre"]) = "" then return true
+    for each g in a.genres
+        if lcase(g) = lcase(query["genre"]) then return true
+    end for
+    return false
+end function
+
+' the genres and moods there are, each with its songs
+function dsStations(lib as object) as object
+    out = []
+    names = []
+    by = {}
+    for each a in lib.albums
+        kinds = [{ name: "Romantic", kind: "vibe" }]
+        if a.genres[0] = "Jazz" then kinds = [{ name: "Feel good", kind: "vibe" }]
+        for each g in a.genres
+            kinds.Push({ name: g, kind: "genre" })
+        end for
+        for each k in kinds
+            if not by.DoesExist(k.name)
+                by[k.name] = { id: "demo-" + lcase(k.name), name: k.name, kind: k.kind, count: 0, tracks: [] }
+                names.Push(k.name)
+            end if
+            for each s in a.songs
+                by[k.name].tracks.Push([s.id, s.title, s.artist, s.seconds, s.albumId])
+            end for
+            by[k.name].count = by[k.name].tracks.Count()
+        end for
+    end for
+    for each n in names
+        out.Push(by[n])
+    end for
+    return dsYes({ channels: out })
+end function
+
+' the music as folders: Music, a folder for each artist, one for each album
+function dsFolder(lib as object, path as string) as object
+    parts = path.split("/")
+    if path = "" then parts = ["music"]
+    up = [{ name: "Music", path: "music" }]
+    folders = []
+    if parts.Count() = 1
+        for each who in lib.artists
+            n = 0
+            for each a in who.albums
+                n = n + a.songs.Count()
+            end for
+            folders.Push({ name: who.name, path: "music/" + who.name, songs: n })
+        end for
+        return dsYes({ name: "Music", path: "music", up: [], folders: folders, folder_count: folders.Count(), page: 1, pages: 1, songs: [], song_count: 0 })
+    end if
+    for each who in lib.artists
+        if who.name = parts[1]
+            if parts.Count() = 2
+                for each a in who.albums
+                    folders.Push({ name: a.title, path: path + "/" + a.title, songs: a.songs.Count() })
+                end for
+                return dsYes({ name: who.name, path: path, up: up, folders: folders, folder_count: folders.Count(), page: 1, pages: 1, songs: [], song_count: 0 })
+            end if
+            up.Push({ name: who.name, path: "music/" + who.name })
+            for each a in who.albums
+                if a.title = parts[2]
+                    songs = []
+                    for each s in a.songs
+                        songs.Push(dsSongRow(s, a))
+                    end for
+                    return dsYes({ name: a.title, path: path, up: up, folders: [], folder_count: 0, page: 1, pages: 1, songs: songs, song_count: songs.Count() })
+                end if
+            end for
+        end if
+    end for
+    return dsNo()
+end function
+
+' every song below a folder
+function dsFolderSongs(lib as object, path as string) as object
+    parts = path.split("/")
+    songs = []
+    for each a in lib.albums
+        if (parts.Count() < 2 or parts[1] = a.artist) and (parts.Count() < 3 or parts[2] = a.title)
+            for each s in a.songs
+                songs.Push(dsSongRow(s, a))
+            end for
+        end if
+    end for
+    return dsYes({ songs: songs })
+end function
+
 function dsMusic(lib as object, ask as object, path as string) as object
     one = { has_next: false }
     word = dcText(ask.query["q"])
@@ -472,9 +599,10 @@ function dsMusic(lib as object, ask as object, path as string) as object
     if path = "recent-albums" or path = "albums"
         some = []
         for each a in lib.albums
-            if dsFound(word, [a.title, a.artist]) then some.Push(a)
+            if dsFound(word, [a.title, a.artist]) and dsOfShelf(a, ask.query) then some.Push(a)
         end for
-        return dsYes({ albums: dsAlbumRows(some), pagination: one })
+        one.total_count = some.Count()
+        return dsYes({ albums: dsSorted(dsAlbumRows(some), ask.query), pagination: one })
     end if
     if path = "quick-search"
         all = { success: true }
@@ -488,17 +616,23 @@ function dsMusic(lib as object, ask as object, path as string) as object
         for each who in lib.artists
             if dsFound(word, [who.name]) then out.Push(dsArtistRow(who))
         end for
-        return dsYes({ artists: out, pagination: one })
+        return dsYes({ artists: dsSorted(out, ask.query), pagination: one })
     end if
     if path = "songs"
         out = []
         for each a in lib.albums
             for each s in a.songs
-                if dsFound(word, [s.title, s.artist]) then out.Push({ id: s.id, title: s.title, artist_name: s.artist, album_title: s.album, album_id: s.albumId, duration: s.seconds * 1000, image_url: a.art })
+                if dsFound(word, [s.title, s.artist]) then out.Push(dsSongRow(s, a))
             end for
         end for
-        return dsYes({ songs: out, pagination: one })
+        return dsYes({ songs: dsSorted(out, ask.query), pagination: one })
     end if
+    if path = "folders" then return dsFolder(lib, dcText(ask.query["path"]))
+    if path = "folders/songs" then return dsFolderSongs(lib, dcText(ask.query["path"]))
+    id = dsTail(path, "artwork/artist/")
+    for each who in lib.artists
+        if who.id = id then return dsPicture(who.art)
+    end for
     id = dsTail(path, "artwork/album/")
     if id = 0 then id = dsTail(path, "albums/")
     if id > 0
