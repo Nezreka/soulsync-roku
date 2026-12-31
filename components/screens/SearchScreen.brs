@@ -688,7 +688,14 @@ end sub
 
 ' ------------------------------------------------------------ history (device-local)
 
+' the demo keeps its own to itself, and doesn't show what's searched here
+function ssIsDemo() as boolean
+    if not m.global.hasField("demo") then return false
+    return m.global.demo = true
+end function
+
 function ssHistoryLoad() as object
+    if ssIsDemo() then return []
     sec = CreateObject("roRegistrySection", "soulsync_search")
     if sec = invalid then return []
     v = sec.Read("recent")
@@ -697,6 +704,7 @@ function ssHistoryLoad() as object
 end function
 
 sub ssHistorySave(history as object)
+    if ssIsDemo() then return
     sec = CreateObject("roRegistrySection", "soulsync_search")
     if sec = invalid then return
     sec.Write("recent", seHistorySerialize(history))

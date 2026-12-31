@@ -3972,13 +3972,16 @@ sub unpairToPairing()
     m.friends = []
     m.global.visit = { id: 0, name: "" }
     ' the demo is over, and a real pairing under it stays as it was
-    if vaultDemoOn()
+    demo = vaultDemoOn()
+    if demo
         m.global.demo = false
         vaultKeepDemo(false)
     else
         vaultClear()
     end if
     backToPairing()
+    ' back home: asking for a code here read as signed out
+    if demo and isPaired() then showShell()
 end sub
 
 sub backToPairing()

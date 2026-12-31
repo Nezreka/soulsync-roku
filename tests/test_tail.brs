@@ -412,6 +412,9 @@ sub testLinks()
         big.Push("q" + iplIntStr(i))
     end for
     ttEq("history cap", seHistoryAdd(big, "new one").Count(), 8)
+    way = seHistoryAdd(["Blue", "blu", "bl", "tango", "b"], "bluey")
+    ttEq("history: typed on the way isn't its own", hmJoinParts(way, ","), "bluey,tango,b")
+    ttEq("history: an old one stays", hmJoinParts(seHistoryAdd(["tango", "blue"], "bluey"), ","), "bluey,tango,blue")
     ttEq("history roundtrip", seHistoryParse(seHistorySerialize(["a b", "c"]))[0], "a b")
 end sub
 

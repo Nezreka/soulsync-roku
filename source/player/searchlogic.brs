@@ -876,8 +876,12 @@ function seHistoryAdd(history as object, query as string) as object
     q = hmTrim(query)
     out = []
     if len(q) >= 2 then out.Push(q)
+    ' "bl", "blu", "blue", "bluey" is one search, looked at on the way: the
+    ' ones just before that this one starts with make room for it
+    onTheWay = true
     for each h in history
-        if lcase(h) <> lcase(q) then out.Push(h)
+        if onTheWay then onTheWay = len(q) >= len(h) and lcase(left(q, len(h))) = lcase(h)
+        if not onTheWay and lcase(h) <> lcase(q) then out.Push(h)
         if out.Count() >= 8 then exit for
     end for
     return out
