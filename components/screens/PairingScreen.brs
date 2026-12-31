@@ -589,14 +589,15 @@ sub buildShortCard()
     m.shortGroup.appendChild(card)
 
     m.shortGroup.appendChild(uiLabel("Sign in with a code", 160, 236, 1600, 62, 26, "extrabold", "0xFFFFFFFF", "center"))
-    m.shortGroup.appendChild(uiLabel("On your phone or computer, open the SoulSync player and type this code:", 160, 310, 1600, 33, 13.5, "regular", "0x9AA0AAFF", "center"))
-    crumbText = "Player  ›  Settings  ›  Link a device"
+    m.shortGroup.appendChild(uiLabel("On your phone or computer, open SoulSync where you're already signed in and type this code:", 160, 310, 1600, 33, 13.5, "regular", "0x9AA0AAFF", "center"))
+    crumbText = "Settings  ›  Link a device"
     crumbW = uiTextWidth(crumbText, 11.5, "semibold") + 48
     crumb = uiGroup(960 - crumbW \ 2, 362)
     crumb.appendChild(uiRound(0, 0, crumbW, 48, 24, "0xFFFFFF0F"))
     crumb.appendChild(uiRing(0, 0, crumbW, 48, 24, 2, "0xFFFFFF1A"))
     crumb.appendChild(uiLabel(crumbText, 0, 0, crumbW, 48, 11.5, "semibold", "0x1ED760FF", "center"))
     m.shortGroup.appendChild(crumb)
+    m.shortGroup.appendChild(uiLabel("On a newer SoulSync the manager has it too, under Settings > Devices.", 160, 420, 1600, 30, 11, "regular", "0x9AA0AAFF", "center"))
 
     ' six tiles, XXX-XXX: two groups of three around a dash
     m.shortTiles = []
