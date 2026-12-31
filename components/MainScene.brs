@@ -1393,6 +1393,7 @@ sub ensureUtilityBase()
     utl.observeField("playRequest", "onPlayEvent")
     utl.observeField("overlayOpen", "onUtilityOverlay")
     m.baseUtility = utl
+    applyMiniHome()
 end sub
 
 sub onUtilityOverlay(ev as object)
@@ -4632,6 +4633,7 @@ end sub
 ' (onMiniCardFocus syncs it), so the reserve always matches
 ' the bar's current width.
 sub applyMiniHome()
+    if m.baseUtility <> invalid then m.baseUtility.miniRoom = m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
     if m.homeScreen = invalid then return
     if m.playerParked and m.miniInfo <> invalid and m.miniInfo.active and not m.miniInfo.isVideo
         m.homeScreen.miniSession = m.miniInfo
@@ -4743,7 +4745,11 @@ sub paintMiniBar()
     if m.miniCard = invalid then buildMiniBar()
     card = m.miniCard
     focused = m.miniFocused
-    isHome = m.homeScreen <> invalid and rkSameNode(activeScreenNode(), m.homeScreen)
+    active = activeScreenNode()
+    isHome = m.homeScreen <> invalid and rkSameNode(active, m.homeScreen)
+    ' these have no clock in the corner either
+    if active <> invalid and active.subtype() = "SocialScreen" then isHome = true
+    if active <> invalid and active.subtype() = "UtilityScreen" and active.mode = "guide" then isHome = true
     w = mnBarWidth(focused)
     h = mnBarHeight()
     x = mnBarX(focused, isHome)

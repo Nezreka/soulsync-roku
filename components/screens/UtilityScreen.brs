@@ -3826,6 +3826,10 @@ end sub
 ' title + settled channel count, the Filter / Make
 ' Channel pills and the Grid / On-now toggle on the
 ' right, then the filter pill row
+sub onMiniRoom()
+    if m.mode = "guide" and m.gdBuilt = true then gdBuildView()
+end sub
+
 sub gdBuildHead(result as object)
     gdClearGroup(m.gdHeadGroup)
     th = m.theme
@@ -3856,12 +3860,18 @@ sub gdBuildHead(result as object)
     filterText = "Filter"
     if m.guideQuery <> "" then filterText = "Filter: " + m.guideQuery
     filterW = uiTextWidth(filterText, 11, "bold") + 48
+    right = 1888 - m.gdGutter
+    if m.top.miniRoom
+        ' the small player has the corner
+        right = right - 592
+        if filterW > 240 then filterW = 240
+    end if
     if filterW > 480 then filterW = 480
     makeW = uiTextWidth("+ Make Channel", 11, "extrabold") + 48
     gridSegW = 12 + 28 + 8 + uiTextWidth("Grid", 11, "bold") + 16
     onSegW = 12 + 28 + 8 + uiTextWidth("On now", 11, "bold") + 16
     toggleW = 12 + gridSegW + onSegW
-    toggleX = 1888 - m.gdGutter - toggleW
+    toggleX = right - toggleW
     makeX = toggleX - 16 - makeW
     yoursW = uiTextWidth("Your Channels", 11, "bold") + 48
     yoursX = makeX - 16 - yoursW
