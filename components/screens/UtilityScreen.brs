@@ -7044,20 +7044,22 @@ sub renderNotifications()
     hg.appendChild(uiLabel("Notifications", 156, 48, 700, 64, 26, "extrabold", m.theme.text_primary, "left"))
     subText = "You're all caught up"
     if unread > 0 then subText = iplIntStr(unread) + " unread"
+    if m.notifyFailed and m.notifyItems.Count() = 0 then subText = ""
     hg.appendChild(uiLabel(subText, 156, 112, 700, 30, 12.5, "regular", m.theme.text_secondary, "left"))
     chipDefs = []
     if unread > 0 then chipDefs.Push({ label: "Mark all read", icon: "done_all", action: "nmarkall" })
     chipDefs.Push({ label: "Settings", icon: "settings", action: "nsettings" })
     cx = 1856
+    ' under the clock, not against it
     revDefs = []
     for i = chipDefs.Count() - 1 to 0 step -1
         revDefs.Push(chipDefs[i])
     end for
     for each cd in revDefs
-        pill = usPill(hg, 0, 71, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: "0xFFFFFF0F", ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: "0xFFFFFFFF" })
+        pill = usPill(hg, 0, 92, { label: cd.label, sp: 12.5, weight: "semibold", padX: 24, padY: 16, fillRest: "0xFFFFFF0F", ringRest: m.theme.line, labelRest: m.theme.text_primary, icon: cd.icon, iconSize: 32, iconRest: "0xFFFFFFFF" })
         cx = cx - pill.w
-        pill.group.translation = [cx, 71]
-        stops.Push({ x: cx, y: y + 71, w: pill.w, h: pill.h, fx: pill.fx, action: cd.action, data: "" })
+        pill.group.translation = [cx, 92]
+        stops.Push({ x: cx, y: y + 92, w: pill.w, h: pill.h, fx: pill.fx, action: cd.action, data: "" })
         cx = cx - 16
     end for
     usPushLineX(stops, 154, 16)

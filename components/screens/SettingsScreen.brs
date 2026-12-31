@@ -113,6 +113,7 @@ sub init()
     m.devicePrefs = dpDefaults()
     ' commercials + issues
     m.commercials = invalid
+    m.liveFailed = {} ' the ones that didn't come
     m.commError = ""
     m.commNote = ""
     m.commSaving = false
@@ -713,7 +714,11 @@ sub ssCardStart(iconName as string, title as string, badge as string, subtitle a
     m.rowsGroup.appendChild(m.cardFill)
     m.cardRing = uiRing(0, top, 1188, 120, 32, 2, m.theme.line)
     m.rowsGroup.appendChild(m.cardRing)
-    ssLine(128)
+    ' a long one goes on in a second line instead of ending in dots
+    subLines = 1
+    if subtitle <> "" then subLines = ssWrapCount(subtitle, 12, "regular", 1028)
+    if subLines > 3 then subLines = 3
+    ssLine(128 + (subLines - 1) * 34)
     m.rowsGroup.appendChild(uiRound(32, top + 28, 72, 72, 20, thAlpha(m.theme.accent, "24")))
     m.rowsGroup.appendChild(uiRing(32, top + 28, 72, 72, 20, 2, thAlpha(m.theme.accent, "4D")))
     m.rowsGroup.appendChild(uiIcon(iconName, 50, top + 46, 36, m.theme.accent_light))
@@ -730,7 +735,11 @@ sub ssCardStart(iconName as string, title as string, badge as string, subtitle a
     if badgeW > 0 then titleW = 1188 - 128 - 16 - badgeW - 32
     m.rowsGroup.appendChild(uiLabel(title, 128, top + 26, titleW, 40, 16, "extrabold", m.theme.text_primary, "left"))
     if subtitle <> ""
-        m.rowsGroup.appendChild(uiLabel(subtitle, 128, top + 70, 1028, 30, 12, "regular", m.theme.text_secondary, "left"))
+        if subLines = 1
+            m.rowsGroup.appendChild(uiLabel(subtitle, 128, top + 70, 1028, 30, 12, "regular", m.theme.text_secondary, "left"))
+        else
+            m.rowsGroup.appendChild(uiParagraph(subtitle, 128, top + 70, 1028, 12, 17, subLines, "regular", m.theme.text_secondary))
+        end if
     end if
     ' the header's HorizontalDivider (Line)
     ssLine(2)
@@ -1564,7 +1573,7 @@ sub buildLiveTv()
     cfg = m.commercials
     if cfg = invalid
         ssLine(76)
-        ssText("Loading…", 32, 1124, 13, "regular", m.theme.text_secondary, "left")
+        ssText(liveWaits("commercials"), 32, 1124, 13, "regular", m.theme.text_secondary, "left")
     else
         isAdmin = cfg.canEdit
         ' the toggle's help IS the status hint (the card
@@ -1617,9 +1626,9 @@ sub buildLiveTv()
     iss = m.issues
     if iss = invalid
         ssLine(76)
-        ssText("Loading…", 32, 1124, 13, "regular", m.theme.text_secondary, "left")
+        ssText(liveWaits("issues"), 32, 1124, 13, "regular", m.theme.text_secondary, "left")
     else if iss.issues.count() = 0
-        emptyText = "No reported media issues yet. Tap the flag icon on any movie, episode, YouTube video, track, podcast, or audiobook to report a broken file."
+        emptyText = "No reported media issues yet. A movie, a season and an episode have Report issue in their … menu."
         en = ssWrapCount(emptyText, 13, "regular", 1124)
         ssLine(24 + en * 32 + 24)
         ssPara(emptyText, 32, 1124, 13, 16, en, "regular", m.theme.text_secondary, 24)
@@ -1635,6 +1644,12 @@ sub buildLiveTv()
     end if
     ssCardEnd()
 end sub
+
+' it loads, or it didn't: then it's asked again on the next visit
+function liveWaits(what as string) as string
+    if m.liveFailed.DoesExist(what) then return "Your server didn't answer. Come back to this page to ask again."
+    return "Loading…"
+end function
 
 ' one reported issue: a mini-card (white 0.04, a
 ' white 0.10 ring, r12) — the title with its status
@@ -1884,10 +1899,13 @@ sub settleCommercials(task as object)
         return
     end if
     if task.outcome = "success"
+        m.liveFailed.Delete("commercials")
         m.commercials = stParseCommercialsConfig(task.data)
         if m.commercials.present and m.commercials.status.warming
             m.commTimer.control = "start"
         end if
+    else
+        m.liveFailed.commercials = true
     end if
     rebuildLines()
 end sub
@@ -1988,7 +2006,10 @@ sub settleIssues(task as object)
         return
     end if
     if task.outcome = "success"
+        m.liveFailed.Delete("issues")
         m.issues = stParseIssues(task.data)
+    else
+        m.liveFailed.issues = true
     end if
     rebuildLines()
 end sub

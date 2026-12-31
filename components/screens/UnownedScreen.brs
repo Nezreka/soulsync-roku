@@ -391,7 +391,7 @@ sub buildBackdrop()
     while m.bgGroup.getChildCount() > 0
         m.bgGroup.removeChildIndex(0)
     end while
-    m.backdropGroup = invalid
+    m.backdropArt = invalid
     t = m.titleAA
     if t = invalid then return
     url = uoBackdrop(t, m.baseUrl)
@@ -402,15 +402,15 @@ sub buildBackdrop()
         bd.translation = [422, 0]
         bd.width = 1498
         bd.height = 864
-        bd.loadDisplayMode = "scaleToFill"
+        bd.loadDisplayMode = "scaleToZoom"
         rkArt(bd, url)
         g.appendChild(bd)
+        m.backdropArt = bd
     end if
     g.appendChild(uiGradient("grad_spot_h", 0, 0, 1920, 1080, m.ambient))
     g.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
     g.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.ambient))
     m.bgGroup.appendChild(g)
-    m.backdropGroup = g
 end sub
 
 ' A TvHeroButton (TvDetailParts.kt, drawn the way
@@ -1026,8 +1026,8 @@ sub applyRowFocus()
     m.rowsGroup.translation = [0, m.rowsBaseY - m.rowsScrollY]
     ' the backdrop fades out once the page has
     ' scrolled past it (DetailScreen's rule)
-    if m.backdropGroup <> invalid
-        if m.rowsScrollY > 280 then m.backdropGroup.opacity = 0.22 else m.backdropGroup.opacity = 1.0
+    if m.backdropArt <> invalid
+        if m.rowsScrollY > 280 then m.backdropArt.opacity = 0.22 else m.backdropArt.opacity = 1.0
     end if
 end sub
 

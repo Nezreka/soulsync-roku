@@ -1026,7 +1026,8 @@ sub dtBuildBackdrop()
     g.appendChild(uiGradient("grad_spot_v_black", 0, 0, 1920, 1080, "0x000000FF"))
     g.appendChild(uiGradient("grad_spot_v_amb", 0, 0, 1920, 1080, m.ambient))
     m.bgGroup.appendChild(g)
-    m.backdropGroup = g
+    ' only the picture dims with the scroll: with the washes gone too its edges showed
+    m.backdropArt = bd
     dtApplyScroll()
 end sub
 
@@ -2778,8 +2779,8 @@ sub dtApplyScroll()
     if target < 0 then target = 0
     m.scrollY = target
     m.contentGroup.translation = [0, -target]
-    if m.backdropGroup <> invalid
-        if target > 280 then m.backdropGroup.opacity = 0.22 else m.backdropGroup.opacity = 1.0
+    if m.backdropArt <> invalid
+        if target > 280 then m.backdropArt.opacity = 0.22 else m.backdropArt.opacity = 1.0
     end if
     if m.clockGroup <> invalid
         if target > 120 then m.clockGroup.opacity = 0.0 else m.clockGroup.opacity = 1.0
@@ -2788,8 +2789,9 @@ end sub
 
 function dtSectionTop(row as object) as integer
     if row.section = "hero" or row.section = "tabs" or row.section = "seasonmain" then return 0
-    if row.id = "cast" then return row.y - 66
-    return row.y - 62
+    ' a tv may cut the edges off, so the title keeps away from the top one
+    if row.id = "cast" then return row.y - 102
+    return row.y - 98
 end function
 
 function dtKeepInView(row as object, fromY as integer) as integer

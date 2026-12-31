@@ -1082,7 +1082,8 @@ sub buildUtility()
     m.utilityGroup.translation = [0, low]
     if m.tab = "foryou" or m.tab = "genres" then low = 0
     m.rowsClip.translation = [0, 176 + low]
-    m.rowsClip.clippingRect = [0, 0, 1920, 904 - low]
+    ' a little over its top: the white frame of a card up there was cut off
+    m.rowsClip.clippingRect = [0, -14, 1920, 918 - low]
     if m.tab = "foryou" or m.tab = "genres" then return
     if m.tab = "folders"
         buildFolderLine()

@@ -170,6 +170,10 @@ function dsAnswer(state as object, ask as object) as object
         return dsYes({ mode: "external", mime: "audio/mpeg", url: song.stream, duration: song.seconds })
     end if
     ' friends and the playlist catalog (demopeople.brs)
+    if path = "/api/player/notifications" then return dsYes({ notifications: [], unread: 0, latest_id: 0 })
+    if path = "/api/player/notifications/prefs" then return dsYes({ prefs: {}, kinds: [] })
+    if path = "/api/player/commercials/config" then return dsYes({ enabled: false, era: "auto", mode: "cable", can_edit: false, status: {} })
+    if path = "/api/player/issues" then return dsYes({ issues: [], can_manage: false, open_count: 0 })
     if path = "/api/social/overview" then return dpOverview(state, dsNow())
     if path = "/api/social/rules" then return dpRules(state)
     if path = "/api/social/messages" then return dpTalks(state, dsNow())

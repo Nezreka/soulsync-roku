@@ -227,6 +227,11 @@ sub main()
     no = tdAsk(state, "POST", "/api/social/blend", "{""target_handle"": ""mara""}")
     tdEq("what needs a real server says so", no.code = 409 and instr(1, soWhy("http_error", FormatJson(no.data)), "server of your own") > 0, true)
 
+    ' pages that said "loading" or "couldn't load" for good
+    for each path in ["/api/player/notifications", "/api/player/notifications/prefs", "/api/player/commercials/config", "/api/player/issues"]
+        tdEq("an answer for " + path, tdAsk(state, "GET", path).code, 200)
+    end for
+
     for each place in dsHidden()
         tdEq("nothing to see at " + place, left(place, 8), "/player/")
     end for
