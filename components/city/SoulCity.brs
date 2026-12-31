@@ -262,8 +262,10 @@ sub onPack()
         return
     end if
     if task.outcome <> "success" or data = invalid or data.layers = invalid
+        if m.global <> invalid and m.global.hasField("demo") and m.global.demo = true
+            scOffline("Soul City is built from your own music. It opens with a SoulSync server of your own.")
         ' a server that answers without the pack is older than the city
-        if task.httpCode = 404
+        else if task.httpCode = 404
             scOffline("Update SoulSync on your server to visit Soul City.")
         else if task.httpCode = 503
             ' a server installed from source fetches the city the first time
