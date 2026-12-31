@@ -56,8 +56,9 @@ one sideloaded channel at a time.
 - **Social**, once the server is connected to MetaSync: your friends and
   what they're playing, their pages in the look they picked, friend
   requests, a blend of both your tastes, and the public playlist catalog to
-  mirror, copy or follow playlists from. Your own page is made in the web
-  player.
+  mirror, copy or follow playlists from, by a link too. Write with your
+  friends (only the two of you can read it), and make or change your own
+  page. A picture for it is picked on your phone or in the web player.
 - **Downloads**: manage your other devices' downloads and send things to a
   phone.
 - **Watched or unwatched** at every level, and either way it starts from

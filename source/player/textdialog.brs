@@ -1,12 +1,14 @@
 ' The OS owns keyboard layout, remote navigation, voice and Back.
 ' Keep a draft separate from screen state, including during cancellation.
-sub uiOpenTextDialog(heading as string, initial as string, buttons as object)
+' most: how many letters it takes. the os stops at 75 by itself
+sub uiOpenTextDialog(heading as string, initial as string, buttons as object, most = 0 as integer)
     if m.textDialog <> invalid then return
     scene = m.top.getScene()
     if scene = invalid then return
     dlg = CreateObject("roSGNode", "StandardKeyboardDialog")
     dlg.title = heading
     dlg.buttons = buttons
+    if most > 0 and dlg.textEditBox <> invalid then dlg.textEditBox.maxTextLength = most
     dlg.text = initial
     m.textDialog = dlg
     m.textAction = -1

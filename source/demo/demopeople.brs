@@ -57,12 +57,17 @@ function dpOverview(state as object, nowS as longinteger) as object
         if tie = "friend" then out.friends.Push(card)
         if tie = "asks" then out.incoming.Push({ friendship_id: p.handle, profile: card })
         if tie = "asked" then out.outgoing.Push({ friendship_id: p.handle, profile: card })
-        if tie = "you"
-            card.friend_code = "SS-DEMQ-2345"
-            out.profile = card
-        end if
+        if tie = "you" then out.profile = dpMine(state, nowS)
     end for
     return dsYes(out)
+end function
+
+' your own page with what was changed in here. gone when the app closes
+function dpMine(state as object, nowS as longinteger) as object
+    card = dpCard(state.lib, dpFind("you"), nowS)
+    card.Append({ friend_code: "SS-DEMQ-2345", visibility: "code_only", show_now_playing: true, show_top_plays: true, show_playlists: true })
+    card.Append(state.me)
+    return card
 end function
 
 ' whoever has the words in their name
@@ -102,11 +107,14 @@ function dpSpan(lib as object, turn as integer, times as integer) as object
 end function
 
 function dpView(state as object, handle as string, nowS as longinteger) as object
+    mine = dpMine(state, nowS)
+    if handle = mine.handle then handle = "you"
     p = dpFind(handle)
     if p = invalid then return dsNo()
     lib = state.lib
     turn = asc(left(handle, 1))
     card = dpCard(lib, p, nowS)
+    if handle = "you" then card = mine
     out = { profile: card, shared: [], shared_genres: [], in_their_rotation: [], playlists: [] }
     if p.match >= 0 then out.taste_match = p.match
     if p.quiet = true or lib.albums.Count() = 0 then return dsYes(out)
@@ -177,9 +185,122 @@ function dpWhole(lib as object, key as string) as object
     return dsNo()
 end function
 
-' answering a friend works. what would need another server says so
-function dpTold(state as object, path as string, said as dynamic) as object
+' ------------------------------------------------------------ messages
+
+' what was written before you came. mine: by you
+function dpWritten(state as object, nowS as longinteger) as object
+    if state.talks <> invalid then return state.talks
+    out = { mara: [], theo: [], junovale: [], kitsune: [] }
+    for each one in [
+        ["mara", true, 93600, "Your night train list is lovely. Where did you find the Satie?", "read"]
+        ["mara", false, 93420, "A box of old recordings at the library. Half of them were in the wrong sleeves.", ""]
+        ["mara", false, 93360, "I put two more on it this morning.", ""]
+        ["mara", false, 1500, "Are you listening to it right now?", ""]
+        ["theo", false, 266400, "Rainy Sunday is up. Tea first, then side one.", ""]
+        ["theo", true, 265800, "Perfect timing, it hasn't stopped raining since Friday.", "delivered"]
+    ]
+        list = out[one[0]]
+        msg = { id: one[0] + list.Count().toStr(), n: list.Count() + 1, mine: one[1], kind: "text", text: one[3], at: nowS - one[2], state: invalid, why_not: invalid, unread: not one[1] and one[2] < 3600 }
+        if one[1] then msg.state = one[4]
+        list.Push(msg)
+    end for
+    state.talks = out
+    return out
+end function
+
+function dpUnread(state as object, nowS as longinteger, handle as string) as integer
+    n = 0
+    talks = dpWritten(state, nowS)
+    for each who in talks
+        if handle = "" or who = handle
+            for each msg in talks[who]
+                if msg.unread then n = n + 1
+            end for
+        end if
+    end for
+    return n
+end function
+
+function dpTalker(state as object, handle as string, nowS as longinteger) as object
+    card = dpCard(state.lib, dpFind(handle), nowS)
+    card.unread = dpUnread(state, nowS, handle)
+    card.can = "yes"
+    return card
+end function
+
+function dpTalks(state as object, nowS as longinteger) as object
+    out = { state: state.standing.state, read_receipts: state.standing.read_receipts, text_max: 4000, unread: dpUnread(state, nowS, ""), conversations: [], friends: [] }
+    if out.state = "off" then out.words = "Messages are off for you."
+    talks = dpWritten(state, nowS)
+    ' the newest first: whoever was written with last
+    for each handle in ["mara", "theo", "junovale", "kitsune"]
+        who = dpTalker(state, handle, nowS)
+        list = talks[handle]
+        out.friends.Push(who)
+        if list.Count() > 0
+            who.last = list[list.Count() - 1]
+            i = out.conversations.Count()
+            out.conversations.Push(who)
+            while i > 0 and out.conversations[i - 1].last.at < who.last.at
+                out.conversations[i] = out.conversations[i - 1]
+                i = i - 1
+            end while
+            out.conversations[i] = who
+        end if
+    end for
+    return dsYes(out)
+end function
+
+function dpTalk(state as object, handle as string, nowS as longinteger) as object
+    talks = dpWritten(state, nowS)
+    if not talks.DoesExist(handle) then return dsNo()
+    out = { state: state.standing.state, read_receipts: state.standing.read_receipts, text_max: 4000, person: dpTalker(state, handle, nowS), messages: talks[handle], more: false
+        safety_code: "04417 92835 11870 56620 73391 20948 66105 38274 90513 47782 15036 82649" }
+    if out.state = "off" then out.words = "Messages are off for you."
+    return dsYes(out)
+end function
+
+' a message, read marks and the switches. nobody answers in here
+function dpWrote(state as object, what as string, said as object, nowS as longinteger) as object
+    talks = dpWritten(state, nowS)
+    handle = dcText(said.handle)
+    if what = "settings"
+        if said.on = true then state.standing.state = "on"
+        if said.on = false then state.standing.state = "off"
+        if said.read_receipts <> invalid then state.standing.read_receipts = said.read_receipts = true
+        return dsYes({ state: state.standing.state })
+    end if
+    if not talks.DoesExist(handle) then return dsNo()
+    list = talks[handle]
+    if what = "send"
+        msg = { id: dcText(said.id), n: list.Count() + 1, mine: true, kind: "text", text: dcText(said.text), at: nowS, state: "sent", why_not: invalid, unread: false }
+        list.Push(msg)
+        return dsYes({ message: msg })
+    else if what = "read"
+        for each msg in list
+            msg.unread = false
+        end for
+    else if what = "clear"
+        list.Clear()
+    end if
+    return dsYes({})
+end function
+
+' answering a friend works, writing to one and your own page too. what would
+' need another server says so
+function dpTold(state as object, path as string, said as dynamic, nowS as longinteger) as object
     if rkType(said) <> "roAssociativeArray" then said = {}
+    if left(path, 21) = "/api/social/messages/" then return dpWrote(state, mid(path, 22), said, nowS)
+    if path = "/api/social/profile/save"
+        for each k in ["enabled", "handle", "display_name", "bio", "avatar_data_url", "avatar_color", "template_id", "accent", "visibility", "show_now_playing", "show_top_plays", "show_playlists"]
+            if said.DoesExist(k) then state.me[k] = said[k]
+        end for
+        return dsYes({ sent: true, profile: dpMine(state, nowS) })
+    end if
+    if path = "/api/social/profile/rotate-code"
+        state.me.friend_code = "SS-DEMR-6789"
+        return dsYes({})
+    end if
     if path = "/api/social/friends/respond" and dpFind(dcText(said.friendship_id)) <> invalid
         state.ties[said.friendship_id] = "none"
         if said.action = "accept" then state.ties[said.friendship_id] = "friend"

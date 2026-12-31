@@ -376,9 +376,11 @@ rejected — it resets the whole profile. Full mechanism in
       the sidebar only when the server says it's connected to MetaSync
       (`social` in the player settings). A look's banner is one solid jpg
       (tools/social_looks.py), and faces come in the answer as text and are
-      written to tmp: by ApiTask. Making and editing your own page stays in
-      the web player. Seen on a stick in the demo; not yet with a real
-      server's friends.
+      written to tmp: by ApiTask. Messages with friends and your own page's
+      editor are two pages of the same screen; typing is the roku's own
+      keyboard, a picture is picked elsewhere, and emoji come out as words
+      because a roku draws none. Seen on a stick in the demo; not yet with
+      a real server's friends.
 
 ## More
 

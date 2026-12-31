@@ -1724,9 +1724,9 @@ sub showVideoPlaylistsBase()
 end sub
 
 ' Social: friends, the playlist catalog and what comes from other
-' servers. one instance, like the video playlists. three pages are
-' pushed over it: somebody's own, a published playlist and one that
-' plays from its owner's server
+' servers. one instance, like the video playlists. the others are
+' pushed over it: a person's page, your own to change, a conversation, a
+' published playlist and one that plays from its owner's server
 sub showSocialBase()
     if m.baseSocial = invalid
         scr = CreateObject("roSGNode", "SocialScreen")
@@ -4301,6 +4301,10 @@ sub onNavigateEvent(event as object)
         focusContent()
     else if dest = "SocialProfile"
         pushSocial("profile", req)
+    else if dest = "SocialEdit"
+        pushSocial("edit", req)
+    else if dest = "SocialTalk"
+        pushSocial("talk", req)
     else if dest = "CatalogPlaylist"
         pushSocial("entry", req)
     else if dest = "CatalogBy"
@@ -5074,7 +5078,8 @@ sub handleDeepLink(args as dynamic)
     place = lkPlace(args)
     if place <> invalid
         m.linkPlace = place
-        openLinked()
+        ' no server yet, roku's own test starts like that: the demo has something to open
+        if isPaired() then openLinked() else startDemo()
         return
     end if
     ' The args are logged scrubbed: a launch argument can

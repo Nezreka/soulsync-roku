@@ -1,19 +1,22 @@
-' SocialScreen: friends on other servers, the playlist catalog, and what comes
-' from somebody else's server. the shell only opens it when the server says
+' SocialScreen: friends on other servers, messages with them, the playlist
+' catalog, your own page, and what comes from somebody else's server. the shell only opens it when the server says
 ' it's connected to metasync. the rules are in source/player/sociallogic.brs,
 ' this file asks, draws and moves the focus.
 '
 ' GET /api/social/overview, /api/social/view/<handle>, /api/social/search;
 ' POST /api/social/
-' friends/request|respond|remove, /api/social/blend; GET /api/playlist-catalog/
+' friends/request|respond|remove, /api/social/blend, /api/social/profile/save|
+' rotate-code; GET /api/social/messages, .../unread, .../with/<handle>, POST
+' .../send|again|read|clear|settings; GET /api/playlist-catalog/
 ' search, /entries/<key>; GET, POST /api/playlist-follows, POST .../copy,
 ' GET .../<id>/songs, DELETE .../<id>.
 '
-' a page of your own is made in the web player: there's no typing one here.
+' your own picture is picked on a phone or in the web player: a roku has none.
 
 sub init()
     m.canvasRect = m.top.findNode("canvasRect")
     m.rowsGroup = m.top.findNode("rowsGroup")
+    m.headGroup = m.top.findNode("headGroup")
     m.saidGroup = m.top.findNode("saidGroup")
     m.theme = thDefaultTheme()
     m.saidTimer = CreateObject("roSGNode", "Timer")
@@ -56,6 +59,26 @@ sub soReset()
     m.sure = false
     m.lookFor = false
     m.shown = 40
+    ' messages: whether this server has them, how many wait, who you write with
+    m.hasTalks = false
+    m.unread = 0
+    m.talks = invalid
+    m.talksWhy = ""
+    ' one conversation. local: what's on its way, or didn't go
+    m.talk = invalid
+    m.local = []
+    m.older = false
+    m.newFrom = -1
+    m.readTo = 0
+    m.unsent = ""
+    m.talkSig = ""
+    ' your own page as it's being changed, and as it was
+    m.draft = invalid
+    m.before = invalid
+    m.leaving = false
+    m.goTo = ""
+    m.inset = 0
+    m.headGroup.visible = false
     m.rows = []
     m.focusRowIdx = 0
     m.scrollY = 0
@@ -83,6 +106,9 @@ sub soColours()
             accent = who.accent
         end if
         m.c = soDress(look, accent)
+        m.c.grey = m.c.id = "mono"
+    else if m.top.page = "edit" and m.draft <> invalid
+        m.c = soDress(m.draft.look, m.draft.accent)
         m.c.grey = m.c.id = "mono"
     end if
     m.canvasRect.color = m.c.page
@@ -116,9 +142,17 @@ sub startSocial()
     end while
     if m.top.page = "social"
         ask("overview", "get", "/api/social/overview", "")
+        ask("unread", "get", "/api/social/messages/unread", "")
+        m.againTimer.control = "start"
+    else if m.top.page = "edit"
+        ask("overview", "get", "/api/social/overview", "")
+    else if m.top.page = "talk"
+        ask("talk", "get", talkPath(), "")
+        m.againTimer.duration = 10
         m.againTimer.control = "start"
     else if m.top.page = "profile"
         ask("overview", "get", "/api/social/overview", "")
+        ask("unread", "get", "/api/social/messages/unread", "")
         ask("view", "get", "/api/social/view/" + hmUrlEncode(m.top.handle), "")
         if m.top.playMissing then ask("mzopen", "get", mzOpenPath(), "")
     else if m.top.page = "entry"
@@ -171,11 +205,47 @@ sub onAnswer(event as object)
         if good
             m.ov = soOverview(data, nowS())
             m.ovWhy = ""
-            m.top.asksCount = m.ov.asks.Count()
+            tellBadge()
+            if m.top.page = "edit"
+                was = m.before
+                m.before = m.ov.own
+                ' what's being typed stays
+                if m.draft = invalid or was = invalid or soSame(m.draft, was) then m.draft = copyOf(m.before)
+                soColours()
+            end if
         else if m.ov = invalid
             m.ovWhy = soWhy(outcome, body)
         end if
         if m.top.page = "social" and m.tab <> "friends" then buildHead() else buildRows()
+    else if tag = "unread"
+        ' an older server has none: the list isn't offered then
+        if good and rkType(data) = "roAssociativeArray"
+            n = hmIntOrDef(data.unread, 0)
+            if m.hasTalks and n = m.unread then return
+            m.hasTalks = true
+            m.unread = n
+            tellBadge()
+            if m.tab = "messages" then ask("talks", "get", "/api/social/messages", "")
+            buildRows()
+        end if
+    else if tag = "talks"
+        fresh = invalid
+        if good then fresh = soTalks(data, nowS())
+        if fresh <> invalid
+            m.talks = fresh
+            m.talksWhy = ""
+            m.unread = fresh.unread
+            tellBadge()
+        else if m.talks = invalid
+            m.talksWhy = soWhy(outcome, body)
+        end if
+        if m.tab = "messages" then buildRows()
+    else if tag = "talk" or tag = "older"
+        onTalk(tag, good, soWhy(outcome, body), data)
+    else if left(tag, 4) = "sent"
+        onSent(mid(tag, 5), good, soWhy(outcome, body), data)
+    else if tag = "read"
+        if good then turnOn()
     else if tag = "view"
         if good then m.prof = soPage(data, nowS())
         if m.prof = invalid
@@ -248,9 +318,44 @@ sub onDone(tag as string, good as boolean, why as string, data as dynamic)
         buildRows()
         return
     end if
-    m.global.socialTurn = m.global.socialTurn + 1
-    m.turn = m.global.socialTurn
-    if tag = "blend"
+    turnOn()
+    if tag = "saved"
+        was = m.draft
+        if rkType(data) = "roAssociativeArray" and rkType(data.profile) = "roAssociativeArray"
+            m.before = soOwn(data.profile)
+            m.draft = copyOf(m.before)
+        end if
+        soColours()
+        say(soSaved(data, was.enabled))
+        buildRows()
+    else if tag = "newcode"
+        say("New friend code. The old one no longer finds you.")
+        ask("overview", "get", "/api/social/overview", "")
+        buildRows()
+    else if tag = "standing"
+        ask("talks", "get", "/api/social/messages", "")
+        buildRows()
+    else if tag = "cleared"
+        say("Your copy is gone. Theirs isn't.")
+        m.talk.messages = []
+        m.talk.more = false
+        m.talkSig = ""
+        m.local = []
+        m.older = false
+        buildRows()
+    else if tag = "linked"
+        f = invalid
+        if rkType(data) = "roAssociativeArray" then f = soFollow(data.follow)
+        if f = invalid
+            say("It's with what you follow now.")
+        else if f.mirrors
+            say(f.name + " is with your playlists now, and stays in step with theirs.")
+        else
+            say("You follow " + f.name + " now. It plays from their server.")
+        end if
+        ask("follows", "get", "/api/playlist-follows", "")
+        buildRows()
+    else if tag = "blend"
         m.blend = { id: hmIntOrDef(data.playlist_id, -1), name: hmStrOrNull(data.name), songs: hmIntOrDef(data.track_count, 0), here: hmIntOrDef(data.owned_count, 0) }
         say(m.blend.name + ": " + muPlural(m.blend.songs, "song") + ", " + m.blend.here.toStr() + " of them in your library. It's with your playlists.")
         buildRows()
@@ -283,14 +388,38 @@ sub onDone(tag as string, good as boolean, why as string, data as dynamic)
     else
         ' a friend: asked, answered or ended
         say(tag)
-        ask("overview", "get", "/api/social/overview", "")
+        if m.top.page = "talk" then ask("talk", "get", talkPath(), "") else ask("overview", "get", "/api/social/overview", "")
         if m.top.page = "profile" then ask("view", "get", "/api/social/view/" + hmUrlEncode(m.top.handle), "")
         buildRows()
     end if
 end sub
 
+' something changed: the pages below ask again when they're back
+sub turnOn()
+    m.global.socialTurn = m.global.socialTurn + 1
+    m.turn = m.global.socialTurn
+end sub
+
+sub tellBadge()
+    n = m.unread
+    if m.ov <> invalid then n = n + m.ov.asks.Count()
+    if m.top.page = "social" and m.top.asksCount <> n then m.top.asksCount = n
+end sub
+
+function copyOf(a as object) as object
+    out = {}
+    out.Append(a)
+    return out
+end function
+
 sub onAgain()
-    if not m.top.visible or m.tab <> "friends" then return
+    if not m.top.visible then return
+    if m.top.page = "talk"
+        ask("talk", "get", talkPath(), "")
+        return
+    end if
+    if m.hasTalks then ask("unread", "get", "/api/social/messages/unread", "")
+    if m.tab <> "friends" then return
     ask("overview", "get", "/api/social/overview", "")
 end sub
 
@@ -299,8 +428,9 @@ sub onShown()
     if not m.top.visible then return
     if m.baseUrl = "" or m.turn = m.global.socialTurn then return
     m.turn = m.global.socialTurn
-    if m.top.page = "followed" or m.top.page = "entry" or m.top.page = "by" then return
+    if m.top.page = "followed" or m.top.page = "entry" or m.top.page = "by" or m.top.page = "edit" or m.top.page = "talk" then return
     ask("overview", "get", "/api/social/overview", "")
+    if m.tab = "messages" then ask("talks", "get", "/api/social/messages", "") else if m.hasTalks then ask("unread", "get", "/api/social/messages/unread", "")
     if m.top.page = "profile"
         ask("view", "get", "/api/social/view/" + hmUrlEncode(m.top.handle), "")
         return
@@ -511,12 +641,21 @@ sub buildRows()
         buildTheirs()
     else if m.top.page = "by"
         buildBy()
+    else if m.top.page = "edit"
+        buildEdit()
+    else if m.top.page = "talk"
+        buildTalk()
     else
         buildSocial()
     end if
     m.loaded = true
     m.focusRowIdx = nextFocusable(-1, 1)
     if m.focusRowIdx < 0 then m.focusRowIdx = 0
+    if m.goTo <> ""
+        keepId = m.goTo
+        keepIdx = 0
+        m.goTo = ""
+    end if
     if keepId <> ""
         for i = 0 to m.rows.Count() - 1
             if m.rows[i].id = keepId and m.rows[i].nodes.Count() > 0
@@ -544,7 +683,13 @@ sub buildSocial()
     x = 156
     label = "Friends"
     if m.ov <> invalid and m.ov.asks.Count() > 0 then label = label + " · " + m.ov.asks.Count().toStr() + " new"
-    for each t in [["friends", label], ["catalog", "Catalog"], ["following", "Following"]]
+    tabs = [["friends", label], ["catalog", "Catalog"], ["following", "Following"]]
+    if m.hasTalks
+        label = "Messages"
+        if m.unread > 0 then label = label + " · " + m.unread.toStr() + " new"
+        tabs.Push(["messages", label])
+    end if
+    for each t in tabs
         x = addPill(row, x, 0, t[1], "", { do: "tab", id: t[0] }, m.tab = t[0])
     end for
     x = x + 24
@@ -552,8 +697,9 @@ sub buildSocial()
         x = addPill(row, x, 0, "Find people", "person_add", { do: "add" })
     end if
     if m.tab = "friends" and m.ov <> invalid and m.ov.me <> invalid and m.ov.me.handle <> "" and m.ov.mine then x = addPill(row, x, 0, "Your page", "", { do: "person", person: m.ov.me })
-    ' below the player's little window, which sits in the corner above
-    if m.tab = "friends" and m.ov <> invalid and m.ov.code <> "" then row.group.appendChild(uiLabel("Your friend code: " + m.ov.code, 1360, 0, 480, 72, 14, "medium", m.c.faint, "right"))
+    ' beside the title: the player's little window sits in the corner on the right
+    if m.tab = "friends" and m.ov <> invalid and m.ov.code <> "" then m.rows[0].group.appendChild(uiLabel("Your friend code: " + m.ov.code, 420, 6, 800, 60, 14, "medium", m.c.faint, "left"))
+    if m.tab = "following" then x = addPill(row, x, 0, "Follow a link", "sync", { do: "link" }, false, m.busy <> "")
     if m.tab = "catalog"
         if m.cat.words = ""
             x = addPill(row, x, 0, "Search", "search", { do: "search" })
@@ -565,6 +711,8 @@ sub buildSocial()
         buildFriends()
     else if m.tab = "catalog"
         buildCatalog()
+    else if m.tab = "messages"
+        buildMessages()
     else
         buildFollowing()
     end if
@@ -589,12 +737,18 @@ sub buildFriends()
     if not m.ov.configured
         addNote("Your server isn't connected to MetaSync", "Connect it in SoulSync's settings, and friends on other servers can find you.")
     else if not m.ov.mine
-        addNote("Make a page to have friends here", "It's made in the web player, under Friends: you pick a name and what it shows. Then people on other SoulSync servers can find you, and you them.")
+        if m.ov.own.isNew
+            addNote("Make a page to have friends here", "You pick a name and what it shows. Then people on other SoulSync servers can find you, and you them.")
+            pageButton("Make your page")
+        else
+            addNote("Your page is switched off", "Nobody finds you and nothing is shared. Friends you have keep your name.")
+            pageButton("Edit your page")
+        end if
     end if
     if m.ov.asks.Count() > 0
         addHeading("Friend requests")
         for each a in m.ov.asks
-            waitingRow(a, true)
+            waitingRow(a, "asks")
         end for
         m.y = m.y + 16
     end if
@@ -612,22 +766,36 @@ sub buildFriends()
     if m.ov.asked.Count() > 0
         addHeading("You asked")
         for each a in m.ov.asked
-            waitingRow(a, false)
+            waitingRow(a, "asked")
+        end for
+        m.y = m.y + 16
+    end if
+    if m.ov.blocked.Count() > 0
+        addHeading("Blocked")
+        for each a in m.ov.blocked
+            waitingRow(a, "blocked")
         end for
     end if
 end sub
 
-sub waitingRow(a as object, theyAsk as boolean)
+sub pageButton(label as string)
+    row = addRow("make", 72, 32, 0)
+    addPill(row, 156, 0, label, "person", { do: "edit" }, true)
+end sub
+
+sub waitingRow(a as object, what as string)
     row = addRow("w" + a.id, 104, 16, 0)
     dress = soDress(a.person.look, a.person.accent)
     addFace(row.group, 160, 4, 96, a.person, dress.accent)
     row.group.appendChild(uiLabel(a.person.name, 284, 12, 700, 40, 17, "semibold", m.c.ink, "left"))
     row.group.appendChild(uiLabel("@" + a.person.handle, 284, 54, 700, 32, 13, "regular", m.c.faint, "left"))
     dull = m.busy <> ""
-    if theyAsk
+    if what = "asks"
         x = addPill(row, 1010, 16, "Accept", "check", { do: "answer", id: a.id, how: "accept", name: a.person.name }, true, dull)
         x = addPill(row, x, 16, "Decline", "", { do: "answer", id: a.id, how: "decline", name: a.person.name }, false, dull)
         x = addPill(row, x, 16, "Their page", "", { do: "person", person: a.person })
+    else if what = "blocked"
+        x = addPill(row, 1010, 16, "Unblock", "", { do: "unblock", id: a.id, name: a.person.name }, false, dull)
     else
         x = addPill(row, 1010, 16, "Take it back", "", { do: "takeback", id: a.id, name: a.person.name }, false, dull)
     end if
@@ -718,7 +886,7 @@ sub buildFollowing()
         return
     end if
     if m.follows.Count() = 0
-        addNote("Nothing from other servers yet", "Pick a playlist in the catalog. A mirror stays in step with theirs, and one that streams plays from their server.")
+        addNote("Nothing from other servers yet", "Pick a playlist in the catalog, or follow a link you were given. A mirror stays in step with theirs, and one that streams plays from their server.")
         return
     end if
     for i = 0 to m.follows.Count() - 1 step 5
@@ -732,6 +900,525 @@ sub buildFollowing()
             end if
         end for
     end for
+end sub
+
+' ------------------------------------------------------------ messages
+
+function clock24() as boolean
+    if m.is24 = invalid then m.is24 = CreateObject("roDeviceInfo").GetClockFormat() = "24h"
+    return m.is24
+end function
+
+sub buildMessages()
+    if m.talks = invalid
+        if m.talksWhy <> "" then addNote("Your messages can't be shown right now", m.talksWhy) else addNote("Your messages", "One moment.")
+        return
+    end if
+    t = m.talks
+    nothing = t.talks.Count() = 0
+    dull = m.busy <> ""
+    if t.state = "no_profile"
+        addNote("Make a page to write to friends", "You pick a name and what it shows. After that your friends can write to you, and you to them.")
+        pageButton("Make your page")
+        return
+    else if nothing and t.state = "off"
+        addNote("Write to your friends", "Only you two can read it: every message is sealed on your server and opened on theirs. Nobody in between can look inside, MetaSync neither.")
+        row = addRow("on", 72, 32, 0)
+        addPill(row, 156, 0, "Turn on messages", "chat", { do: "standing", what: { "on": true } }, true, dull)
+        return
+    else if nothing and not t.writes
+        addNote("Messages don't work on this server yet", t.words)
+        return
+    end if
+    if t.words <> ""
+        row = addRow("", 40, 24, 0)
+        row.group.appendChild(uiLabel(t.words, 156, 0, 1684, 40, 14, "regular", m.c.soft, "left"))
+    end if
+    for i = 0 to t.talks.Count() - 1
+        talkLine("m" + iplIntStr(i), t.talks[i])
+    end for
+    if not nothing then m.y = m.y + 24
+    if t.writes and t.friends.Count() > 0
+        addHeading("Write to")
+        for i = 0 to t.friends.Count() - 1
+            talkLine("n" + iplIntStr(i), t.friends[i])
+        end for
+        m.y = m.y + 24
+    else if nothing
+        addNote("Nothing written yet", "You can write to the friends you have on other servers.")
+    end if
+    addHeading("Settings")
+    on = t.state <> "off"
+    row = addRow("standing", 72, 32, 64)
+    x = addPill(row, 156, 0, "Friends can write to you: " + onOff(on), "", { do: "standing", what: { "on": not on } }, false, dull)
+    x = addPill(row, x, 0, "Say when you've read it: " + onOff(t.receipts), "", { do: "standing", what: { "read_receipts": not t.receipts } }, false, dull)
+    if on
+        label = "New key"
+        if m.sure then label = "Really make a new one?"
+        x = addPill(row, x, 0, label, "lock", { do: "newkey" }, false, dull)
+    end if
+end sub
+
+function onOff(on as boolean) as string
+    if on then return "On"
+    return "Off"
+end function
+
+' somebody you write with: their face, the last thing said, how many wait
+sub talkLine(id as string, t as object)
+    row = addRow(id, 112, 6, 0)
+    g = uiGroup(156, 0)
+    row.inner.appendChild(g)
+    bg = uiRound(0, 0, 1684, 112, 24, "0x00000000")
+    g.appendChild(bg)
+    addFace(g, 14, 8, 96, t.person, "")
+    under = m.c.faint
+    if t.unread > 0 then under = m.c.ink
+    a = uiLabel(t.person.name, 136, 18, 1100, 40, 17, "semibold", m.c.ink, "left")
+    b = uiLabel(soUnder(t), 136, 60, 1200, 32, 13.5, "regular", under, "left")
+    when1 = ""
+    if t.last <> invalid then when1 = soAgo(t.last.at, nowS(), clock24())
+    c = uiLabel(when1, 1320, 18, 332, 40, 13, "regular", m.c.faint, "right")
+    g.appendChild(a)
+    g.appendChild(b)
+    g.appendChild(c)
+    if t.unread > 0
+        n = t.unread.toStr()
+        if t.unread > 99 then n = "99+"
+        w = uiTextWidth(n, 12, "bold") + 28
+        if w < 40 then w = 40
+        g.appendChild(uiRound(1652 - w, 58, w, 40, 20, m.c.accent))
+        g.appendChild(uiLabel(n, 1652 - w, 58, w, 40, 12, "bold", m.c.onAccent, "center"))
+    end if
+    row.nodes.Push({ kind: "line", x: 156, w: 1684, group: g, bg: bg, labels: [a, b, c], rests: [m.c.ink, under, m.c.faint], act: { do: "talk", person: t.person } })
+end sub
+
+' ------------------------------------------------------------ one conversation
+
+function talkPath() as string
+    return "/api/social/messages/with/" + hmUrlEncode(m.top.handle)
+end function
+
+function talkWho() as object
+    if m.talk <> invalid then return m.talk.person
+    if m.top.seed <> invalid and m.top.seed.DoesExist("name") then return m.top.seed
+    return soPerson({ handle: m.top.handle }, nowS())
+end function
+
+sub onTalk(tag as string, good as boolean, why as string, data as dynamic)
+    fresh = invalid
+    if good then fresh = soTalk(data, nowS())
+    if tag = "older" then m.busy = ""
+    if fresh = invalid
+        if m.talk = invalid then m.why = why
+        if m.talk = invalid or tag = "older"
+            if tag = "older" then say(why)
+            buildRows()
+        end if
+        return
+    end if
+    if tag = "older"
+        ' the remote stays with what was the first one until now
+        m.goTo = "said" + firstSaid()
+        m.talk.messages = soTogether(fresh.messages, m.talk.messages)
+        m.talk.more = fresh.more
+        m.older = true
+    else
+        if m.talk <> invalid
+            fresh.messages = soTogether(m.talk.messages, fresh.messages)
+            if m.older then fresh.more = m.talk.more
+        else
+            m.goTo = "write"
+        end if
+        if m.newFrom < 0
+            m.newFrom = 0
+            for each one in fresh.messages
+                if one.unread and not one.mine and m.newFrom = 0 then m.newFrom = one.n
+            end for
+        end if
+        m.talk = fresh
+        n = soNewest(fresh.messages)
+        if n > m.readTo and m.top.visible
+            m.readTo = n
+            ask("read", "post", "/api/social/messages/read", FormatJson({ "handle": m.top.handle, "n": n }))
+        end if
+    end if
+    ' the same as before: nothing is drawn again
+    sig = m.talk.why + "|" + hmPrimStr(m.talk.more) + "|" + m.talk.keyAt.toStr()
+    for each one in m.talk.messages
+        sig = sig + "|" + one.id + one.state
+    end for
+    if sig = m.talkSig and tag <> "older" then return
+    m.talkSig = sig
+    buildRows()
+end sub
+
+function firstSaid() as string
+    if m.talk = invalid or m.talk.messages.Count() = 0 then return ""
+    return m.talk.messages[0].id + "-0"
+end function
+
+' on its way at once. the same id again is the same message: an answer that got
+' lost never sends it twice
+sub sendText(text as string, id as string)
+    if id = "" then id = lcase(CreateObject("roDeviceInfo").GetRandomUUID())
+    m.local = soTogether(m.local, [{ id: id, n: 0, mine: true, text: text, at: nowS(), unread: false, state: "sending", why: "" }])
+    m.goTo = "write"
+    ask("sent" + id, "post", "/api/social/messages/send", FormatJson({ "handle": m.top.handle, "text": text, "id": id }))
+    buildRows()
+end sub
+
+sub onSent(id as string, good as boolean, why as string, data as dynamic)
+    msg = invalid
+    if good and rkType(data) = "roAssociativeArray" then msg = soMsg(data.message)
+    rest = []
+    for each one in m.local
+        if one.id <> id
+            rest.Push(one)
+        else if msg = invalid
+            one.state = "failed"
+            one.why = why
+            rest.Push(one)
+        end if
+    end for
+    m.local = rest
+    if msg <> invalid and m.talk <> invalid
+        m.talk.messages = soTogether(m.talk.messages, [msg])
+        turnOn()
+    end if
+    buildRows()
+end sub
+
+sub sendAgain(id as string)
+    for each one in m.local
+        if one.id = id
+            sendText(one.text, id)
+            return
+        end if
+    end for
+    send("Sent again.", "again", "/api/social/messages/again", { "id": id })
+end sub
+
+' how wide a word is, measured once: a long conversation asks for the same ones
+function wordWidth(word as string) as integer
+    if m.wordW = invalid then m.wordW = {}
+    if not m.wordW.DoesExist(word) then m.wordW[word] = uiTextWidth(word, 16, "regular")
+    return m.wordW[word]
+end function
+
+' text as the lines it takes in that width
+function linesIn(text as string, w as integer) as object
+    out = []
+    spaceW = wordWidth("i i") - 2 * wordWidth("i")
+    for each para in text.Replace(chr(13), "").Split(chr(10))
+        line = ""
+        cur = 0
+        for each word in para.Split(" ")
+            ' an address without a gap is cut where it has to be
+            while wordWidth(word) > w and len(word) > 4
+                fit = int(len(word) * w / wordWidth(word)) - 1
+                if fit < 1 then fit = 1
+                while fit > 1 and uiTextWidth(left(word, fit), 16, "regular") > w
+                    fit = fit - 1
+                end while
+                if line <> "" then out.Push(line)
+                out.Push(left(word, fit))
+                line = ""
+                cur = 0
+                word = mid(word, fit + 1)
+            end while
+            ww = wordWidth(word)
+            if line = ""
+                line = word
+                cur = ww
+            else if cur + spaceW + ww <= w
+                line = line + " " + word
+                cur = cur + spaceW + ww
+            else
+                out.Push(line)
+                line = word
+                cur = ww
+            end if
+        end for
+        out.Push(line)
+    end for
+    return out
+end function
+
+sub buildTalk()
+    who = talkWho()
+    m.inset = 168
+    while m.headGroup.getChildCount() > 0
+        m.headGroup.removeChildIndex(0)
+    end while
+    m.headGroup.appendChild(uiRect(0, 0, 1920, 168, m.c.page))
+    addFace(m.headGroup, 156, 36, 96, who, "")
+    m.headGroup.appendChild(uiLabel(who.name, 280, 36, 1000, 52, 24, "bold", m.c.ink, "left"))
+    m.headGroup.appendChild(uiLabel("@" + who.handle, 280, 90, 1000, 36, 14, "regular", m.c.faint, "left"))
+    m.headGroup.visible = true
+    m.y = 200
+    if m.talk = invalid
+        if m.why <> "" then addNote("This conversation can't be opened", m.why) else addNote("Your messages", "One moment.")
+        return
+    end if
+    dull = m.busy <> ""
+    if m.talk.more
+        row = addRow("older", 72, 28, 0)
+        label = "Earlier messages"
+        if m.busy = "older" then label = "One moment…"
+        addPill(row, 156, 0, label, "", { do: "older" }, false, dull)
+    else
+        row = addRow("", 34, 6, 0)
+        row.group.appendChild(uiLabel("Only you two can read what you write here. It's sealed before it leaves your server.", 156, 0, 1684, 34, 13.5, "regular", m.c.soft, "center"))
+        if m.talk.safety <> ""
+            row = addRow("", 34, 20, 0)
+            row.group.appendChild(uiLabel("Your safety code, the same on both sides: " + m.talk.safety, 156, 0, 1684, 34, 12.5, "regular", m.c.faint, "center"))
+        end if
+    end if
+    all = soTogether(m.talk.messages, m.local)
+    if all.Count() = 0 then addNote("Nothing written yet", "Say hello.")
+    for each l in soLines(all, m.newFrom, m.talk.keyAt, nowS())
+        if l.kind = "said"
+            bubble(l.msg, l.last)
+        else
+            words = "New"
+            colour = m.theme.accent_light
+            if l.kind = "day"
+                words = l.text
+                colour = m.c.faint
+            else if l.kind = "key"
+                words = "Their key changed, and your safety code with it."
+                colour = m.c.soft
+            end if
+            m.y = m.y + 8
+            row = addRow("", 40, 12, 0)
+            row.group.appendChild(uiLabel(words, 156, 0, 1684, 40, 13, "semibold", colour, "center"))
+        end if
+    end for
+    m.y = m.y + 20
+    if m.talk.why <> ""
+        row = addRow("", 40, 16, 0)
+        row.group.appendChild(uiLabel(m.talk.why, 156, 0, 1684, 40, 14, "regular", m.c.soft, "left"))
+    end if
+    row = addRow("write", 72, 32, 0)
+    x = 156
+    if m.talk.why = "" then x = addPill(row, x, 0, "Write a message", "chat", { do: "write" }, true)
+    x = addPill(row, x, 0, "Their page", "person", { do: "person", person: who })
+    if m.talk.messages.Count() > 0
+        label = "Clear my copy"
+        if m.sure then label = "Really clear my copy?"
+        x = addPill(row, x, 0, label, "", { do: "clear" }, false, dull)
+    end if
+end sub
+
+' what somebody said. a very long one goes on in the next, so the remote can
+' walk through all of it
+sub bubble(msg as object, last as boolean)
+    lines = linesIn(soPlain(msg.text), 900)
+    act = { do: "none" }
+    if msg.mine and msg.state = "failed" then act = { do: "again", id: msg.id }
+    fill = m.theme.card_raised
+    ink = "0xFFFFFFFF"
+    if msg.mine
+        fill = m.theme.accent
+        ink = m.theme.on_accent
+    end if
+    wide = 0
+    for each one in lines
+        w = uiTextWidth(one, 16, "regular")
+        if w > wide then wide = w
+    end for
+    w = wide + 64
+    if w < 100 then w = 100
+    parts = int((lines.Count() + 13) / 14)
+    for p = 0 to parts - 1
+        text = ""
+        n = 0
+        for i = p * 14 to lesser(lines.Count(), (p + 1) * 14) - 1
+            if n > 0 then text = text + chr(10)
+            text = text + lines[i]
+            n = n + 1
+        end for
+        h = n * 44 + 36
+        gap = 6
+        foot = ""
+        if p = parts - 1 and (last or msg.state = "failed")
+            foot = hmJoinParts([soClock(msg.at, clock24()), soState(msg)], " · ")
+            gap = 56
+        end if
+        row = addRow("said" + msg.id + "-" + iplIntStr(p), h, gap, 0)
+        x = 156
+        if msg.mine then x = 1840 - w
+        card = addCard(row, x, 0, w, h, 32, act)
+        card.group.appendChild(uiRound(0, 0, w, h, 28, fill))
+        card.group.appendChild(uiParagraph(text, 32, 20, w, 16, 22, n, "regular", ink))
+        card.group.appendChild(card.ring)
+        if foot <> ""
+            side = "left"
+            if msg.mine then side = "right"
+            colour = m.c.faint
+            if msg.state = "failed" then colour = "0xFBBF24FF"
+            row.group.appendChild(uiLabel(foot, 172, h + 8, 1652, 32, 12, "regular", colour, side))
+        end if
+    end for
+end sub
+
+' ------------------------------------------------------------ your own page, made or changed
+
+sub saveOwn()
+    if soSame(m.draft, m.before) and not m.before.isNew
+        say("Nothing has changed.")
+        return
+    end if
+    why = soOwnProblem(m.draft)
+    if why <> ""
+        say(why)
+        return
+    end if
+    send("saved", "save", "/api/social/profile/save", soOwnBody(m.draft, m.before))
+end sub
+
+sub typeOwn(key as string)
+    m.typing = key
+    if key = "name"
+        uiOpenTextDialog("Your name", m.draft.name, ["OK", "Cancel"], 64)
+    else if key = "handle"
+        uiOpenTextDialog("Your @handle, 3 to 24 letters or numbers", m.draft.handle, ["OK", "Cancel"], 25)
+    else
+        uiOpenTextDialog("A line or two about you", m.draft.bio, ["OK", "Cancel"], 280)
+    end if
+end sub
+
+' the page as others will see it on top, and below it what can be changed. it
+' wears the look while you pick one
+sub buildEdit()
+    if m.draft = invalid
+        if m.ovWhy <> "" then addNote("Your page can't be shown right now", m.ovWhy) else addNote("Your page", "One moment.")
+        return
+    end if
+    d = m.draft
+    m.y = 0
+    hero = addRow("", 400, 28, 0)
+    clip = uiGroup(0, 0)
+    clip.clippingRect = [0, 0, 1920, 400]
+    banner = CreateObject("roSGNode", "Poster")
+    banner.translation = [0, -110]
+    banner.width = 1920
+    banner.height = 510
+    banner.uri = m.c.banner
+    clip.appendChild(banner)
+    g = hero.group
+    g.appendChild(clip)
+    name = soPlain(hmTrim(d.name))
+    if name = "" then name = "Your name"
+    handle = d.handle
+    if handle = "" then handle = "yourname"
+    addFace(g, 156, 92, 230, { name: name, face: d.face, color: soColor(d.color) }, m.c.accent)
+    g.appendChild(uiLabel(name, 430, 100, 1000, 84, 36, "extrabold", m.c.over, "left"))
+    g.appendChild(uiLabel("@" + handle, 430, 190, 1000, 36, 15, "medium", m.c.overSoft, "left"))
+    if d.bio <> "" then g.appendChild(uiParagraph(soPlain(d.bio), 430, 238, 1000, 15, 21, 3, "regular", m.c.over))
+
+    dirty = d.isNew or not soSame(d, m.before)
+    dull = m.busy <> ""
+    row = addRow("save", 72, 32, 400)
+    label = "Save"
+    if m.busy = "save" then label = "Saving…"
+    x = addPill(row, 156, 0, label, "check", { do: "save" }, dirty)
+    if not d.isNew and dirty then x = addPill(row, x, 0, "Undo changes", "", { do: "discard" })
+    if d.code <> ""
+        label = "New friend code"
+        if m.sure then label = "Really a new code?"
+        x = addPill(row, x, 0, label, "refresh", { do: "newcode" }, false, dull)
+        row.group.appendChild(uiLabel("Your friend code: " + d.code, x + 16, 0, 700, 72, 15, "medium", m.c.soft, "left"))
+    end if
+
+    field("enabled", "Show my page", "Off, nobody finds you and nothing is shared. Friends you have keep your name.", onOff(d.enabled), { do: "set", key: "enabled" })
+    field("name", "Name", "", d.name, { do: "type", key: "name" })
+    field("handle", "@handle", "Letters, numbers, and a dot, dash or underscore in between.", d.handle, { do: "type", key: "handle" })
+    field("bio", "Bio", "", soOneLine(d.bio), { do: "type", key: "bio" })
+    if d.face <> ""
+        field("face", "Picture", "Another one is picked on your phone or in the web player.", "Remove it", { do: "set", key: "face", to: "" })
+    end if
+    m.y = m.y + 24
+
+    addHeading("How it looks")
+    row = addRow("looks", 156, 24, 64)
+    x = 156
+    for each l in soLooks()
+        card = addCard(row, x, 0, 264, 104, 20, { do: "set", key: "look", to: l.id })
+        card.group.appendChild(uiArt("pkg:/images/social/" + l.id + ".jpg", 0, 0, 264, 104, 16, m.c.card).group)
+        if l.id = d.look then picked(card.group, 212, 12)
+        card.group.appendChild(uiLabel(l.name, 0, 114, 264, 36, 13.5, "semibold", m.c.ink, "left"))
+        card.group.appendChild(card.ring)
+        x = x + 284
+    end for
+    if d.look <> "mono"
+        row = addRow("accents", 72, 32, 0)
+        x = 156
+        for each id in soAccentIds()
+            dot(row, x, soDress(d.look, id).accent, id = d.accent, { do: "set", key: "accent", to: id })
+            x = x + 96
+        end for
+        row.group.appendChild(uiLabel("Its colour", x + 12, 0, 600, 72, 14, "regular", m.c.faint, "left"))
+    end if
+    if d.face = ""
+        row = addRow("colours", 72, 32, 0)
+        x = 156
+        for each hex in soFaceColours()
+            dot(row, x, soColor(hex), hex = d.color, { do: "set", key: "color", to: hex })
+            x = x + 96
+        end for
+        row.group.appendChild(uiLabel("Your colour, as there's no picture", x + 12, 0, 700, 72, 14, "regular", m.c.faint, "left"))
+    end if
+
+    addHeading("What people see")
+    seen = soSeen(d.visibility)
+    field("seen", "Who can find you", seen.help, seen.name, { do: "set", key: "visibility", to: soSeenAfter(d.visibility) })
+    field("playing", "What I'm playing", "Live, as you play it. A private session is never shown.", onOff(d.playing), { do: "set", key: "playing" })
+    listening = ""
+    if m.ov <> invalid then listening = m.ov.listening
+    act = { do: "set", key: "most" }
+    value = onOff(d.most)
+    if listening = "shared"
+        act = { do: "none" }
+        value = "Off"
+    end if
+    field("most", "What I play most", soMostHelp(listening), value, act)
+    field("lists", "My playlists", "The ones you published to the catalog.", onOff(d.lists), { do: "set", key: "lists" })
+end sub
+
+' a line to change: what it is, what it means, and how it stands
+sub field(id as string, title as string, help as string, value as string, act as object)
+    row = addRow(id, 96, 6, 0)
+    g = uiGroup(156, 0)
+    row.inner.appendChild(g)
+    bg = uiRound(0, 0, 1684, 96, 20, "0x00000000")
+    g.appendChild(bg)
+    y = 14
+    if help = "" then y = 29
+    a = uiLabel(title, 28, y, 900, 38, 16, "semibold", m.c.ink, "left")
+    b = uiLabel(help, 28, 52, 1000, 30, 12.5, "regular", m.c.faint, "left")
+    c = uiLabel(value, 1040, 0, 616, 96, 15, "medium", m.c.soft, "right")
+    g.appendChild(a)
+    g.appendChild(b)
+    g.appendChild(c)
+    row.nodes.Push({ kind: "line", x: 156, w: 1684, group: g, bg: bg, labels: [a, b, c], rests: [m.c.ink, m.c.faint, m.c.soft], act: act })
+end sub
+
+sub picked(g as object, x as integer, y as integer)
+    g.appendChild(uiRound(x, y, 40, 40, 20, "0x000000CC"))
+    g.appendChild(uiIcon("check", x + 6, y + 6, 28, "0xFFFFFFFF"))
+end sub
+
+sub dot(row as object, x as integer, colour as string, on as boolean, act as object)
+    card = addCard(row, x, 0, 72, 72, 40, act)
+    card.group.appendChild(uiRound(0, 0, 72, 72, 36, colour))
+    if on
+        mark = "0xFFFFFFFF"
+        if soLight(mid(colour, 3, 6)) then mark = "0x080A0EFF"
+        card.group.appendChild(uiIcon("check", 18, 18, 36, mark))
+    end if
+    card.group.appendChild(card.ring)
 end sub
 
 ' ------------------------------------------------------------ somebody's page
@@ -792,7 +1479,7 @@ sub buildProfile()
     end if
     if p.spans.Count() = 0
         if p.own
-            addNote("No plays to show", "What you play most shows up here, when you let your page show it. That's a switch in the web player, under Friends.")
+            addNote("No plays to show", "What you play most shows up here, when you let your page show it. That's a switch under Edit your page.")
         else if not p.plays
             addNote("They keep their plays to themselves", "With both of you sharing what you play, this page shows how close your tastes are.")
         end if
@@ -862,10 +1549,14 @@ end function
 
 sub profileButtons()
     p = m.prof
-    if p.own then return
     dull = m.busy <> ""
     row = addRow("buttons", 72, 32, 510)
     x = 156
+    if p.own
+        x = addPill(row, x, 0, "Edit your page", "tune", { do: "edit" }, true)
+        if m.ov <> invalid and m.ov.code <> "" then row.group.appendChild(uiLabel("Your friend code: " + m.ov.code, x + 16, 0, 900, 72, 15, "medium", m.c.soft, "left"))
+        return
+    end if
     if m.blend <> invalid
         x = addPill(row, x, 0, "Open the blend", "queue_music", { do: "openblend" }, true)
     else if p.plays
@@ -880,6 +1571,7 @@ sub profileButtons()
         else if tie = "asks"
             x = addPill(row, x, 0, "Accept as a friend", "person_add", { do: "answer", id: soAskId(m.ov, p.person.handle), how: "accept", name: p.person.name }, true, dull)
         else if tie = "friend"
+            if m.hasTalks then x = addPill(row, x, 0, "Message", "chat", { do: "talk", person: p.person })
             label = "Remove friend"
             if m.sure then label = "Really remove?"
             x = addPill(row, x, 0, label, "", { do: "unfriend" }, false, dull)
@@ -1166,7 +1858,7 @@ sub showFocus()
     if m.focusRowIdx = nextFocusable(-1, 1)
         m.scrollY = 0
     else
-        if row.top - row.lead - 40 < m.scrollY then m.scrollY = row.top - row.lead - 40
+        if row.top - row.lead - 40 - m.inset < m.scrollY then m.scrollY = row.top - row.lead - 40 - m.inset
         if row.top + row.height + 60 > m.scrollY + 1080 then m.scrollY = row.top + row.height + 60 - 1080
     end if
     most = m.y - 1080 + 40
@@ -1174,6 +1866,12 @@ sub showFocus()
     if m.scrollY > most then m.scrollY = most
     if m.scrollY < 0 then m.scrollY = 0
     m.rowsGroup.translation = [0, 0 - m.scrollY]
+    ' a line that's half under the head goes: cut in two it looks broken
+    if m.inset > 0
+        for each row in m.rows
+            row.group.visible = row.height >= 120 or row.top - m.scrollY >= m.inset - 4
+        end for
+    end if
 end sub
 
 function nextFocusable(from as integer, way as integer) as integer
@@ -1227,6 +1925,7 @@ sub press(nd as object)
         if m.tab = a.id then return
         m.tab = a.id
         if m.tab = "following" and m.follows = invalid then m.followsWhy = ""
+        if m.tab = "messages" then ask("talks", "get", "/api/social/messages", "")
         buildRows()
     else if a.do = "add"
         m.typing = "somebody"
@@ -1257,6 +1956,55 @@ sub press(nd as object)
     else if a.do = "find"
         ' your copy of it when you have one, else what else is by them
         go("SearchQuery", { query: a.song.title + " " + a.song.artist })
+    else if a.do = "edit"
+        go("SocialEdit", { id: "" })
+    else if a.do = "talk"
+        go("SocialTalk", { id: a.person.handle, seed: a.person })
+    else if a.do = "link"
+        m.typing = "link"
+        uiOpenTextDialog("The link somebody shared a playlist with", "", ["Follow", "Cancel"], 500)
+    else if a.do = "unblock"
+        send(a.name + " isn't blocked any more.", "answer", "/api/social/friends/remove", { "friendship_id": a.id })
+    else if a.do = "standing"
+        send("standing", "standing", "/api/social/messages/settings", a.what)
+    else if a.do = "newkey" or a.do = "newcode" or a.do = "clear"
+        ' these can't be taken back: asked twice
+        if m.sure = false
+            m.sure = true
+            buildRows()
+            return
+        end if
+        if a.do = "newkey"
+            send("standing", "newkey", "/api/social/messages/settings", { "new_key": true })
+        else if a.do = "newcode"
+            send("newcode", "newcode", "/api/social/profile/rotate-code", {})
+        else
+            send("cleared", "clear", "/api/social/messages/clear", { "handle": m.top.handle })
+        end if
+    else if a.do = "write"
+        m.typing = "message"
+        uiOpenTextDialog("Write to " + talkWho().name, m.unsent, ["Send", "Cancel"], 1000)
+    else if a.do = "older"
+        if m.busy <> "" then return
+        m.busy = "older"
+        ask("older", "get", talkPath() + "?before=" + iplIntStr(soOldest(m.talk.messages)), "")
+        buildRows()
+    else if a.do = "again"
+        sendAgain(a.id)
+    else if a.do = "save"
+        saveOwn()
+    else if a.do = "discard"
+        m.draft = copyOf(m.before)
+        m.goTo = "save"
+        soColours()
+        buildRows()
+    else if a.do = "type"
+        typeOwn(a.key)
+    else if a.do = "set"
+        m.leaving = false
+        if a.DoesExist("to") then m.draft[a.key] = a.to else m.draft[a.key] = not m.draft[a.key]
+        soColours()
+        buildRows()
     else if a.do = "takeback"
         send("Taken back.", "answer", "/api/social/friends/remove", { "friendship_id": a.id })
     else if a.do = "askfriend"
@@ -1356,7 +2104,32 @@ sub onTextDialogClosed()
     if m.textDialog = invalid then return
     typed = hmTrim(m.textDialog.text)
     what = m.typing
-    if uiFinishTextDialog() <> 0 or typed = "" then return
+    done = uiFinishTextDialog() = 0
+    if what = "message" and not done then m.unsent = typed
+    ' a bio may be nothing
+    if what = "bio" and done
+        m.draft.bio = typed
+        buildRows()
+        return
+    end if
+    if not done or typed = "" then return
+    if what = "message"
+        m.unsent = ""
+        sendText(typed, "")
+        return
+    else if what = "link"
+        if m.busy <> "" then return
+        m.busy = "link"
+        ask("linked", "post", "/api/playlist-follows", FormatJson({ "url": typed }))
+        buildRows()
+        return
+    else if what = "name" or what = "handle"
+        if what = "handle" then typed = soHandle(typed)
+        m.draft[what] = typed
+        m.leaving = false
+        buildRows()
+        return
+    end if
     if what = "words"
         m.cat.words = typed
         askCatalog(false)
@@ -1386,6 +2159,11 @@ function onKeyEvent(key as string, press1 as boolean) as boolean
         if m.sure
             m.sure = false
             buildRows()
+            return true
+        end if
+        if m.top.page = "edit" and m.draft <> invalid and not soSame(m.draft, m.before) and not m.leaving
+            m.leaving = true
+            say("That isn't saved yet. Press Back again to leave it.")
             return true
         end if
         return false

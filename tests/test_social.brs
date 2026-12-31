@@ -158,5 +158,95 @@ sub main()
     check(st, "the server's words", soWhy("http_error", "{" + q + "error" + q + ":" + q + "claimed" + q + "," + q + "message" + q + ":" + q + "another server follows this link" + q + "}") = "Another server follows this link.")
     check(st, "never a name for a machine", soWhy("http_error", "{" + q + "error" + q + ":" + q + "invalid_handle" + q + "}") = "That didn't work. Try again in a moment." and soWhy("http_error", "<html>") = "That didn't work. Try again in a moment.")
 
+    ' your own page
+    none = soOwn(invalid)
+    check(st, "a new page wants to be seen", none.isNew and none.enabled and none.visibility = "code_only" and not none.playing and none.most and none.lists)
+    own = soOwn({ enabled: true, handle: "robin", display_name: "Robin", bio: "hi", avatar_data_url: "tmp:/face_1.webp", avatar_color: "#0090FF", template_id: "from_next_year", accent: invalid, visibility: "everyone", show_now_playing: true, show_top_plays: false, friend_code: "SS-7KQ2-M9XD" })
+    check(st, "as the server has it", own.playing and not own.most and own.lists and own.face = "tmp:/face_1.webp" and own.color = "#0090ff" and own.code = "SS-7KQ2-M9XD" and not own.isNew)
+    check(st, "what nobody here knows is the default", own.look = "midnight" and own.visibility = "code_only" and own.accent = "")
+    check(st, "never an address as a picture", soOwn({ avatar_data_url: "https://evil.example/x.png" }).face = "")
+    other = {}
+    other.Append(own)
+    check(st, "nothing changed", soSame(own, other))
+    other.look = "paper"
+    check(st, "a look did", not soSame(own, other))
+    sent = soOwnBody(other, own)
+    check(st, "the picture isn't sent, it only is a file here", not sent.DoesExist("avatar_data_url") and sent["template_id"] = "paper" and sent["visibility"] = "code_only" and sent["show_top_plays"] = false)
+    other.face = ""
+    gone = soOwnBody(other, own)
+    check(st, "unless it goes", gone.DoesExist("avatar_data_url") and gone["avatar_data_url"] = "")
+    good = true
+    for each h in ["abc", "a.b-c_d", "0x9", "abcdefghijklmnopqrstuvwx"]
+        other.handle = h
+        if soOwnProblem(other) <> "" then good = false
+    end for
+    for each h in ["", "ab", "abcdefghijklmnopqrstuvwxy", ".robin", "robin.", "ro bin", "ro/bin", "ro..bin", "ro--bin", "Robin"]
+        other.handle = h
+        if soOwnProblem(other) = "" then good = false
+    end for
+    check(st, "what a handle may be", good and soHandle(" @Robin ") = "robin")
+    other.name = " "
+    check(st, "a page needs a name", soOwnProblem(other) = "Your page needs a name.")
+    check(st, "who finds you goes round", soSeenAfter("public") = "code_only" and soSeenAfter("friends_only") = "public")
+    check(st, "how saving went", soSaved({ sent: true }, true) = "Saved." and instr(1, soSaved({ sent: true }, false), "shared") > 0 and instr(1, soSaved({ sent: false, code: "metasync_not_configured" }, true), "house") > 0 and instr(1, soSaved({ sent: false }, true), "once a day") > 0)
+    looks = 0
+    for each l in soLooks()
+        if soDress(l.id, "").id = l.id then looks = looks + 1
+    end for
+    check(st, "every look that's offered is one", looks = 6)
+
+    ' messages
+    raw = { state: "on", words: invalid, read_receipts: false, text_max: 4000, unread: 2, conversations: [{ handle: "mara", display_name: "Mara", unread: 2, last: { id: "a", n: 5, mine: false, kind: "text", text: "two" + chr(10) + "lines", at: now } }], friends: [{ handle: "mara" }, { handle: "theo", display_name: "Theo", why_not: "They haven't turned messages on." }] }
+    ts = soTalks(raw, now)
+    check(st, "who you write with", ts.writes and ts.unread = 2 and not ts.receipts and ts.talks.Count() = 1 and soUnder(ts.talks[0]) = "two lines")
+    check(st, "and who you haven't yet", ts.friends.Count() = 1 and soUnder(ts.friends[0]) = "They haven't turned messages on.")
+    check(st, "no answer is none", soTalks(invalid, now) = invalid and soTalk({}, now) = invalid)
+    tk = soTalk({ state: "off", words: "Messages are off for you.", person: { handle: "mara" }, messages: [{ id: "x", n: 1, mine: true, kind: "poll", text: "zzz", state: "read", at: now }, { n: 2 }] }, now)
+    check(st, "off: nothing can be written", not tk.writes and tk.why = "Messages are off for you." and tk.messages.Count() = 1 and instr(1, tk.messages[0].text, "newer") > 0)
+    a = { id: "a", n: 1, mine: false, text: "1", at: now - 90000, unread: false, state: "", why: "" }
+    b = { id: "b", n: 2, mine: false, text: "2", at: now - 120, unread: false, state: "", why: "" }
+    c = { id: "c", n: 3, mine: true, text: "3", at: now - 60, unread: false, state: "sent", why: "" }
+    c2 = { id: "c", n: 3, mine: true, text: "3", at: now - 60, unread: false, state: "read", why: "" }
+    w = { id: "w", n: 0, mine: true, text: "4", at: now, unread: false, state: "sending", why: "" }
+    all = soTogether([w, c, a], [b, c2])
+    line = ""
+    for each one in all
+        line = line + one.id + one.state + " "
+    end for
+    check(st, "in their order, the newer answer wins, what's on its way is last", line = "a b cread wsending ")
+    check(st, "the first and the last of them", soNewest(all) = 3 and soOldest(all) = 1 and soOldest([w]) = 0)
+    drawn = ""
+    for each l in soLines(all, 2, now - 90&, now)
+        drawn = drawn + l.kind
+        if l.kind = "said"
+            drawn = drawn + l.msg.id
+            if l.last then drawn = drawn + "."
+        end if
+        drawn = drawn + " "
+    end for
+    check(st, "days, what's new, a changed key", drawn = "day saida. day new saidb. key saidc saidw. ")
+    check(st, "how far it got", soState(c) = "Sent" and soState(c2) = "Read" and soState(a) = "" and instr(1, soState({ mine: true, state: "failed", why: "They aren't your friend." }), "aren't your friend. Press OK") > 0)
+    check(st, "days in words", soDay(now, now) = "Today" and soDay(now - 86400, now) = "Yesterday" and instr(1, soDay(now - 86400& * 400, now), ", 20") > 0)
+    ' the harness' clock is this pc's own: the day has to fit it, not a fixed one
+    d3 = CreateObject("roDateTime")
+    d3.FromSeconds(1766900000 - 3 * 86400)
+    d3.ToLocalTime()
+    check(st, "with its weekday", left(soDay(now - 3 * 86400, now), 3) = left(d3.GetWeekday(), 3) and instr(1, soDay(now - 3 * 86400, now), " " + d3.GetDayOfMonth().toStr()) > 0)
+    noon = 1766900000& - 1766900000& mod 86400&
+    local = soLocal(noon)
+    check(st, "the clock both ways", soClock(noon, true) = right("0" + local.hour.toStr(), 2) + ":" + right("0" + local.minute.toStr(), 2) and (right(soClock(noon, false), 2) = "AM" or right(soClock(noon, false), 2) = "PM"))
+
+    em = []
+    for each one in [[&hD83C, &hDF19], [&h2764, &hFE0F], [&hD83D, &hDE02], [&hD83D, &hDC4D, &hD83C, &hDFFD], [&hD83D, &hDC68, &h200D, &hD83D, &hDCBB], [&hD83C, &hDDE9, &hD83C, &hDDEA], [&h30B7]]
+        word = ""
+        for each unit in one
+            word = word + chr(unit)
+        end for
+        em.Push(word)
+    end for
+    check(st, "emoji in words", soPlain(em[0]) = "(moon)" and soPlain("so good" + em[1] + "really") = "so good (heart) really" and soPlain(em[2] + em[2] + em[2] + "!") = "(laughing)!")
+    check(st, "tones and joined ones count once", soPlain(em[3]) = "(thumbs up)" and soPlain(em[4]) = "(emoji)" and soPlain(em[5]) = "(flag)")
+    check(st, "other letters stay", soPlain(em[6] + " ok") = em[6] + " ok" and soPlain("plain") = "plain")
+
     print "TOTAL "; st.pass; " passed, "; st.fail; " failed"
 end sub

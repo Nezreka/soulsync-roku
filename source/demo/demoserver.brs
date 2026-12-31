@@ -5,7 +5,7 @@
 ' the library, and what changes while somebody tries it: how far a film was
 ' watched, what's been seen, what's on the watchlist. gone when the app closes
 function dsFresh(lib as object) as object
-    return { lib: lib, places: {}, order: [], seen: {}, list: {}, ties: {} }
+    return { lib: lib, places: {}, order: [], seen: {}, list: {}, ties: {}, me: {}, talks: invalid, standing: { state: "on", read_receipts: true } }
 end function
 
 ' one request, or invalid while it isn't all there yet
@@ -170,6 +170,9 @@ function dsAnswer(state as object, ask as object) as object
     end if
     ' friends and the playlist catalog (demopeople.brs)
     if path = "/api/social/overview" then return dpOverview(state, dsNow())
+    if path = "/api/social/messages" then return dpTalks(state, dsNow())
+    if path = "/api/social/messages/unread" then return dsYes({ on: state.standing.state = "on", unread: dpUnread(state, dsNow(), "") })
+    if left(path, 26) = "/api/social/messages/with/" then return dpTalk(state, mid(path, 27), dsNow())
     if path = "/api/social/search" then return dpNamed(state, ask.query, dsNow())
     if left(path, 17) = "/api/social/view/" then return dpView(state, mid(path, 18), dsNow())
     if path = "/api/playlist-catalog/search" then return dpSearch(lib, ask.query)
@@ -403,7 +406,7 @@ function dsTold(state as object, ask as object) as object
         state.list.Delete(dcText(ask.query["item_type"]) + "/" + dcText(ask.query["item_id"]))
         return dsYes({})
     end if
-    if left(path, 12) = "/api/social/" or left(path, 21) = "/api/playlist-follows" then return dpTold(state, path, said)
+    if left(path, 12) = "/api/social/" or left(path, 21) = "/api/playlist-follows" then return dpTold(state, path, said, dsNow())
     if said = invalid or rkType(said) <> "roAssociativeArray" then return dsYes({})
     id = dcText(said.item_id)
     if id = "" then id = dcNum(said.item_id).toStr()

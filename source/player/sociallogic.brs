@@ -74,9 +74,9 @@ function soPerson(raw as dynamic, nowS as longinteger) as object
     out = { handle: "", name: "", bio: "", face: "", color: "", look: "", accent: "", match: -1.0, you: false, on: invalid }
     if rkType(raw) <> "roAssociativeArray" then return out
     out.handle = hmStrOrNull(raw.handle)
-    out.name = hmTrim(hmStrOrNull(raw.display_name))
+    out.name = soPlain(hmTrim(hmStrOrNull(raw.display_name)))
     if out.name = "" then out.name = "@" + out.handle
-    out.bio = hmTrim(hmStrOrNull(raw.bio))
+    out.bio = soPlain(hmTrim(hmStrOrNull(raw.bio)))
     out.face = soFace(raw.avatar_data_url)
     out.color = soColor(raw.avatar_color)
     out.look = hmStrOrNull(raw.template_id)
@@ -85,6 +85,146 @@ function soPerson(raw as dynamic, nowS as longinteger) as object
     m1 = hmFloatOrInvalid(raw.taste_match)
     if m1 <> invalid then out.match = m1
     out.on = soPresence(raw.presence, nowS)
+    return out
+end function
+
+' a roku draws no emoji, only a gap: the usual ones by name, any other as
+' (emoji)
+function soPlain(text as string) as string
+    if m.soOdd = invalid then m.soOdd = CreateObject("roRegex", "[^\x00-\x7F]", "")
+    if not m.soOdd.IsMatch(text) then return text
+    chars = text.Split("")
+    n = chars.Count()
+    out = ""
+    names = invalid
+    joined = false
+    before = ""
+    gap = false
+    i = 0
+    while i < n
+        c = chars[i]
+        cp = asc(c)
+        if cp >= &hD800 and cp <= &hDBFF and (len(c) > 1 or i + 1 < n)
+            ' one letter in two halves
+            if len(c) = 1
+                i = i + 1
+                c = c + chars[i]
+            end if
+            cp = &h10000 + (cp - &hD800) * 1024 + (asc(mid(c, 2)) - &hDC00)
+        end if
+        if cp = &h200D
+            ' what follows belongs to the one before
+            joined = true
+        else if cp = &hFE0F or (cp >= &h1F3FB and cp <= &h1F3FF)
+            ' a style, a skin tone
+        else if (cp >= &h1F000 and cp <= &h1FAFF) or (cp >= &h2600 and cp <= &h27BF) or (cp >= &h2B00 and cp <= &h2BFF) or (cp >= &h2300 and cp <= &h23FF)
+            if names = invalid then names = soEmoji()
+            word = "emoji"
+            if names.DoesExist(cp.toStr()) then word = names[cp.toStr()]
+            if cp >= &h1F1E6 and cp <= &h1F1FF then word = "flag"
+            ' three of the same are one
+            if not joined and word <> before
+                last = right(out, 1)
+                if last <> "" and last <> " " and last <> chr(10) then out = out + " "
+                out = out + "(" + word + ")"
+                gap = true
+            end if
+            joined = false
+            before = word
+        else
+            if gap and (cp >= 65 or (cp >= 48 and cp <= 57)) then out = out + " "
+            gap = false
+            joined = false
+            before = ""
+            out = out + c
+        end if
+        i = i + 1
+    end while
+    return out
+end function
+
+function soEmoji() as object
+    words = {
+        "smile": "1F600 1F601 1F603 1F604 1F60A 1F642 263A 1F60B"
+        "laughing": "1F602 1F923 1F606"
+        "nervous laugh": "1F605"
+        "wink": "1F609"
+        "heart eyes": "1F60D"
+        "kiss": "1F618 1F617 1F619 1F61A 1F48B"
+        "cool": "1F60E"
+        "thinking": "1F914"
+        "crying": "1F62D 1F622 1F972"
+        "pleading": "1F97A"
+        "eye roll": "1F644"
+        "scream": "1F631"
+        "angry": "1F621 1F620"
+        "mind blown": "1F92F"
+        "party": "1F973 1F389 1F38A"
+        "sleeping": "1F634 1F4A4"
+        "silly": "1F92A 1F61C 1F61B"
+        "smirk": "1F60F"
+        "sad": "1F614 1F641 2639 1F61E"
+        "skull": "1F480"
+        "ghost": "1F47B"
+        "thumbs up": "1F44D"
+        "thumbs down": "1F44E"
+        "ok": "1F44C"
+        "clapping": "1F44F"
+        "hands up": "1F64C"
+        "praying hands": "1F64F"
+        "strong": "1F4AA"
+        "waving": "1F44B"
+        "handshake": "1F91D"
+        "peace": "270C"
+        "fingers crossed": "1F91E"
+        "rock on": "1F918"
+        "facepalm": "1F926"
+        "shrug": "1F937"
+        "heart": "2764 1F9E1 1F49B 1F49A 1F499 1F49C 1F5A4 1F90D 1F90E 1F970 1F495 1F496 1F497 1F493 1F49E"
+        "broken heart": "1F494"
+        "fire": "1F525"
+        "sparkles": "2728"
+        "star": "2B50 1F31F"
+        "music": "1F3B5 1F3B6"
+        "headphones": "1F3A7"
+        "microphone": "1F3A4"
+        "guitar": "1F3B8"
+        "piano": "1F3B9"
+        "drum": "1F941"
+        "trumpet": "1F3BA"
+        "saxophone": "1F3B7"
+        "violin": "1F3BB"
+        "record": "1F4BF 1F4C0"
+        "eyes": "1F440"
+        "100": "1F4AF"
+        "moon": "1F319 1F31D"
+        "sun": "2600 1F31E"
+        "rainbow": "1F308"
+        "rain": "1F327 2614"
+        "snow": "2744 26C4"
+        "coffee": "2615"
+        "cheers": "1F37A 1F37B 1F942"
+        "wine": "1F377"
+        "pizza": "1F355"
+        "popcorn": "1F37F"
+        "cake": "1F382"
+        "gift": "1F381"
+        "christmas tree": "1F384"
+        "film": "1F3AC 1F3A5"
+        "game": "1F3AE"
+        "rocket": "1F680"
+        "dog": "1F436"
+        "cat": "1F431"
+        "check": "2705 2714 2713"
+        "no": "274C"
+        "lightning": "26A1"
+    }
+    out = {}
+    for each word in words
+        for each hex in words[word].Split(" ")
+            out[Val(hex, 16).toStr()] = word
+        end for
+    end for
     return out
 end function
 
@@ -129,7 +269,7 @@ end function
 ' mine: they have a page of their own that others can find
 function soOverview(data as dynamic, nowS as longinteger) as dynamic
     if rkType(data) <> "roAssociativeArray" then return invalid
-    out = { configured: hmBoolOrDef(data.configured, false), mine: false, me: invalid, code: "", friends: soPeople(data.friends, nowS), house: soPeople(data.household, nowS)
+    out = { configured: hmBoolOrDef(data.configured, false), mine: false, me: invalid, code: "", own: soOwn(data.profile), listening: hmStrOrNull(data.listening), blocked: soWaiting(data.blocked, nowS), friends: soPeople(data.friends, nowS), house: soPeople(data.household, nowS)
         asks: soWaiting(data.incoming, nowS), asked: soWaiting(data.outgoing, nowS), trouble: hmStrOrNull(data.trouble) }
     if rkType(data.profile) = "roAssociativeArray"
         out.me = soPerson(data.profile, nowS)
@@ -225,6 +365,357 @@ function soNamed(people as object, name as string) as object
     for each p in people
         if lcase(hmTrim(p.name)) = lcase(hmTrim(name)) and out.Count() < 3 then out.Push(p)
     end for
+    return out
+end function
+
+' ------------------------------------------------------------ your own page
+
+' your page with every switch it has. none yet: how a new one starts
+' (soulsync webui social/-profile-editor.tsx). somebody who makes one wants it seen
+function soOwn(raw as dynamic) as object
+    out = { isNew: true, enabled: true, handle: "", name: "", bio: "", face: "", color: "#0090ff", look: "midnight", accent: "", visibility: "code_only", playing: false, most: true, lists: true, code: "" }
+    if rkType(raw) <> "roAssociativeArray" then return out
+    out.isNew = false
+    out.enabled = hmBoolOrDef(raw.enabled, false)
+    out.handle = hmStrOrNull(raw.handle)
+    out.name = hmStrOrNull(raw.display_name)
+    out.bio = hmStrOrNull(raw.bio)
+    out.face = soFace(raw.avatar_data_url)
+    if soColor(raw.avatar_color) <> soColor("") then out.color = lcase(raw.avatar_color)
+    look = hmStrOrNull(raw.template_id)
+    for each l in soLooks()
+        if l.id = look then out.look = look
+    end for
+    out.accent = hmStrOrNull(raw.accent)
+    for each v in soSeenBy()
+        if v.id = hmStrOrNull(raw.visibility) then out.visibility = v.id
+    end for
+    out.playing = hmBoolOrDef(raw.show_now_playing, false)
+    out.most = hmBoolOrDef(raw.show_top_plays, true)
+    out.lists = hmBoolOrDef(raw.show_playlists, true)
+    out.code = hmStrOrNull(raw.friend_code)
+    return out
+end function
+
+function soSame(a as object, b as object) as boolean
+    for each k in ["enabled", "handle", "name", "bio", "face", "color", "look", "accent", "visibility", "playing", "most", "lists"]
+        if a[k] <> b[k] then return false
+    end for
+    return true
+end function
+
+function soLooks() as object
+    return [
+        { id: "midnight", name: "Midnight" }
+        { id: "sunset_vinyl", name: "Sunset Vinyl" }
+        { id: "clean_light", name: "Clean Light" }
+        { id: "neon_nights", name: "Neon Nights" }
+        { id: "paper", name: "Paper" }
+        { id: "mono", name: "Mono" }
+    ]
+end function
+
+function soAccentIds() as object
+    return ["", "green", "purple", "blue", "cyan", "orange", "pink", "red", "yellow", "white"]
+end function
+
+' without a picture a face is one of these
+function soFaceColours() as object
+    return ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff", "#6e56cf", "#d6409f", "#8b8d98", "#5d6b7a"]
+end function
+
+function soSeenBy() as object
+    return [
+        { id: "public", name: "Everybody", help: "They can search for you and see your page." }
+        { id: "code_only", name: "People with your friend code", help: "A search doesn't find you." }
+        { id: "friends_only", name: "Only friends", help: "Nobody else sees your page." }
+    ]
+end function
+
+function soSeen(id as string) as object
+    for each v in soSeenBy()
+        if v.id = id then return v
+    end for
+    return soSeenBy()[1]
+end function
+
+function soSeenAfter(id as string) as string
+    all = soSeenBy()
+    for i = 0 to all.Count() - 1
+        if all[i].id = id then return all[(i + 1) mod all.Count()].id
+    end for
+    return "code_only"
+end function
+
+function soMostHelp(listening as string) as string
+    if listening = "shared" then return "It's counted with the rest of the house, so it isn't sent as yours."
+    return "Artists, albums and songs. A match is worked out from it."
+end function
+
+' a handle as it's sent
+function soHandle(typed as string) as string
+    out = lcase(hmTrim(typed))
+    if left(out, 1) = "@" then out = mid(out, 2)
+    return out
+end function
+
+' what the server would say no to, "" when it's fine
+function soOwnProblem(p as object) as string
+    if hmTrim(p.name) = "" then return "Your page needs a name."
+    h = p.handle
+    good = len(h) >= 3 and len(h) <= 24 and instr(1, h, "..") = 0 and instr(1, h, "--") = 0
+    for i = 1 to len(h)
+        c = mid(h, i, 1)
+        if instr(1, "abcdefghijklmnopqrstuvwxyz0123456789", c) = 0
+            if instr(1, "._-", c) = 0 or i = 1 or i = len(h) then good = false
+        end if
+    end for
+    if not good then return "An @handle has 3 to 24 lowercase letters or numbers. A dot, dash or underscore can go in between."
+    return ""
+end function
+
+' what's sent. the picture only when it goes: this roku has it as a file, not
+' as what the server gave, and what isn't said stays as it is
+function soOwnBody(p as object, before as object) as object
+    out = { "enabled": p.enabled, "handle": p.handle, "display_name": hmTrim(p.name), "bio": hmTrim(p.bio), "avatar_color": p.color, "template_id": p.look, "accent": p.accent
+        "visibility": p.visibility, "show_now_playing": p.playing, "show_top_plays": p.most, "show_playlists": p.lists }
+    if p.face = "" and before.face <> "" then out["avatar_data_url"] = ""
+    return out
+end function
+
+function soSaved(data as dynamic, on as boolean) as string
+    if rkType(data) <> "roAssociativeArray" then return "Saved."
+    if hmBoolOrDef(data.sent, false)
+        if not on then return "Saved. Nothing is shared any more."
+        if hmBoolOrDef(data.look_waits, false) then return "Saved. MetaSync doesn't know page looks yet, other servers show the default one."
+        return "Saved."
+    end if
+    if hmStrOrNull(data.code) = "metasync_not_configured" then return "Saved for this house. MetaSync isn't set up on your server, so nobody else sees it."
+    return "Saved here, but not on MetaSync yet. SoulSync tries again once a day."
+end function
+
+' ------------------------------------------------------------ messages
+
+' how messages stand for you, on top of every answer about them
+function soStanding(data as object) as object
+    st = hmStrOrNull(data.state)
+    return { state: st, words: hmStrOrNull(data.words), receipts: hmBoolOrDef(data.read_receipts, true), most: hmIntOrDef(data.text_max, 4000), writes: st = "on" or st = "waits" }
+end function
+
+function soMsg(raw as dynamic) as dynamic
+    if rkType(raw) <> "roAssociativeArray" then return invalid
+    out = { id: hmIdStr(raw.id), n: hmIntOrDef(raw.n, 0), mine: hmBoolOrDef(raw.mine, false), text: hmStrOrNull(raw.text), at: soWhen(raw.at), unread: hmBoolOrDef(raw.unread, false), state: hmStrOrNull(raw.state), why: hmStrOrNull(raw.why_not) }
+    if out.id = "" then return invalid
+    if hmStrOrNull(raw.kind) <> "text"
+        out.text = "Something this app can't show yet. A newer one can."
+    end if
+    return out
+end function
+
+function soTalker(raw as dynamic, nowS as longinteger) as dynamic
+    p = soPerson(raw, nowS)
+    if p.handle = "" then return invalid
+    return { person: p, unread: hmIntOrDef(raw.unread, 0), last: soMsg(raw.last), why: hmStrOrNull(raw.why_not) }
+end function
+
+function soTalkers(raw as dynamic, nowS as longinteger) as object
+    out = []
+    for each one in soList(raw)
+        t = soTalker(one, nowS)
+        if t <> invalid then out.Push(t)
+    end for
+    return out
+end function
+
+function soTalks(data as dynamic, nowS as longinteger) as dynamic
+    if rkType(data) <> "roAssociativeArray" then return invalid
+    out = soStanding(data)
+    out.unread = hmIntOrDef(data.unread, 0)
+    out.talks = soTalkers(data.conversations, nowS)
+    have = {}
+    for each t in out.talks
+        have[t.person.handle] = true
+    end for
+    ' who you could write to and haven't yet
+    out.friends = []
+    for each f in soTalkers(data.friends, nowS)
+        if not have.DoesExist(f.person.handle) then out.friends.Push(f)
+    end for
+    return out
+end function
+
+function soTalk(data as dynamic, nowS as longinteger) as dynamic
+    if rkType(data) <> "roAssociativeArray" then return invalid
+    who = soTalker(data.person, nowS)
+    if who = invalid then return invalid
+    out = soStanding(data)
+    out.person = who.person
+    out.why = who.why
+    if not out.writes
+        out.why = out.words
+        if out.why = "" then out.why = "Messages are off for you."
+    end if
+    out.messages = []
+    for each one in soList(data.messages)
+        msg = soMsg(one)
+        if msg <> invalid then out.messages.Push(msg)
+    end for
+    out.more = hmBoolOrDef(data.more, false)
+    out.safety = hmStrOrNull(data.safety_code)
+    out.keyAt = soWhen(data.key_changed_at)
+    return out
+end function
+
+' two lists as one, oldest first: the newer answer wins. what's still on its
+' way (n 0) goes last
+function soTogether(old as object, fresh as object) as object
+    at = {}
+    all = []
+    for each list in [old, fresh]
+        for each one in list
+            if at.DoesExist(one.id)
+                all[at[one.id]] = one
+            else
+                at[one.id] = all.Count()
+                all.Push(one)
+            end if
+        end for
+    end for
+    out = []
+    waiting = []
+    for each one in all
+        if one.n = 0
+            waiting.Push(one)
+        else
+            i = out.Count()
+            out.Push(one)
+            while i > 0 and out[i - 1].n > one.n
+                out[i] = out[i - 1]
+                i = i - 1
+            end while
+            out[i] = one
+        end if
+    end for
+    out.Append(waiting)
+    return out
+end function
+
+function soNewest(messages as object) as integer
+    out = 0
+    for each one in messages
+        if one.n > out then out = one.n
+    end for
+    return out
+end function
+
+function soOldest(messages as object) as integer
+    out = 0
+    for each one in messages
+        if one.n > 0 and (out = 0 or one.n < out) then out = one.n
+    end for
+    return out
+end function
+
+function soState(msg as object) as string
+    if not msg.mine then return ""
+    words = { sending: "Sending…", waiting: "Waiting to be sent", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Not sent.", gone: "Not delivered. They haven't been online for 30 days" }
+    if not words.DoesExist(msg.state) then return ""
+    if msg.state = "failed"
+        out = words.failed
+        if msg.why <> "" then out = out + " " + msg.why
+        return out + " Press OK to try again."
+    end if
+    return words[msg.state]
+end function
+
+function soTwo(n as integer) as string
+    return right("0" + n.toStr(), 2)
+end function
+
+' that moment on this roku's clock and calendar
+function soLocal(at as longinteger) as object
+    d = CreateObject("roDateTime")
+    d.FromSeconds(at)
+    d.ToLocalTime()
+    return { day: d.GetYear().toStr() + "-" + soTwo(d.GetMonth()) + "-" + soTwo(d.GetDayOfMonth()), year: d.GetYear(), month: d.GetMonth(), dom: d.GetDayOfMonth(), hour: d.GetHours(), minute: d.GetMinutes(), days: int(d.AsSeconds() / 86400) }
+end function
+
+function soClock(at as longinteger, clock24 as boolean) as string
+    t = soLocal(at)
+    if clock24 then return soTwo(t.hour) + ":" + soTwo(t.minute)
+    h = t.hour mod 12
+    if h = 0 then h = 12
+    half = " AM"
+    if t.hour >= 12 then half = " PM"
+    return h.toStr() + ":" + soTwo(t.minute) + half
+end function
+
+' "Today", "Yesterday", "Mon, Dec 28", and the year when it was another one
+function soDay(at as longinteger, nowS as longinteger) as string
+    t = soLocal(at)
+    n = soLocal(nowS)
+    ago = n.days - t.days
+    if ago <= 0 then return "Today"
+    if ago = 1 then return "Yesterday"
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    ' day 0 of all of them was a thursday
+    week = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    out = week[t.days mod 7] + ", " + months[t.month - 1] + " " + t.dom.toStr()
+    if t.year <> n.year then out = out + ", " + t.year.toStr()
+    return out
+end function
+
+' beside a conversation: the time when it was today, else the day
+function soAgo(at as longinteger, nowS as longinteger, clock24 as boolean) as string
+    if at = 0& then return ""
+    day = soDay(at, nowS)
+    if day = "Today" then return soClock(at, clock24)
+    return day
+end function
+
+function soOneLine(text as string) as string
+    out = ""
+    for each word in soPlain(text).Replace(chr(13), " ").Replace(chr(10), " ").Replace(chr(9), " ").Split(" ")
+        if word <> "" then out = hmJoinParts([out, word], " ")
+    end for
+    return out
+end function
+
+function soUnder(t as object) as string
+    if t.last = invalid
+        if t.why <> "" then return t.why
+        return "@" + t.person.handle
+    end if
+    if t.last.mine then return "You: " + soOneLine(t.last.text)
+    return soOneLine(t.last.text)
+end function
+
+' what's drawn, oldest first: a day, "new", a changed key, or what was said.
+' newFrom: the first one that was unread when this was opened, 0 for none
+function soLines(messages as object, newFrom as integer, keyAt as longinteger, nowS as longinteger) as object
+    out = []
+    before = invalid
+    key = keyAt
+    for i = 0 to messages.Count() - 1
+        one = messages[i]
+        if key > 0& and one.at >= key
+            if before <> invalid then out.Push({ kind: "key" })
+            key = 0&
+        end if
+        day = soDay(one.at, nowS)
+        newDay = before = invalid or soDay(before.at, nowS) <> day
+        if newDay then out.Push({ kind: "day", text: day })
+        isNew = newFrom > 0 and one.n = newFrom
+        if isNew then out.Push({ kind: "new" })
+        endsRun = true
+        if i < messages.Count() - 1
+            after = messages[i + 1]
+            endsRun = after.mine <> one.mine or after.at - one.at >= 300& or soDay(after.at, nowS) <> day or (newFrom > 0 and after.n = newFrom)
+        end if
+        out.Push({ kind: "said", msg: one, last: endsRun })
+        before = one
+    end for
+    if key > 0& and before <> invalid then out.Push({ kind: "key" })
     return out
 end function
 

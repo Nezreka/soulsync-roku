@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!-- SocialScreen: friends on other SoulSync servers, the playlist
-     catalog and what comes from somebody else's server. One screen,
-     five pages: "social" is the base with its three lists, and
-     "profile", "entry", "by" and "followed" are pushed over it. Full
-     1920 frame; the .brs builds the rows. -->
+     catalog, messages with friends, and what comes from somebody
+     else's server. One screen, seven pages: "social" is the base with
+     its lists, and "profile", "edit", "talk", "entry", "by" and
+     "followed" are pushed over it. Full 1920 frame; the .brs builds
+     the rows. -->
 <component name="SocialScreen" extends="Group">
   <interface>
     <field id="page" type="string" value="social" />
-    <!-- a profile: whose, and what the list already knew of them. by: the
-         name on the playlists -->
+    <!-- a profile or a conversation: whose, and what the list already knew
+         of them. by: the name on the playlists -->
     <field id="handle" type="string" value="" />
     <!-- the person, the catalog's entry or the follow that was picked -->
     <field id="seed" type="assocarray" />
@@ -20,7 +21,8 @@
     <field id="deviceRevoked" type="boolean" value="false" />
     <field id="navigateRequest" type="assocarray" alwaysNotify="true" />
     <field id="playRequest" type="assocarray" alwaysNotify="true" />
-    <!-- how many friend requests wait: the sidebar's badge -->
+    <!-- friend requests that wait and messages you haven't read: the
+         sidebar's badge -->
     <field id="asksCount" type="integer" value="0" />
     <function name="startSocial" />
   </interface>
@@ -29,6 +31,8 @@
     <Group id="rowsClip" clippingRect="[0,0,1920,1080]">
       <Group id="rowsGroup" translation="[0,48]" />
     </Group>
+    <!-- who a conversation is with, over what scrolls -->
+    <Group id="headGroup" visible="false" />
     <!-- how something went: there's no toast here -->
     <Group id="saidGroup" visible="false" />
   </children>
