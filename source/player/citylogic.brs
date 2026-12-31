@@ -708,6 +708,11 @@ end function
 
 ' ------------------------------------------------------------ starting and waking (store.ts, idle.ts, android ScreensaverHost)
 
+' the store's package comes without it (tools/store/pack.py)
+function cyHere() as boolean
+    return CreateObject("roAppInfo").GetValue("soul_city") = "1"
+end function
+
 function cyIdleChoices() as object
     return [0, 2, 5, 10, 15]
 end function

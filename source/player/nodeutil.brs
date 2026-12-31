@@ -92,12 +92,18 @@ function rkArtAgent() as dynamic
         agent = CreateObject("roHttpAgent")
         if agent = invalid then return invalid
         agent.SetCertificatesFile("common:/certs/ca-bundle.crt")
-        agent.InitClientCertificates()
         agent.AddHeader("Authorization", "Bearer " + token)
         m.rkArtAgentObj = agent
         m.rkArtAgentToken = token
     end if
     return m.rkArtAgentObj
+end function
+
+' a picture's address that only means something on the device that saved it
+' (a phone's own file or content address)
+function rkElsewhere(url as string) as boolean
+    at = instr(1, url, "://")
+    return at > 1 and at < 9 and lcase(left(url, 4)) <> "http"
 end function
 
 ' rkType(), with the boxed names a real roku gives values read out of parsed

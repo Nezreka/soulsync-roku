@@ -2315,7 +2315,7 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
             poster = hmShowPosterW(base, showId, 500)
         else
             rawArt = metaArtwork
-            if left(lcase(rawArt), 7) = "file://" then rawArt = ""
+            if rkElsewhere(rawArt) then rawArt = ""
             if rawArt <> "" then poster = hmResolveArtwork(base, rawArt)
             if poster = "" then poster = hmArtworkForItem(base, "episode", item.itemId, false, metaParentId)
         end if
@@ -2347,7 +2347,7 @@ function hmTvContinueCard(base as string, catalog as object, copies as object, i
             card.backdropUrl = hmShowBackdropW(base, showId, 1280)
         else
             rawBd = metaBackdrop
-            if left(lcase(rawBd), 7) = "file://" then rawBd = ""
+            if rkElsewhere(rawBd) then rawBd = ""
             if rawBd <> "" then card.backdropUrl = hmResolveArtwork(base, rawBd)
             if card.backdropUrl = "" then card.backdropUrl = hmArtworkForItem(base, "episode", item.itemId, true, metaParentId)
         end if

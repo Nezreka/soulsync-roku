@@ -2191,7 +2191,6 @@ function pairPicture(profile as object, key as string, x as integer, y as intege
         ' only this server is shown the token
         agent = CreateObject("roHttpAgent")
         agent.SetCertificatesFile("common:/certs/ca-bundle.crt")
-        agent.InitClientCertificates()
         agent.AddHeader("Authorization", "Bearer " + m.unprofiledToken)
         art.poster.setHttpAgent(agent)
     end if

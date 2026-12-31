@@ -427,6 +427,8 @@ sub tpTestStream()
     tpEq("artwork same host relativized", pbRelativeArtwork("http://h:8008/api/x.jpg", "http://h:8008"), "/api/x.jpg")
     tpEq("artwork cross host kept", pbRelativeArtwork("http://other/x.jpg", "http://h:8008"), "http://other/x.jpg")
     tpEq("artwork file dropped", pbRelativeArtwork("file:///x.jpg", "http://h:8008"), "")
+    tpEq("a phone's own picture dropped", pbRelativeArtwork("content://media/1", "http://h:8008"), "")
+    tpEq("an address inside an address stays", rkElsewhere("/api/image?url=https://x/y.jpg"), false)
     tpEq("artwork relative kept", pbRelativeArtwork("/api/x.jpg", "http://h:8008"), "/api/x.jpg")
 end sub
 

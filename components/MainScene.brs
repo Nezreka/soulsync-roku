@@ -5392,6 +5392,9 @@ end sub
 sub saverInit()
     m.saver = m.top.findNode("soulCity")
     m.saverOpen = false
+    ' roku's store allows no screensaver inside an app: that package comes
+    ' without the city, and the roku's own one shows
+    if m.saver = invalid then return
     m.saverOpenedAt = 0.0
     m.saverFocus = invalid
     m.saverClock = CreateObject("roTimespan")
@@ -5468,7 +5471,7 @@ sub cityWeather()
 end sub
 
 sub openSaver()
-    if m.saverOpen or saverBlocked() then return
+    if m.saver = invalid or m.saverOpen or saverBlocked() then return
     m.saverFocus = saverFocusLeaf()
     m.saverOpen = true
     cityWeather()

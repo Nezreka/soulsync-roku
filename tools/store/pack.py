@@ -7,6 +7,10 @@ packs them smaller:
 - a picture is written as the smallest png with the very same pixels
 - a drawing gets a palette of its own. soft light never does, it gets rings
 - the splash screens and the icon become jpgs
+
+roku's store allows no screensaver inside an app, so soul city stays out of it:
+its files, and every part between ">>> not in the store" and "<<<". the app from
+github keeps it.
 """
 import io
 import os
@@ -26,13 +30,23 @@ LIMIT = 4 * 1024 * 1024
 FOLDERS = ("manifest", "source", "components", "images", "fonts")
 # drawings with hard edges and thousands of colours
 DRAWN = re.compile(r"images/(ui/prop_\w+|logo_mark|pairing_logo)\.png$")
+CITY = re.compile(r"(components|images)/city/|source/screensaver\.brs$")
+APART = re.compile(r"[^\n]*>>> not in the store.*?<<<[^\n]*", re.S)
+CITY_KEYS = re.compile(rb"^(screensaver_title|soul_city)=.*\n?", re.M)
+# what roku's own check refuses, or has announced it will
+REFUSED = re.compile(rb"file://|UpdateLastKeypressTime|RunScreenSaver|InitClientCertificates|screensaver_title|di\.GetVersion\(", re.I)
 PHOTO = re.compile(r"images/(splash|icon_focus)_\w+\.png$")
 
 
 def files():
     """what git knows, so nothing left lying around goes in"""
     out = subprocess.run(["git", "ls-files", "-z", "--", *FOLDERS], cwd=ROOT, capture_output=True, check=True).stdout
-    return sorted(n for n in out.decode("utf-8").split("\0") if n)
+    return sorted(n for n in out.decode("utf-8").split("\0") if n and not CITY.search(n))
+
+
+def kept(text):
+    """without what the store can't have. its lines stay as empty ones"""
+    return APART.sub(lambda m: "\n" * m[0].count("\n"), text.replace("\r\n", "\n"))
 
 
 def bare(code):
@@ -135,8 +149,11 @@ def jpg(raw):
 def packed(name, raw):
     """(name, bytes) as they go into the package"""
     if name.endswith(".brs"):
-        return name, bare(raw.decode("utf-8")).encode("utf-8")
+        return name, bare(kept(raw.decode("utf-8"))).encode("utf-8")
+    if name.endswith(".xml"):
+        return name, kept(raw.decode("utf-8")).encode("utf-8")
     if name == "manifest":
+        raw = CITY_KEYS.sub(b"", raw.replace(b"\r\n", b"\n"))
         return name, re.sub(rb"(images/(?:splash|icon_focus)_\w+)\.png", rb"\1.jpg", raw)
     if PHOTO.search(name):
         return name[:-4] + ".jpg", jpg(raw)
@@ -151,7 +168,11 @@ def main():
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name in files():
             with open(os.path.join(ROOT, name), "rb") as f:
-                z.writestr(*packed(name, f.read()))
+                name, raw = packed(name, f.read())
+            bad = REFUSED.search(raw) if name.endswith((".brs", ".xml", "manifest")) else None
+            if bad:
+                raise SystemExit(f"{name} has {bad[0].decode()}, roku's store refuses that")
+            z.writestr(name, raw)
     size = os.path.getsize(OUT)
     print(f"{OUT}: {size / 1024 / 1024:.2f} MB of the 4 the store takes")
     return 0 if size <= LIMIT else 1

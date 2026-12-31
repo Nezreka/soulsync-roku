@@ -47,7 +47,6 @@ function skFetch(ask as object) as boolean
     xfer.SetMessagePort(port)
     xfer.SetUrl(ask.art)
     xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
-    xfer.InitClientCertificates()
     ' only this server may see the token
     if ask.token <> "" then xfer.AddHeader("Authorization", "Bearer " + ask.token)
     DeleteFile("tmp:/skin-cover")

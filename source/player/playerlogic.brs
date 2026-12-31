@@ -1728,7 +1728,7 @@ function pbRelativeArtwork(url as string, base as string) as string
         raw = left(raw, len(raw) - 1)
     end while
     if raw = "" then return ""
-    if lcase(left(raw, 7)) = "file://" or lcase(left(raw, 10)) = "content://" then return ""
+    if rkElsewhere(raw) then return ""
     b = base
     while right(b, 1) = "/"
         b = left(b, len(b) - 1)

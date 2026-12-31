@@ -2825,7 +2825,6 @@ sub setContent(item as object, url as string)
         ' must never see who we are
         plain = CreateObject("roHttpAgent")
         plain.SetCertificatesFile("common:/certs/ca-bundle.crt")
-        plain.InitClientCertificates()
         m.video.setHttpAgent(plain)
         m.videoSignedIn = false
     end if

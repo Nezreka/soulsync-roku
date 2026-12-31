@@ -204,7 +204,7 @@ function hpkeGenerateEphemeralKeyPairWithExtra(extraEntropy as object) as object
     if di <> invalid
         pool = cxConcat2(pool, cxBytesFromAscii(di.GetRandomUUID()))
         pool = cxConcat2(pool, cxBytesFromAscii(di.GetModel()))
-        pool = cxConcat2(pool, cxBytesFromAscii(di.GetVersion()))
+        pool = cxConcat2(pool, cxBytesFromAscii(FormatJSON(di.GetOsVersion())))
     end if
     if extraEntropy <> invalid and extraEntropy.Count() > 0
         pool = cxConcat2(pool, extraEntropy)
@@ -276,7 +276,7 @@ function hpkeMintFreshSeed(counter as integer, extraEntropy as object) as object
     if di <> invalid
         pool = cxConcat2(pool, cxBytesFromAscii(di.GetRandomUUID()))
         pool = cxConcat2(pool, cxBytesFromAscii(di.GetModel()))
-        pool = cxConcat2(pool, cxBytesFromAscii(di.GetVersion()))
+        pool = cxConcat2(pool, cxBytesFromAscii(FormatJSON(di.GetOsVersion())))
     end if
     if extraEntropy <> invalid and extraEntropy.Count() > 0
         pool = cxConcat2(pool, extraEntropy)

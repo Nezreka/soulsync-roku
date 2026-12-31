@@ -1441,8 +1441,13 @@ sub buildDisplay()
     ssStopPart(ic1, m.theme.accent_light, ssInk(), "tint")
     ssStopPart(clbl, m.theme.accent_light, ssInk(), "color")
     ssStopPart(ic2, m.theme.accent_light, ssInk(), "tint")
-    ' the screensaver (android's Settings: Screensaver): how long before
-    ' soul city starts itself, its sound, and a way to start it now
+    if cyHere() then buildSaverRows()
+    ssCardEnd()
+end sub
+
+' the screensaver (android's Settings: Screensaver): how long before
+' soul city starts itself, its sound, and a way to start it now
+sub buildSaverRows()
     ssDivider()
     ssLine(28)
     ssSectionHead("Screensaver", "Soul City starts after a quiet while, never over a video. Any button wakes it. To see it with the app closed, pick SoulSync in Roku Settings, Theme, Screensavers.")
@@ -1463,7 +1468,6 @@ sub buildDisplay()
     by = m.lines[m.lines.count() - 1].y + 2
     ssButtonAt(32, by, "Start screensaver", "saverstart", invalid, m.theme.text_primary, true)
     ssLine(20)
-    ssCardEnd()
 end sub
 
 ' ------------------------------------------------------------ SUBTITLES
