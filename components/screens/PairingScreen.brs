@@ -509,7 +509,7 @@ sub buildCodeCard()
     m.codeGroup.appendChild(uiLabel("Connect to SoulSync", 216, 222, 848, 62, 26, "extrabold", "0xFFFFFFFF", "center"))
     m.codeGroup.appendChild(uiLabel("Enter the 16-character pairing code from your server", 216, 296, 848, 33, 13.5, "regular", "0x9AA0AAFF", "center"))
     ' the breadcrumb pill: where to find the code
-    crumbText = "SoulSync Web  ›  Settings  ›  Remote Connect"
+    crumbText = "SoulSync Manager  ›  Settings  ›  Devices  ›  Add a device"
     crumbW = uiTextWidth(crumbText, 11.5, "semibold") + 48
     crumb = uiGroup(640 - crumbW \ 2, 348)
     crumb.appendChild(uiRound(0, 0, crumbW, 48, 24, "0xFFFFFF0F"))
