@@ -881,12 +881,18 @@ function utParseLiveChannels(data as dynamic) as object
         nameF = lnStrField(raw, "name")
         gnF = lnStrField(raw, "guide_number")
         logoF = lnStrField(raw, "logo_url")
+        ' the server's pick first: an admin's own logo, the
+        ' playlist's, then the guide feed's. logo_url is only
+        ' the playlist's (and all an older server has)
+        pickF = lnStrField(raw, "logo")
         grpF = lnStrField(raw, "group_title")
         srcF = lnStrField(raw, "source_name")
         if not idF.present or not nameF.present or not gnF.ok or not logoF.ok or not grpF.ok or not srcF.ok then exit for
+        logo = logoF.value
+        if pickF.ok and hmTrim(pickF.value) <> "" then logo = pickF.value
         out.Push({
             id: idF.value, name: nameF.value,
-            guideNumber: gnF.value, logoUrl: logoF.value,
+            guideNumber: gnF.value, logoUrl: logo,
             groupTitle: grpF.value, sourceName: srcF.value
         })
         end for
@@ -2817,6 +2823,31 @@ function utFinishOne(prep as object, i as integer, commercials as dynamic, windo
         }
 end function
 
+function utStationLogo(base as string, url as string) as string
+    ' a station's logo from a tuner or a playlist is mostly a
+    ' plain http address in the home network, out of reach
+    ' when the Roku isn't at home: the server fetches those
+    t = hmTrim(url)
+    if lcase(left(t, 7)) = "http://"
+        if base <> "" and lcase(left(t, len(base) + 1)) = lcase(base + "/") then return t
+        return base + "/api/image-proxy?url=" + t.EncodeUriComponent()
+    end if
+    return hmResolveArtwork(base, t)
+end function
+
+function utStationText(name as string) as string
+    ' a station without a logo, in short ("AMC East HD" is
+    ' AMC), as the web guide writes it
+    words = []
+    for each w in hmTrim(name).Split(" ")
+        low = lcase(w)
+        if w <> "" and low <> "east" and low <> "west" and low <> "hd" and low <> "sd" and low <> "us" then words.Push(w)
+    end for
+    if words.Count() = 0 then return ucase(left(hmTrim(name), 6))
+    if len(words[0]) <= 6 then return ucase(words[0])
+    return ucase(left(words[0], 5))
+end function
+
 function utBuildLiveChannels(channels as object, programsById as object, windowStartSec as longinteger, windowEndSec as longinteger, base as string) as object
     ' GuidePreload.liveTvFor: real Live TV channels,
     ' prepended before the synthetic lineup. Number =
@@ -2838,7 +2869,7 @@ function utBuildLiveChannels(channels as object, programsById as object, windowS
         if ch.sourceName <> "" then blurbParts.Push(ch.sourceName)
         blurb = hmJoinParts(blurbParts, " · ")
         if blurb = "" then blurb = "Live TV"
-        logo = hmResolveArtwork(base, ch.logoUrl)
+        logo = utStationLogo(base, ch.logoUrl)
         progs = []
         rawProgs = programsById[ch.id]
         if rawProgs <> invalid
@@ -2891,6 +2922,7 @@ function utBuildLiveChannels(channels as object, programsById as object, windowS
             programs: progs,
             musicPool: [],
             liveTvChannelId: ch.id,
+            station: utStationText(ch.name),
             groups: utSplitGroups(ch.groupTitle)
         })
     end for

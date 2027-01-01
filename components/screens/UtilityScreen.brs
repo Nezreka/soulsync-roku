@@ -611,6 +611,8 @@ sub resetUtilityState()
     m.calLogos = {}
     m.calLogoAsked = {}
     m.calLogoBad = {}
+    ' stations whose logo didn't load: their name is drawn
+    m.gdLogoBad = {}
     m.calLogoQueue = []
     m.calLogoFlying = false
     m.calLogoBatchKeys = []
@@ -4222,7 +4224,11 @@ function gdMosaicTile(ch as object, x as integer, y as integer) as object
     tile = uiGroup(x, y)
     tile.appendChild(uiRound(0, 0, 72, 72, 14, th.card_raised))
     urls = ch.mosaic
-    if urls.Count() = 0
+    station = ""
+    if ch.DoesExist("station") and ch.station <> invalid then station = ch.station
+    if station <> ""
+        gdStationLogo(tile, urls, station)
+    else if urls.Count() = 0
         iconName = "play_arrow"
         if ch.isMusic then iconName = "radio"
         tile.appendChild(uiIcon(iconName, 18, 18, 36, th.accent_light))
@@ -4259,6 +4265,48 @@ function gdMosaicTile(ch as object, x as integer, y as integer) as object
     tile.appendChild(uiRing(0, 0, 72, 72, 14, 2, th.line))
     return tile
 end function
+
+' a live station's logo, whole: they're wide and see-through,
+' a crop cut them to bits. one without a logo that loads has
+' its name in short
+sub gdStationLogo(tile as object, urls as object, station as string)
+    url = ""
+    if urls.Count() > 0 then url = urls[0]
+    if url = "" or m.gdLogoBad.DoesExist(url)
+        gdStationName(tile, station)
+        return
+    end if
+    p = CreateObject("roSGNode", "Poster")
+    p.translation = [7, 7]
+    p.width = 58
+    p.height = 58
+    p.loadWidth = 116
+    p.loadHeight = 116
+    p.loadDisplayMode = "scaleToFit"
+    p.addFields({ station: station, wanted: url })
+    p.observeField("loadStatus", "onGdLogoStatus")
+    rkArt(p, url)
+    tile.appendChild(p)
+end sub
+
+sub gdStationName(tile as object, station as string)
+    lbl = gdTextLabel(station, 3, 23, 66, 26, 9, "bold", m.theme.text_soft)
+    lbl.horizAlign = "center"
+    lbl.wrap = false
+    tile.appendChild(lbl)
+end sub
+
+sub onGdLogoStatus(ev as object)
+    p = ev.getRoSGNode()
+    if p = invalid or p.loadStatus <> "failed" then return
+    p.unobserveField("loadStatus")
+    m.gdLogoBad[p.wanted] = true
+    tile = p.getParent()
+    if tile <> invalid and p.visible
+        p.visible = false
+        gdStationName(tile, p.station)
+    end if
+end sub
 
 ' one programme cell, positioned and sized by its
 ' true start / duration at 7.2px per minute, clipped
