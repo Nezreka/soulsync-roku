@@ -6097,6 +6097,9 @@ function sleepChipText() as string
 end function
 
 sub paintAudioFace()
+    ' asked before anything goes: a row that's taken away with the focus on it
+    ' takes the focus along, and no key reaches the player any more
+    hadFocus = (m.audioBase.focusedChild <> invalid)
     ' first: new colours paint the face themselves (onSkinLook)
     skinSay()
     group = m.audioBase
@@ -6172,7 +6175,7 @@ sub paintAudioFace()
             focusQueueRow()
         else if m.zone = "chip" and m.chipNode <> invalid
             m.chipNode.setFocus(true)
-        else if m.audioBase.focusedChild <> invalid
+        else if hadFocus
             m.top.setFocus(true)
         end if
     end if
@@ -6216,7 +6219,7 @@ sub paintMiddleInto(group as object)
             paintAudioQueueInto(group)
             if item.itemType = "track" and m.zone <> "queue" then group.appendChild(uiLabel("No lyrics for this song", 1500, 430, 340, 44, 12, "regular", fi("0xFFFFFF61"), "right"))
         end if
-        if m.zone = "queue" and quMusic() then group.appendChild(uiLabel("Press * to change the queue", 1440, 430, 400, 44, 12, "regular", fi("0xFFFFFF99"), "right"))
+        if m.zone = "queue" and quMusic() then group.appendChild(uiLabel("Press right to change a song", 1440, 430, 400, 44, 12, "regular", fi("0xFFFFFF99"), "right"))
     else if m.middleShown = "lyrics"
         m.queueNodes = []
         lg = uiGroup(0, 0)
@@ -6336,18 +6339,22 @@ sub paintAudioQueueRows(group as object)
         rowG.appendChild(ring)
         art = uiArt(p.artwork, 20, 8, 64, 64, 12, m.theme.card)
         rowG.appendChild(art.group)
-        textW = 720
+        textW = 664
+        ' Right opens what can be done with the song
+        dots = uiIcon("more_horiz", 848 - 60, 20, 40, fi("0xFFFFFFCC"))
+        dots.visible = false
+        rowG.appendChild(dots)
         if start + shown = similarAt
             ' where the picked ones end
             tagW = uiTextWidth("More like this", 11, "bold") + 32
-            rowG.appendChild(uiRound(848 - 20 - tagW, 22, tagW, 36, 18, fi("0xFFFFFF1F")))
-            rowG.appendChild(uiLabel("More like this", 848 - 20 - tagW, 22, tagW, 36, 11, "bold", fi("0xFFFFFFDB"), "center"))
-            textW = 720 - tagW - 12
+            rowG.appendChild(uiRound(848 - 76 - tagW, 22, tagW, 36, 18, fi("0xFFFFFF1F")))
+            rowG.appendChild(uiLabel("More like this", 848 - 76 - tagW, 22, tagW, 36, 11, "bold", fi("0xFFFFFFDB"), "center"))
+            textW = 664 - tagW - 12
         end if
         rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", fi("0xFFFFFFFF"), "left"))
         rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", fi("0xFFFFFF99"), "left"))
         group.appendChild(rowG)
-        m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
+        m.queueNodes.Push({ node: rowG, ring: ring, dots: dots, pos: start + shown })
         shown = shown + 1
     end while
     styleQueueNodes()
@@ -6358,6 +6365,7 @@ end sub
 sub styleQueueNodes()
     for each e in m.queueNodes
         e.ring.visible = (m.zone = "queue" and e.pos = m.queueIdx)
+        e.dots.visible = e.ring.visible and quMusic()
     end for
 end sub
 
@@ -12108,7 +12116,10 @@ function audioKey(key as string) as boolean
         togglePlayPause()
         return true
     end if
-    if key = "options" and m.zone = "queue"
+    ' a roku keeps * for its own options as long as anything plays, even
+    ' paused (seen on a stick, OS 16.0.4): Right does the same. * still comes
+    ' through on others
+    if (key = "options" or key = "right") and m.zone = "queue"
         m.panelFromMore = false
         openQueueMenu(m.queueIdx)
         return true
