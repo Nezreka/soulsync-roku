@@ -123,6 +123,10 @@ end function
 function quAddNext(st as object, items as object) as dynamic
     if not quOpen(st) or items.Count() = 0 then return invalid
     rows = quPicked(st, items)
+    ' they stay in front of what the DJ finds
+    for each r in rows
+        r.item.nextUp = true
+    end for
     rows.Append(quAhead(st))
     return quBuild(st, rows, st.order[st.orderPos] + 1)
 end function
@@ -181,6 +185,13 @@ function quMove(st as object, fromAt as integer, toAt as integer) as dynamic
         if k = toAt then out.Push(moved)
         if k < rows.Count() then out.Push(rows[k])
     end for
+    ' one of the DJ's put somewhere by hand is theirs now
+    if hmPrimStr(moved.item.dj) <> ""
+        copy = {}
+        copy.Append(moved.item)
+        copy.dj = ""
+        moved.item = copy
+    end if
     ' a found song put in front of a picked one is picked now
     if moved.item.similar = true and toAt + 1 < n
         if out[toAt + 1].item.similar <> true

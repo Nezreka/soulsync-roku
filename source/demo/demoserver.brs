@@ -104,6 +104,8 @@ function dsAnswer(state as object, ask as object) as object
     ] } })
     if path = "/api/player/continue" then return dsContinue(state)
     if path = "/api/player/music-channels" then return dsStations(lib)
+    if path = "/api/player/music/dj" then return dsYes({ queue_max: 8, modes: dsDjWays() })
+    if left(path, 21) = "/api/player/music/dj/" then return dsDj(lib, mid(path, 22), ask.query)
     if path = "/api/player/watchlist" then return dsList(state)
     if path = "/api/player/guide/schedule" then return dsGuide(lib, ask.query)
     if path = "/api/player/guide/favorites" then return dsYes({ favorites: [] })
@@ -594,6 +596,94 @@ function dsFolderSongs(lib as object, path as string) as object
         end if
     end for
     return dsYes({ songs: songs })
+end function
+
+' the DJ's ways, in the server's words (core/player/dj.py)
+function dsDjWays() as object
+    return [
+        { id: "bridge", name: "Bridge", holds: false, about: "A song between every two that leads from one to the next." }
+        { id: "twin", name: "Sound-alikes", holds: false, about: "After every song, the one that sounds most like it." }
+        { id: "double", name: "Two in a row", holds: false, about: "Every artist gets a second song." }
+        { id: "mood", name: "Same mood", holds: true, about: "Keeps to how this song feels. Your queue waits." }
+        { id: "artist", name: "Same artist", holds: true, about: "Stays with who's playing. Your queue waits." }
+        { id: "era", name: "Same years", holds: true, about: "Songs from around the year this one came out. Your queue waits." }
+        { id: "surprise", name: "Surprise me", holds: false, about: "Something else after every song." }
+    ]
+end function
+
+' nobody listened to these songs, so it goes by what the catalog says
+function dsDj(lib as object, way as string, query as object) as object
+    holds = invalid
+    for each w in dsDjWays()
+        if w.id = way then holds = w.holds
+    end for
+    if holds = invalid then return dsNo()
+    gone = {}
+    for each key in ["queue", "exclude", "recent", "start"]
+        for each id in dcText(query[key]).Split(",")
+            gone[id] = true
+        end for
+    end for
+    queue = []
+    for each id in dcText(query["queue"]).Split(",")
+        if id <> "" then queue.Push(id)
+    end for
+    final = dcText(query["last"]) = "1"
+    picks = []
+    planned = 1
+    if holds
+        start = dcText(query["start"])
+        if start = "" and queue.Count() > 0 then start = queue[0]
+        most = val(dcText(query["count"]), 10)
+        if most < 1 then most = 5
+        for i = 1 to most
+            song = dsDjPick(lib, way, start, gone)
+            if song <> invalid then picks.Push({ at: 0, mode: way, track: song })
+        end for
+    else
+        planned = queue.Count()
+        if way = "bridge" or not final then planned = planned - 1
+        if planned < 0 then planned = 0
+        for i = 0 to planned - 1
+            one = way
+            if way = "surprise" then one = ["bridge", "twin", "double"][i mod 3]
+            song = dsDjPick(lib, one, queue[i], gone)
+            if song <> invalid then picks.Push({ at: i, mode: one, track: song })
+        end for
+    end if
+    out = { mode: way, holds: holds, planned: planned, picks: picks, reason: invalid, message: invalid }
+    if picks.Count() = 0
+        out.reason = "no_more"
+        out.message = "Nothing else in the demo fits right now."
+    end if
+    return dsYes(out)
+end function
+
+function dsDjPick(lib as object, way as string, like as string, gone as object) as dynamic
+    from = invalid
+    for each a in lib.albums
+        for each s in a.songs
+            if s.id.toStr() = like then from = a
+        end for
+    end for
+    if from = invalid then return invalid
+    fits = []
+    for each a in lib.albums
+        if way = "artist" or way = "double"
+            ok = a.artist = from.artist
+        else if way = "era"
+            ok = abs(a.year - from.year) <= 10
+        else
+            ok = a.id <> from.id
+        end if
+        for each s in a.songs
+            if ok and not gone.DoesExist(s.id.toStr()) then fits.Push({ a: a, s: s })
+        end for
+    end for
+    if fits.Count() = 0 then return invalid
+    got = fits[val(like, 10) * 7 mod fits.Count()]
+    gone[got.s.id.toStr()] = true
+    return { track_id: got.s.id, title: got.s.title, artist: got.a.artist, album: got.a.title, album_id: got.a.id, duration_ms: got.s.seconds * 1000 }
 end function
 
 function dsMusic(lib as object, ask as object, path as string) as object

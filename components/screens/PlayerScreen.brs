@@ -225,6 +225,8 @@ sub init()
     m.shuffleOn = false
     m.repeatMode = "off"
     m.keep = invalid ' what a queue running low asked for (keepNew)
+    m.dj = invalid ' the DJ beside this queue (djNew)
+    djNew()
     m.miss = { off: false, found: {}, asks: {}, n: 0, passed: 0, dir: 1 } ' songs that aren't in the library (startMissing)
     m.settings = { autoplay_next: true, still_watching_after: 3, ask_resume: invalid, keep_music_going: false }
 
@@ -1022,9 +1024,10 @@ sub launch(item as object, startMs as longinteger, chipFromMs as longinteger)
     m.popup = ""
     m.errorCard = invalid
     m.errGroup.visible = false
-    ' the skins aren't about the song: that list stays while you look
-    ' through it
-    if m.panel <> "looks" or it.isVideo
+    if it.itemType = "track" then m.dj.due = true
+    ' the skins and the DJ aren't about the song: those lists stay while
+    ' you look through them
+    if (m.panel <> "looks" and m.panel <> "dj") or it.isVideo
         m.panel = ""
         m.panelGroup.visible = false
     end if
@@ -3281,7 +3284,7 @@ sub fireApi(tag as string, operation as string, path as string, body as string, 
     if tag = "playable" then task.deadlineMs = 30000
     if tag = "missing" then task.deadlineMs = mzLimits().askMs
     ' a radio analyses its song first when nobody has yet
-    if tag = "radio" or tag = "keepon" or tag = "flow" then task.deadlineMs = 30000
+    if tag = "radio" or tag = "keepon" or tag = "flow" or tag = "dj" then task.deadlineMs = 30000
     task.control = "RUN"
 end sub
 
@@ -3860,6 +3863,14 @@ sub onApiResult(tag as string, outcome as string, data as dynamic, seq as intege
         onFlow(outcome, data, seq)
         return
     end if
+    if tag = "dj"
+        onDjSongs(outcome, data, seq)
+        return
+    end if
+    if tag = "djmodes"
+        onDjModes(outcome, data)
+        return
+    end if
     if tag = "info"
         onInfoResult(outcome, data)
         return
@@ -4189,6 +4200,7 @@ sub onTick()
         if not item.clip then countPlay(item, now)
         keepOnTick()
         missingTick(now)
+        if m.dj.due then djShow(djSee())
     end if
     if m.waveRetryAt > 0& and now >= m.waveRetryAt and item.itemType = "track"
         m.waveRetryAt = 0&
@@ -4759,6 +4771,7 @@ sub toggleShuffle()
         m.order = pbNaturalOrder(m.queue.Count())
         m.orderPos = m.qIndex
     end if
+    djShow(djSee())
     paintTransport()
 end sub
 
@@ -6345,7 +6358,15 @@ sub paintAudioQueueRows(group as object)
             textW = 720 - tagW - 12
         end if
         rowG.appendChild(uiLabel(p.title, 104, 10, textW, 32, 13, "medium", fi("0xFFFFFFFF"), "left"))
-        rowG.appendChild(uiLabel(mzLine(p), 104, 42, textW, 28, 11, "regular", fi("0xFFFFFF99"), "left"))
+        way = djWay(p, m.dj.modes)
+        lineX = 104
+        words = mzLine(p)
+        if way <> ""
+            rowG.appendChild(uiIcon("headphones", 104, 44, 24, fi("0xFFFFFFCC")))
+            lineX = 136
+            words = hmJoinParts([way, words], " · ")
+        end if
+        rowG.appendChild(uiLabel(words, lineX, 42, textW - lineX + 104, 28, 11, "regular", fi("0xFFFFFF99"), "left"))
         group.appendChild(rowG)
         m.queueNodes.Push({ node: rowG, ring: ring, pos: start + shown })
         shown = shown + 1
@@ -7466,6 +7487,11 @@ sub refreshTracks()
     if st <> invalid and rkType(st) = "roArray" then m.subTracks = st
 end sub
 
+' the sheets that look like More
+function moreKind(kind as string) as boolean
+    return kind = "more" or kind = "queue" or kind = "looks" or kind = "dj"
+end function
+
 sub openPanel(kind as string)
     m.panel = kind
     m.panelIdx = 0
@@ -7514,7 +7540,7 @@ sub openPanel(kind as string)
     ' own spec (TvMusicNowPlaying.kt:354-360): the scrim
     ' fades over 160 ms with it, the panel slides from a
     ' third of its width over 220 ms.
-    if kind = "more" or kind = "queue" or kind = "looks"
+    if moreKind(kind)
         m.panelScrim.opacity = 0.0
         anFade(m.panelScrim, 1.0, 160.0)
         for each g in [m.panelBgNode, m.panelRows]
@@ -7563,7 +7589,7 @@ sub closePanel()
         ' 160 ms; the More panel fades over 140 ms and
         ' its scrim goes with it. The groups hide when
         ' the flights land (anHandleDone "panelout").
-        if kind = "more" or kind = "queue" or kind = "looks"
+        if moreKind(kind)
             anFade(m.panelBgNode, 0.0, 140.0, "panelout")
             anFade(m.panelRows, 0.0, 140.0)
             anFade(m.panelScrim, 0.0, 140.0)
@@ -7597,7 +7623,7 @@ sub paintPanelSheet()
     while m.panelBgNode.getChildCount() > 0
         m.panelBgNode.removeChild(m.panelBgNode.getChild(0))
     end while
-    if m.panel = "more" or m.panel = "queue" or m.panel = "looks"
+    if moreKind(m.panel)
         m.panelScrim.color = "0x00000073"
         ' picking a look, the page behind is what it's about
         if m.panel = "looks" then m.panelScrim.color = "0x00000000"
@@ -7800,6 +7826,11 @@ sub buildPanelRows()
         ' platform gap the header notes.)
         item = m.cur
         isTrack = item <> invalid and item.itemType = "track"
+        if djFits()
+            now2 = "Picks what plays next"
+            if m.dj.book.mode <> invalid then now2 = m.dj.book.mode.name
+            rows.Push({ kind: "more-djopen", label: "DJ", value: now2, icon: "headphones", sel: false })
+        end if
         ' a friend's song stays theirs: no list of yours takes it, and only
         ' their server could build a radio from it
         if isTrack and pbSongAlbum(item) <> ""
@@ -7840,6 +7871,12 @@ sub buildPanelRows()
             if one.from <> invalid then words = "From " + one.from
             rows.Push({ kind: "more-look", skin: one.skin, label: one.skin.name, value: words, icon: "check", sel: one.skin.id = mine })
         end for
+    else if m.panel = "dj"
+        for each r in djMenuRows(m.dj.modes, m.dj.book.mode)
+            rows.Push({ kind: "more-dj", act: r.id, label: r.label, value: r.detail, icon: r.icon, sel: r.sel })
+        end for
+        ' nothing to pick from yet, and the line above says why
+        if rows.Count() = 0 then rows.Push({ kind: "plist-msg", label: "", value: "", sel: false })
     else if m.panel = "queue"
         st = quNow()
         for each r in quMenuRows(st, quPlaceOf(st, m.quPick), quUndoWords(), vaultVisitId() > 0)
@@ -8032,7 +8069,9 @@ function panelSelectable(kind as string) as boolean
 end function
 
 function panelMetrics() as object
-    if m.panel = "more" or m.panel = "queue" or m.panel = "looks"
+    ' the DJ's line under its name has two lines
+    if m.panel = "dj" then return { x: 1276, w: 608, top: 200, bottom: 1024, gap: 8 }
+    if moreKind(m.panel)
         return { x: 1276, w: 608, top: 176, bottom: 1024, gap: 8 }
     end if
     if m.panel = "eq"
@@ -8078,6 +8117,7 @@ function panelItemHeight(r as object) as integer
         return h
     end if
     if left(r.kind, 5) = "more-"
+        if r.kind = "more-dj" and vmWrapLines(r.value, r.w - 176, 12, "regular", 2) > 1 then return 124
         if r.value <> "" then return 96
         return 80
     end if
@@ -8205,6 +8245,12 @@ sub paintPanelHead(group as object)
     else if m.panel = "looks"
         group.appendChild(uiLabel("Skins", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
         group.appendChild(uiLabel("What Now Playing looks like on this Roku", 1276, 104, 608, 30, 12.5, "regular", "0xFFFFFF8C", "left"))
+    else if m.panel = "dj"
+        group.appendChild(uiLabel("DJ", 1276, 56, 608, 44, 20, "extrabold", "0xFFFFFFFF", "left"))
+        dj = { mode: m.dj.book.mode, busy: m.dj.busy, line: m.dj.line }
+        words = djLine(dj, djComing())
+        if m.dj.modes = invalid and m.dj.line = "" and m.dj.book.mode = invalid then words = "Asking your server…"
+        group.appendChild(uiParagraph(words, 1276, 106, 608, 12.5, 16, 2, "regular", "0xFFFFFF8C"))
     else if m.panel = "queue"
         st = quNow()
         at = quPlaceOf(st, m.quPick)
@@ -8346,7 +8392,18 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
             rg.appendChild(uiRound(36, cy + 12, 20, 20, 10, skHex(look.accent)))
             rg.appendChild(uiRing(24, cy, 44, 44, 22, 2, "0xFFFFFF59"))
         end if
-        if r.value <> ""
+        if kind = "more-dj"
+            ' what it does in up to two lines, and the tick of the one
+            ' that's on
+            parts.label = uiLabel(r.label, 88, 20, r.w - 176, 30, 14.5, "semibold", "0xFFFFFFFF", "left")
+            rg.appendChild(parts.label)
+            parts.detail = uiParagraph(r.value, 88, 54, r.w - 176, 12, 15, 2, "regular", "0xFFFFFF8C")
+            rg.appendChild(parts.detail)
+            if r.sel
+                parts.tick = uiIcon("check", r.w - 64, (r.h - 40) \ 2, 40, "0xFFFFFFE6")
+                rg.appendChild(parts.tick)
+            end if
+        else if r.value <> ""
             parts.label = uiLabel(r.label, 88, 20, r.w - 112, 30, 14.5, "semibold", "0xFFFFFFFF", "left")
             rg.appendChild(parts.label)
             parts.detail = uiLabel(r.value, 88, 52, r.w - 112, 26, 12, "regular", "0xFFFFFF8C", "left")
@@ -8704,11 +8761,13 @@ sub stylePanelNodes()
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 uiTint(p.icon, "0x0B0D14FF")
+                if p.tick <> invalid then uiTint(p.tick, "0x0B0D14FF")
                 p.label.color = "0x0B0D14FF"
                 if p.detail <> invalid then p.detail.color = "0x0B0D14FF"
             else
                 uiTint(p.bg, "0xFFFFFF00")
                 uiTint(p.icon, "0xFFFFFFE6")
+                if p.tick <> invalid then uiTint(p.tick, "0xFFFFFFE6")
                 p.label.color = "0xFFFFFFFF"
                 if p.detail <> invalid then p.detail.color = "0xFFFFFF8C"
             end if
@@ -10335,6 +10394,11 @@ sub panelActivate()
     else if r.kind = "more-looks"
         m.panelReturnIdx = m.panelIdx
         openLooks()
+    else if r.kind = "more-djopen"
+        m.panelReturnIdx = m.panelIdx
+        openDj()
+    else if r.kind = "more-dj"
+        djAct(r.act)
     else if r.kind = "more-look"
         skinPick(r.skin)
         openPanel("more")
@@ -10488,6 +10552,7 @@ sub keepNew()
     n = 1
     if m.keep <> invalid then n = m.keep.n + 1
     m.keep = { n: n, askedFor: 0, waiting: false, goOn: false, source: invalid, cleared: false }
+    djNew()
 end sub
 
 sub keepOnTick()
@@ -10566,6 +10631,7 @@ sub onKeepOn(outcome as string, data as dynamic, seq as integer)
             m.qIndex = m.order[m.orderPos]
         end if
     end if
+    m.dj.due = true
     if goOn
         audioNext()
     else if not m.parked
@@ -10740,6 +10806,15 @@ function quNow() as object
 end function
 
 sub quSet(st as object)
+    quHold(st)
+    djSee()
+    if m.parked then return
+    paintAudioFace()
+    paintTransport()
+end sub
+
+' the queue is this one now, and nothing is drawn yet
+sub quHold(st as object)
     m.queue = st.queue
     m.order = st.order
     m.orderPos = st.orderPos
@@ -10749,9 +10824,6 @@ sub quSet(st as object)
     if m.queueIdx > n - 1 then m.queueIdx = n - 1
     if m.queueIdx < 0 then m.queueIdx = 0
     if m.zone = "queue" and n = 0 then m.zone = "buttons"
-    if m.parked then return
-    paintAudioFace()
-    paintTransport()
 end sub
 
 ' a change, and how to take it back
@@ -10858,6 +10930,8 @@ sub quEmpty(st as object)
     playing = m.queue[m.qIndex]
     held = { source: invalid, radio: playing.radio = true }
     if m.keep <> invalid then held.source = m.keep.source
+    ' the DJ would only fill it up again
+    djNew()
     quTake(got, "Cleared " + muPlural(n, "song"))
     m.undo.keep = held
     playing.radio = false
@@ -10872,8 +10946,10 @@ sub quTakeBack()
     m.undo = invalid
     if before = invalid or not quMusic() then return
     st = quNow()
-    back = quBack(before, m.queue[m.qIndex].qid)
+    back = djBack(before, st)
     if back = invalid then return
+    ' what the DJ put in since goes with it, and may come again
+    m.dj.book.coming = {}
     ' the shuffle switch hasn't moved since: that ends an undo
     quSet(back)
     if before.keep <> invalid
@@ -10883,6 +10959,208 @@ sub quTakeBack()
         m.cur.radio = before.keep.radio
     end if
     showCenter("It's back as it was")
+end sub
+
+' ------------------------------------------------------------ the DJ
+'
+' picks what plays next: djlogic.brs has the rules, the server the songs. it
+' belongs to the queue it was switched on for. playing something else is the
+' end of it, as it is for a radio.
+
+' another queue: nothing of the one before counts
+sub djNew()
+    n = 1
+    modes = invalid
+    if m.dj <> invalid
+        n = m.dj.n + 1
+        modes = m.dj.modes
+    end if
+    ' n counts the questions, an old answer isn't for this one. due: look at
+    ' the queue on the next tick
+    m.dj = { book: djBook(), modes: modes, n: n, ask: invalid, busy: false, line: "", due: false }
+end sub
+
+' it only plays songs of this library, in a queue that's yours
+function djFits() as boolean
+    return quMusic() and vaultVisitId() = 0
+end function
+
+function djComing() as integer
+    n = 0
+    for at = m.orderPos + 1 to m.order.Count() - 1
+        if hmPrimStr(m.queue[m.order[at]].dj) <> "" then n = n + 1
+    end for
+    return n
+end function
+
+' looks at the queue after any change: takes out what doesn't stand right any
+' more, or asks for the next songs. true when the queue is another one now
+function djSee() as boolean
+    dj = m.dj
+    dj.due = false
+    if dj.book.mode = invalid or not djFits() then return false
+    changed = false
+    for turn = 1 to 3
+        st = quNow()
+        todo = djLook(dj.book, djRows(st), st.orderPos, st.shuffle)
+        if todo.nOut > 0
+            djHold(djPutIn(st, todo.out, []))
+            changed = true
+        else
+            if todo.done
+                djOff(djNoMore())
+            else if todo.ask <> invalid
+                dj.n = dj.n + 1
+                dj.ask = todo.ask
+                dj.busy = true
+                dj.line = ""
+                fireApi("dj", "get", djPath(todo.ask), "", dj.n)
+            end if
+            return changed
+        end if
+    end for
+    return changed
+end function
+
+' its songs come and go, and the focus stays on the song it was on
+sub djHold(st as object)
+    at = invalid
+    if m.zone = "queue" and m.orderPos + 1 + m.queueIdx < m.order.Count() then at = m.queue[m.order[m.orderPos + 1 + m.queueIdx]].qid
+    quHold(st)
+    place = quPlaceOf(quNow(), at)
+    if place >= 0 then m.queueIdx = place
+end sub
+
+' draws what it changed: the queue, and a sheet that tells about it
+sub djShow(changed as boolean)
+    if m.parked then return
+    if changed then paintAudioFace()
+    if m.panel <> "dj" and m.panel <> "queue" then return
+    act = ""
+    if m.panelIdx >= 0 and m.panelIdx < m.panelRowsData.Count() then act = hmPrimStr(m.panelRowsData[m.panelIdx].act)
+    quMenuAgain(act)
+end sub
+
+' off, or one of its ways
+sub djSwitch(mode as dynamic)
+    dj = m.dj
+    dj.n = dj.n + 1
+    dj.ask = invalid
+    dj.busy = false
+    dj.line = ""
+    st = quNow()
+    rows = djRows(st)
+    if mode <> invalid
+        if not djCan(mode, rows, st.orderPos)
+            mode = invalid
+            dj.line = djNeedsSong()
+        end if
+    end if
+    djTakeOut(st, djChooseMode(dj.book, mode, rows, st.orderPos))
+end sub
+
+' out of the queue, and on with what comes next. the change before this one
+' can't be taken back, its songs would come with it
+sub djTakeOut(st as object, out as object)
+    if out.Count() > 0
+        m.undo = invalid
+        djHold(djPutIn(st, out, []))
+    end if
+    djSee()
+    djShow(true)
+end sub
+
+' it's done here, and says why
+sub djOff(why as string)
+    djSwitch(invalid)
+    m.dj.line = why
+    if m.panel = "dj" then djShow(false) else showCenter(why)
+end sub
+
+sub onDjSongs(outcome as string, data as dynamic, seq as integer)
+    dj = m.dj
+    if seq <> dj.n or dj.ask = invalid then return
+    ask = dj.ask
+    dj.ask = invalid
+    dj.busy = false
+    if outcome <> "success"
+        why = djRefusal(m.lastHttpCode)
+        if why <> ""
+            djOff(why)
+        else
+            dj.line = "Your server didn't answer. It tries again with the next song."
+            djShow(false)
+        end if
+        return
+    end if
+    if not djFits() then return
+    got = djParse(m.baseUrl, data, ask.mode)
+    if got.picks.Count() = 0 then dj.line = got.message
+    st = quNow()
+    puts = djTake(dj.book, ask, got, djRows(st), st.orderPos, m.quN)
+    if puts.Count() > 0
+        plays = []
+        for each p in puts
+            plays.Push(p.pick.item)
+        end for
+        rdCarry(plays, m.queue[m.qIndex])
+        m.quN = m.quN + puts.Count()
+        djHold(djPutIn(st, {}, puts))
+    end if
+    djSee()
+    djShow(puts.Count() > 0)
+    if puts.Count() > 0 and m.ranOut and not m.playing
+        ' the music had come to its end meanwhile: it goes on with these
+        if m.keep <> invalid then m.keep.goOn = false
+        audioNext()
+    end if
+end sub
+
+sub openDj()
+    openPanel("dj")
+    for i = 0 to m.panelRowsData.Count() - 1
+        if m.panelRowsData[i].sel then m.panelIdx = i
+    end for
+    paintPanel()
+    if m.dj.modes = invalid then fireApi("djmodes", "get", djModesPath(), "", 0)
+end sub
+
+sub onDjModes(outcome as string, data as dynamic)
+    if outcome = "success"
+        m.dj.modes = djParseModes(data)
+    else
+        why = djRefusal(m.lastHttpCode)
+        if why = "" then why = "Your server didn't answer."
+        m.dj.line = why
+    end if
+    if m.panel = "dj" then openDjRows()
+end sub
+
+' the ways are here: the sheet fills up, on the one that's picked
+sub openDjRows()
+    buildPanelRows()
+    m.panelIdx = 0
+    for i = 0 to m.panelRowsData.Count() - 1
+        if m.panelRowsData[i].sel then m.panelIdx = i
+    end for
+    paintPanel()
+end sub
+
+sub djAct(act as string)
+    if not djFits() then return
+    if act = "off"
+        djSwitch(invalid)
+    else if act = "others"
+        m.dj.n = m.dj.n + 1
+        m.dj.ask = invalid
+        m.dj.busy = false
+        st = quNow()
+        djTakeOut(st, djOtherSongs(m.dj.book, djRows(st), st.orderPos))
+    else if m.dj.modes <> invalid
+        for each one in m.dj.modes
+            if "way:" + one.id = act then djSwitch(one)
+        end for
+    end if
 end sub
 
 sub askFlow()
@@ -11793,6 +12071,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 ' only looked at: the one from before comes back
                 openPanel("more")
                 skinUse(skinPicked(m.eqPrefs))
+                restoreMoreFocus()
+            else if m.panel = "dj"
+                openPanel("more")
                 restoreMoreFocus()
             else if m.panelFromMore and (m.panel = "eq" or m.panel = "plist" or m.panel = "info" or m.panel = "queue")
                 ' a sheet opened from the More panel

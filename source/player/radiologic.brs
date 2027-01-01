@@ -204,11 +204,15 @@ end function
 function rdTrackOf(queue as object, qIndex as integer) as string
     if qIndex < 0 or qIndex >= queue.Count() or queue.Count() < 2 then return ""
     if queue[qIndex].similar = true or queue[qIndex].radio = true then return ""
+    ' the DJ's songs in between aren't somebody's either
+    if hmPrimStr(queue[qIndex].dj) <> "" then return ""
     n = 0
-    for each p in queue
-        if p.similar <> true then n = n + 1
+    at = 0
+    for i = 0 to queue.Count() - 1
+        if queue[i].similar <> true and hmPrimStr(queue[i].dj) = "" then n = n + 1
+        if i = qIndex then at = n
     end for
-    return "Track " + iplIntStr(qIndex + 1) + " of " + iplIntStr(n)
+    return "Track " + iplIntStr(at) + " of " + iplIntStr(n)
 end function
 
 function rdQueueHead(counts as object) as string

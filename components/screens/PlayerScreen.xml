@@ -199,6 +199,7 @@
   <script type="text/brightscript" uri="pkg:/source/player/nodeutil.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/playerlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/queuelogic.brs" />
+  <script type="text/brightscript" uri="pkg:/source/player/djlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/radiologic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/sidebarlogic.brs" />
   <script type="text/brightscript" uri="pkg:/source/player/skinlogic.brs" />

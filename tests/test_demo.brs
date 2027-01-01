@@ -74,6 +74,16 @@ sub main()
     tdEq("and songs", found.songs.Count(), 2)
     tdEq("and leaves the rest out", found.artists.Count(), 0)
     tdEq("an artist by name", tdAsk(state, "GET", "/api/library/v2/artists?search=chop").data.artists.Count(), 1)
+    dj = tdAsk(state, "GET", "/api/player/music/dj").data.modes
+    tdEq("the DJ's ways", dj.Count(), 7)
+    dj = tdAsk(state, "GET", "/api/player/music/dj/twin?queue=10101,10102&last=1").data
+    tdEq("a song it picks is another album's", dj.picks.Count() > 0 and dj.picks[0].track.album_id <> 101, true)
+    tdEq("and both had their turn", dj.planned, 2)
+    dj = tdAsk(state, "GET", "/api/player/music/dj/artist?queue=10101&start=10101&count=5&exclude=10102").data
+    tdEq("never one that's told not to", dj.picks.Count(), 1)
+    dj = tdAsk(state, "GET", "/api/player/music/dj/bridge?queue=10101&last=1").data
+    tdEq("a bridge needs two", dj.planned.toStr() + " " + dj.message, "0 Nothing else in the demo fits right now.")
+    tdEq("a way it doesn't know", tdAsk(state, "GET", "/api/player/music/dj/nope?queue=10101").code, 404)
     tdEq("no word, everything", tdAsk(state, "GET", "/api/library/v2/songs").data.songs.Count(), 3)
     tdEq("an album's songs", tdAsk(state, "GET", "/api/library/v2/albums/101").data.album.tracks.Count(), 2)
     ' genres, a label's page and the folders
