@@ -157,7 +157,7 @@ sub init()
         m.credBox.observeField("text", "onCredTextChanged")
     end if
 
-    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn, m.shortOfferBtn, m.demoBtn, m.newCodeBtn, m.typeCodeBtn]
+    for each btn in [m.continueBtn, m.doesntBtn, m.matchesBtn, m.cancelBtn, m.unlockBtn, m.profileEmptyBtn, m.shortOfferBtn, m.demoBtn, m.newCodeBtn, m.typeCodeBtn, m.shortDemoBtn]
         btn.observeField("focusedChild", "onFocusChanged")
     end for
     m.top.observeField("focusedChild", "onScreenFocus")
@@ -179,7 +179,24 @@ sub init()
     m.shortClock = CreateObject("roTimespan")
     m.linked = false            ' the answer came from an approved short code
 
-    showState("code")
+    ' the short code comes first: nobody wants to type sixteen characters
+    ' with a remote. the page waits on "Getting a code" until the service says
+    ' it has them, and opens the keyboard when it doesn't
+    showState("short")
+    refreshShortCard()
+    m.begun = false
+    m.top.observeField("visible", "onShown")
+end sub
+
+' the shell builds this page at every start, hidden when there's a server
+' already. looking round the house and asking for a code wait until it's seen
+sub onShown()
+    if not m.top.visible
+        stopShortTask()
+        return
+    end if
+    if m.begun then return
+    m.begun = true
     startLocalScan()
     startShortCodeStatus()
 end sub
@@ -638,7 +655,7 @@ sub buildShortCard()
     m.shortGroup.appendChild(m.shortError)
 
     ' Get a new code: the white pill, only once stopped
-    m.newCodeBtn = uiGroup(560, 760)
+    m.newCodeBtn = uiGroup(560, 752)
     m.newCodeBtn.scaleRotateCenter = [400, 50]
     m.newCodeBtn.appendChild(uiRound(0, 0, 800, 100, 50, "0xFFFFFFFF"))
     m.newCodeRing = uiRing(0, 0, 800, 100, 50, 6, "0xFFFFFF00")
@@ -647,14 +664,22 @@ sub buildShortCard()
     m.newCodeBtn.visible = false
     m.shortGroup.appendChild(m.newCodeBtn)
 
-    ' Type a pairing code instead: the outlined pill
-    m.typeCodeBtn = uiGroup(560, 760)
-    m.typeCodeBtn.scaleRotateCenter = [400, 50]
-    m.typeCodeBtn.appendChild(uiRound(0, 0, 800, 100, 50, "0xFFFFFF14"))
-    m.typeCodeRing = uiRing(0, 0, 800, 100, 50, 2, "0xFFFFFF38")
+    ' Type a pairing code instead, and the demo beside it: outlined pills
+    m.typeCodeBtn = uiGroup(280, 800)
+    m.typeCodeBtn.scaleRotateCenter = [330, 50]
+    m.typeCodeBtn.appendChild(uiRound(0, 0, 660, 100, 50, "0xFFFFFF14"))
+    m.typeCodeRing = uiRing(0, 0, 660, 100, 50, 2, "0xFFFFFF38")
     m.typeCodeBtn.appendChild(m.typeCodeRing)
-    m.typeCodeBtn.appendChild(uiLabel("Type a pairing code instead", 0, 0, 800, 100, 15, "bold", "0xFFFFFFFF", "center"))
+    m.typeCodeBtn.appendChild(uiLabel("Type a pairing code instead", 0, 0, 660, 100, 15, "bold", "0xFFFFFFFF", "center"))
     m.shortGroup.appendChild(m.typeCodeBtn)
+    m.shortDemoBtn = uiGroup(980, 800)
+    m.shortDemoBtn.scaleRotateCenter = [330, 50]
+    m.shortDemoBtn.appendChild(uiRound(0, 0, 660, 100, 50, "0xFFFFFF14"))
+    m.shortDemoRing = uiRing(0, 0, 660, 100, 50, 2, "0xFFFFFF38")
+    m.shortDemoBtn.appendChild(m.shortDemoRing)
+    m.shortDemoLabel = uiLabel("No server yet? Try the demo", 0, 0, 660, 100, 15, "bold", "0xFFFFFFFF", "center")
+    m.shortDemoBtn.appendChild(m.shortDemoLabel)
+    m.shortGroup.appendChild(m.shortDemoBtn)
 
     m.shortTimer = CreateObject("roSGNode", "Timer")
     m.shortTimer.duration = 1
@@ -691,21 +716,24 @@ sub refreshShortCard()
         uiTint(m.shortSpinner.poster, "0x1ED760FF")
     end if
     m.newCodeBtn.visible = m.shortStopped
-    if m.shortStopped
-        m.typeCodeBtn.translation = [560, 880]
-    else
-        m.typeCodeBtn.translation = [560, 760]
-    end if
+    y = 800
+    if m.shortStopped then y = 880
+    m.typeCodeBtn.translation = [280, y]
+    m.shortDemoBtn.translation = [980, y]
 end sub
 
 sub onDemoState()
     if m.demoLabel = invalid then return
     if m.top.demoState = "opening"
         m.demoLabel.text = "Opening the demo…"
+        m.shortDemoLabel.text = m.demoLabel.text
         return
     end if
     m.demoLabel.text = "No server yet? Try the demo"
-    if m.top.demoState = "failed" then setError(m.codeError, "The demo couldn't start on this Roku. Restart it and try again.")
+    m.shortDemoLabel.text = m.demoLabel.text
+    if m.top.demoState <> "failed" then return
+    trouble = "The demo couldn't start on this Roku. Restart it and try again."
+    if m.state = "short" then stopShortCode(trouble) else setError(m.codeError, trouble)
 end sub
 
 sub refreshCodeTiles()
@@ -1260,6 +1288,7 @@ sub onScreenFocus()
     ' MainScene hands focus to this whole screen; forward it to the
     ' current state's primary control.
     if not m.top.hasFocus() then return
+    onShown()
     if m.credOpen
         m.credKeyboard.setFocus(true)
     else if m.state = "code"
@@ -1328,7 +1357,7 @@ sub refreshStyles()
 
     ' the short-code buttons: outlined pills brighten their ring, the
     ' white Get a new code takes the white focus ring
-    for each b in [[m.shortOfferBtn, m.shortOfferRing], [m.demoBtn, m.demoRing], [m.typeCodeBtn, m.typeCodeRing]]
+    for each b in [[m.shortOfferBtn, m.shortOfferRing], [m.demoBtn, m.demoRing], [m.typeCodeBtn, m.typeCodeRing], [m.shortDemoBtn, m.shortDemoRing]]
         if b[0] <> invalid
             if b[0].hasFocus()
                 uiTint(b[1], "0xFFFFFFFF")
@@ -1657,6 +1686,7 @@ sub startFromLink(parsed as object)
     ' in-flight pairing continues. (At channel launch — the normal
     ' delivery — nothing is in flight.)
     if m.busy then return
+    stopShortTask()
     m.fromLink = true
     m.linkFingerprint = parsed.fingerprint
     m.linkFingerprintSet = (parsed.fingerprint <> "")
@@ -1678,6 +1708,7 @@ sub showLinkProblem(message as string)
     ' carrying the message; the found local server stays — that
     ' CodeEntry passes localServer explicitly, so the "found"
     ' label shows again: fromLink clears here).
+    stopShortTask()
     m.fromLink = false
     m.linkFingerprint = ""
     m.linkFingerprintSet = false
@@ -2526,6 +2557,9 @@ sub onShortStatusEvent(event as object)
     m.shortOfferBtn.visible = m.shortOffered
     ' the way in with a code keeps the corner, the demo sits over it
     if m.shortOffered then m.demoBtn.translation = [216, 786] else m.demoBtn.translation = [216, 910]
+    ' somebody may have gone on to the keyboard, or come in by a link
+    if m.state <> "short" or m.shortTask <> invalid or not m.top.visible then return
+    if m.shortOffered then startShortCode() else showState("code")
 end sub
 
 sub startShortCode()
@@ -2668,8 +2702,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
             if not m.busy then returnToFingerprintFromEmpty()
             return true
         end if
+        ' the short code is the front page: back leaves from there, and comes
+        ' back to it from the keyboard
         if m.state = "short"
-            cancelShortCode()
+            stopShortTask()
+            return false
+        end if
+        if m.state = "code" and m.shortOffered
+            if not m.busy then startShortCode()
             return true
         end if
         if m.state = "fingerprint"
@@ -2713,6 +2753,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 return true
             else if m.typeCodeBtn.hasFocus()
                 cancelShortCode()
+                return true
+            else if m.shortDemoBtn.hasFocus()
+                m.top.demoAsked = true
                 return true
             end if
             return false
@@ -2803,8 +2846,16 @@ function handleNavigation(key as string) as boolean
         end if
         return false
     else if m.state = "short"
-        if key = "up" and m.typeCodeBtn.hasFocus() and m.newCodeBtn.visible
+        if key = "up" and (m.typeCodeBtn.hasFocus() or m.shortDemoBtn.hasFocus()) and m.newCodeBtn.visible
             m.newCodeBtn.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "right" and m.typeCodeBtn.hasFocus()
+            m.shortDemoBtn.setFocus(true)
+            refreshStyles()
+            return true
+        else if key = "left" and m.shortDemoBtn.hasFocus()
+            m.typeCodeBtn.setFocus(true)
             refreshStyles()
             return true
         else if key = "down" and m.newCodeBtn.hasFocus()
