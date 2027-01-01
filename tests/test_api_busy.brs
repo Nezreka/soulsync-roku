@@ -73,5 +73,11 @@ sub main()
         kept = text.split("xfer.RetainBodyOnError(true)").Count()
         tbEq(st, "an error's own words are kept in " + file, made > 1 and made = kept, true)
     end for
+    ' the focus sat on a row of the queue, the row went away with a repaint and
+    ' the remote was dead until Home: who has it is asked before anything goes
+    face = ReadAsciiFile("pkg:/components/screens/PlayerScreen.brs").split("sub paintAudioFace()")[1].split("end sub")[0]
+    asked = Instr(1, face, "hadFocus = (m.audioBase.focusedChild <> invalid)")
+    tbEq(st, "the music page asks for the focus before it's painted again", asked > 0 and asked < Instr(1, face, "removeChild("), true)
+    tbEq(st, "and gives it back to the player", Instr(1, face, "else if hadFocus") > Instr(1, face, "removeChild("), true)
     print "api busy: "; st.pass; " passed, "; st.fail; " failed"
 end sub
