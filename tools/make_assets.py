@@ -364,15 +364,23 @@ def pairing_assets():
             r, g, b, a = _stops_rgba(stops, d)
             px[x, y] = (r * a // 255, g * a // 255, b * a // 255, 255)
     im.save(out("images", "ui", "pairing_bg.png"), optimize=True)
-    # the cards' vertical two-stop fills (alpha in the png)
-    for name, top, bot in (("pairing_card", (20, 26, 43, 245), (11, 15, 26, 245)),
-                           ("pairing_dialog", (20, 25, 42, 250), (12, 16, 27, 250))):
-        im = Image.new("RGBA", (16, 256), (0, 0, 0, 0))
+    # the cards' vertical two-stop fills, each at half its size on the
+    # page with the corners cut: a strip stretched to fit stuck out
+    # behind the ring's round corners
+    card = ((20, 26, 43, 245), (11, 15, 26, 245))
+    for name, w, h, (top, bot) in (("pairing_card", 800, 428, card),
+                                   ("pairing_verify", 560, 381, card),
+                                   ("pairing_dialog", 700, 420, ((20, 25, 42, 250), (12, 16, 27, 250)))):
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         px = im.load()
-        for y in range(256):
-            c = _lerp_rgba(top, bot, y / 255.0)
-            for x in range(16):
-                px[x, y] = c
+        for y in range(h):
+            c = _lerp_rgba(top, bot, y / (h - 1.0))
+            for x in range(w):
+                # how far outside the 26 px corner (52 on the page) it lies
+                dx = max(26 - (x + 0.5), (x + 0.5) - (w - 26), 0)
+                dy = max(26 - (y + 0.5), (y + 0.5) - (h - 26), 0)
+                inside = min(1.0, max(0.0, 26.5 - (dx * dx + dy * dy) ** 0.5))
+                px[x, y] = (c[0], c[1], c[2], round(c[3] * inside))
         im.save(out("images", "ui", name + ".png"), optimize=True)
     # the fingerprint shield emblem: radial Accent 0.36 -> 0.10
     n = 136
@@ -381,8 +389,11 @@ def pairing_assets():
     c = (n - 1) / 2.0
     for y in range(n):
         for x in range(n):
-            d = min(1.0, ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c)
-            px[x, y] = (29, 185, 84, round(255 * (0.36 + (0.10 - 0.36) * d)))
+            far = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+            d = min(1.0, far / c)
+            # a disc: the square's corners showed outside its ring
+            inside = min(1.0, max(0.0, c + 0.5 - far))
+            px[x, y] = (29, 185, 84, round(255 * (0.36 + (0.10 - 0.36) * d) * inside))
     im.save(out("images", "ui", "pairing_shield.png"), optimize=True)
     # PROFILE_GRADIENTS (PairingScreen.kt): diagonal linear pairs,
     # baked at the bubble size (216 px) and stretched for the

@@ -4325,6 +4325,13 @@ sub onNavigateEvent(event as object)
         showVideoPlaylistsBase()
         applySidebarModel()
         focusContent()
+    else if dest = "Social"
+        ' your page is deleted: what stood on the way there is about nobody
+        ' now, so social starts over
+        m.currentDest = { dest: dest, id: "", mediaType: "" }
+        showSocialBase()
+        applySidebarModel()
+        focusContent()
     else if dest = "SocialProfile"
         pushSocial("profile", req)
     else if dest = "SocialEdit"

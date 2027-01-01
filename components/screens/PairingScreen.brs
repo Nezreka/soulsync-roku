@@ -797,7 +797,7 @@ sub buildFingerprintCard()
     ' fingerprint tiles and the two answer buttons
     card = uiGroup(400, 300)
     sprite = CreateObject("roSGNode", "Poster")
-    sprite.uri = "pkg:/images/ui/pairing_card.png"
+    sprite.uri = "pkg:/images/ui/pairing_verify.png"
     sprite.width = 1120
     sprite.height = 762
     sprite.loadDisplayMode = "scaleToFill"
