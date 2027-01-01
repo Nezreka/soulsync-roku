@@ -358,6 +358,15 @@ sub main()
     t.st = djBack(before, t.st)
     tdEq("it came in since: it plays on where it stood", tdLine(t), "1 *(1000) 2")
 
+    t = tdPlayer("1,2,3")
+    tdPick(t, twin)
+    before = t.st
+    tdDo(t, quRemove(t.st, 0))
+    tdPick(t, double)
+    tdDo(t, before)
+    tdPick(t, invalid)
+    tdEq("brought back while it picks another way: theirs now, and it stays", tdLine(t), "*1 (1000) 2 3")
+
     ' --- a radio goes on after its songs
     t = tdPlayer("1,2")
     for each p in t.st.queue
