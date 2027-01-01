@@ -11103,7 +11103,11 @@ sub onDjSongs(outcome as string, data as dynamic, seq as integer)
     end if
     if not djFits() then return
     got = djParse(m.baseUrl, data, ask.mode)
-    if got.picks.Count() = 0 then dj.line = got.message
+    if got.picks.Count() = 0
+        dj.line = got.message
+    else if dj.book.noOthers
+        dj.line = "There are no others that fit, so the same ones stay."
+    end if
     st = quNow()
     puts = djTake(dj.book, ask, got, djRows(st), st.orderPos, m.quN)
     if puts.Count() > 0

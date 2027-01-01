@@ -87,6 +87,14 @@ end function
 ' what the server would say: a new song after each one it was asked about
 function tdAnswer(t as object, ask as object) as object
     got = { picks: [], planned: ask.rows.Count(), message: "" }
+    if t.shelf <> invalid
+        ' all there is to pick from
+        taken = "," + hmJoinParts(ask.exclude, ",") + "," + hmJoinParts(ask.queue, ",") + ","
+        for each id in t.shelf
+            if Instr(1, taken, "," + id + ",") = 0 then got.picks.Push({ at: 0, mode: ask.mode, song: id, item: { itemType: "track", itemId: id, title: "s" + id, subtitle: "", partyId: "", missing: false } })
+        end for
+        return got
+    end if
     n = ask.rows.Count()
     if ask.count > 0 then n = ask.count
     if ask.mode = "bridge" and ask.last
@@ -259,6 +267,23 @@ sub main()
     tdSettle(t)
     tdEq("other songs", tdLine(t), "*1 (1002) 2 (1003)")
     tdEq("none of the ones that waited", hmJoinParts(t.asks[1].exclude, ","), "1001,1000")
+
+    t = tdPlayer("1,2")
+    t.shelf = ["50", "51", "52"]
+    tdPick(t, artist)
+    t.st = djPutIn(t.st, djOtherSongs(t.book, djRows(t.st), t.st.orderPos), [])
+    tdSettle(t)
+    tdEq("no others: the same ones stay", tdLine(t), "*1 (50) (51) (52) 2")
+    tdEq("and it goes on", t.book.mode.id, "artist")
+    gone = {}
+    for each r in djRows(t.st)
+        if r.song = "51" then gone[r.row] = true
+    end for
+    t.st = djPutIn(t.st, gone, [])
+    tdSettle(t)
+    t.st = djPutIn(t.st, djOtherSongs(t.book, djRows(t.st), t.st.orderPos), [])
+    tdSettle(t)
+    tdEq("one taken out by hand doesn't come along", tdLine(t), "*1 (50) (52) 2")
 
     ' --- shuffled: the songs go behind the one they're for in both orders
     t = tdPlayer("1,2,3,4")

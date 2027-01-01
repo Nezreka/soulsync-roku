@@ -33,9 +33,10 @@ end function
 ' next the row it was picked for besides. kept: the DJ's songs that are the
 ' person's now. refused: songs taken out by hand, they don't come again. gone:
 ' where those stood, one that's back was brought back. coming: its songs still
-' to come when it last looked
+' to come when it last looked. swapped: sent away for others, they come back
+' when there are none, and noOthers says that just happened
 function djBook() as object
-    return { mode: invalid, start: "", over: false, gaps: {}, kept: {}, refused: [], gone: {}, coming: {}, asked: "", shuffled: invalid }
+    return { mode: invalid, start: "", over: false, gaps: {}, kept: {}, refused: [], gone: {}, coming: {}, asked: "", shuffled: invalid, swapped: {}, noOthers: false }
 end function
 
 ' the queue in the order it plays, as the DJ looks at it
@@ -89,6 +90,8 @@ function djChooseMode(b as object, mode as dynamic, rows as object, at as intege
     b.start = ""
     if mode <> invalid and now <> invalid and mode.holds then b.start = now.song
     b.shuffled = invalid
+    b.swapped = {}
+    b.noOthers = false
     djClean(b)
     return out
 end function
@@ -96,8 +99,13 @@ end function
 ' the same again with other songs: the ones waiting go and don't come back
 function djOtherSongs(b as object, rows as object, at as integer) as object
     out = djWaiting(b, rows, at)
+    b.swapped = {}
+    b.noOthers = false
     for each r in rows
-        if out.DoesExist(r.row) then djRefuse(b, r.song)
+        if out.DoesExist(r.row) and r.song <> ""
+            b.swapped[r.song] = true
+            djRefuse(b, r.song)
+        end if
     end for
     djClean(b)
     return out
@@ -411,6 +419,17 @@ function djTake(b as object, ask as object, got as object, rows as object, at as
         if there.DoesExist(r) then known = true
     end for
     if not known then return puts
+    b.noOthers = got.picks.Count() = 0 and b.swapped.Count() > 0
+    if b.noOthers
+        stay = []
+        for each s in b.refused
+            if not b.swapped.DoesExist(s) then stay.Push(s)
+        end for
+        b.refused = stay
+        b.swapped = {}
+        return puts
+    end if
+    b.swapped = {}
     fresh = []
     for each p in got.picks
         if not songs.DoesExist(p.song)
