@@ -218,6 +218,23 @@ sub main()
     tseEq("social body", stSocialBody({ see: "off" }), "{""see"":""off""}")
     tseEq("see options", stSeeOptions().count(), 3)
 
+    ' ---------------- up and down go by setting
+    page = [
+        { x: 0, w: 900, lineIdx: 1 },
+        { x: 10, w: 50, lineIdx: 3 }, { x: 70, w: 50, lineIdx: 3 }, { x: 130, w: 50, lineIdx: 3 },
+        { x: 10, w: 80, lineIdx: 4 }, { x: 100, w: 80, lineIdx: 4 },
+        { x: 0, w: 900, lineIdx: 7 }
+    ]
+    tseEq("down from a switch", stRowStep(page, 0, 1), 1)
+    tseEq("down lands on what's below", stRowStep(page, 3, 1), 5)
+    tseEq("down over the rest of the row", stRowStep(page, 4, 1), 6)
+    tseEq("down at the end", stRowStep(page, 6, 1), 6)
+    tseEq("up over the whole row", stRowStep(page, 6, -1), 4)
+    tseEq("up lands on what's above", stRowStep(page, 5, -1), 2)
+    tseEq("up at the top", stRowStep(page, 0, -1), 0)
+    tseEq("beyond the last one", stRowStep([{ x: 0, w: 50, lineIdx: 1 }, { x: 400, w: 50, lineIdx: 2 }, { x: 200, w: 50, lineIdx: 2 }], 0, 1), 2)
+    tseEq("an empty page", stRowStep([], 0, 1), 0)
+
     st = tseState()
     print "RESULT passed="; st.passed; " failed="; st.failed
 end sub

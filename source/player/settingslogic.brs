@@ -57,6 +57,33 @@ function stCategoryIndex(id as string) as integer
     return 0
 end function
 
+' up and down go to the next setting, left and right through
+' its choices. the nearest choice of the row it lands on, the
+' first one when several are as near
+function stRowStep(stops as object, at as integer, dir as integer) as integer
+    if at < 0 or at >= stops.count() then return at
+    cur = stops[at]
+    i = at
+    while i >= 0 and i < stops.count() and stops[i].lineIdx = cur.lineIdx
+        i = i + dir
+    end while
+    if i < 0 or i >= stops.count() then return at
+    row = stops[i].lineIdx
+    best = i
+    least = -1
+    while i >= 0 and i < stops.count() and stops[i].lineIdx = row
+        gap = stops[i].x - (cur.x + cur.w)
+        if cur.x - (stops[i].x + stops[i].w) > gap then gap = cur.x - (stops[i].x + stops[i].w)
+        if gap < 0 then gap = 0
+        if least < 0 or gap < least or (gap = least and i < best)
+            best = i
+            least = gap
+        end if
+        i = i + dir
+    end while
+    return best
+end function
+
 ' The skip-choice rows (SkipSettingRow): ask / auto / never.
 function stSkipOptions() as object
     return [

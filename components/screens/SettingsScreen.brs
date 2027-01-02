@@ -2408,17 +2408,13 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
     if key = "down"
-        if m.focusIdx < m.stops.count() - 1
-            m.focusIdx = m.focusIdx + 1
-            applyFocus()
-        end if
+        m.focusIdx = stRowStep(m.stops, m.focusIdx, 1)
+        applyFocus()
         return true
     end if
     if key = "up"
-        if m.focusIdx > 0
-            m.focusIdx = m.focusIdx - 1
-            applyFocus()
-        end if
+        m.focusIdx = stRowStep(m.stops, m.focusIdx, -1)
+        applyFocus()
         return true
     end if
     if key = "right" or key = "left"
