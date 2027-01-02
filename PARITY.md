@@ -230,8 +230,8 @@ rejected — it resets the whole profile. Full mechanism in
       like the volume is (`even`, `voices` and `level` on the same
       address). Level video loudness is the profile's switch, and
       alone it leaves a receiver its Dolby. Not for a tuner's
-      channel, which the app and the web player can do. Not seen on
-      a device yet
+      channel, which the app and the web player can do. Seen on a
+      stick in the demo, not heard yet
 - [x] Which copy plays (Dec 24, 2026): languages, subtitles, chapters
       and the marked version are those of the file that plays, also
       when the server picked another copy than the page lists, and a
