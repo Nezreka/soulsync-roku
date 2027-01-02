@@ -269,6 +269,14 @@ rejected — it resets the whole profile. Full mechanism in
       the player asks for the next ones (source/player/radiologic.brs,
       components/widgets/MusicSheet). A server without a radio from
       a set starts one from one of its songs.
+- [x] A DJ that picks what plays next (Jan 1, 2027): first in Now
+      Playing's More. Bridge, Sound-alikes, Two in a row, Same mood,
+      Same artist, Same years or Surprise me, as the server lists
+      them, switched while the music plays. Its songs carry headphones
+      in the queue, one you move or bring back is yours, Pick other
+      songs changes what's waiting (source/player/djlogic.brs). It
+      shows only on a server with GET /api/player/music/dj, and not
+      at a friend's. Seen on a stick in the demo
 - [x] Sonic adventure from any song (Dec 22, 2026): in a song's menu
       and in Now Playing's More, one sheet for both. Pick where it
       ends, see the way before it plays, change its length, ask for
