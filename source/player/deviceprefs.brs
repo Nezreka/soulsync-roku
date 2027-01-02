@@ -53,6 +53,8 @@ function dpDefaults() as object
         eq_preset: "flat",
         eq_custom: "0,0,0,0,0",
         even_loudness: false,
+        film_even: "",
+        film_voices: false,
         song_kbps: 0,
         saver_idle: 5,
         saver_audio: false
@@ -118,6 +120,10 @@ function dpLoad() as object
     out.eq_preset = dpStoredStr(sec, "eq_preset", out.eq_preset)
     out.eq_custom = dpStoredStr(sec, "eq_custom", out.eq_custom)
     out.even_loudness = dpStoredBool(sec, "even_loudness", out.even_loudness)
+    ' films: even sound (on, night, or off) and clear voices
+    even = dpReadStr(sec, "film_even")
+    if even = "on" or even = "night" then out.film_even = even
+    out.film_voices = dpStoredBool(sec, "film_voices", out.film_voices)
     ' the size songs are sent in, 0 for the file as it is
     kbps = dpStoredInt(sec, "song_kbps", out.song_kbps)
     if kbps > 0 then out.song_kbps = kbps
@@ -160,6 +166,13 @@ function dpSave(prefs as object) as boolean
     if prefs.even_loudness <> invalid
         if not sec.Write("even_loudness", dpBoolText(prefs.even_loudness)) then ok = false
     end if
+    if prefs.film_even <> invalid
+        ' "" can't be told from nothing stored, and both are off
+        if not sec.Write("film_even", prefs.film_even) then ok = false
+    end if
+    if prefs.film_voices <> invalid
+        if not sec.Write("film_voices", dpBoolText(prefs.film_voices)) then ok = false
+    end if
     if prefs.song_kbps <> invalid
         if not sec.Write("song_kbps", iplIntStr(prefs.song_kbps)) then ok = false
     end if
@@ -188,6 +201,26 @@ function dpChange(changes as object) as object
     prefs = dpWith(dpLoad(), changes)
     dpSave(prefs)
     return prefs
+end function
+
+' even sound's three, in the order OK goes through them
+function dpEvens() as object
+    return [{ id: "", label: "Off" }, { id: "on", label: "On" }, { id: "night", label: "Night" }]
+end function
+
+function dpEvenLabel(even as string) as string
+    for each e in dpEvens()
+        if e.id = even then return e.label
+    end for
+    return "Off"
+end function
+
+function dpNextEven(even as string) as string
+    all = dpEvens()
+    for i = 0 to all.Count() - 1
+        if all[i].id = even then return all[(i + 1) mod all.Count()].id
+    end for
+    return ""
 end function
 
 ' what now playing shows: "cover", or one of the player's themes

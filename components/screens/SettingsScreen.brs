@@ -1257,6 +1257,10 @@ sub buildPlayback()
         ssDivider()
         ssToggleRow("Ask to resume or start over", "Each time you start something you're partway through, pick Resume or Start over.", s.ask_resume, "profiletoggle", "ask_resume", true)
     end if
+    if s.video_loudness <> invalid
+        ssDivider()
+        ssToggleRow("Level video loudness", "Very quiet films and very loud videos play at one level, once they've been measured. Dolby for a receiver stays as it is.", s.video_loudness, "profiletoggle", "video_loudness", true)
+    end if
     if s.keep_music_going <> invalid
         ssDivider()
         ssToggleRow("Keep the music going", "When your queue runs out, go on with songs like the ones you just heard.", s.keep_music_going, "profiletoggle", "keep_music_going", true)
@@ -1339,6 +1343,18 @@ sub buildPlayback()
     end for
     ssChipsSegmented(entries)
     ssLine(28)
+    ssDivider()
+    ssLine(28)
+    ssSectionHead("Even sound", "Holds loud scenes down and brings quiet ones up while you watch. Night does it harder. Films come in stereo or 5.1 then, without Dolby.")
+    ssLine(20)
+    entries = []
+    for each e in dpEvens()
+        entries.Push({ label: e.label, action: "filmeven", data: e.id, active: m.devicePrefs.film_even = e.id })
+    end for
+    ssChipsSegmented(entries)
+    ssLine(28)
+    ssDivider()
+    ssToggleRow("Clear voices", "Speech up, music and effects down. Helps most with films in surround.", m.devicePrefs.film_voices, "devicetoggle", "film_voices", true)
     ssDivider()
     ssToggleRow("Background trailers", "Automatically play muted trailers behind movie and show detail pages.", m.devicePrefs.background_trailers, "devicetoggle", "background_trailers", true)
     ssDivider()
@@ -2162,6 +2178,8 @@ sub activateStop(stp as object)
         saveDevicePref("song_kbps", stp.data)
     else if a = "fit"
         saveDevicePref("picture_fit", stp.data)
+    else if a = "filmeven"
+        saveDevicePref("film_even", stp.data)
     else if a = "brightness"
         saveDevicePref("brightness", stp.data)
     else if a = "saveridle"

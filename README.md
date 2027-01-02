@@ -76,6 +76,12 @@ one sideloaded channel at a time.
   video and for music. At 100% the sound is the original; at any other the
   server makes just the sound at that volume. Live TV from a tuner and
   podcasts can be muted.
+- **Even sound** and **Clear voices**, under the volume and in Settings, for
+  films that are too quiet and then too loud: loud scenes come down and quiet
+  ones up (**On**, or **Night** for when people sleep), and speech is lifted
+  over music and effects. Off until you pick them. The server makes the sound,
+  so it comes without Dolby Atmos then, and live TV from a tuner stays as it
+  is. **Level video loudness** plays films as loud as each other.
 - **Your language**: a film or show starts in the audio language you set,
   with subtitles when it isn't spoken in yours. A track you pick yourself is
   kept for the whole show, on every device.

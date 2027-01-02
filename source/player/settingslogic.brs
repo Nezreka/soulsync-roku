@@ -257,6 +257,8 @@ function stParseSettingsObj(v as dynamic) as object
     end if
     if v.play_missing_songs <> invalid then out.play_missing_songs = hmBoolOrDef(v.play_missing_songs, true)
     if v.keep_music_going <> invalid then out.keep_music_going = hmBoolOrDef(v.keep_music_going, true)
+    ' films as loud as each other; an older server doesn't have it
+    if v.video_loudness <> invalid then out.video_loudness = hmBoolOrDef(v.video_loudness, false)
     ' a server that picks the languages (stLangChips)
     if v.audio_language <> invalid then out.audio_language = hmPrimStr(v.audio_language)
     if v.subtitle_language <> invalid then out.subtitle_language = hmPrimStr(v.subtitle_language)
@@ -377,6 +379,9 @@ function stSettingsBody(s as object) as string
         parts.Push("""ask_resume"":" + stBoolJson(s.ask_resume))
     end if
     parts.Push("""still_watching_after"":" + iplIntStr(s.still_watching_after))
+    if s.video_loudness <> invalid
+        parts.Push("""video_loudness"":" + stBoolJson(s.video_loudness))
+    end if
     if s.keep_music_going <> invalid
         parts.Push("""keep_music_going"":" + stBoolJson(s.keep_music_going))
     end if

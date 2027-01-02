@@ -225,6 +225,13 @@ rejected — it resets the whole profile. Full mechanism in
       song. 0 mutes at once and is forgotten when the player closes.
       A server that doesn't offer it, a tuner's channel and a
       podcast: OK mutes, nothing else
+- [x] Even sound and Clear voices (Jan 1, 2027): two rows under the
+      volume and in Settings, kept on this Roku. Made by the server
+      like the volume is (`even`, `voices` and `level` on the same
+      address). Level video loudness is the profile's switch, and
+      alone it leaves a receiver its Dolby. Not for a tuner's
+      channel, which the app and the web player can do. Not seen on
+      a device yet
 - [x] Which copy plays (Dec 24, 2026): languages, subtitles, chapters
       and the marked version are those of the file that plays, also
       when the server picked another copy than the page lists, and a

@@ -353,7 +353,7 @@ end function
 ' -> ms; a "transcode" object means the file needs converting.
 ' streamUrl stays RAW here; pbResolveStreamUrl absolutizes.
 function pbParsePlayable(data as dynamic) as object
-    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, gainMax: 0, eqBands: false, levels: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", autoItem: "", autoFile: "", needsChoice: invalid, quality: invalid }
+    out = { has: false, mode: "", url: "", streamUrl: "", streamFallbackUrl: "", streamTranscodeUrl: "", tokenHls: false, gainMax: 0, eqBands: false, levels: false, films: false, speakers: 0, measured: false, mime: "", needsTranscode: false, durationMs: 0&, fileId: "", autoItem: "", autoFile: "", needsChoice: invalid, quality: invalid }
     if data = invalid or rkType(data) <> "roAssociativeArray" then return out
     out.has = true
     out.mode = hmPrimStr(data.mode)
@@ -369,6 +369,12 @@ function pbParsePlayable(data as dynamic) as object
         ' and whether it makes a song's equalizer and even loudness (&eq=, &level=1)
         out.eqBands = pbEqSameBands(data.eq_bands)
         if rkType(data.levels) = "Boolean" then out.levels = data.levels
+        ' and a film's sound (&even=, &voices=1, &level=1)
+        if rkType(data.film_sound) = "roAssociativeArray"
+            out.films = true
+            out.speakers = hmIntOrDef(data.film_sound.channels, 0)
+            out.measured = rkType(data.loudness) = "roAssociativeArray"
+        end if
     end if
     out.mime = hmPrimStr(data.mime)
     if data.DoesExist("transcode") and data.transcode <> invalid and rkType(data.transcode) = "roAssociativeArray" then out.needsTranscode = true

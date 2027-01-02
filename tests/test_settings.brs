@@ -113,6 +113,12 @@ sub main()
     tseCheck("keep going saved", instr(1, stSettingsBody(keep), """keep_music_going"":false") > 0)
     tseCheck("the player hears it", hmParseSettings({ settings: { keep_music_going: true } }).keep_music_going = true)
     tseCheck("the player hears nothing from an older server", hmParseSettings({ settings: {} }).keep_music_going = invalid)
+    tseCheck("film level absent on an older server", stParseSettingsObj({ autoplay_next: true }).video_loudness = invalid)
+    evened = stParseSettingsObj(ParseJSON("{""video_loudness"":true}"))
+    tseCheck("film level parsed", evened.video_loudness = true)
+    tseCheck("film level saved", instr(1, stSettingsBody(evened), """video_loudness"":true") > 0)
+    tseCheck("the player hears the film level", hmParseSettings({ settings: { video_loudness: true } }).video_loudness = true)
+    tseCheck("and nothing of it from an older server", hmParseSettings({ settings: {} }).video_loudness = invalid)
 
     ' play songs you don't have: the same
     tseCheck("missing songs absent on an older server", stParseSettingsObj({ autoplay_next: true }).play_missing_songs = invalid and hmParseSettings({ settings: {} }).play_missing_songs = invalid)

@@ -19,6 +19,11 @@
 ' answer has eq_bands and levels. With nothing asked for the
 ' file plays as it is.
 '
+' And a film's sound: &even=on or night holds loud scenes down
+' and brings quiet ones up, &voices=1 lifts speech, and &level=1
+' plays films as loud as each other (the profile's Level video
+' loudness), from a server that answers film_sound.
+'
 ' The state (volState) belongs to PlayerScreen:
 '   kind      "video" or "music"
 '   want      what somebody asked for, 0 is muted
@@ -36,10 +41,17 @@
 '   level     songs at an even loudness
 '   bands     this server makes a curve for this one
 '   levels    and an even loudness
-'   made      the curve and level of the stream in the node (volSound)
+'   even      films evened out: "on", "night" or ""
+'   voices    and their voices brought up
+'   filmLevel films as loud as each other
+'   films     this server does that for this one
+'   speakers  how many the film's sound has, 0 when nobody knows
+'   measured  the server knows how loud it is
+'   receiver  somebody else decodes this roku's Dolby
+'   made      how the sound of the stream in the node was made (volSound)
 
 function volState() as object
-    return { kind: "", want: 100, kept: 100, loaded: 100, most: 0, known: false, failed: false, only: false, hush: false, busy: false, atMs: 0&, triedMs: 0&, dueMs: 0&, eq: "", level: false, bands: false, levels: false, made: "" }
+    return { kind: "", want: 100, kept: 100, loaded: 100, most: 0, known: false, failed: false, only: false, hush: false, busy: false, atMs: 0&, triedMs: 0&, dueMs: 0&, eq: "", level: false, bands: false, levels: false, even: "", voices: false, filmLevel: false, films: false, speakers: 0, measured: false, receiver: false, made: "" }
 end function
 
 ' another item: what belonged to the one before is over. a mute
@@ -57,6 +69,9 @@ sub volNewItem(v as object)
     v.dueMs = 0&
     v.bands = false
     v.levels = false
+    v.films = false
+    v.speakers = 0
+    v.measured = false
     v.made = ""
 end sub
 
@@ -118,10 +133,11 @@ function volEq(prefs as object) as string
     return out
 end function
 
-' how a song has to be made, as the converter's own args: nothing this
-' server can't, and "" for a song as it is
+' how a song or a film has to be made, as the converter's own args:
+' nothing this server can't, and "" for one as it is
 function volSound(v as object) as string
     if v.failed then return ""
+    if v.kind = "video" then return volFilmSound(v)
     out = ""
     if v.bands and v.eq <> "" then out = "eq=" + v.eq
     if v.levels and v.level
@@ -129,6 +145,22 @@ function volSound(v as object) as string
         out = out + "level=1"
     end if
     return out
+end function
+
+function volFilmSound(v as object) as string
+    if not v.films then return ""
+    out = ""
+    if v.even <> "" then out = "even=" + v.even
+    if v.voices
+        if out <> "" then out = out + "&"
+        out = out + "voices=1"
+    end if
+    ' evened out it's brought to one level anyway. and that alone is
+    ' no reason to take a receiver its surround sound
+    if v.even <> "" or not v.filmLevel or not v.measured then return out
+    if out <> "" then return out + "&level=1"
+    if v.receiver and v.speakers <> 1 and v.speakers <> 2 then return ""
+    return "level=1"
 end function
 
 ' the file itself won't do: the converter makes the sound
@@ -169,7 +201,10 @@ end function
 
 ' the converter's address for all that's asked for
 function volStreamUrl(url as string, v as object) as string
-    out = volUrl(pbStripUrlArg(pbStripUrlArg(url, "eq"), "level"), volGain(v))
+    for each arg in ["eq", "level", "even", "voices"]
+        url = pbStripUrlArg(url, arg)
+    end for
+    out = volUrl(url, volGain(v))
     sound = volSound(v)
     if sound = "" then return out
     if instr(1, out, "?") > 0 then return out + "&" + sound
@@ -198,6 +233,7 @@ function volNote(v as object, item as object, playing as boolean) as string
     if not volCan(v) then return volMuteOnly(v, item)
     if v.want < 100 then return "Quieter than the original. OK mutes."
     if v.want > 100 then return "Louder than the original. OK mutes."
+    if v.made <> "" and v.kind = "video" then return "100% is the film's own volume. OK mutes."
     if v.made <> "" then return "100% is the song's own volume. OK mutes."
     return "100% is the original sound. OK mutes."
 end function
@@ -246,7 +282,12 @@ function volSoundMenu(prefs as object) as string
 end function
 
 function volFailWords(v as object) as string
-    if v.eq <> "" or v.level then return "Couldn't change how this one sounds. It plays as it is."
+    if v.kind = "video"
+        changed = v.even <> "" or v.voices or v.filmLevel
+    else
+        changed = v.eq <> "" or v.level
+    end if
+    if changed then return "Couldn't change how this one sounds. It plays as it is."
     return "Couldn't change this one's volume. It plays at 100%."
 end function
 
@@ -269,17 +310,22 @@ end function
 ' file's sound isn't what's heard then, and "Direct" was only
 ' true of the picture
 function volBadges(badges as object, v as object) as object
-    chip = volChip(v)
-    if chip = "" then return badges
+    chips = []
+    if volChip(v) <> "" then chips.Push(volChip(v))
+    if instr(1, v.made, "even=") > 0 then chips.Push("Even sound")
+    if instr(1, v.made, "voices=1") > 0 then chips.Push("Clear voices")
+    if chips.Count() = 0 then return badges
     out = []
     for each b in badges
         stays = true
-        if v.loaded <> 100
+        if volMade(v)
             if b.sound <> invalid then stays = false
             if v.only and b.tone = "direct" then stays = false
         end if
         if stays then out.Push(b)
     end for
-    out.Push({ text: chip, tone: "converted" })
+    for each c in chips
+        out.Push({ text: c, tone: "converted" })
+    end for
     return out
 end function

@@ -619,6 +619,7 @@ sub applySettings()
     if s.DoesExist("autoplay_next") then m.settings.autoplay_next = hmBoolOrDef(s.autoplay_next, true)
     if s.DoesExist("still_watching_after") then m.settings.still_watching_after = hmIntOrDef(s.still_watching_after, 3)
     if s.DoesExist("ask_resume") then m.settings.ask_resume = s.ask_resume
+    if s.DoesExist("video_loudness") then m.vol.filmLevel = hmBoolOrDef(s.video_loudness, false)
     if s.DoesExist("subtitle_language") then m.settings.subtitle_language = hmPrimStr(s.subtitle_language)
     applyMusicSettings()
     if s.DoesExist("skip_intro") then m.skipModes.intro = hmPrimStr(s.skip_intro)
@@ -700,6 +701,9 @@ sub buildCaps()
         end for
         raw.canAc3 = diCanDecodeAudio(di, "ac3")
         raw.canEac3 = diCanDecodeAudio(di, "eac3")
+        ' does a receiver or a soundbar get the Dolby as it is?
+        through = di.CanDecodeAudio({ codec: "ac3", PassThru: 1 })
+        if rkType(through) = "roAssociativeArray" then m.vol.receiver = hmBoolOrDef(through.result, false)
         ' the panel's hdr (Roku OS 9+). no answer: the Main10
         ' probe stands in (pbCapsFromDevice)
         props = di.GetDisplayProperties()
@@ -1269,6 +1273,10 @@ sub onPlayableResult(outcome as string, data as dynamic)
             m.vol.bands = decision.eqBands
             m.vol.levels = decision.levels
             tellMusicSound(decision)
+        else
+            m.vol.films = decision.films
+            m.vol.speakers = decision.speakers
+            m.vol.measured = decision.measured
         end if
     end if
     ' no answer: what was asked for is all there is to go by
@@ -1632,14 +1640,16 @@ sub volSet(percent as integer)
     volSay()
 end sub
 
-' the equalizer or the even loudness kept on this roku changed: the
-' song goes on with it when the last press has settled
+' how music and films sound on this roku changed: what plays goes on
+' with it when the last press has settled
 sub volSoundSet(prefs as object)
     v = m.vol
     eq = volEq(prefs)
-    if eq = v.eq and prefs.even_loudness = v.level then return
+    if eq = v.eq and prefs.even_loudness = v.level and prefs.film_even = v.even and prefs.film_voices = v.voices then return
     v.eq = eq
     v.level = prefs.even_loudness
+    v.even = prefs.film_even
+    v.voices = prefs.film_voices
     v.dueMs = 0&
     if volOff(v) then v.dueMs = psNowMs() + 800&
 end sub
@@ -7688,7 +7698,15 @@ sub buildPanelRows()
             canTab = pbCanSubsTab(m.cur.itemType, m.cur.itemId)
         end if
         if canTab then rows.Push({ kind: "tabs", label: "", value: "" })
-        if not canTab or m.panelTab <> "search" then rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
+        if not canTab or m.panelTab <> "search"
+            rows.Push({ kind: "volume", label: "Volume", value: "", sel: false })
+            if m.vol.films
+                rows.Push({ kind: "evensound", label: "Even sound", value: dpEvenLabel(m.vol.even), sel: m.vol.even <> "" })
+                clear = "Off"
+                if m.vol.voices then clear = "On"
+                rows.Push({ kind: "clearvoices", label: "Clear voices", value: clear, sel: m.vol.voices })
+            end if
+        end if
         if canTab and m.panelTab = "search"
             ' the Find Subtitles tab (AudioSubsSheet's
             ' search side): the language chips, the AI
@@ -8367,7 +8385,7 @@ sub paintPanelRow(group as object, r as object, idx as integer, x as integer, y 
     rg = uiGroup(x, y)
     rg.focusable = true
     parts = {}
-    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub" or kind = "brightness" or kind = "eqlevel"
+    if kind = "audio" or kind = "sub" or kind = "quality" or kind = "version" or kind = "ssub" or kind = "brightness" or kind = "eqlevel" or kind = "evensound" or kind = "clearvoices"
         ' TrackOptionRow: radius 20, 14 dp / 11 dp padding,
         ' the label, the detail right-aligned at 11 sp
         parts.bg = uiRound(0, 0, r.w, r.h, 20, "0xFFFFFF0A")
@@ -8741,7 +8759,7 @@ sub stylePanelNodes()
         focused = (e.idx = m.panelIdx)
         r = e.row
         p = e.parts
-        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub" or r.kind = "brightness" or r.kind = "eqlevel"
+        if r.kind = "audio" or r.kind = "sub" or r.kind = "quality" or r.kind = "version" or r.kind = "ssub" or r.kind = "brightness" or r.kind = "eqlevel" or r.kind = "evensound" or r.kind = "clearvoices"
             if focused
                 uiTint(p.bg, "0xFFFFFFFF")
                 p.ring.visible = false
@@ -10429,6 +10447,14 @@ sub panelActivate()
         paintPanel()
     else if r.kind = "eqlevel"
         changePrefs({ even_loudness: not m.eqPrefs.even_loudness })
+        buildPanelRows()
+        paintPanel()
+    else if r.kind = "evensound"
+        changePrefs({ film_even: dpNextEven(m.vol.even) })
+        buildPanelRows()
+        paintPanel()
+    else if r.kind = "clearvoices"
+        changePrefs({ film_voices: not m.vol.voices })
         buildPanelRows()
         paintPanel()
     else if r.kind = "eqpreset"

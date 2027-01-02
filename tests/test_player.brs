@@ -1602,6 +1602,7 @@ sub main()
     tpTestVolumeWords()
     tpTestSound()
     tpTestSoundWords()
+    tpTestFilmSound()
     tpTestNodeTracks()
     st = tpState()
     print "PLAYER: "; st.passed; " passed, "; st.failed; " failed"
@@ -2091,6 +2092,105 @@ sub tpTestSoundWords()
     tpEq("volume row: with a curve 100 is only the volume", volNote(tpMade(), song, true), "100% is the song's own volume. OK mutes.")
     tpEq("gave up: a volume", volFailWords(tpVol(80, 150)), "Couldn't change this one's volume. It plays at 100%.")
     tpEq("gave up: a curve", volFailWords(tpSound("6,4,0,0,0", false)), "Couldn't change how this one sounds. It plays as it is.")
+end sub
+
+' a film whose sound this server makes
+function tpFilm(even as string, voices as boolean, level as boolean) as object
+    v = tpVol(100, 150)
+    v.kind = "video"
+    v.films = true
+    v.speakers = 6
+    v.measured = true
+    v.even = even
+    v.voices = voices
+    v.filmLevel = level
+    return v
+end function
+
+sub tpTestFilmSound()
+    tpEq("film: as it is", volSound(tpFilm("", false, false)), "")
+    tpCheck("film: and nothing to do", not volAside(tpFilm("", false, false)) and not volOff(tpFilm("", false, false)))
+    tpEq("film: evened", volSound(tpFilm("on", false, false)), "even=on")
+    tpEq("film: at night", volSound(tpFilm("night", false, false)), "even=night")
+    tpEq("film: voices", volSound(tpFilm("", true, false)), "voices=1")
+    tpEq("film: both", volSound(tpFilm("night", true, false)), "even=night&voices=1")
+    tpEq("film: one level", volSound(tpFilm("", false, true)), "level=1")
+    tpEq("film: one level with voices", volSound(tpFilm("", true, true)), "voices=1&level=1")
+    tpEq("film: evened needs no level", volSound(tpFilm("on", false, true)), "even=on")
+    v = tpFilm("", false, true)
+    v.measured = false
+    tpEq("film: never measured, no level", volSound(v), "")
+    ' a receiver that decodes the dolby itself
+    v = tpFilm("", false, true)
+    v.receiver = true
+    tpEq("film: a level alone leaves a receiver its dolby", volSound(v), "")
+    v.speakers = 0
+    tpEq("film: nobody knows the speakers, still its dolby", volSound(v), "")
+    v.speakers = 2
+    tpEq("film: two speakers have none to lose", volSound(v), "level=1")
+    v.speakers = 6
+    v.even = "on"
+    tpEq("film: asked for by hand it's evened anyway", volSound(v), "even=on")
+    v = tpFilm("on", true, true)
+    v.films = false
+    tpCheck("film: an older server gets nothing", volSound(v) = "" and not volAside(v) and not volOff(v))
+    v = tpFilm("on", true, false)
+    v.eq = "6,4,0,0,0"
+    v.level = true
+    v.bands = true
+    v.levels = true
+    tpEq("film: the music's curve isn't a film's", volSound(v), "even=on&voices=1")
+    v = tpSound("6,4,0,0,0", false)
+    v.films = true
+    v.even = "on"
+    v.voices = true
+    tpEq("film: and a song isn't evened like a film", volSound(v), "eq=6,4,0,0,0")
+    v = tpFilm("on", false, false)
+    tpCheck("film: asked for and not there yet", volAside(v) and volOff(v) and volWaiting(v))
+    v.made = volSound(v)
+    tpCheck("film: there", volMade(v) and not volOff(v))
+    v.even = ""
+    tpCheck("film: off again goes back to the file", volOff(v) and not volAside(v))
+    v = tpFilm("on", true, true)
+    v.made = volSound(v)
+    volNewItem(v)
+    tpCheck("film: the next one starts clean and keeps the picks", v.made = "" and not v.films and not v.measured and v.speakers = 0 and v.even = "on" and v.voices and v.filmLevel)
+
+    ' its address
+    v = tpFilm("night", true, false)
+    tpEq("film address: asked for", volStreamUrl("http://s/t/1.m3u8?ct=x", v), "http://s/t/1.m3u8?ct=x&even=night&voices=1")
+    tpEq("film address: an old ask goes first", volStreamUrl("http://s/t/1.m3u8?ct=x&even=on&voices=1&level=1", v), "http://s/t/1.m3u8?ct=x&even=night&voices=1")
+    tpEq("film address: and nothing stays", volStreamUrl("http://s/t/1.m3u8?ct=x&even=on&voices=1&level=1", tpFilm("", false, false)), "http://s/t/1.m3u8?ct=x")
+
+    ' what it says
+    film = tpItem("movie", "42")
+    film.missing = false
+    v = tpFilm("on", true, false)
+    tpEq("film words: on its way", volNote(v, film, true), "One moment…")
+    v.made = volSound(v)
+    tpEq("film words: there", volNote(v, film, true), "100% is the film's own volume. OK mutes.")
+    tpEq("film words: gave up", volFailWords(tpFilm("on", false, false)), "Couldn't change how this one sounds. It plays as it is.")
+    v2 = tpVol(80, 150)
+    v2.kind = "video"
+    v2.level = true
+    tpEq("film words: gave up on a volume", volFailWords(v2), "Couldn't change this one's volume. It plays at 100%.")
+    q = pbParseQuality(ParseJSON("{""quality"":{""resolution"":""4K"",""hdr"":""HDR10"",""audio"":{""codec"":""TrueHD"",""channels"":""7.1"",""atmos"":true},""delivery"":""direct""}}"))
+    v.only = true
+    tpEq("film badges: no dolby that isn't there", tpBadgeTexts(volBadges(pbQualityBadges(q, false, ""), v)), "4K|HDR10|Even sound|Clear voices")
+    v.loaded = 80
+    v.want = 80
+    tpEq("film badges: with a volume", tpBadgeTexts(volBadges(pbQualityBadges(q, false, ""), v)), "4K|HDR10|Volume 80%|Even sound|Clear voices")
+
+    ' what the server says it can
+    head = "{""mode"":""direct"",""stream_url"":""/a"",""stream_transcode_url"":""/t"",""token_transcode_hls"":true,""gain_max"":150"
+    p = pbParsePlayable(ParseJSON(head + ",""film_sound"":{""channels"":6},""loudness"":{""lufs"":-27.1,""peak"":-1}}"))
+    tpCheck("film playable: what it can", p.films and p.speakers = 6 and p.measured)
+    p = pbParsePlayable(ParseJSON(head + ",""film_sound"":{""channels"":null},""loudness"":null}"))
+    tpCheck("film playable: a file nobody measured", p.films and p.speakers = 0 and not p.measured)
+    p = pbParsePlayable(ParseJSON(head + "}"))
+    tpCheck("film playable: an older server", not p.films)
+    p = pbParsePlayable(ParseJSON("{""mode"":""direct"",""stream_url"":""/a"",""film_sound"":{""channels"":6}}"))
+    tpCheck("film playable: no converter address, no sound", not p.films)
 end sub
 
 function tpMade() as object

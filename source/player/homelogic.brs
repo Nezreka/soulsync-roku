@@ -1254,6 +1254,7 @@ function hmParseSettings(data as dynamic) as object
     ' off, a queue ends where it always did
     if s.play_missing_songs <> invalid then out.play_missing_songs = hmBoolOrDef(s.play_missing_songs, true)
     if s.keep_music_going <> invalid then out.keep_music_going = hmBoolOrDef(s.keep_music_going, true)
+    if s.video_loudness <> invalid then out.video_loudness = hmBoolOrDef(s.video_loudness, false)
     ' the sidebar's places in this profile's own order / left out
     ' (PlayerSettings.sidebarOrder / sidebarHidden); the shell
     ' combines them with the server's in sidebarlogic.brs
